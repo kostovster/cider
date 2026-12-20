@@ -9,7 +9,7 @@ It finds them on torrent sites, Usenet and Soulseek, checks what arrives, and ke
 <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
 </p>
 
-<p align="center"><img src=".github/media/music.webp" alt="The music library: a list of artists with covers and status" width="900"></p>
+<p align="center"><img src=".github/media/artist.webp" alt="An artist's page: five albums with their covers, three complete, one missing a single track" width="900"></p>
 
 cider looks after large music libraries first, and movies and TV shows with the same care. Point it at the folders you already have and it works out what is in them. Tell it what is missing and it searches your sources, sends the download to your download program, checks the files that come back, and files them under the right name. Your household gets its own page to ask for a movie or a show.
 
@@ -27,7 +27,7 @@ It is one program with one web address and one database, in a 60 MB Docker image
 
 **Someone at home asks for a movie.** They use their own page on their phone; you approve it, or let it through automatically.
 
-<p align="center"><img src=".github/media/request.webp" alt="A household member requests a movie on the phone and sees it on its way" width="320"></p>
+<p align="center"><img src=".github/media/request.webp" alt="A household member asks for a movie on the phone, the admin approves it, and the download shows on the same phone" width="300">&nbsp;&nbsp;&nbsp;&nbsp;<img src=".github/media/phone-album.webp" alt="An album's page on the phone, every track available" width="300"></p>
 
 <sub>Recorded with a demo library of freely licensed music and public-domain and open movies. Waiting times are shortened.</sub>
 
@@ -71,15 +71,15 @@ It is one program with one web address and one database, in a 60 MB Docker image
 <table>
 <tr>
 <td width="50%"><img src=".github/media/movie.webp" alt="A movie's page saying why it is not downloading yet"></td>
-<td width="50%"><img src=".github/media/home.webp" alt="The home page: what is coming and what needs you"></td>
+<td width="50%"><img src=".github/media/music.webp" alt="The music library: artists with their status and album counts"></td>
 </tr>
 </table>
 
-## cider or the *arr stack?
+## cider or the \*arr stack?
 
 Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do one job. cider does their work in one program, and it was built around music first.
 
-| | cider | The *arr stack |
+| | cider | The \*arr stack |
 |---|---|---|
 | **To run and set up** | One program, one database, one place for settings | Five programs, each with its own database and settings |
 | **Soulseek** | Searched beside torrents and Usenet, through slskd | Not in Lidarr itself: through [community plugins](https://wiki.servarr.com/lidarr/plugins) or a separate script |
@@ -89,7 +89,7 @@ Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do o
 | **A stalled torrent** | Replaced on its own | Usually an extra program, such as [Cleanuparr](https://github.com/Cleanuparr/Cleanuparr) |
 | **Clearing out what was watched** | Built in, with Plex | An extra program, such as [Maintainerr](https://github.com/Maintainerr/Maintainerr) |
 
-**The *arr stack is the better choice** if you need hundreds of ready-made trackers (Prowlarr has over 500, cider needs a torznab address for all but a few), your own scoring rules for releases, separate 4K and 1080p libraries, import lists, ready-made chat notifications, or a large community that has met your problem before. You can also combine them: cider takes the trackers in your Prowlarr as torznab indexers.
+**The \*arr stack is the better choice** if you need hundreds of ready-made trackers (Prowlarr has over 500, cider needs a torznab address for all but a few), your own scoring rules for releases, separate 4K and 1080p libraries, import lists, ready-made chat notifications, or a large community that has met your problem before. You can also combine them: cider takes the trackers in your Prowlarr as torznab indexers.
 
 <sub>Compared with the documentation of those projects in December 2026. If something has changed, please open an issue.</sub>
 
