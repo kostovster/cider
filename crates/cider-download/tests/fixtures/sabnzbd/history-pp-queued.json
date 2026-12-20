@@ -1,0 +1,67 @@
+{
+  "history": {
+    "total_size": "142 K",
+    "month_size": "142 K",
+    "week_size": "142 K",
+    "day_size": "142 K",
+    "slots": [
+      {
+        "completed": 1792406071,
+        "name": "Cider.ScriptFail.Movie.2024",
+        "nzb_name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "fail.sh",
+        "report": "",
+        "url": null,
+        "status": "Queued",
+        "nzo_id": "7f85a8ad-74c5-4929-9aff-adbae4ed70c9",
+        "storage": "",
+        "path": "/config/Downloads/incomplete/Cider.ScriptFail.Movie.2024",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              ""
+            ]
+          },
+          {
+            "name": "Servers",
+            "actions": [
+              "stub=4 KB"
+            ]
+          }
+        ],
+        "downloaded": 4400,
+        "completeness": null,
+        "fail_message": "",
+        "url_info": "",
+        "bytes": 4400,
+        "size": "4 KB",
+        "meta": null,
+        "series": "",
+        "duplicate_key": null,
+        "md5sum": "",
+        "password": null,
+        "action_line": "",
+        "loaded": false,
+        "retry": false,
+        "archive": false,
+        "time_added": 1792406067
+      }
+    ],
+    "ppslots": 1,
+    "noofslots": 1,
+    "last_history_update": 74,
+    "version": "5.1.3"
+  }
+}

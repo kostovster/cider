@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Spider-Man Across the Spider-Verse 2023 1080p WEB-DL x264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/spider-man-across-the-spider-verse-2023-1080p-web-dl-x264-ev-4a757f6f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2023,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

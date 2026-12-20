@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Interstellar (2014) IMAX BDRemux 2160p
+input_file: crates/cider-parser/tests/corpus/movies/rutracker/rutracker-interstellar-2014-imax-bdremux-2160p.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2014,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

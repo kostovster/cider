@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Reso - Pulse Code EP - 04 - Break ’em
+input_file: crates/cider-parser/tests/corpus/music/reso-pulse-code-ep-04-break-em-53442642.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

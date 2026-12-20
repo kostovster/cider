@@ -1,0 +1,29 @@
+# cider — example cloudflared tunnel config.
+#
+# Exposes a cider origin through a Cloudflare Tunnel without opening an inbound
+# port. GENERIC — replace the tunnel id, the credentials path, and the hostname
+# with your own. Create the tunnel + DNS route first:
+#
+#   cloudflared tunnel create cider
+#   cloudflared tunnel route dns cider cider.example.com
+#   cloudflared tunnel --config ./tunnel.yml run
+
+# The tunnel UUID from `cloudflared tunnel create`. REPLACE.
+tunnel: REPLACE_WITH_TUNNEL_UUID
+# The per-tunnel credentials JSON written by `tunnel create`. REPLACE — and never
+# commit this file; it is a credential.
+credentials-file: /etc/cloudflared/REPLACE_WITH_TUNNEL_UUID.json
+
+ingress:
+  # Public hostname → the cider origin. If nginx fronts cider, point this at
+  # nginx (e.g. https://127.0.0.1:443 with the right SNI); to skip nginx, point
+  # it straight at cider on 127.0.0.1:8080. REPLACE the hostname.
+  - hostname: cider.example.com
+    service: http://127.0.0.1:8080
+    originRequest:
+      # cider's /ws live-event channel is a WebSocket; cloudflared proxies it by
+      # default. Raise the connection timeout so long-lived sockets are not cut.
+      connectTimeout: 30s
+      noTLSVerify: false
+  # Required catch-all: everything else gets a 404 rather than reaching an origin.
+  - service: http_status:404

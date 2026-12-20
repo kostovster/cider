@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Rookie.S08E13.720p.HEVC.x265-MeGusta
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s08e13-720p-hevc-x265-megusta-00da50c6.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "MeGusta",
+    ),
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        13,
+    ],
+    language: None,
+}

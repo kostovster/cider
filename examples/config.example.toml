@@ -1,0 +1,83 @@
+# cider — example configuration.
+#
+# Copy to a real ciderd.toml and fill in the placeholders. Under Docker this is
+# bind-mounted at /config/ciderd.toml (read-only); for a host install it is
+# passed via `ciderd --config <path>`. cider has NO environment-variable
+# overrides. This file holds the boot settings; the runtime settings live in the
+# settings rows, edited in Settings.
+#
+# Every value below is a PLACEHOLDER. No secret belongs here: the metadata keys
+# and the Plex token are entered in Settings, and the api-key signing pepper is a
+# file cider generates.
+#
+# Paths are container paths when running under docker-compose.example.yml (the
+# data dir is the bind-mounted /data). For a host install, use host paths.
+
+# ---- HTTP server (top-level, flattened) -----------------------------------
+# Bind host + port. The default host is 127.0.0.1 (loopback only). Under Docker
+# you must serve on 0.0.0.0 to be reachable from outside the container — the
+# compose file passes `--host 0.0.0.0` on the command line, which overrides this.
+host = "127.0.0.1"
+port = 8080
+
+# Peer addresses (CIDR or bare IP) cider will honour `X-Forwarded-Proto` /
+# RFC 7239 `Forwarded` from, for both cookie-scheme resolution and login-throttle
+# client-IP resolution. Default empty: forwarded headers from any peer are
+# ignored, the request scheme resolves to http, and the auth cookies are set
+# WITHOUT `Secure` (the direct plain-http LAN shape — works out of the box). A
+# peer not in this list is throttled by its TCP address. Set this to your
+# reverse proxy's peer address to keep `Secure` cookies and per-client
+# throttling. CLI equivalent: `--trusted-proxy <cidr-or-ip>` (repeatable; a
+# non-empty CLI list replaces this one). See README "Deploy and run".
+# trusted_proxies = []
+# Proxied example — nginx/Caddy terminating TLS on the same host:
+# trusted_proxies = ["127.0.0.1/32", "::1/128"]
+#
+# `Secure` attribute on the auth cookies: "auto" | "always" | "never". Default
+# "auto" — inferred from the trusted-proxy scheme resolution above. "always"
+# forces `Secure` on, "never" forces it off; both bypass inference (for exotic
+# fronting setups). CLI equivalent: `--cookie-secure auto|always|never`.
+# NOTE: "always" requires the client-facing origin to actually be https — over
+# plain http the browser drops the `Secure` cookies and login fails.
+# cookie_secure = "auto"
+
+# ---- Storage --------------------------------------------------------------
+# RECOMMENDED: set the storage location with the `--data-dir <dir>` flag instead
+# of this block — `ciderd --data-dir /var/lib/cider` puts cider.db and its
+# sibling secret files under <dir> with no TOML at all. The flag takes precedence
+# over the `[storage] path` below (flag > TOML > default). The compose file and
+# the systemd unit both use --data-dir.
+[storage]
+# SQLite database file. Its parent directory also holds `instance_key` (the
+# at-rest encryption key, written 0600 on first boot) and the auto-generated
+# `api_key_pepper` — back up the whole directory, not just the .db. Under
+# Docker keep this on the /data volume so it survives container replacement.
+path = "/data/cider.db"
+
+# ---- Auth -----------------------------------------------------------------
+# The api-key HMAC pepper is auto-generated on first boot as a 0600 `api_key_pepper`
+# file next to cider.db (like `instance_key`) — no config needed. Just mint a key:
+#   ciderd apikey create --name <label>
+# (in-container: docker exec <container> /usr/local/bin/ciderd apikey create --name admin)
+# An `[auth] api_key_hmac_key` here is ignored with a warning: the pepper file is
+# the only signing key.
+
+# ---- Metadata providers, Plex, webhooks ------------------------------------
+# The TMDB key and region, the MusicBrainz contact, the Plex connection and the
+# webhook delivery settings live in Settings (Media servers, Network), never
+# here: a [metadata.tmdb] api_key or region, a [metadata.music] user_agent, a
+# [plex] block or a [webhooks] block is ignored with a warning. The
+# [metadata.*] base_url keys are test-harness overrides; leave them unset.
+
+# ---- Indexers, failed downloads -------------------------------------------
+# The indexer health re-probe cadence and the failed-download reconciliation
+# settings live in the settings rows (`PUT /api/indexer-settings`,
+# `PUT /api/reconcile-settings`), never here: an [indexers] health_reprobe_secs
+# or a [reconcile] key is ignored with a warning. A fully imported download
+# cider grabbed for a library title always leaves its client; there is no key
+# for it.
+
+# ---- Filesystem browse ----------------------------------------------------
+# The directories the root-folder picker may open are set in Settings ->
+# Library -> Browse roots, never here: a [browse] block is ignored.
+# List the in-container media roots, matching the volumes in docker-compose.yml.

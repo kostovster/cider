@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Artist/Album/01 - Track.flac
+input_file: crates/cider-parser/tests/corpus/library/music/track-no-year.txt
+---
+Some(
+    Track {
+        artist: "Artist",
+        album: "Album",
+        album_year: None,
+        track_number: Some(
+            1,
+        ),
+    },
+)

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Wheel of Time S03E01 To Race The Shadow 2160p AMZN WEB-DL DDP5 1 Atmos DV HDR H 265-FLUX
+input_file: crates/cider-parser/tests/corpus/tv/the-wheel-of-time-s03e01-to-race-the-shadow-2160p-amzn-web-dl-ddp5-1-a-11b28c10.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

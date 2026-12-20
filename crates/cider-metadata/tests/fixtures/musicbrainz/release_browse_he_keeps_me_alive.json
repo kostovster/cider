@@ -1,0 +1,8 @@
+{
+  "release-count": 2,
+  "release-offset": 0,
+  "releases": [
+    {"id": "5b8d1487-dcc5-4ea5-a3ab-d2c0bc9a38ab", "title": "He Keeps Me Alive", "status": "Official", "date": "2008", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 3}, {"position": 2, "format": "12\" Vinyl", "track-count": 3}], "release-group": {"id": "a4e851b2-7fd6-4324-a843-495726ff5d86", "title": "He Keeps Me Alive"}},
+    {"id": "cdb90fbb-0829-4419-b2f8-e03603454bcf", "title": "He Keeps Me Alive", "status": "Official", "date": "2008-05-02", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 7}], "release-group": {"id": "a4e851b2-7fd6-4324-a843-495726ff5d86", "title": "He Keeps Me Alive"}}
+  ]
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Great.Greek.Myths.2015.S01E03.Hades.A.Reluctant.King.1080p.ROKU.WEB-DL.AAC2.0.H.264
+input_file: crates/cider-parser/tests/corpus/tv/great-greek-myths-2015-s01e03-hades-a-reluctant-king-1080p-roku-web-dl-d3e66d51.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: None,
+    year: Some(
+        2015,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

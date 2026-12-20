@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: "Poldoore/Poldoore - 2022 - Soft Focus [FLAC]/01 - Track.flac"
+input_file: crates/cider-parser/tests/corpus/library/music/track-artist-then-year.txt
+---
+Some(
+    Track {
+        artist: "Poldoore",
+        album: "Soft Focus",
+        album_year: Some(
+            2022,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

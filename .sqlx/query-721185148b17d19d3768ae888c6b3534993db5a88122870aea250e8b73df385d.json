@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET matcher_version = ?2 WHERE id = ?1 AND status <> ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "721185148b17d19d3768ae888c6b3534993db5a88122870aea250e8b73df385d"
+}

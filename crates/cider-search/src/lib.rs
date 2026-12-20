@@ -1,0 +1,58 @@
+//! Search orchestration and minimal release scoring.
+//!
+//! [`SearchOrchestrator`] fans a [`SearchQuery`] out across an injected set
+//! of indexers (composing the `Indexer` trait only — never a concrete
+//! adapter), parses and de-duplicates the merged releases, then ranks them
+//! with the fixed-weight [`score`] against a quality profile.
+//!
+//! [`MovieSearch`] layers the movie rules on top of the media-agnostic
+//! [`SearchService`]: an availability gate ([`MovieAvailability`]) that holds a
+//! search until the movie's first release, and a scorer drop that disqualifies
+//! cam, telesync, telecine and workprint rips until a home release is out.
+
+pub mod album_match;
+mod client_cache;
+mod health;
+mod movie_service;
+mod orchestrator;
+mod probe;
+mod release_order;
+mod removal;
+mod scoring;
+mod service;
+mod torrent_meta;
+
+pub use album_match::{
+    AlbumCandidate, ExpectedAlbum, TrackCandidate, WantedTrack, match_albums, match_track_files,
+    seen_folders,
+};
+pub use cider_download::CategoryWrites;
+pub use cider_indexers::TvSearch;
+pub use client_cache::AdapterCache;
+pub use health::note_blocked_indexer;
+pub use movie_service::{MovieAvailability, MovieSearch, MovieSearchOutcome};
+pub use orchestrator::{
+    IndexerFailure, RankedRelease, SearchContext, SearchOrchestrator, SearchOutcome, SearchQuery,
+    SearchTarget,
+};
+pub use probe::{
+    IndexerProbe, ProbeOutcome, StoredProbe, download_client_answers, probe_download_client,
+    probe_indexer, probe_stored_indexer,
+};
+pub use removal::remove_from_client;
+pub use scoring::{
+    MarkerScope, MatchScore, ReleaseSignals, TierSource, UnmatchedReason, score, unmatched_reason,
+};
+#[cfg(feature = "test-util")]
+pub use service::ReleaseViewParts;
+pub use service::{
+    AlbumCandidates, AlbumRequest, CandidatesFor, ClientQueues, ClientRouter, Diagnosed,
+    ErrorCause, FailedLeg, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
+    JudgedReleases, MediaTarget, PeerFolder, PushError, PushRequest, PushTarget, Pushed,
+    QueueItemView, QueueSnapshot, QueueStateView, ReleaseOrigin, ReleaseSearchView, ReleaseView,
+    RoutedClient, ScoreView, SearchService, SearchServiceError, SkippedSourceView, SourceCauseView,
+    StoredClients, TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor,
+    cached_download_client, classify_release_for_indexer, default_profile, joins_torrent_fan_out,
+    parse_release_url, peer_file_folder, peer_folder, rank_releases,
+    resolve_release_content_for_indexer, searched_for, unserviceable_release_message,
+};

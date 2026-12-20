@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Knives.Out.2019.1080p.BluRay.DDP5.1.H.264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/knives-out-2019-1080p-bluray-ddp5-1-h-264-evo-130b46d4.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2019,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star.Trek.Strange.New.Worlds.S02E06.Lost in Translation.2160p.PMTP.WEB-DL.DDP5.1.DV.HDR.H.265.RGzsRutracker
+input_file: crates/cider-parser/tests/corpus/tv/star-trek-strange-new-worlds-s02e06-lost-in-translation-2160p-pmtp-web-4c91b085.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

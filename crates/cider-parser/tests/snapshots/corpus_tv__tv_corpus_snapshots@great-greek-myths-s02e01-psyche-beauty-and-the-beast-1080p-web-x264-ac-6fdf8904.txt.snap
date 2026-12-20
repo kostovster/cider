@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Great.Greek.Myths.S02E01.Psyche.Beauty.and.the.Beast.1080p.WEB.x264.AC3.MVGroup.org
+input_file: crates/cider-parser/tests/corpus/tv/great-greek-myths-s02e01-psyche-beauty-and-the-beast-1080p-web-x264-ac-6fdf8904.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

@@ -1,0 +1,34 @@
+[package]
+name = "cider-requests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+cider-core = { path = "../cider-core", features = ["serde"] }
+cider-common = { path = "../cider-common" }
+cider-storage = { path = "../cider-storage" }
+cider-events = { path = "../cider-events" }
+
+async-trait = { workspace = true }
+jiff = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+cider-events = { path = "../cider-events", features = ["test-util"] }
+cider-http = { path = "../cider-http" }
+cider-storage = { path = "../cider-storage", features = ["test-util"] }
+cider-test-support = { path = "../cider-test-support" }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+reqwest = { workspace = true }
+url = { workspace = true }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

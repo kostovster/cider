@@ -1,0 +1,7 @@
+{
+  "release-count": 1,
+  "release-offset": 0,
+  "releases": [
+    {"id": "148d4ceb-1ec7-4587-b314-b0115846c604", "title": "Sick Music Sampler 1", "status": "Promotion", "date": "2009-06-01", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 2}], "release-group": {"id": "3b75a200-12ed-4645-9eba-53749f4402cb", "title": "Sick Music Sampler 1"}}
+  ]
+}

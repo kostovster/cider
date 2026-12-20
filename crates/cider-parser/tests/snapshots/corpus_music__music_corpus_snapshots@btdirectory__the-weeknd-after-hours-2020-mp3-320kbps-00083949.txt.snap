@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: The Weeknd After Hours 2020 MP3 320kbps
+input_file: crates/cider-parser/tests/corpus/music/btdirectory/the-weeknd-after-hours-2020-mp3-320kbps-00083949.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    release_group: None,
+    year: Some(
+        2020,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

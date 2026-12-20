@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT NOT EXISTS (\n                   SELECT 1 FROM track_files WHERE track_id = ?1 AND id <> ?2\n               ) AS \"left_without_file!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "left_without_file!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3838a79f59dc23235d8cee5806e3d56c91554475b5ebdaf1486de99c226f892c"
+}

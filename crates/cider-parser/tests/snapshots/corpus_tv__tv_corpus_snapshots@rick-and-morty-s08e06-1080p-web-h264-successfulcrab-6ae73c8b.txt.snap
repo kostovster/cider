@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Rick.and.Morty.S08E06.1080p.WEB.H264-SuccessfulCrab
+input_file: crates/cider-parser/tests/corpus/tv/rick-and-morty-s08e06-1080p-web-h264-successfulcrab-6ae73c8b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "SuccessfulCrab",
+    ),
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

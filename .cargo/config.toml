@@ -1,0 +1,9 @@
+[alias]
+xtask = "run --package xtask --quiet --"
+
+# sqlx compile-time-checked queries (`query!` / `query_as!`) read the
+# committed `.sqlx/` cache instead of connecting to a live database. Local
+# and CI builds stay offline; regenerate the cache with `cargo sqlx prepare
+# --workspace` (which connects via DATABASE_URL even with this set).
+[env]
+SQLX_OFFLINE = "true"

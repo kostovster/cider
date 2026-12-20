@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "\"Leavetaking\" (The Wheel of Time S1E1)"
+input_file: crates/cider-parser/tests/corpus/tv/leavetaking-the-wheel-of-time-s1e1-379a0011.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Bear.S04E06.Sophie.2160p.DSNP.WEB-DL.DDP5.1.DV.HDR.H.265-MeM.GP
+input_file: crates/cider-parser/tests/corpus/tv/the-bear-s04e06-sophie-2160p-dsnp-web-dl-ddp5-1-dv-hdr-h-265-mem-gp-9d5e0dac.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

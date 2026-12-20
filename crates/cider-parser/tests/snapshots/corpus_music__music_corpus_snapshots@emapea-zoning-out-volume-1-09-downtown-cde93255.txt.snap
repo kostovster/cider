@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Emapea - Zoning Out Volume 1 - 09 - Downtown
+input_file: crates/cider-parser/tests/corpus/music/emapea-zoning-out-volume-1-09-downtown-cde93255.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

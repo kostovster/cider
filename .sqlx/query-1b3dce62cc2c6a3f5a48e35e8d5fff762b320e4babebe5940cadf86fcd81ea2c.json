@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   request_user_id AS \"request_user_id!: i64\",\n                   target_kind,\n                   target_tmdb_id AS \"target_tmdb_id?: i64\",\n                   target_tvdb_id AS \"target_tvdb_id?: i64\",\n                   target_title,\n                   target_year AS \"target_year?: i64\",\n                   target_poster_url AS \"target_poster_url?: String\",\n                   status,\n                   season_partial AS \"season_partial?: String\",\n                   created_at AS \"created_at!: i64\",\n                   decided_at AS \"decided_at?: i64\",\n                   decided_by AS \"decided_by?: i64\",\n                   decline_reason AS \"decline_reason?: String\"\n               FROM requests\n               WHERE (?1 IS NULL OR status = ?1)\n               ORDER BY created_at DESC, id DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "request_user_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "request_user_id"
+          }
+        }
+      },
+      {
+        "name": "target_kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "target_kind"
+          }
+        }
+      },
+      {
+        "name": "target_tmdb_id?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "target_tmdb_id"
+          }
+        }
+      },
+      {
+        "name": "target_tvdb_id?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "target_tvdb_id"
+          }
+        }
+      },
+      {
+        "name": "target_title",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "target_title"
+          }
+        }
+      },
+      {
+        "name": "target_year?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "target_year"
+          }
+        }
+      },
+      {
+        "name": "target_poster_url?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "target_poster_url"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "season_partial?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "season_partial"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "decided_at?: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "decided_at"
+          }
+        }
+      },
+      {
+        "name": "decided_by?: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "decided_by"
+          }
+        }
+      },
+      {
+        "name": "decline_reason?: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "decline_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1b3dce62cc2c6a3f5a48e35e8d5fff762b320e4babebe5940cadf86fcd81ea2c"
+}

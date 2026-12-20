@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Artist/Album (1995)/12 Vinyl 01/A1 - Track.flac
+input_file: crates/cider-parser/tests/corpus/library/music/track-part-sized-vinyl.txt
+---
+Some(
+    Track {
+        artist: "Artist",
+        album: "Album",
+        album_year: Some(
+            1995,
+        ),
+        track_number: None,
+    },
+)

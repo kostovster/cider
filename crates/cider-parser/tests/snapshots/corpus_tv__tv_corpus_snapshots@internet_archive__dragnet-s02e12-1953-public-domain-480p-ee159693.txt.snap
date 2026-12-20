@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Dragnet S02E12 1953 Public Domain 480p
+input_file: crates/cider-parser/tests/corpus/tv/internet_archive/dragnet-s02e12-1953-public-domain-480p-ee159693.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R480p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1953,
+    ),
+    season: Some(
+        2,
+    ),
+    episodes: [
+        12,
+    ],
+    language: None,
+}

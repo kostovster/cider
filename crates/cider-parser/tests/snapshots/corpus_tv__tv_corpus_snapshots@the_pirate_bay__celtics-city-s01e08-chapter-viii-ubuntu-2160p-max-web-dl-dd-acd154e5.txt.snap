@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Celtics City S01E08 Chapter VIII Ubuntu 2160p MAX WEB-DL DD 5 1 H 265-playW
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/celtics-city-s01e08-chapter-viii-ubuntu-2160p-max-web-dl-dd-acd154e5.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "playW",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

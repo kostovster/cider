@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM activity_event\n             WHERE subject_kind = ?1 AND subject_id = ?2 AND kind = 'search_outcome'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "73efd6b44fa40175ec534c8758b7e334c31a6fe8e8d3730c0ea88e04ad311ef3"
+}

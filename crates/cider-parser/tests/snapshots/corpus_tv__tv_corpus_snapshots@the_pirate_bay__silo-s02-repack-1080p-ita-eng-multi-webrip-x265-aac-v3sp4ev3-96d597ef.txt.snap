@@ -1,0 +1,35 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Silo.S02.REPACK.1080p.ITA-ENG.MULTI.WEBRip.x265.AAC-V3SP4EV3R
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/silo-s02-repack-1080p-ita-eng-multi-webrip-x265-aac-v3sp4ev3-96d597ef.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "V3SP4EV3R",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+                Italian,
+            },
+            multi: true,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

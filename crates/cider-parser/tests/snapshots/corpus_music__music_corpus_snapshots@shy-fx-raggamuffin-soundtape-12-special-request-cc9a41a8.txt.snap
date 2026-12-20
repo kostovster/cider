@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Shy FX - Raggamuffin SoundTape - 12 - Special Request
+input_file: crates/cider-parser/tests/corpus/music/shy-fx-raggamuffin-soundtape-12-special-request-cc9a41a8.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

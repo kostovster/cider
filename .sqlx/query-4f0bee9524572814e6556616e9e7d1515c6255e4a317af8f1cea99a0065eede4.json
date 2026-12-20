@@ -1,0 +1,280 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   tmdb_id AS \"tmdb_id!: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   runtime_minutes AS \"runtime_minutes?: i64\",\n                   overview AS \"overview?: String\",\n                   genres,\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   monitored AS \"monitored!: bool\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   in_cinemas_at AS \"in_cinemas_at?: i64\",\n                   digital_release_at AS \"digital_release_at?: i64\",\n                   physical_release_at AS \"physical_release_at?: i64\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT MAX(added_at) FROM movie_files\n                        WHERE movie_files.movie_id = movies.id)\n                        AS \"last_imported_at?: i64\",\n                   (SELECT SUM(size_bytes) FROM movie_files\n                        WHERE movie_files.movie_id = movies.id)\n                        AS \"total_size_bytes?: i64\",\n                   (SELECT quality FROM movie_files\n                        WHERE movie_files.movie_id = movies.id\n                        ORDER BY size_bytes DESC LIMIT 1)\n                        AS \"quality?: String\"\n               FROM movies WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "tmdb_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "name": "imdb_id?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "original_title?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "original_title"
+          }
+        }
+      },
+      {
+        "name": "original_language?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "name": "year?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "name": "runtime_minutes?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "runtime_minutes"
+          }
+        }
+      },
+      {
+        "name": "overview?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "name": "genres",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "name": "poster_url?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "poster_url"
+          }
+        }
+      },
+      {
+        "name": "backdrop_url?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "backdrop_url"
+          }
+        }
+      },
+      {
+        "name": "monitored!: bool",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "name": "root_folder_id!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "root_folder_id"
+          }
+        }
+      },
+      {
+        "name": "quality_profile_id!: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "name": "in_cinemas_at?: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "in_cinemas_at"
+          }
+        }
+      },
+      {
+        "name": "digital_release_at?: i64",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "digital_release_at"
+          }
+        }
+      },
+      {
+        "name": "physical_release_at?: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "physical_release_at"
+          }
+        }
+      },
+      {
+        "name": "added_at!: i64",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "added_at"
+          }
+        }
+      },
+      {
+        "name": "last_search_at?: i64",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "last_search_at"
+          }
+        }
+      },
+      {
+        "name": "last_imported_at?: i64",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "total_size_bytes?: i64",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 22,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "quality"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4f0bee9524572814e6556616e9e7d1515c6255e4a317af8f1cea99a0065eede4"
+}

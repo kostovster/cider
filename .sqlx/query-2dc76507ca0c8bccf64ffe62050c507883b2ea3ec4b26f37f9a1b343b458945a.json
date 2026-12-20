@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n                     SELECT 1 FROM episode_file_episodes WHERE episode_id = ?1\n                   ) AS \"filed!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "filed!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2dc76507ca0c8bccf64ffe62050c507883b2ea3ec4b26f37f9a1b343b458945a"
+}

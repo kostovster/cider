@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Gladiator.II.2024.MULTI.2160p.UHD.BluRay.x265.10bit.HDR.TrueHD.7.1.Atmos-FraMeSToR
+input_file: crates/cider-parser/tests/corpus/movies/gladiator-ii-2024-multi-2160p-uhd-bluray-x265-10bit-hdr-truehd-7-1-atm-1b9af197.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        TrueHd,
+    ),
+    release_group: Some(
+        "FraMeSToR",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: true,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

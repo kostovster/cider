@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Soul.2020.1080p.DSNP.WEB-DL.DDP5.1.Atmos.H.264-MZABI
+input_file: crates/cider-parser/tests/corpus/movies/soul-2020-1080p-dsnp-web-dl-ddp5-1-atmos-h-264-mzabi-c4f12e9c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "MZABI",
+    ),
+    year: Some(
+        2020,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Harry Potter and the Sorcerers Stone 2001 Extended BluRay 720p DTS x264-MgB (Sample)
+input_file: crates/cider-parser/tests/corpus/movies/harry-potter-and-the-sorcerers-stone-2001-extended-bluray-720p-dts-x26-81b81531.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Dts,
+    ),
+    release_group: Some(
+        "Sample",
+    ),
+    year: Some(
+        2001,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

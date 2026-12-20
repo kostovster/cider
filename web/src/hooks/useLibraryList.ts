@@ -1,0 +1,127 @@
+import { useMemo } from "react";
+import { useSearchParams } from "react-router";
+import { useQuery, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
+
+import type { LensChip } from "@/components/blocks/lens-chips";
+import { parseSort, type SortOption } from "@/components/blocks/library-list";
+
+/** A list lens: its URL value, its chip label and the items it keeps. */
+export interface Lens<T, V extends string> {
+  readonly value: V;
+  readonly label: string;
+  readonly keeps: (item: T) => boolean;
+}
+
+const LENS_PARAM = "lens";
+const SEARCH_PARAM = "q";
+const SORT_PARAM = "sort";
+
+export interface LibraryList<T, V extends string> {
+  readonly query: UseQueryResult<T[]>;
+  readonly lens: V;
+  readonly setLens: (lens: V) => void;
+  readonly search: string;
+  readonly setSearch: (text: string) => void;
+  /** Each lens with how many items the search matches under it, `null` until the list loads. */
+  readonly chips: readonly LensChip<V>[];
+  /** The loaded items the lens keeps and the search matches, in load order. */
+  readonly visible: readonly T[];
+  /** Drops every URL parameter, the lens, the search and a sort alike, with `replace`. */
+  readonly clear: () => void;
+}
+
+/**
+ * One library list loaded once and narrowed on the client: the lens (`?lens=`, the
+ * first lens when absent or unknown) and the search text (`?q=`) live in the URL,
+ * written with `replace` so neither adds a history entry.
+ */
+export function useLibraryList<T, V extends string>({
+  queryKey,
+  queryFn,
+  lenses,
+  matches,
+}: {
+  queryKey: QueryKey;
+  queryFn: (signal: AbortSignal) => Promise<T[]>;
+  lenses: readonly [Lens<T, V>, ...Lens<T, V>[]];
+  matches: (item: T, needle: string) => boolean;
+}): LibraryList<T, V> {
+  const [params, setParams] = useSearchParams();
+  const query = useQuery({ queryKey, queryFn: ({ signal }) => queryFn(signal) });
+
+  const first = lenses[0];
+  const lens = lenses.find((l) => l.value === params.get(LENS_PARAM)) ?? first;
+  const search = params.get(SEARCH_PARAM) ?? "";
+
+  const write = ({ key, value }: { key: string; value: string | null }) =>
+    setParams((prev) => withParam(prev, { key, value }), { replace: true });
+
+  const { data } = query;
+  const { chips, visible } = useMemo(
+    () => narrow({ items: data, lenses, lens, search, matches }),
+    [data, search, lenses, lens, matches],
+  );
+
+  return {
+    query,
+    lens: lens.value,
+    setLens: (value) => write({ key: LENS_PARAM, value: value === first.value ? null : value }),
+    search,
+    setSearch: (text) => write({ key: SEARCH_PARAM, value: text }),
+    chips,
+    visible,
+    clear: () => setParams({}, { replace: true }),
+  };
+}
+
+/**
+ * A list's sort and its setter: the sort lives in the URL (`?sort=`, the first option when
+ * absent or unknown), written with `replace` beside the lens and the search.
+ */
+export function useListSort<S extends string>(
+  options: readonly [SortOption<S>, ...SortOption<S>[]],
+): readonly [S, (sort: S) => void] {
+  const [params, setParams] = useSearchParams();
+  const sort = parseSort(options, params.get(SORT_PARAM));
+  const setSort = (value: S) =>
+    setParams((prev) => withParam(prev, { key: SORT_PARAM, value }), { replace: true });
+  return [sort, setSort];
+}
+
+function withParam(
+  prev: URLSearchParams,
+  { key, value }: { key: string; value: string | null },
+): URLSearchParams {
+  const next = new URLSearchParams(prev);
+  if (value === null || value === "") {
+    next.delete(key);
+  } else {
+    next.set(key, value);
+  }
+  return next;
+}
+
+function narrow<T, V extends string>({
+  items,
+  lenses,
+  lens,
+  search,
+  matches,
+}: {
+  items: readonly T[] | undefined;
+  lenses: readonly Lens<T, V>[];
+  lens: Lens<T, V>;
+  search: string;
+  matches: (item: T, needle: string) => boolean;
+}): { chips: LensChip<V>[]; visible: T[] } {
+  const needle = search.trim().toLocaleLowerCase();
+  const found = (items ?? []).filter((item) => needle === "" || matches(item, needle));
+  return {
+    chips: lenses.map((l) => ({
+      value: l.value,
+      label: l.label,
+      count: items === undefined ? null : found.filter(l.keeps).length,
+    })),
+    visible: found.filter(lens.keeps),
+  };
+}

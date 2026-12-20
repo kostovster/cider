@@ -1,0 +1,79 @@
+[package]
+name = "ciderd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ciderd"
+path = "src/main.rs"
+
+[features]
+# Bundle the prebuilt SPA into the binary. Off in dev (use Vite + proxy);
+# on for production builds. ciderd has no `default` feature — this is the only
+# opt-in flag.
+web-embedded = ["cider-api/web-embedded"]
+
+[dependencies]
+cider-api = { path = "../../crates/cider-api" }
+cider-common = { path = "../../crates/cider-common", features = ["auth", "clap"] }
+cider-core = { path = "../../crates/cider-core", features = ["serde"] }
+cider-download = { path = "../../crates/cider-download" }
+cider-events = { path = "../../crates/cider-events" }
+cider-http = { path = "../../crates/cider-http" }
+cider-import = { path = "../../crates/cider-import" }
+cider-indexers = { path = "../../crates/cider-indexers" }
+cider-mediaserver = { path = "../../crates/cider-mediaserver" }
+cider-metadata = { path = "../../crates/cider-metadata" }
+cider-parser = { path = "../../crates/cider-parser" }
+cider-requests = { path = "../../crates/cider-requests" }
+cider-search = { path = "../../crates/cider-search" }
+cider-storage = { path = "../../crates/cider-storage", features = ["crypto"] }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+futures-util = { workspace = true }
+# The cleanup schedule reads the host zone (TZ, then /etc/localtime) and its
+# rules from the system zoneinfo files.
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
+clap = { workspace = true }
+# `setrlimit`, the address-space bound of the audio fingerprint's child
+# process; a safe call, so cider needs no `unsafe` `pre_exec`.
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The private folder `ciderd rejudge-plan` copies the database into.
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+cider-common = { path = "../../crates/cider-common", features = ["test-util"] }
+cider-download = { path = "../../crates/cider-download", features = ["test-util"] }
+cider-storage = { path = "../../crates/cider-storage", features = ["test-util"] }
+cider-test-support = { path = "../../crates/cider-test-support" }
+cider-events = { path = "../../crates/cider-events", features = ["test-util"] }
+# `test_util` for the retry policy, bucket and egress guard of the Plex test clients.
+cider-http = { path = "../../crates/cider-http", features = ["test-util"] }
+# `JellyfinClient::with_probe_deadline` for the stalled-server Test probe.
+cider-mediaserver = { path = "../../crates/cider-mediaserver", features = ["test-util"] }
+cider-search = { path = "../../crates/cider-search", features = ["test-util"] }
+bytes = { workspace = true }
+lofty = { workspace = true }
+log = { workspace = true }
+proptest = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true }
+toml = { workspace = true }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE series SET metadata_refreshed_at = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "83b9b0e2c477d2d34edb9090ecee1cef916e7cd5cf8e82cdd0e36de8ac6e2577"
+}

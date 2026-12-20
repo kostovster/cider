@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   (SELECT COUNT(*) FROM movies WHERE root_folder_id = ?1) AS \"movies!: i64\",\n                   (SELECT COUNT(*) FROM series WHERE root_folder_id = ?1) AS \"series!: i64\",\n                   (SELECT COUNT(*) FROM artists WHERE root_folder_id = ?1) AS \"artists!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "movies!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "series!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "artists!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7904d583bea7b96165d51f3d9cbbf55b691e7584111986b6051a593d09c869d4"
+}

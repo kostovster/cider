@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Alien.Earth.S01E07.1080p.WEB.h264-ETHEL[EZTVx.to]"
+input_file: crates/cider-parser/tests/corpus/tv/alien-earth-s01e07-1080p-web-h264-ethel-eztvx-to-80298208.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

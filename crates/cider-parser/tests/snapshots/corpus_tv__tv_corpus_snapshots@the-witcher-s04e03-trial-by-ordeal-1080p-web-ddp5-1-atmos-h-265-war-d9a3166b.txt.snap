@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Witcher.S04E03.Trial.by.Ordeal.1080p.WEB.DDP5.1.Atmos.H.265-WAR
+input_file: crates/cider-parser/tests/corpus/tv/the-witcher-s04e03-trial-by-ordeal-1080p-web-ddp5-1-atmos-h-265-war-d9a3166b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "WAR",
+    ),
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

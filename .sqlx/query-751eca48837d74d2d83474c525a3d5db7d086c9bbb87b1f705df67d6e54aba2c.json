@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE movies SET metadata_refreshed_at = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "751eca48837d74d2d83474c525a3d5db7d086c9bbb87b1f705df67d6e54aba2c"
+}

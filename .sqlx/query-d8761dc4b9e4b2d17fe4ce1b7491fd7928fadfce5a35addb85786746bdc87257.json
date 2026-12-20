@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO episode_history\n                   (episode_id, kind, release_title, quality, error, grab_id, created_at)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\n               RETURNING\n                   id AS \"id!: i64\",\n                   episode_id AS \"episode_id!: i64\",\n                   kind,\n                   release_title AS \"release_title?: String\",\n                   quality AS \"quality?: String\",\n                   error AS \"error?: String\",\n                   created_at AS \"created_at!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "episode_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "release_title?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "release_title"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "error?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "d8761dc4b9e4b2d17fe4ce1b7491fd7928fadfce5a35addb85786746bdc87257"
+}

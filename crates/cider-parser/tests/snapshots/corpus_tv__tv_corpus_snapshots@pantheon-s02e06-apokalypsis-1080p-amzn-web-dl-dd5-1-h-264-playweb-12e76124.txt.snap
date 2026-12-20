@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Pantheon.S02E06.Apokalypsis.1080p.AMZN.WEB-DL.DD5.1.H.264-playWEB
+input_file: crates/cider-parser/tests/corpus/tv/pantheon-s02e06-apokalypsis-1080p-amzn-web-dl-dd5-1-h-264-playweb-12e76124.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "playWEB",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

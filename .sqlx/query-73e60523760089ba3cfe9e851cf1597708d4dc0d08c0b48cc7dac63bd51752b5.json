@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET status = ?2, finished_at = ?3 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "73e60523760089ba3cfe9e851cf1597708d4dc0d08c0b48cc7dac63bd51752b5"
+}

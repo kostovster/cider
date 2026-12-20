@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Beethoven Symphony No 9 1962 Public Domain MP3
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/beethoven-symphony-no-9-1962-public-domain-mp3-b2ff3281.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    release_group: None,
+    year: Some(
+        1962,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

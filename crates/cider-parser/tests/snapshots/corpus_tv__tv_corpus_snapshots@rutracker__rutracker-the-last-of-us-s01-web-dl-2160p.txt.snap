@@ -1,0 +1,33 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Last of Us S1E1-9 (2023) WEB-DL 2160p HDR
+input_file: crates/cider-parser/tests/corpus/tv/rutracker/rutracker-the-last-of-us-s01-web-dl-2160p.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2023,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+    ],
+    language: None,
+}

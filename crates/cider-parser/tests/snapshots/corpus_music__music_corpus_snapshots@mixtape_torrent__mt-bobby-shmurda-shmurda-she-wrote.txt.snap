@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Bobby Shmurda - Shmurda She Wrote EP 2014
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-bobby-shmurda-shmurda-she-wrote.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2014,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

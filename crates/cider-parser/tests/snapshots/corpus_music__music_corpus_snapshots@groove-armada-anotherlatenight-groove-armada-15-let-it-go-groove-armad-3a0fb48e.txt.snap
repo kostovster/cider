@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Groove Armada - AnotherLateNight - Groove Armada - 15 - Let It Go (Groove Armada Country House remix)
+input_file: crates/cider-parser/tests/corpus/music/groove-armada-anotherlatenight-groove-armada-15-let-it-go-groove-armad-3a0fb48e.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

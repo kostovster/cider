@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Howls.Moving.Castle.2004.JAPANESE.2160p.UHD.BluRay.x265.10bit.HDR-MZABI
+input_file: crates/cider-parser/tests/corpus/movies/howls-moving-castle-2004-japanese-2160p-uhd-bluray-x265-10bit-hdr-mzab-6b6a9792.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "MZABI",
+    ),
+    year: Some(
+        2004,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Japanese,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

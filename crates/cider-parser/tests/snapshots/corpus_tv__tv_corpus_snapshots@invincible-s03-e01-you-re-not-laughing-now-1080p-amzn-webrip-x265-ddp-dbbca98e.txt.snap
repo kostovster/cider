@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Invincible - S03.E01 - YOU'RE NOT LAUGHING NOW 1080p AMZN WebRip x265 DDP 5.1 Kira [SEV].mkv"
+input_file: crates/cider-parser/tests/corpus/tv/invincible-s03-e01-you-re-not-laughing-now-1080p-amzn-webrip-x265-ddp-dbbca98e.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "SEV",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

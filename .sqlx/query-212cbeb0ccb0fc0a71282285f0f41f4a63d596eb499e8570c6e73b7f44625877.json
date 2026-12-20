@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO activity_event (at, subject_kind, subject_id, kind, reason, detail)\n                 SELECT ?1, 'episode', id, 'search_outcome', ?2, ?3 FROM episodes WHERE id = ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "212cbeb0ccb0fc0a71282285f0f41f4a63d596eb499e8570c6e73b7f44625877"
+}

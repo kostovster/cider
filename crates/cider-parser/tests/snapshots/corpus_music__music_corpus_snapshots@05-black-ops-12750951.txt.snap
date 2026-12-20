@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 05 Black Ops
+input_file: crates/cider-parser/tests/corpus/music/05-black-ops-12750951.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

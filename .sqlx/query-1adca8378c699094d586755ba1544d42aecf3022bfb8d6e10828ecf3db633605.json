@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT season_id FROM episodes WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "season_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1adca8378c699094d586755ba1544d42aecf3022bfb8d6e10828ecf3db633605"
+}

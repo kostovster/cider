@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   episode_files.id AS \"id!: i64\",\n                   episode_files.path,\n                   episode_files.size_bytes AS \"size_bytes!: i64\",\n                   episode_files.quality AS \"quality?: String\",\n                   episode_files.parsed AS \"parsed?: String\",\n                   episode_files.imported_at AS \"imported_at!: i64\",\n                   episode_files.grab_id AS \"grab_id?: i64\"\n               FROM episode_files\n               JOIN episode_file_episodes\n                 ON episode_file_episodes.episode_file_id = episode_files.id\n               WHERE episode_file_episodes.episode_id = ?1\n               ORDER BY episode_files.imported_at DESC, episode_files.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "parsed?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "parsed"
+          }
+        }
+      },
+      {
+        "name": "imported_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "imported_at"
+          }
+        }
+      },
+      {
+        "name": "grab_id?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "grab_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "34353defc293186ddc13d1f81a9af53b54249bdf6f9fc0e81824bcc5798004e3"
+}

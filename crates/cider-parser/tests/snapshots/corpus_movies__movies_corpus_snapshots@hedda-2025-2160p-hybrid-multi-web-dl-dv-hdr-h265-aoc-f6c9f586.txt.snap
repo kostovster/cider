@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Hedda.2025.2160p.Hybrid.MULTI.WEB-DL.DV.HDR.H265-AOC
+input_file: crates/cider-parser/tests/corpus/movies/hedda-2025-2160p-hybrid-multi-web-dl-dv-hdr-h265-aoc-f6c9f586.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "AOC",
+    ),
+    year: Some(
+        2025,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: true,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

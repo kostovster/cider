@@ -1,0 +1,23 @@
+{
+  "id": "0f34c5c5-d445-4988-9ac6-5c4d9a3ca807",
+  "title": "Home",
+  "media": [
+    {
+      "position": 1, "format": "Digital Media", "track-count": 12,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "Devil", "length": 202853, "recording": {"id": "9f8750b0-7272-4c99-a5e3-cd8235a997ed"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Showdown", "length": 279426, "recording": {"id": "f731a3c0-c11c-45ce-901b-92643d562226"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "3", "position": 3, "title": "Free Yourself", "length": 254240, "recording": {"id": "a3697000-43f4-4411-bc93-98c82d731b87"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "4", "position": 4, "title": "Twist Her", "length": 254853, "recording": {"id": "096acfda-3dce-4b28-a7f7-db2cfa758139"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "5", "position": 5, "title": "The Ring", "length": 256013, "recording": {"id": "0d1eec86-1a1a-4eeb-b9f8-d333be2b0b6e"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "6", "position": 6, "title": "G‐Force", "length": 283906, "recording": {"id": "fb32479c-7fa6-480c-8c45-042404da9d53"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "7", "position": 7, "title": "Smoke", "length": 263453, "recording": {"id": "5e5c35f7-ea98-4a6b-b425-26b4a02e99b6"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "8", "position": 8, "title": "Ground", "length": 213800, "recording": {"id": "e4d729e3-b48b-4c1e-aa24-4b16581543c9"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "9", "position": 9, "title": "Turkey", "length": 278760, "recording": {"id": "b960c9ce-61bb-4242-a838-307953f5b43a"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "10", "position": 10, "title": "Blacktop River", "length": 220333, "recording": {"id": "6864a011-55cf-4632-b376-5c44bcb25f31"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "11", "position": 11, "title": "Rise Up", "length": 218133, "recording": {"id": "e4fbe94c-ca09-4e1f-b319-bf6d6b5cb5ad"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]},
+        {"number": "12", "position": 12, "title": "Comin’ Home", "length": 302800, "recording": {"id": "c2d34fe2-d9be-485f-9e8e-17245318c5dc"}, "artist-credit": [{"name": "Electro Deluxe", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

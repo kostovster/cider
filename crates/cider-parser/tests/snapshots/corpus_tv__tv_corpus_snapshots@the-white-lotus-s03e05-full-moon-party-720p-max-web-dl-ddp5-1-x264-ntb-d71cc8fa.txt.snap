@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The White Lotus S03E05 Full-Moon Party 720p MAX WEB-DL DDP5 1 x264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/the-white-lotus-s03e05-full-moon-party-720p-max-web-dl-ddp5-1-x264-ntb-d71cc8fa.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

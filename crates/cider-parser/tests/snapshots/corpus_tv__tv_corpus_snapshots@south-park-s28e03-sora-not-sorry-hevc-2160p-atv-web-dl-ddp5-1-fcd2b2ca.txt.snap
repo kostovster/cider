@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: South Park S28E03 Sora Not Sorry HEVC 2160p ATV WEB-DL DDP5 1
+input_file: crates/cider-parser/tests/corpus/tv/south-park-s28e03-sora-not-sorry-hevc-2160p-atv-web-dl-ddp5-1-fcd2b2ca.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        28,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

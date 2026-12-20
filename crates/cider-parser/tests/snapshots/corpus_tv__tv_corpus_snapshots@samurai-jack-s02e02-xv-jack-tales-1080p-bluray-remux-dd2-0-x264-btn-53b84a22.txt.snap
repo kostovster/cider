@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Samurai.Jack.S02E02.XV.Jack.Tales.1080p.BluRay.Remux.DD2.0.x264.-BTN
+input_file: crates/cider-parser/tests/corpus/tv/samurai-jack-s02e02-xv-jack-tales-1080p-bluray-remux-dd2-0-x264-btn-53b84a22.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "BTN",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE movies SET monitored = 1\n                 WHERE id = ?1 AND monitored = 0\n                   AND (SELECT kind FROM activity_event\n                        WHERE subject_kind = 'movie' AND subject_id = ?1\n                          AND kind IN ('auto_unmonitored', 'remonitored')\n                        ORDER BY id DESC LIMIT 1) = 'auto_unmonitored'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "6693317423d80b9fb70c4786cb056c7367d8744cd3fe1a62669ba26b3f496ff5"
+}

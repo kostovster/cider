@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history\n               SET last_waiting_at = ?3\n               WHERE download_client = ?1 AND external_id = ?2 AND status = ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "bce4ce3fb7e0b029b79bc1b1c0342f3ddf4e06602ffe2bc61345f37b33be7380"
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Fallout S01E01 2160p AMZN WEB-DL DDP5.1 H.265-FLUX
+input_file: crates/cider-parser/tests/corpus/tv/arenabg/fallout-s01e01-2160p-amzn-web-dl-ddp51-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

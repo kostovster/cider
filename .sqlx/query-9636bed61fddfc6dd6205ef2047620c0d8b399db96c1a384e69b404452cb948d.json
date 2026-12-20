@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums SET monitored = 0 WHERE artist_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9636bed61fddfc6dd6205ef2047620c0d8b399db96c1a384e69b404452cb948d"
+}

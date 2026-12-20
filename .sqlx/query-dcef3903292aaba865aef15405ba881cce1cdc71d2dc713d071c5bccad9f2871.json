@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT reason, detail FROM activity_event\n             WHERE subject_kind = ?1 AND subject_id = ?2 AND kind = 'search_outcome'\n             ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "reason",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_event",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "name": "detail",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_event",
+            "name": "detail"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "dcef3903292aaba865aef15405ba881cce1cdc71d2dc713d071c5bccad9f2871"
+}

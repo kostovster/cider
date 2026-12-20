@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: King Midas Sound - Without You - 15 - Cool Out (Ras G & The Afrikan Space Program rework)
+input_file: crates/cider-parser/tests/corpus/music/king-midas-sound-without-you-15-cool-out-ras-g-the-afrikan-space-progr-cb2959fa.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Orchestral Manoeuvres in the Dark - 1981 - Architecture and Morality {Virgin – CDID12} (1983 German Reissue) [FLAC]"
+input_file: crates/cider-parser/tests/corpus/music/soulseek/orchestral-manoeuvres-in-the-dark-1981-architecture-and-mora-10ea577e.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: Some(
+        "FLAC",
+    ),
+    year: Some(
+        1981,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                German,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

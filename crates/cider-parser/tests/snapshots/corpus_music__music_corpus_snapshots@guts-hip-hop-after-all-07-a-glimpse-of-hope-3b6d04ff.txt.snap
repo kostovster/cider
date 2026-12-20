@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Guts - Hip Hop After All - 07 - A Glimpse of Hope
+input_file: crates/cider-parser/tests/corpus/music/guts-hip-hop-after-all-07-a-glimpse-of-hope-3b6d04ff.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

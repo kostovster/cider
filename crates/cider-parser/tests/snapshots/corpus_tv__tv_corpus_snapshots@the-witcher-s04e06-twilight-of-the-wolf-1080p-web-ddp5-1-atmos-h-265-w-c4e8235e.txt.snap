@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Witcher.S04E06.Twilight.of.the.Wolf.1080p.WEB.DDP5.1.Atmos.H.265-WAR
+input_file: crates/cider-parser/tests/corpus/tv/the-witcher-s04e06-twilight-of-the-wolf-1080p-web-ddp5-1-atmos-h-265-w-c4e8235e.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "WAR",
+    ),
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

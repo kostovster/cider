@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Family Guy S24E03 1080p DSNP WEB-DL DDP5.1 H264-FLUX
+input_file: crates/cider-parser/tests/corpus/tv/zamunda/family-guy-s24e03-1080p-dsnp-web-dl-ddp5-1-h264-flux.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: None,
+    season: Some(
+        24,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MIN(aired_at) AS \"first_aired?: i64\" FROM episodes WHERE season_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "first_aired?: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2c2a355a1795a115721e392f5cbac45afe08f90c2deff01ab5beaa9330ce81b7"
+}

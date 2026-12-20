@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT quality AS \"quality?: String\"\n               FROM episode_files WHERE id = ?1 AND path = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "quality?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "quality"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "099b42055d51c17778b6325e5eb4864c4217c1767ded9ff9a093fd061665e2f3"
+}

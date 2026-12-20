@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT d.track_id AS \"track_id!: i64\",\n                      landed.release_title AS \"path?: String\"\n               FROM track_history d\n               LEFT JOIN track_history landed\n                      ON landed.track_id = d.track_id AND landed.kind IN (?2, ?3)\n               WHERE d.kind = ?1 AND COALESCE(instr(d.release_title, ?4), 0) <> 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "track_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "name": "path?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "release_title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "47a7bb7f6e264bcf09f8865346fef1ba708afdca8f663f1be3958c5d2235a0b3"
+}

@@ -1,0 +1,71 @@
+{
+  "version": "1.1",
+  "id": 1,
+  "result": [
+    {
+      "ID": 3,
+      "Name": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP",
+      "RemainingFileCount": 0,
+      "RetryData": false,
+      "HistoryTime": 1792406136,
+      "Status": "SUCCESS/HEALTH",
+      "Log": [],
+      "NZBID": 3,
+      "NZBName": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/completed/cider/Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP",
+      "FinalDir": "",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "SUCCESS",
+      "ScriptStatus": "NONE",
+      "DeleteStatus": "NONE",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 176000,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 40,
+      "SuccessArticles": 40,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": false,
+      "DownloadedSizeLo": 176000,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 0,
+      "PostTotalTimeSec": 2,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 18,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [],
+      "ServerStats": [
+        {
+          "ServerID": 1,
+          "SuccessArticles": 40,
+          "FailedArticles": 0
+        }
+      ]
+    }
+  ]
+}

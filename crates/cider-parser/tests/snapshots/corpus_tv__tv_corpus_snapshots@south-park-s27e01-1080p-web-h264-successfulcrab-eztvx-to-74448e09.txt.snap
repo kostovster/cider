@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "south.park.s27e01.1080p.web.h264-successfulcrab[EZTVx.to]"
+input_file: crates/cider-parser/tests/corpus/tv/south-park-s27e01-1080p-web-h264-successfulcrab-eztvx-to-74448e09.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        27,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

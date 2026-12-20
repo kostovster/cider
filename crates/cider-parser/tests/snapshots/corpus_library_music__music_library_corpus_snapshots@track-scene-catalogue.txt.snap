@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Trippin Jaguar/Trippin_Jaguar--Acid_Break-(RC052)-WEB-2021-BABAS/02-trippin_jaguar--acid_break-a022e926 - www.0daymusic.org.mp3
+input_file: crates/cider-parser/tests/corpus/library/music/track-scene-catalogue.txt
+---
+Some(
+    Track {
+        artist: "Trippin Jaguar",
+        album: "Acid Break",
+        album_year: Some(
+            2021,
+        ),
+        track_number: None,
+    },
+)

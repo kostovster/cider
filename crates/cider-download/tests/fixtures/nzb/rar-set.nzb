@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="iso-8859-1" ?>
+<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <head>
+  <meta type="title">Example.Show.S02E03.1080p.WEB-DL.H264-GRP</meta>
+ </head>
+ <file poster="poster@example.invalid (Poster)" date="1700000100" subject="Example.Show.S02E03.1080p.WEB-DL.H264-GRP [1/6] - &quot;example.show.s02e03.1080p.rar&quot; yEnc (1/2) 1048576">
+  <groups><group>alt.binaries.hdtv</group><group>alt.binaries.example</group></groups>
+  <segments><segment bytes="739625" number="1">rs1a.Qw3Er5Ty@news.example.invalid</segment><segment bytes="380226" number="2">rs1b.Ui7Op9As@news.example.invalid</segment></segments>
+ </file>
+ <file poster="poster@example.invalid (Poster)" date="1700000100" subject="Example.Show.S02E03.1080p.WEB-DL.H264-GRP [2/6] - &quot;example.show.s02e03.1080p.r00&quot; yEnc (1/2) 1048576">
+  <groups><group>alt.binaries.hdtv</group><group>alt.binaries.example</group></groups>
+  <segments><segment bytes="739625" number="1">rs2a.Df2Gh4Jk@news.example.invalid</segment><segment bytes="380226" number="2">rs2b.Lz6Xc8Vb@news.example.invalid</segment></segments>
+ </file>
+ <file poster="poster@example.invalid (Poster)" date="1700000100" subject="Example.Show.S02E03.1080p.WEB-DL.H264-GRP [3/6] - &quot;example.show.s02e03.1080p.r01&quot; yEnc (1/2) 1048576">
+  <groups><group>alt.binaries.hdtv</group><group>alt.binaries.example</group></groups>
+  <segments><segment bytes="739625" number="1">rs3a.Nm1Qa3Ws@news.example.invalid</segment><segment bytes="380226" number="2">rs3b.Ed5Rf7Tg@news.example.invalid</segment></segments>
+ </file>
+ <file poster="poster@example.invalid (Poster)" date="1700000100" subject="Example.Show.S02E03.1080p.WEB-DL.H264-GRP [4/6] - &quot;example.show.s02e03.1080p.r02&quot; yEnc (1/1) 524288">
+  <groups><group>alt.binaries.hdtv</group><group>alt.binaries.example</group></groups>
+  <segments><segment bytes="569110" number="1">rs4a.Yh9Uj2Ik@news.example.invalid</segment></segments>
+ </file>
+ <file poster="poster@example.invalid (Poster)" date="1700000100" subject="Example.Show.S02E03.1080p.WEB-DL.H264-GRP [5/6] - &quot;example.show.s02e03.1080p.par2&quot; yEnc (1/1) 20480">
+  <groups><group>alt.binaries.hdtv</group><group>alt.binaries.example</group></groups>
+  <segments><segment bytes="21540" number="1">rs5a.Ol4Pz6Xa@news.example.invalid</segment></segments>
+ </file>
+ <file poster="poster@example.invalid (Poster)" date="1700000100" subject="Example.Show.S02E03.1080p.WEB-DL.H264-GRP [6/6] - &quot;example.show.s02e03.1080p.nfo&quot; yEnc (1/1) 3072">
+  <groups><group>alt.binaries.hdtv</group><group>alt.binaries.example</group></groups>
+  <segments><segment bytes="3310" number="1">rs6a.Sc8Dv1Fb@news.example.invalid</segment></segments>
+ </file>
+</nzb>

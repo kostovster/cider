@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "Mad Max: Fury Road (2015) UHD BDRemux 2160p HDR"
+input_file: crates/cider-parser/tests/corpus/movies/rutracker/rutracker-mad-max-fury-road-2015-uhd-2160p.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2015,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

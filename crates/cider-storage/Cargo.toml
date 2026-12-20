@@ -1,0 +1,56 @@
+[package]
+name = "cider-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Forwards `cider-common/auth` and turns on the storage-side auth module
+# (`SqliteSessionStore`) and the calendar-feed token repo, whose HMAC
+# fingerprints come from `cider-common`'s auth primitives. Off by default so a
+# plain `cargo build -p cider-storage` pulls none of the crypto crates — the
+# feature divides the dependency graph.
+auth = ["cider-common/auth", "dep:async-trait"]
+
+# Forwards `cider-common/crypto` and turns on the at-rest encryption the
+# indexer / download-client / webhook-subscriber repos apply to their `_enc`
+# columns. Off by default so a plain `cargo build -p
+# cider-storage` pulls no AEAD crates — the feature divides the dependency
+# graph.
+crypto = ["cider-common/crypto"]
+
+# Test-only `test_util`: one migrated database per test process, copied for each
+# test. Off by default; enabled only from [dev-dependencies], so no production
+# build carries it.
+test-util = ["dep:tempfile"]
+
+[dependencies]
+cider-core = { path = "../cider-core", features = ["serde"] }
+cider-common = { path = "../cider-common" }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+async-trait = { workspace = true, optional = true, default-features = false }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+# `log_capture` for the title-delete log test, which asserts on what reaches
+# the production log filter.
+cider-common = { path = "../cider-common", features = ["test-util"] }
+# `test_util` for the integration tests, which link the plain library.
+cider-storage = { path = ".", features = ["test-util"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+sqlx = { workspace = true }
+
+[lints]
+workspace = true

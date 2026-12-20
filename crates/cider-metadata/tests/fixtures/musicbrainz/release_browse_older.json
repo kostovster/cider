@@ -1,0 +1,10 @@
+{
+  "release-count": 4,
+  "release-offset": 0,
+  "releases": [
+    {"id": "2132c646-cdb9-4860-bf3e-631b9f01599f", "title": "Older", "status": "Official", "date": "2015-03-16", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 11}], "release-group": {"id": "a970c07b-3b11-4162-980e-96017f5063be", "title": "Older"}},
+    {"id": "750e709d-feeb-4324-a9fb-a788bb91543e", "title": "Older", "status": "Official", "date": "2015-03-16", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 11}], "release-group": {"id": "a970c07b-3b11-4162-980e-96017f5063be", "title": "Older"}},
+    {"id": "9fac9bdc-c2c6-4b69-8268-f3dd3af51408", "title": "Older", "status": "Official", "date": "2016-02-29", "disambiguation": "Deluxe Edition", "media": [{"position": 1, "format": "CD", "track-count": 11}, {"position": 2, "format": "CD", "track-count": 13}], "release-group": {"id": "a970c07b-3b11-4162-980e-96017f5063be", "title": "Older"}},
+    {"id": "ef774bc0-0d6e-4c51-81b1-2695117007c4", "title": "Older (Revisited)", "status": "Official", "date": "2016-01-08", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 13}], "release-group": {"id": "a970c07b-3b11-4162-980e-96017f5063be", "title": "Older"}}
+  ]
+}

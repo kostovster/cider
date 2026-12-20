@@ -1,0 +1,23 @@
+{
+  "id": "fa87e3c9-fb29-4eeb-a0e9-e680ce9e176f",
+  "title": "Mushroom Jazz",
+  "media": [
+    {
+      "position": 1, "format": "CD", "track-count": 12,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "Bosha Nova", "length": 309373, "recording": {"id": "110320bf-2590-467a-9f2b-7c069079df3b"}, "artist-credit": [{"name": "Mr. Electric Triangle", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Remember Me", "length": 253826, "recording": {"id": "f2602347-7986-4251-9c9d-378e63c4ad1a"}, "artist-credit": [{"name": "Blue Boy", "joinphrase": ""}]},
+        {"number": "3", "position": 3, "title": "Get This", "length": 351733, "recording": {"id": "629eb46f-082e-4778-bfcb-514d72e5f325"}, "artist-credit": [{"name": "Groove Nation", "joinphrase": ""}]},
+        {"number": "4", "position": 4, "title": "Pick Me Up", "length": 271786, "recording": {"id": "46280d8f-236d-4741-ae3e-41a2be985d22"}, "artist-credit": [{"name": "Deadbeats", "joinphrase": " feat. "}, {"name": "Isi Samuel", "joinphrase": ""}]},
+        {"number": "5", "position": 5, "title": "Gibby Music", "length": 486253, "recording": {"id": "a905fb80-d052-4df5-a467-2918c7eb4f1b"}, "artist-credit": [{"name": "Apollo Grooves", "joinphrase": ""}]},
+        {"number": "6", "position": 6, "title": "Midnight Calling", "length": 315800, "recording": {"id": "1d4c6025-a75e-43ba-82bc-630724e49d9a"}, "artist-credit": [{"name": "Naked Funk", "joinphrase": " feat. "}, {"name": "Valerie Etienne", "joinphrase": ""}]},
+        {"number": "7", "position": 7, "title": "Midnight Calling (Fly Amanita mix)", "length": 210146, "recording": {"id": "37386c8e-5af5-4acb-a738-61e474274dd4"}, "artist-credit": [{"name": "Mark Farina", "joinphrase": ""}]},
+        {"number": "8", "position": 8, "title": "If We Lose Our Way", "length": 451480, "recording": {"id": "344885dc-a58f-449a-9a3d-f184b29ac347"}, "artist-credit": [{"name": "Paul Johnson", "joinphrase": ""}]},
+        {"number": "9", "position": 9, "title": "In Hale", "length": 577720, "recording": {"id": "a23cbbe8-1cff-456c-a605-935f3bc98a5b"}, "artist-credit": [{"name": "Hydroponic Groove Sessions", "joinphrase": ""}]},
+        {"number": "10", "position": 10, "title": "Warm Chill", "length": 393826, "recording": {"id": "21f2fc5b-9b99-4c8b-b23d-e1e7e2b69253"}, "artist-credit": [{"name": "Julius Papp", "joinphrase": ""}]},
+        {"number": "11", "position": 11, "title": "Music Use It", "length": 346386, "recording": {"id": "b038fd31-c4f1-4ed2-bcad-57f44e34652c"}, "artist-credit": [{"name": "Lalomie Washburn", "joinphrase": ""}]},
+        {"number": "12", "position": 12, "title": "Longevity", "length": 310253, "recording": {"id": "f0c01d59-4ee6-4dbb-8b47-654eb15b13b1"}, "artist-credit": [{"name": "J‐Live", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

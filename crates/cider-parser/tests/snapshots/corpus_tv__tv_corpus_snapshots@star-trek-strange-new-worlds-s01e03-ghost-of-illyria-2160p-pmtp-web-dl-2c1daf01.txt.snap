@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star.Trek.Strange.New.Worlds.S01E03.Ghost.of.Illyria.2160p.PMTP.WEB-DL.DDP5.1.Hybrid.DV.HDR.H.265.RGzsRutracker
+input_file: crates/cider-parser/tests/corpus/tv/star-trek-strange-new-worlds-s01e03-ghost-of-illyria-2160p-pmtp-web-dl-2c1daf01.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

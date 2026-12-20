@@ -1,0 +1,40 @@
+[package]
+name = "cider-events"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Test-only escape hatch: construct a `SafeWebhookUrl` from a trusted `Url`
+# without SSRF validation, for fixtures that point at a loopback wiremock
+# server. Never enable in a production build — it bypasses the SSRF guard.
+test-util = []
+
+[dependencies]
+cider-core = { path = "../cider-core", features = ["serde"] }
+cider-common = { path = "../cider-common" }
+cider-http = { path = "../cider-http" }
+
+arc-swap = { workspace = true }
+jiff = { workspace = true, features = ["serde"] }
+reqwest = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+cider-common = { path = "../cider-common", features = ["test-util"] }
+cider-events = { path = ".", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

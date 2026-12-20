@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Jamie xx - In Colour - 06 - Stranger in a Room
+input_file: crates/cider-parser/tests/corpus/music/jamie-xx-in-colour-06-stranger-in-a-room-1310c86a.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

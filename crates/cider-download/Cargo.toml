@@ -1,0 +1,49 @@
+[package]
+name = "cider-download"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Lets tests outside the crate build a peer-folder batch's transfer outcomes
+# and a client config (`DownloadClientConfig::for_test`).
+test-util = []
+
+[dependencies]
+cider-common = { path = "../cider-common" }
+cider-core = { path = "../cider-core" }
+cider-http = { path = "../cider-http" }
+async-trait = { workspace = true }
+base64ct = { workspace = true }
+jiff = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+bytes = { workspace = true }
+quick-xml = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+cider-common = { path = "../cider-common", features = ["test-util"] }
+# `test_util` for the fast retry policy and the open egress guard of the client tests.
+cider-http = { path = "../cider-http", features = ["test-util"] }
+# `DownloadClientConfig::for_test` for the integration tests, which link the
+# plain library.
+cider-download = { path = ".", features = ["test-util"] }
+# The TV import reads a job's name; the job-name tests read it the same way.
+cider-parser = { path = "../cider-parser" }
+proptest = { workspace = true }
+wiremock = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

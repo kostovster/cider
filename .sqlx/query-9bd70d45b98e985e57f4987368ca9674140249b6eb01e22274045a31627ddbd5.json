@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM indexer_search_outcome WHERE indexer_id = ?1 AND searched_at < ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9bd70d45b98e985e57f4987368ca9674140249b6eb01e22274045a31627ddbd5"
+}

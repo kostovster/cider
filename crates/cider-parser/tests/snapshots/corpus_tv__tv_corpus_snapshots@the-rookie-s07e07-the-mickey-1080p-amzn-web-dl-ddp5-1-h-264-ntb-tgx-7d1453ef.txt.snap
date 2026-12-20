@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "The Rookie S07E07 The Mickey 1080p AMZN WEB-DL DDP5 1 H 264-NTb[TGx]"
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s07e07-the-mickey-1080p-amzn-web-dl-ddp5-1-h-264-ntb-tgx-7d1453ef.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "TGx",
+    ),
+    year: None,
+    season: Some(
+        7,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

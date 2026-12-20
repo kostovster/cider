@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Fort Knox Five - Radio Free DC Remixed - 11 - Uptown Tricks (Rodney Hunter remake)
+input_file: crates/cider-parser/tests/corpus/music/fort-knox-five-radio-free-dc-remixed-11-uptown-tricks-rodney-hunter-re-7a540653.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

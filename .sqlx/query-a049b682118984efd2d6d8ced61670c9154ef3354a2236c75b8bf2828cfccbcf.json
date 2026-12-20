@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT link.episode_id AS \"episode_id!: i64\"\n                   FROM episode_file_episodes AS link\n                   WHERE link.episode_file_id = ?1\n                     AND NOT EXISTS (\n                       SELECT 1 FROM episode_file_episodes AS other\n                       WHERE other.episode_id = link.episode_id\n                         AND other.episode_file_id <> ?1\n                     )\n                   ORDER BY link.episode_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_file_episodes",
+            "name": "episode_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a049b682118984efd2d6d8ced61670c9154ef3354a2236c75b8bf2828cfccbcf"
+}

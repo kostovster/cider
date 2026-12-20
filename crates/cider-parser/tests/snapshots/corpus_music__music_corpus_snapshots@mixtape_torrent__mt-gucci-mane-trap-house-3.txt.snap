@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Gucci Mane - Trap House 3 2013 Deluxe Edition
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-gucci-mane-trap-house-3.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2013,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

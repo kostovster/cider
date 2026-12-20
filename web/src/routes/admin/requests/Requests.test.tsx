@@ -1,0 +1,600 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Toaster } from "sonner";
+
+import type { AdminRequestView } from "@/lib/api";
+import { formatDayMonth } from "@/lib/format";
+import { server } from "@/test/server";
+import { renderWithProviders, testQueryClient } from "@/test/render";
+import { stubDesktop } from "@/test/music";
+import {
+  adminRequestsHandler,
+  apiError,
+  makeAdminRequestView,
+  makeRequestsMockup,
+  makeSearchMissingView,
+  type RequestListStatus,
+  type RequestsMockup,
+} from "@/test/fixtures";
+import { Requests } from "@/routes/admin/requests/Requests";
+
+const NOW = new Date();
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+type Lists = Record<RequestListStatus, AdminRequestView[] | (() => Response)>;
+
+function serveRequests(overrides: Partial<Lists> = {}): RequestsMockup {
+  const mockup = makeRequestsMockup(NOW);
+  const lists: Lists = { ...mockup, ...overrides };
+  server.use(
+    adminRequestsHandler((status) => {
+      const list = lists[status];
+      return typeof list === "function" ? list() : HttpResponse.json(list);
+    }),
+    http.get("/api/users", () => HttpResponse.json(mockup.users)),
+  );
+  return mockup;
+}
+
+function renderRequests() {
+  return renderWithProviders(
+    <>
+      <Requests />
+      <Toaster />
+    </>,
+  );
+}
+
+function section(name: string): HTMLElement {
+  return screen.getByRole("region", { name });
+}
+
+function rowTexts(name: string): string[] {
+  return within(section(name))
+    .getAllByRole("listitem")
+    .map((row) => row.textContent ?? "");
+}
+
+function rowOf(title: string): HTMLElement {
+  const row = screen.getByText(title).closest("li");
+  if (row === null) {
+    throw new Error(`no row holds ${title}`);
+  }
+  return row;
+}
+
+describe("Requests (R2-16)", () => {
+  it("lists the four parts in their drawn order with their counts", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    expect(await screen.findByText("2 waiting for you")).toBeInTheDocument();
+    await screen.findByText("Ali G: Who Iz I?");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Waiting for approval",
+      "Approved",
+      "Completed",
+    ]);
+    expect(
+      ["Waiting for approval", "Approved", "Completed"].map(
+        (name) => within(section(name)).getAllByText(/^\d+$/)[0]?.textContent,
+      ),
+    ).toEqual(["2", "6", "21"]);
+    expect(screen.getByRole("button", { name: "2 declined" })).toBeInTheDocument();
+  });
+
+  it("asks for a whole series with all seasons, plus new ones, newest first", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    await screen.findByText("The Altruists");
+    expect(rowTexts("Waiting for approval")).toEqual([
+      expect.stringMatching(
+        /^The AltruistsSeries · 2026 · sam · 2 h agoAll seasons, plus new ones/,
+      ),
+      expect.stringMatching(
+        /^NeuromancerSeries · 2026 · kim · YesterdayAll seasons, plus new ones/,
+      ),
+    ]);
+    expect(
+      within(rowOf("The Altruists")).getByRole("button", { name: "Approve The Altruists" }),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("The Altruists")).getByRole("button", { name: "Decline The Altruists" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names the seasons of a partial series request", async () => {
+    stubDesktop();
+    serveRequests({
+      pending: [
+        makeAdminRequestView({ id: 9, kind: "series", title: "Andor", season_partial: [1, 2] }),
+        makeAdminRequestView({ id: 10, kind: "series", title: "MobLand", season_partial: [3] }),
+      ],
+    });
+    renderRequests();
+
+    expect(await screen.findByText("Seasons 1 and 2")).toBeInTheDocument();
+    expect(screen.getByText("Season 3")).toBeInTheDocument();
+  });
+
+  it("names season 0 of a partial series request the specials, as the requester reads it", async () => {
+    stubDesktop();
+    serveRequests({
+      pending: [
+        makeAdminRequestView({ id: 9, kind: "series", title: "Andor", season_partial: [0] }),
+        makeAdminRequestView({ id: 10, kind: "series", title: "MobLand", season_partial: [0, 1] }),
+      ],
+    });
+    renderRequests();
+
+    expect(await screen.findByText("Specials")).toBeInTheDocument();
+    expect(screen.getByText("Season 1 and Specials")).toBeInTheDocument();
+  });
+
+  it("shows a requester by the username before the @", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    await screen.findByText("The Altruists");
+    expect(screen.queryByText(/@example\.com/)).not.toBeInTheDocument();
+    expect(within(rowOf("Wildwood")).getByText("Movie · 2026 · alex")).toBeInTheDocument();
+  });
+
+  it("lists approved requests by who needs the operator, each with one state word", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    await screen.findByText("Klara and the Sun");
+    const lines = within(section("Approved"))
+      .getAllByRole("listitem")
+      .map((row) => {
+        const status = row.querySelector('[data-visual-part="status"]');
+        return [row.querySelector("a, p")?.textContent, status?.textContent];
+      });
+    expect(lines).toEqual([
+      ["Klara and the Sun", "Nothing found"],
+      ["Wildwood", "Downloading"],
+      ["Andor", "Partly downloaded"],
+      ["Wild Horse Nine", "Waiting"],
+      ["Street Fighter", "Waiting"],
+      ["Untitled KPop Demon Hunters Sequel", "Not released"],
+    ]);
+    expect(within(rowOf("Wildwood")).getByText("Approved 16 days ago")).toBeInTheDocument();
+    expect(screen.queryByText(/awaiting import/i)).not.toBeInTheDocument();
+  });
+
+  it("shows what an approved title is doing, as served, in place of Awaiting import", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    expect(await screen.findByText("Downloading")).toBeInTheDocument();
+    expect(screen.getByText("Partly downloaded")).toBeInTheDocument();
+    expect(screen.queryByText(/awaiting import/i)).not.toBeInTheDocument();
+  });
+
+  it("shows how far a download has got on a bar beside its word", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    await screen.findByText("Wildwood");
+    expect(within(rowOf("Wildwood")).getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "62",
+    );
+    expect(within(rowOf("Andor")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    expect(within(rowOf("Wild Horse Nine")).queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("draws no bar for a series with no requested season complete", async () => {
+    stubDesktop();
+    const series = (id: number, title: string, complete: number) =>
+      makeAdminRequestView({
+        id,
+        kind: "series",
+        status: "approved",
+        title,
+        tmdb_id: null,
+        tvdb_id: id,
+        library_id: 100 + id,
+        decided_at: 1_700_000_000 + id,
+        progress: { kind: "seasons", complete, requested: 3 },
+      });
+    serveRequests({ approved: [series(30, "Severance", 0), series(31, "Slow Horses", 1)] });
+    renderRequests();
+
+    await screen.findByText("Severance");
+    expect(within(rowOf("Severance")).getByText("Searching")).toBeInTheDocument();
+    expect(within(rowOf("Severance")).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(within(rowOf("Slow Horses")).getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "33",
+    );
+  });
+
+  it("shows the day a completed request became available", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    const since = formatDayMonth(new Date(NOW.getTime() - 13 * 86_400_000).toISOString());
+    expect(await screen.findByText(`Available since ${since}`)).toBeInTheDocument();
+  });
+
+  it("offers Search only where the last search found nothing, and confirms a grab", async () => {
+    stubDesktop();
+    serveRequests();
+    const searched: string[] = [];
+    server.use(
+      http.post("/api/movies/:id/search-missing", ({ params }) => {
+        searched.push(String(params.id));
+        return HttpResponse.json(makeSearchMissingView({ grabbed: 1 }));
+      }),
+    );
+    renderRequests();
+
+    await screen.findByText("Klara and the Sun");
+    const searches = within(section("Approved")).getAllByRole("button");
+    expect(searches.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Search for Klara and the Sun",
+    ]);
+    await userEvent.click(
+      within(section("Approved")).getByRole("button", { name: "Search for Klara and the Sun" }),
+    );
+
+    expect(await screen.findByText("Klara and the Sun: Grabbed a release")).toBeInTheDocument();
+    expect(searched).toEqual(["103"]);
+  });
+
+  it("re-reads the movie list and Home after a Search, as a movie page's Search does", async () => {
+    stubDesktop();
+    serveRequests();
+    server.use(
+      http.post("/api/movies/:id/search-missing", () =>
+        HttpResponse.json(makeSearchMissingView({ grabbed: 1 })),
+      ),
+    );
+    const queryClient = testQueryClient();
+    queryClient.setQueryData(["movies"], []);
+    queryClient.setQueryData(["home"], {});
+    renderWithProviders(
+      <>
+        <Requests />
+        <Toaster />
+      </>,
+      ["/"],
+      { queryClient },
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Search for Klara and the Sun" }),
+    );
+
+    expect(await screen.findByText("Klara and the Sun: Grabbed a release")).toBeInTheDocument();
+    expect(queryClient.getQueryState(["movies"])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["home"])?.isInvalidated).toBe(true);
+  });
+
+  it("puts a search whose every search errored under its row, with no toast", async () => {
+    stubDesktop();
+    serveRequests();
+    server.use(
+      http.post("/api/movies/:id/search-missing", () =>
+        HttpResponse.json(makeSearchMissingView({ errored: 1 })),
+      ),
+    );
+    renderRequests();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Search for Klara and the Sun" }),
+    );
+
+    expect(await within(rowOf("Klara and the Sun")).findByRole("alert")).toHaveTextContent(
+      "The search failed.",
+    );
+    expect(screen.queryByText(/Klara and the Sun:/)).not.toBeInTheDocument();
+  });
+
+  it("puts a failed search under its row, with no toast", async () => {
+    stubDesktop();
+    serveRequests();
+    server.use(
+      http.post("/api/movies/:id/search-missing", () =>
+        apiError(500, "internal", "indexers unreachable"),
+      ),
+    );
+    renderRequests();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Search for Klara and the Sun" }),
+    );
+
+    expect(await within(rowOf("Klara and the Sun")).findByRole("alert")).toHaveTextContent(
+      "indexers unreachable",
+    );
+    expect(screen.queryByText(/Klara and the Sun:/)).not.toBeInTheDocument();
+  });
+
+  it("reads Search again on the phone, as a full-width button", async () => {
+    serveRequests();
+    renderRequests();
+
+    expect(
+      await screen.findByRole("button", { name: "Search for Klara and the Sun" }),
+    ).toHaveTextContent("Search again");
+    expect(within(rowOf("Wildwood")).queryByText(/Approved/)).not.toBeInTheDocument();
+  });
+
+  it("shows the latest four completed requests with their completion dates, then all of them", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    await screen.findByText("Ali G: Who Iz I?");
+    const since = (days: number) =>
+      formatDayMonth(new Date(NOW.getTime() - days * 86_400_000).toISOString());
+    expect(
+      within(section("Completed"))
+        .getAllByRole("listitem")
+        .map((row) => row.querySelector('[data-visual-part="status"]')?.textContent),
+    ).toEqual([
+      `Available since ${since(13)}`,
+      `Available since ${since(18)} · 2 seasons`,
+      `Available since ${since(25)} · 1 season`,
+      `Available since ${since(32)} · 2 seasons`,
+    ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all 21" }));
+
+    expect(within(section("Completed")).getAllByRole("listitem")).toHaveLength(21);
+    expect(screen.queryByRole("button", { name: "Show all 21" })).not.toBeInTheDocument();
+  });
+
+  it("shows the latest two completed requests on the phone", async () => {
+    serveRequests();
+    renderRequests();
+
+    await screen.findByText("Ali G: Who Iz I?");
+    expect(within(section("Completed")).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Show all 21" })).toBeInTheDocument();
+  });
+
+  it("opens the declined requests from the declined link, with their reasons", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: "2 declined" }));
+
+    expect(rowTexts("Declined")).toEqual([
+      expect.stringMatching(/^Mufasa: The Lion KingMovie · 2024 · samDeclined 9 days ago: We have/),
+      expect.stringMatching(/^Big MouthSeries · 2017 · kimDeclined 20 days ago$/),
+    ]);
+  });
+
+  it("approves a request and confirms it with a toast", async () => {
+    stubDesktop();
+    const mockup = serveRequests();
+    let approved = false;
+    server.use(
+      http.post("/api/admin/requests/1/approve", () => {
+        approved = true;
+        return HttpResponse.json({ ...mockup.pending[0], status: "approved" });
+      }),
+    );
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve The Altruists" }));
+
+    expect(await screen.findByText("Approved The Altruists")).toBeInTheDocument();
+    expect(approved).toBe(true);
+  });
+
+  it("puts a refused approval under its row, with no toast", async () => {
+    stubDesktop();
+    serveRequests();
+    server.use(
+      http.post("/api/admin/requests/1/approve", () =>
+        apiError(409, "conflict", "TMDB is not configured"),
+      ),
+    );
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve The Altruists" }));
+
+    expect(await within(rowOf("The Altruists")).findByRole("alert")).toHaveTextContent(
+      "TMDB is not configured",
+    );
+    expect(screen.queryByText("Approved The Altruists")).not.toBeInTheDocument();
+  });
+
+  it("declines with a reason, and keeps a refused decline in its dialog", async () => {
+    stubDesktop();
+    const mockup = serveRequests();
+    const bodies: unknown[] = [];
+    let refuse = true;
+    server.use(
+      http.post("/api/admin/requests/2/decline", async ({ request }) => {
+        bodies.push(await request.json());
+        return refuse
+          ? apiError(500, "internal", "database is locked")
+          : HttpResponse.json({ ...mockup.pending[1], status: "declined" });
+      }),
+    );
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Decline Neuromancer" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("Decline reason"), "  Not here  ");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("database is locked");
+
+    refuse = false;
+    await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    expect(await screen.findByText("Declined Neuromancer")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bodies).toEqual([{ reason: "Not here" }, { reason: "Not here" }]);
+  });
+
+  it("holds the decline dialog open while the decline runs, so its refusal shows there", async () => {
+    stubDesktop();
+    serveRequests();
+    let refuse: () => void = () => undefined;
+    const refused = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    server.use(
+      http.post("/api/admin/requests/2/decline", async () => {
+        await refused;
+        return apiError(500, "internal", "database is locked");
+      }),
+    );
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Decline Neuromancer" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Declining…" })).toBeDisabled(),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+
+    refuse();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("database is locked");
+  });
+
+  it("says nothing waits when the queue is empty, and hides the empty parts", async () => {
+    stubDesktop();
+    serveRequests({ pending: [], approved: [], completed: [], declined: [] });
+    renderRequests();
+
+    expect(await screen.findByText("Nothing is waiting for approval.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing waiting for you")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Waiting for approval",
+    ]);
+    expect(screen.queryByRole("button", { name: /declined/ })).not.toBeInTheDocument();
+  });
+
+  it("puts a failed list in its own part with Retry, the others still shown", async () => {
+    stubDesktop();
+    let failing = true;
+    const mockup = makeRequestsMockup(NOW);
+    serveRequests({
+      approved: () =>
+        failing ? apiError(500, "internal", "approved boom") : HttpResponse.json(mockup.approved),
+    });
+    renderRequests();
+
+    const failed = await within(await screen.findByRole("region", { name: "Approved" })).findByRole(
+      "alert",
+    );
+    expect(failed).toHaveTextContent("Couldn't load the approved requests");
+    expect(failed).toHaveTextContent("approved boom");
+    expect(screen.getByText("The Altruists")).toBeInTheDocument();
+    expect(await screen.findByText("Ali G: Who Iz I?")).toBeInTheDocument();
+
+    failing = false;
+    await userEvent.click(within(section("Approved")).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Klara and the Sun")).toBeInTheDocument();
+  });
+
+  it("hides the declined link while a list failed to load", async () => {
+    stubDesktop();
+    let failing = true;
+    let declinedServed = false;
+    const mockup = makeRequestsMockup(NOW);
+    serveRequests({
+      completed: () =>
+        failing ? apiError(500, "internal", "completed boom") : HttpResponse.json(mockup.completed),
+      declined: () => {
+        declinedServed = true;
+        return HttpResponse.json(mockup.declined);
+      },
+    });
+    renderRequests();
+
+    expect(await screen.findByText("completed boom")).toBeInTheDocument();
+    await waitFor(() => expect(declinedServed).toBe(true));
+    expect(await screen.findByText("The Altruists")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "2 declined" })).not.toBeInTheDocument();
+
+    failing = false;
+    await userEvent.click(within(section("Completed")).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "2 declined" })).toBeInTheDocument();
+  });
+
+  it("leaves the count out when the waiting list fails to load", async () => {
+    stubDesktop();
+    serveRequests({ pending: () => apiError(500, "internal", "database is locked") });
+    renderRequests();
+
+    expect(await screen.findByText("database is locked")).toBeInTheDocument();
+    expect(screen.queryByText(/waiting for you/)).not.toBeInTheDocument();
+  });
+
+  it("says a title that left the library is not in it", async () => {
+    stubDesktop();
+    serveRequests({
+      approved: [
+        makeAdminRequestView({ id: 30, title: "Gone", status: "approved", library_id: null }),
+      ],
+    });
+    renderRequests();
+
+    expect(
+      await within(await screen.findByRole("region", { name: "Approved" })).findByText(
+        "Not in library",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("links each title to its library page, only when it is in the library", async () => {
+    stubDesktop();
+    serveRequests({
+      pending: [
+        makeAdminRequestView({ id: 1, title: "Dune: Part Two", library_id: 12 }),
+        makeAdminRequestView({ id: 2, title: "Untracked", library_id: null }),
+      ],
+    });
+    renderRequests();
+
+    expect(await screen.findByRole("link", { name: "Dune: Part Two" })).toHaveAttribute(
+      "href",
+      "/admin/movies/12",
+    );
+    expect(await screen.findByRole("link", { name: "Andor" })).toHaveAttribute(
+      "href",
+      "/admin/series/105",
+    );
+    expect(screen.queryByRole("link", { name: "Untracked" })).not.toBeInTheDocument();
+  });
+
+  it("shows a poster through the artwork proxy", async () => {
+    stubDesktop();
+    serveRequests({
+      pending: [makeAdminRequestView({ poster_url: "https://img.example/dune2.jpg" })],
+      approved: [],
+      completed: [],
+    });
+    const { container } = renderRequests();
+
+    await screen.findByText("Dune: Part Two");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      `/api/artwork?url=${encodeURIComponent("https://img.example/dune2.jpg")}`,
+    );
+  });
+});

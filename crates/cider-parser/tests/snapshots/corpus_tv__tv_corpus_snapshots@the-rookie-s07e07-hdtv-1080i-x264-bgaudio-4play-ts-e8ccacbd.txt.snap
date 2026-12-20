@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Rookie.S07E07.HDTV.1080i.x264.BGAUDiO-4PLAY.ts
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s07e07-hdtv-1080i-x264-bgaudio-4play-ts-e8ccacbd.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: Some(
+        Hdtv,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "4PLAY",
+    ),
+    year: None,
+    season: Some(
+        7,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Mandalorian S03E08 1080p DSNP WEB-DL DDP5 1 Atmos H 264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/btdirectory/the-mandalorian-s03e08-1080p-dsnp-web-dl-ddp5-1-atmos-h-264-86a2323c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

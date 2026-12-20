@@ -1,0 +1,1106 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use cider_api::test_util::{now, seed_admin_key, send};
+use cider_api::{EventHub, RouterDeps, build_router};
+use cider_core::{
+    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, TrackerKind,
+};
+use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
+use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
+use cider_storage::{
+    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewGrab, NewIndexer, ProbeReport,
+    ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
+};
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt as _;
+
+struct Harness {
+    router: axum::Router,
+    storage: Storage,
+    hub: EventHub,
+    _dir: TempDir,
+}
+
+async fn harness() -> Harness {
+    let TestStorage { storage, dir } = storage().await;
+    let hub = EventHub::new();
+    let (router, _token) = build_router(RouterDeps {
+        events: hub.clone(),
+        ..RouterDeps::for_tests(storage.clone())
+    });
+    Harness {
+        router,
+        storage,
+        hub,
+        _dir: dir,
+    }
+}
+
+impl Harness {
+    async fn admin_bearer(&self) -> String {
+        format!("Bearer {}", seed_admin_key(&self.storage).await)
+    }
+
+    async fn get(&self, uri: &str, bearer: Option<&str>) -> (StatusCode, Value) {
+        let headers: Vec<_> = bearer
+            .map(|bearer| ("authorization", bearer.to_owned()))
+            .into_iter()
+            .collect();
+        send(&self.router, "GET", uri, &headers, None).await
+    }
+}
+
+const DAY: i64 = 86_400;
+
+impl Harness {
+    async fn download_client(&self, name: &str) -> i64 {
+        self.storage
+            .download_clients()
+            .create(&NewDownloadClient {
+                created_at: now(),
+                ..test_util::new_download_client(
+                    name,
+                    DownloadClientKind::Qbittorrent,
+                    "http://127.0.0.1:1",
+                )
+            })
+            .await
+            .expect("create download client")
+            .id
+    }
+
+    async fn open_grab(
+        &self,
+        client: i64,
+        target: Option<GrabTarget>,
+        (release, handle): (&str, &str),
+        grabbed_at: i64,
+    ) -> i64 {
+        if let Some(target) = target {
+            seed_title(&self.storage, target).await;
+        }
+        self.storage
+            .grab_history()
+            .insert(&NewGrab {
+                download_client: client,
+                external_id: Some(handle.to_owned()),
+                media_target: target,
+                ..test_util::new_grab(&format!("rid-{release}"), release, grabbed_at)
+            })
+            .await
+            .expect("grab")
+            .id
+    }
+
+    async fn pending_review(&self, media_type: ReviewMedia, path: &str, guess: Option<Value>) {
+        self.storage
+            .scan_review_items()
+            .upsert(&NewScanReviewItem {
+                media_type,
+                path: path.to_owned(),
+                parsed_guess: guess
+                    .map(|guess| serde_json::from_value(guess).expect("a parse guess")),
+                candidates: "[]".to_owned(),
+                created_at: now(),
+            })
+            .await
+            .expect("review row");
+    }
+}
+
+// One grab with no progress for four days, one grabbed as long ago whose bytes
+// moved an hour ago, and one with no progress that was retired: only the first
+// is stuck. Returns the stuck grab's id and its grab time.
+async fn seed_one_stuck_grab(h: &Harness) -> (i64, i64) {
+    let client = h.download_client("slskd").await;
+    let stuck_at = now() - 4 * DAY;
+    let stuck = h
+        .open_grab(
+            client,
+            Some(GrabTarget {
+                kind: GrabTargetKind::Album,
+                id: 9,
+            }),
+            ("Matthew Dear - Asa Breed", "stuck"),
+            stuck_at,
+        )
+        .await;
+    h.open_grab(
+        client,
+        None,
+        ("Sun Ra - Lanquidity", "moving"),
+        now() - 4 * DAY,
+    )
+    .await;
+    h.storage
+        .grab_history()
+        .touch_progress(client, "moving", now() - 3_600)
+        .await
+        .expect("progress");
+    let retired = h
+        .open_grab(client, None, ("Blu - Afrika", "retired"), now() - 5 * DAY)
+        .await;
+    h.storage
+        .grab_history()
+        .fail_by_id(
+            retired,
+            "stalled: no download progress within the stall TTL",
+            now() - DAY,
+        )
+        .await
+        .expect("retire");
+    (stuck, stuck_at)
+}
+
+#[tokio::test]
+async fn an_empty_library_needs_nothing() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "attention": {
+                    "source_sitting_out": [],
+                    "review_pending": null,
+                    "scan_waiting": null,
+                    "grabs_stuck": null,
+                    "grabs_failed": null,
+                    "hardlinks_unavailable": [],
+                    "movies_missing": null,
+                    "albums_missing": null,
+                },
+                "library": {
+                    "movies": 0,
+                    "series": 0,
+                    "artists": 0,
+                    "albums": 0,
+                    "free_bytes": 0,
+                },
+                "settings_health": { "failing_sources": 0, "failing_clients": 0 },
+            }),
+        ),
+        (status, body),
+        "an empty library holds no attention condition and every total is zero",
+    );
+}
+
+#[tokio::test]
+async fn pending_review_rows_are_counted_and_the_first_five_named() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    h.pending_review(
+        ReviewMedia::Music,
+        "/music/Mark Farina/Mushroom Jazz (1992)",
+        Some(track_guess("Mark Farina", "Mushroom Jazz")),
+    )
+    .await;
+    h.pending_review(
+        ReviewMedia::Movie,
+        "/movies/Wildwood (2025)/Wildwood.mkv",
+        Some(json!({ "type": "movie", "title": "Wildwood", "year": 2025 })),
+    )
+    .await;
+    h.pending_review(
+        ReviewMedia::Series,
+        "/tv/MobLand (2025)",
+        Some(json!({
+            "type": "episode",
+            "series_title": "MobLand",
+            "season": 1,
+            "episode": 1,
+            "episode_title": null,
+        })),
+    )
+    .await;
+    h.pending_review(
+        ReviewMedia::Music,
+        "/music/Gregory Porter/Liquid Spirit",
+        None,
+    )
+    .await;
+    h.pending_review(
+        ReviewMedia::Music,
+        "/music/Electro Deluxe/Home",
+        Some(track_guess("Electro Deluxe", "Home")),
+    )
+    .await;
+    h.pending_review(
+        ReviewMedia::Music,
+        "/music/Unknown/Older",
+        Some(track_guess("Unknown", "Older")),
+    )
+    .await;
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "count": 6,
+                "labels": ["Mushroom Jazz", "Wildwood", "MobLand", "Liquid Spirit", "Home"],
+                "this_scan": 0,
+                "decided_since_scan": 0,
+            }),
+        ),
+        (status, body["attention"]["review_pending"].clone()),
+        "every pending row counts, and the first five in queue order are named by \
+         the title their parse found, else by their folder",
+    );
+}
+
+#[tokio::test]
+async fn review_rows_decided_since_the_last_scan_started_are_counted() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let started = now() - 600;
+    h.storage
+        .scan_run()
+        .try_start(started)
+        .await
+        .expect("start the scan");
+    h.storage
+        .scan_run()
+        .finish(ScanEnd::Completed, started + 300, None)
+        .await
+        .expect("finish the scan");
+    for (path, decision) in [
+        (
+            "/music/A/Before",
+            Some((ReviewStatus::Skipped, started - 1)),
+        ),
+        ("/music/A/Adopted", Some((ReviewStatus::Adopted, started))),
+        (
+            "/music/A/Skipped",
+            Some((ReviewStatus::Skipped, started + 400)),
+        ),
+        ("/music/A/Waiting", None),
+    ] {
+        h.pending_review(ReviewMedia::Music, path, None).await;
+        if let Some((state, at)) = decision {
+            let row = h
+                .storage
+                .scan_review_items()
+                .by_path(path)
+                .await
+                .expect("by_path")
+                .expect("the row");
+            h.storage
+                .scan_review_items()
+                .resolve(row.id, state, at)
+                .await
+                .expect("resolve");
+        }
+    }
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "count": 1,
+                "labels": ["Waiting"],
+                "this_scan": 0,
+                "decided_since_scan": 2,
+            }),
+        ),
+        (status, body["attention"]["review_pending"].clone()),
+        "the rows adopted or skipped since the scan started count, the one decided before \
+         it does not",
+    );
+}
+
+fn track_guess(artist: &str, album: &str) -> Value {
+    json!({
+        "type": "track",
+        "artist": artist,
+        "album": album,
+        "album_year": null,
+        "track_number": null,
+    })
+}
+
+async fn seed_missing_movie(h: &Harness, path: &str) -> i64 {
+    use cider_core::MediaType;
+    use cider_storage::NewMovie;
+
+    let placement = Placement::on_seeded_profile(&h.storage, MediaType::Movies, path).await;
+    h.storage
+        .movies()
+        .create(&NewMovie {
+            year: Some(1995),
+            in_cinemas_at: Some(Timestamp::from_second(1).expect("time")),
+            ..test_util::new_movie(949, "Heat", placement)
+        })
+        .await
+        .expect("movie");
+    placement.root_folder_id
+}
+
+#[tokio::test]
+async fn each_attention_condition_shows_when_it_holds() {
+    use cider_api::{HardlinkCheck, HardlinkVerdict};
+    use cider_storage::DownloadClientHealth;
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let library = TempDir::new().expect("library dir");
+    let path = library.path().to_string_lossy().into_owned();
+    let root = seed_missing_movie(&h, &path).await;
+    h.hub.set_hardlinks(vec![
+        HardlinkCheck {
+            client: "qBittorrent".to_owned(),
+            root_folder_id: root,
+            root: path.clone(),
+            downloads: Some("/downloads".to_owned()),
+            verdict: HardlinkVerdict::Copies,
+        },
+        HardlinkCheck {
+            client: "slskd".to_owned(),
+            root_folder_id: root,
+            root: path.clone(),
+            downloads: Some("/downloads".to_owned()),
+            verdict: HardlinkVerdict::Linked,
+        },
+    ]);
+    let client = h.download_client("qBittorrent").await;
+    h.storage
+        .download_clients()
+        .update_health(
+            client,
+            &DownloadClientHealth {
+                checked_at: now(),
+                health: Health::Unhealthy,
+                last_error: None,
+            },
+        )
+        .await
+        .expect("health");
+    h.storage
+        .scan_run()
+        .try_start(now() - 60)
+        .await
+        .expect("start the scan");
+    h.pending_review(
+        ReviewMedia::Movie,
+        "/movies/Wildwood.mkv",
+        Some(json!({ "type": "movie", "title": "Wildwood", "year": 2025 })),
+    )
+    .await;
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    // Left out: the other attention rows, the library totals and the free-byte
+    // figure itself, which is the host disk's.
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({ "count": 1, "waiting_for_release": 0 }),
+            json!([{ "root_folder_id": root, "path": path, "clients": ["qBittorrent"] }]),
+            json!(1),
+            json!({ "failing_sources": 0, "failing_clients": 1 }),
+            true,
+        ),
+        (
+            status,
+            body["attention"]["movies_missing"].clone(),
+            body["attention"]["hardlinks_unavailable"].clone(),
+            body["attention"]["review_pending"]["this_scan"].clone(),
+            body["settings_health"].clone(),
+            body["library"]["free_bytes"]
+                .as_u64()
+                .is_some_and(|free| free > 0),
+        ),
+        "a monitored movie with no file, a root one client copies into, a review row of the \
+         running scan, an unhealthy client and a readable root each show",
+    );
+}
+
+#[tokio::test]
+async fn an_open_grab_with_no_progress_for_three_days_is_listed_stuck() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let (stuck, stuck_at) = seed_one_stuck_grab(&h).await;
+
+    let (status, body) = h.get("/api/downloads", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([{
+                "grab_id": stuck,
+                "title": "Matthew Dear - Asa Breed",
+                "target": { "kind": "album", "id": 9 },
+                "client": "slskd",
+                "queue_id": "stuck",
+                "grabbed_at": stuck_at,
+                "last_progress_at": null,
+            }]),
+        ),
+        (status, body["stuck"].clone()),
+        "only the open grab whose bytes have not moved for over three days is stuck",
+    );
+}
+
+#[tokio::test]
+async fn a_stuck_grab_raises_home_s_stuck_row_naming_its_client() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    seed_one_stuck_grab(&h).await;
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "count": 1,
+                "clients": ["slskd"],
+                "kinds": ["album"],
+                "never_moved": true,
+            }),
+        ),
+        (status, body["attention"]["grabs_stuck"].clone()),
+        "the stuck row counts the stuck grab, names the client holding it and the library it \
+         was grabbed for, and says no byte moved since its grab",
+    );
+}
+
+#[tokio::test]
+async fn a_stuck_grab_whose_bytes_once_moved_is_not_never_moved() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let client = h.download_client("qBittorrent").await;
+    h.open_grab(
+        client,
+        None,
+        ("Jeff Mills - Waveform Transmission", "moved-once"),
+        now() - 6 * DAY,
+    )
+    .await;
+    h.storage
+        .grab_history()
+        .touch_progress(client, "moved-once", now() - 4 * DAY)
+        .await
+        .expect("progress");
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "count": 1,
+                "clients": ["qBittorrent"],
+                "kinds": [],
+                "never_moved": false,
+            }),
+        ),
+        (status, body["attention"]["grabs_stuck"].clone()),
+        "a grab whose bytes moved once, four days ago, is stuck but not never moved, and \
+         an untargeted grab names no library",
+    );
+}
+
+async fn seed_music_artist(h: &Harness) -> i64 {
+    use cider_core::MediaType;
+    let storage = &h.storage;
+    let placement = Placement::on_seeded_profile(storage, MediaType::Music, "/data/music").await;
+    let metadata = storage
+        .metadata_profiles()
+        .list()
+        .await
+        .expect("metadata profiles")
+        .first()
+        .expect("a seeded metadata profile")
+        .id;
+    let artist = storage
+        .artists()
+        .create(&test_util::new_artist("Pink Floyd", placement, metadata))
+        .await
+        .expect("artist");
+    artist.id
+}
+
+// A music library: one artist with three monitored, released albums. "Animals"
+// has two tracks and no file, and its last search found nothing; "Meddle" has
+// two tracks and one file; "Wish You Were Here" has its one track filed.
+// Returns the album ids in that order.
+async fn seed_music_library(h: &Harness) -> [i64; 3] {
+    use cider_core::ReleaseType;
+    use cider_storage::repo::{NewAlbum, NewTrack, NewTrackFile};
+    let storage = &h.storage;
+    let artist = seed_music_artist(h).await;
+    let mut ids = [0; 3];
+    for (slot, (title, tracks, filed)) in [
+        ("Animals", 2, 0),
+        ("Meddle", 2, 1),
+        ("Wish You Were Here", 1, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let album = storage
+            .albums()
+            .create(&NewAlbum {
+                artist_id: artist,
+                mb_id: None,
+                title: title.to_owned(),
+                release_type: ReleaseType::Album,
+                released_at: Timestamp::from_second(1).ok(),
+                monitored: true,
+            })
+            .await
+            .expect("album");
+        for number in 1..=tracks {
+            let track = storage
+                .tracks()
+                .create(&NewTrack {
+                    album_id: album.id,
+                    mb_id: None,
+                    disc_number: 1,
+                    track_number: number,
+                    title: format!("{title} {number}"),
+                    duration_ms: None,
+                })
+                .await
+                .expect("track");
+            if number <= filed {
+                storage
+                    .track_files()
+                    .insert(&NewTrackFile {
+                        track_id: track.id,
+                        path: format!("/data/music/Pink Floyd/{title}/{number:02}.flac"),
+                        size_bytes: 1,
+                        quality: None,
+                        parsed: None,
+                        imported_at: Timestamp::from_second(1).expect("time"),
+                        grab_id: None,
+                    })
+                    .await
+                    .expect("track file");
+            }
+        }
+        ids[slot] = album.id;
+    }
+    let outcomes = [
+        (ids[0], cider_storage::repo::TargetSearchOutcome::NoResults),
+        (
+            ids[1],
+            cider_storage::repo::TargetSearchOutcome::Grabbed {
+                candidates: 1,
+                release_title: "Pink Floyd - Meddle".to_owned(),
+            },
+        ),
+    ];
+    for (album, outcome) in outcomes {
+        storage
+            .activity_events()
+            .record_search_outcome(
+                cider_storage::repo::ActivitySubject::Album(album),
+                &outcome.into(),
+                Timestamp::now(),
+            )
+            .await
+            .expect("search outcome");
+    }
+    ids
+}
+
+impl Harness {
+    async fn ended_grab(
+        &self,
+        target: Option<GrabTarget>,
+        handle: &str,
+        status: GrabStatus,
+        ended_at: i64,
+    ) -> i64 {
+        if let Some(target) = target {
+            seed_title(&self.storage, target).await;
+        }
+        let id = self
+            .storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some(handle.to_owned()),
+                media_target: target,
+                ..test_util::new_grab(
+                    &format!("rid-{handle}"),
+                    &format!("Release.{handle}"),
+                    ended_at - DAY,
+                )
+            })
+            .await
+            .expect("grab")
+            .id;
+        self.storage
+            .grab_history()
+            .mark_status(id, status, ended_at)
+            .await
+            .expect("end the grab");
+        id
+    }
+}
+
+#[tokio::test]
+async fn the_music_library_raises_its_missing_and_failed_rows() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let [animals, meddle, _complete] = seed_music_library(&h).await;
+    let album = |id| {
+        Some(GrabTarget {
+            kind: GrabTargetKind::Album,
+            id,
+        })
+    };
+    h.ended_grab(
+        album(animals),
+        "failed-recent",
+        GrabStatus::Failed,
+        now() - DAY,
+    )
+    .await;
+    h.ended_grab(
+        album(meddle),
+        "imported-recent",
+        GrabStatus::Imported,
+        now() - 2 * DAY,
+    )
+    .await;
+    h.ended_grab(
+        album(animals),
+        "failed-old",
+        GrabStatus::Failed,
+        now() - 40 * DAY,
+    )
+    .await;
+    h.ended_grab(
+        album(animals),
+        "failed-days-ago",
+        GrabStatus::Failed,
+        now() - 3 * DAY,
+    )
+    .await;
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({ "count": 2 }),
+            json!({ "albums_failed": 2, "albums_imported": 1 }),
+            json!({ "movies": 0, "series": 0, "artists": 1, "albums": 3, "free_bytes": 0 }),
+        ),
+        (
+            status,
+            body["attention"]["albums_missing"].clone(),
+            body["attention"]["grabs_failed"].clone(),
+            body["library"].clone(),
+        ),
+        "two albums miss a track, two album grabs failed and one imported in 30 days, and the library counts one \
+         artist and three albums",
+    );
+}
+
+impl Harness {
+    async fn indexer(&self, name: &str, enabled: bool, health: &str) {
+        let indexer = self
+            .storage
+            .indexers()
+            .create(&NewIndexer {
+                auth: IndexerAuth::None,
+                enabled,
+                priority: 10,
+                created_at: now(),
+                ..test_util::new_indexer(
+                    name,
+                    TrackerKind::Torznab,
+                    "https://indexer.example/api",
+                    &[3010],
+                )
+            })
+            .await
+            .expect("indexer");
+        let verdict = if health == "unhealthy" {
+            ProbeVerdict::Failed {
+                cause: SourceCause::Failed,
+                reason: "the probe failed".to_owned(),
+            }
+        } else {
+            ProbeVerdict::Passed { cache: None }
+        };
+        self.storage
+            .sit_outs()
+            .note_probe(&ProbeReport {
+                indexer_id: indexer.id,
+                probed_at: now(),
+                by: Prober::Loop,
+                judge: Judge::Probe,
+                duration: Duration::from_secs(1),
+                verdict,
+            })
+            .await
+            .expect("health");
+    }
+
+    async fn searched(&self, at: i64, outcomes: &[IndexerSearchOutcome]) {
+        let dials = outcomes
+            .iter()
+            .map(|outcome| SearchDial {
+                outcome: *outcome,
+                reason: format!("indexer said {}", outcome.kind.as_str()),
+                retry_after: None,
+            })
+            .collect::<Vec<_>>();
+        self.storage
+            .sit_outs()
+            .note_search(at, &dials)
+            .await
+            .expect("outcomes");
+    }
+}
+
+#[tokio::test]
+async fn an_indexer_whose_last_three_searches_failed_is_a_failing_source() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    for (name, enabled, health) in [
+        ("MixtapeTorrent", true, "healthy"),
+        ("The Pirate Bay", true, "healthy"),
+        ("RuTracker", true, "unhealthy"),
+        ("Disabled", false, "unhealthy"),
+    ] {
+        h.indexer(name, enabled, health).await;
+    }
+    let outcome = |indexer_id, kind| IndexerSearchOutcome {
+        indexer_id,
+        kind,
+        cache: None,
+        duration: Duration::from_secs(15),
+    };
+    let base = now() - 3 * DAY;
+    let searches = [
+        (
+            base,
+            outcome(1, SearchOutcomeKind::Answered),
+            outcome(2, SearchOutcomeKind::Answered),
+        ),
+        (
+            base + 10,
+            outcome(1, SearchOutcomeKind::TimedOut),
+            outcome(2, SearchOutcomeKind::Failed),
+        ),
+        (
+            base + 20,
+            outcome(1, SearchOutcomeKind::Failed),
+            outcome(2, SearchOutcomeKind::TimedOut),
+        ),
+        (
+            base + 30,
+            outcome(1, SearchOutcomeKind::Unreachable),
+            outcome(2, SearchOutcomeKind::Answered),
+        ),
+    ];
+    for (at, first, second) in searches {
+        h.searched(at, &[first, second]).await;
+    }
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([{
+                "indexer_id": 1,
+                "name": "MixtapeTorrent",
+                "cause": "unreachable",
+                "since": base + 30,
+                "until": base + 30 + 900,
+                "timeouts_in_a_row": 0,
+            }]),
+            json!({ "failing_sources": 2, "failing_clients": 0 }),
+        ),
+        (
+            status,
+            body["attention"]["source_sitting_out"].clone(),
+            body["settings_health"].clone(),
+        ),
+        "an enabled indexer whose third search in a row failed, or whose probe failed, sits \
+         out and counts as failing at once; Home lists it once its run is six hours old; one \
+         that answered since, or is disabled, is neither",
+    );
+}
+
+#[tokio::test]
+async fn an_indexer_benched_for_timing_out_says_so_with_its_run() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    h.indexer("RuTracker", true, "healthy").await;
+    let last = now() - 60;
+    let base = last - 7 * 3_600;
+    for at in [base - 20, base - 10, base, last] {
+        h.searched(
+            at,
+            &[IndexerSearchOutcome {
+                indexer_id: 1,
+                kind: SearchOutcomeKind::TimedOut,
+                cache: None,
+                duration: Duration::from_secs(28),
+            }],
+        )
+        .await;
+    }
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([{
+                "indexer_id": 1,
+                "name": "RuTracker",
+                "cause": "timed_out",
+                "since": base,
+                "until": last + 240,
+                "timeouts_in_a_row": 4,
+            }]),
+            json!(1),
+        ),
+        (
+            status,
+            body["attention"]["source_sitting_out"].clone(),
+            body["settings_health"]["failing_sources"].clone(),
+        ),
+        "a source benched for timing out for six hours serves its cause and its run of \
+         timeouts, and counts as failing",
+    );
+}
+
+#[tokio::test]
+async fn every_typed_failure_counts_toward_a_failing_source_and_a_cut_never_does() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    h.indexer("RuTracker", true, "healthy").await;
+    h.indexer("slskd", true, "healthy").await;
+    let base = now() - DAY;
+    let searches = [
+        (SearchOutcomeKind::Challenged, SearchOutcomeKind::Malformed),
+        (SearchOutcomeKind::Cut, SearchOutcomeKind::Cut),
+        (SearchOutcomeKind::AuthRefused, SearchOutcomeKind::Cut),
+        (SearchOutcomeKind::Unreachable, SearchOutcomeKind::Cut),
+    ];
+    for (at, (first, second)) in (base..).step_by(10).zip(searches) {
+        let outcome = |indexer_id, kind| IndexerSearchOutcome {
+            indexer_id,
+            kind,
+            cache: None,
+            duration: Duration::from_secs(2),
+        };
+        h.searched(at, &[outcome(1, first), outcome(2, second)])
+            .await;
+    }
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([{
+                "indexer_id": 1,
+                "name": "RuTracker",
+                "cause": "unreachable",
+                "since": base + 30,
+                "until": base + 30 + 900,
+                "timeouts_in_a_row": 0,
+            }]),
+            json!(1),
+        ),
+        (
+            status,
+            body["attention"]["source_sitting_out"].clone(),
+            body["settings_health"]["failing_sources"].clone(),
+        ),
+        "a challenge, a refused login and an unreachable host make three failed searches in a \
+         row, and the run takes the newest cause; a cut search never counts as a failure",
+    );
+}
+
+#[tokio::test]
+async fn rate_limited_searches_never_make_a_failing_source() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    h.indexer("The Pirate Bay", true, "healthy").await;
+    let base = now() - DAY;
+    for at in [base, base + 10, base + 20, base + 30] {
+        h.searched(
+            at,
+            &[IndexerSearchOutcome {
+                indexer_id: 1,
+                kind: SearchOutcomeKind::RateLimited,
+                cache: None,
+                duration: Duration::from_secs(3),
+            }],
+        )
+        .await;
+    }
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (StatusCode::OK, json!(0)),
+        (status, body["settings_health"]["failing_sources"].clone()),
+        "a tracker that keeps slowing cider down is waited out, not broken",
+    );
+}
+
+#[tokio::test]
+async fn a_source_slowed_down_is_never_listed_however_long_its_wait_holds() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let now = now();
+    for (id, name, since, until) in [
+        (1, "The Pirate Bay", now - 6 * 3_600, now + 600),
+        (2, "RuTracker", now - 6 * 3_600 + 60, now + 600),
+        (3, "Waited out", now - 7 * 3_600, now - 1),
+    ] {
+        h.indexer(name, true, "healthy").await;
+        h.storage
+            .sit_outs()
+            .note_search(
+                since,
+                &[SearchDial {
+                    outcome: IndexerSearchOutcome {
+                        indexer_id: id,
+                        kind: SearchOutcomeKind::RateLimited,
+                        cache: None,
+                        duration: Duration::from_secs(3),
+                    },
+                    reason: "indexer rate limited".to_owned(),
+                    retry_after: Some(Duration::from_secs(
+                        u64::try_from(until - since).expect("a wait"),
+                    )),
+                }],
+            )
+            .await
+            .expect("throttle");
+    }
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (StatusCode::OK, json!([]), json!(0)),
+        (
+            status,
+            body["attention"]["source_sitting_out"].clone(),
+            body["settings_health"]["failing_sources"].clone(),
+        ),
+        "a source its site slows down is cider waiting it out, so Home lists none of \
+         them, six hours old or not, and counts none as failing",
+    );
+}
+
+#[tokio::test]
+async fn the_downloads_screen_totals_typed_grabs_that_ended_in_30_days() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let target = |kind, id| Some(GrabTarget { kind, id });
+    h.ended_grab(
+        target(GrabTargetKind::Movie, 7),
+        "movie",
+        GrabStatus::Imported,
+        now() - DAY,
+    )
+    .await;
+    h.ended_grab(
+        target(GrabTargetKind::Series, 8),
+        "series",
+        GrabStatus::Failed,
+        now() - DAY,
+    )
+    .await;
+    h.ended_grab(
+        target(GrabTargetKind::Album, 9),
+        "album",
+        GrabStatus::Failed,
+        now() - 2 * DAY,
+    )
+    .await;
+    h.ended_grab(None, "untargeted", GrabStatus::Imported, now() - DAY)
+        .await;
+    h.ended_grab(
+        target(GrabTargetKind::Album, 9),
+        "old",
+        GrabStatus::Failed,
+        now() - 31 * DAY,
+    )
+    .await;
+
+    let (status, body) = h.get("/api/downloads", Some(&bearer)).await;
+
+    assert_eq!(
+        (StatusCode::OK, json!({ "imported": 1, "failed": 2 })),
+        (status, body["last_30_days"].clone()),
+        "grabs made for a library title that ended in the last 30 days count by how they \
+         ended; an untargeted grab and an older one do not",
+    );
+}
+
+#[tokio::test]
+async fn home_leaves_out_a_root_folder_whose_copies_were_accepted() {
+    use cider_api::{HardlinkCheck, HardlinkVerdict};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let library = TempDir::new().expect("library dir");
+    let path = library.path().to_string_lossy().into_owned();
+    let root = seed_missing_movie(&h, &path).await;
+    h.hub.set_hardlinks(vec![HardlinkCheck {
+        client: "qBittorrent".to_owned(),
+        root_folder_id: root,
+        root: path.clone(),
+        downloads: Some("/downloads".to_owned()),
+        verdict: HardlinkVerdict::Copies,
+    }]);
+    let (_, before) = h.get("/api/home", Some(&bearer)).await;
+
+    let accept = h
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/root-folders/{root}/accept-copies"))
+                .header("authorization", bearer.as_str())
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+        .status();
+    let (_, after) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            json!([{ "root_folder_id": root, "path": path, "clients": ["qBittorrent"] }]),
+            StatusCode::OK,
+            json!([]),
+        ),
+        (
+            before["attention"]["hardlinks_unavailable"].clone(),
+            accept,
+            after["attention"]["hardlinks_unavailable"].clone(),
+        ),
+        "a root folder some client copies into shows on Home until its copies are accepted",
+    );
+}

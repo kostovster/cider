@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT f.track_id AS \"track_id!: i64\"\n               FROM track_files f\n               JOIN tracks t ON t.id = f.track_id\n               WHERE t.album_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "track_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "track_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "813496e04968a5a5e9b8a7d3f8e007ca3f4238cdd38a542be7310f60a2df54a5"
+}

@@ -1,0 +1,1485 @@
+//! Album persistence — the releases of an artist cider tracks.
+//!
+//! An `albums` row's `artist_id` is `ON DELETE CASCADE`, so an artist's albums are
+//! removed with the artist.
+
+use std::collections::HashMap;
+
+use cider_core::{
+    Album, AlbumEdition, EditionExtra, GrabTargetKind, MbId, QualityTier, ReleaseType,
+};
+use jiff::Timestamp;
+use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection};
+
+use super::convert::{
+    datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb, str_to_mb_opt, str_to_quality_opt,
+    unix_to_datetime, unix_to_datetime_opt, write_error,
+};
+use super::grab_history::GrabTarget;
+use super::search_outcome::{self, CycleItems, SearchCycle};
+use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
+use crate::error::StorageError;
+use crate::pool::Pool;
+
+/// Two albums of one artist that are one work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneWorkPair {
+    pub lower: i64,
+    pub higher: i64,
+}
+
+/// A merge of two albums of one artist: `removed` goes, `kept` stays in its
+/// place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlbumMerge {
+    pub kept: i64,
+    pub removed: i64,
+}
+
+/// Input to [`AlbumRepo::create`]. Carries everything but the surrogate key,
+/// which the database assigns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAlbum {
+    /// Owning artist.
+    pub artist_id: i64,
+    /// MusicBrainz release-group identifier, when linked — unique across the
+    /// library.
+    pub mb_id: Option<MbId>,
+    /// Display title.
+    pub title: String,
+    /// What kind of release this is.
+    pub release_type: ReleaseType,
+    /// Release date, when known.
+    pub released_at: Option<Timestamp>,
+    /// Whether the search loop includes this album.
+    pub monitored: bool,
+}
+
+/// Partial update for [`AlbumRepo::update`] (PATCH semantics).
+///
+/// A `None` field leaves the column unchanged; a `Some` replaces it. Identity
+/// fields (`artist_id`, `mb_id`) are not editable here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlbumUpdate {
+    /// New title, or `None` to leave unchanged.
+    pub title: Option<String>,
+    /// New release type, or `None` to leave unchanged.
+    pub release_type: Option<ReleaseType>,
+    /// New monitored flag, or `None` to leave unchanged.
+    pub monitored: Option<bool>,
+}
+
+/// An album's title and its artist's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumTitle {
+    pub title: String,
+    pub artist: String,
+}
+
+/// Album counts for one artist.
+///
+/// Carries an artist's total album count across the discography and how many of
+/// those are monitored, keyed by `artist_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlbumCounts {
+    /// Total albums for the artist.
+    pub total: u32,
+    /// Albums with the monitored flag set.
+    pub monitored: u32,
+}
+
+/// Per-artist album-state rollup inputs.
+///
+/// The artist's unified library state is the worst of its **monitored**
+/// albums' states. `albums_missing_released_tracks` (released, has tracks, ≥1 track file-less)
+/// makes the artist `missing`; `albums_future_or_trackless` (future `released_at`
+/// or no tracks yet) makes it `upcoming`. An artist with neither, and no
+/// downloading album, reads `available`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArtistAlbumRollupCounts {
+    /// Monitored albums across the artist's discography (unmonitored excluded).
+    pub monitored_album_total: u32,
+    /// Monitored, released (past/NULL `released_at`), tracked albums with at
+    /// least one file-less track — the wanted-now count that reads `missing`.
+    pub albums_missing_released_tracks: u32,
+    /// Monitored albums that are future-dated (`released_at > now`) or have no
+    /// tracks yet — the not-yet-actionable count that reads `upcoming`.
+    pub albums_future_or_trackless: u32,
+}
+
+/// Per-album track facets.
+///
+/// Carries an album's total track count and how many of those tracks have at
+/// least one imported file, keyed by `album_id`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AlbumTrackFacets {
+    /// Total tracks on the album.
+    pub total: u32,
+    /// Tracks with at least one imported file.
+    pub have: u32,
+}
+
+/// The imported files backing an album's tracks, summed up: the file count, the
+/// total size, the most recent import time and the dominant quality tier.
+///
+/// `dominant_quality` is the classified tier carried by the most files; a file
+/// whose `quality` column is NULL casts no vote. A frequency tie is broken
+/// deterministically in favour of the higher-ranked [`QualityTier`] (its derived
+/// `Ord`), so the result never depends on row order. An album whose files are
+/// all unclassified (or that has no files) reports `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlbumFileAggregate {
+    /// Total imported files across the album's tracks.
+    pub track_file_count: u32,
+    /// Summed size of those files, in bytes.
+    pub total_size_bytes: u64,
+    /// The most recent import time across those files, when any exist.
+    pub latest_imported_at: Option<Timestamp>,
+    /// The quality tier carried by the most files, when any file is classified.
+    pub dominant_quality: Option<QualityTier>,
+}
+
+/// An album with its owning artist's display name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumWithArtist {
+    /// The album.
+    pub album: Album,
+    /// The owning artist's display name.
+    pub artist_name: String,
+    /// When the automatic search last searched the album, if it ever did.
+    pub last_search_at: Option<Timestamp>,
+}
+
+/// An album released inside a window, with its artist's name and how many
+/// tracks it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumRelease {
+    pub album: Album,
+    pub released_at: Timestamp,
+    pub artist_name: String,
+    /// Its tracks, not counting those off its standard edition.
+    pub track_count: u32,
+}
+
+#[derive(FromRow)]
+struct AlbumRow {
+    id: i64,
+    artist_id: i64,
+    mb_id: Option<String>,
+    title: String,
+    release_type: String,
+    released_at: Option<i64>,
+    monitored: bool,
+    cover_art_url: Option<String>,
+}
+
+#[derive(FromRow)]
+struct AlbumWithArtistRow {
+    #[sqlx(flatten)]
+    album: AlbumRow,
+    artist_name: String,
+    last_search_at: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct AlbumReleaseRow {
+    #[sqlx(flatten)]
+    album: AlbumRow,
+    released_at: i64,
+    artist_name: String,
+    track_count: i64,
+}
+
+/// Persistence for the `albums` table.
+pub struct AlbumRepo<'a> {
+    pool: &'a Pool,
+}
+
+impl<'a> AlbumRepo<'a> {
+    /// Bind a repo to `pool`.
+    #[must_use]
+    pub const fn new(pool: &'a Pool) -> Self {
+        Self { pool }
+    }
+
+    /// Insert an album and return the stored row.
+    ///
+    /// The Cover Art Archive `cover_art_url` is derived here from the album's
+    /// `mb_id` (a pure, network-free derivation) rather than supplied by the
+    /// caller, so no create path can forget it; it is `NULL` when `mb_id` is
+    /// absent.
+    ///
+    /// # Errors
+    /// [`StorageError::AlreadyExists`] if the `mb_id` is already tracked (the
+    /// UNIQUE constraint), [`StorageError::MalformedData`] if a read-back row is
+    /// inconsistent, or [`StorageError::Query`] on any other query failure (an
+    /// unknown `artist_id` violates the FK).
+    pub async fn create(&self, album: &NewAlbum) -> Result<Album, StorageError> {
+        let mb_id = album.mb_id.as_ref().map(|id| id.as_str().to_owned());
+        let release_type = album.release_type.as_str();
+        let released_at = album.released_at.map(datetime_to_unix);
+        let cover_art_url = album
+            .mb_id
+            .as_ref()
+            .map(cider_core::release_group_cover_art_url);
+        let row = sqlx::query_as!(
+            AlbumRow,
+            r#"INSERT INTO albums
+                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+               RETURNING
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String""#,
+            album.artist_id,
+            mb_id,
+            album.title,
+            release_type,
+            released_at,
+            album.monitored,
+            cover_art_url,
+        )
+        .fetch_one(self.pool.write())
+        .await
+        .map_err(|err| write_error(err, &format!("album {}", album.title)))?;
+        Self::decode_row(row)
+    }
+
+    /// Fetch an album by surrogate id, or `None` if absent.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn by_id(&self, id: i64) -> Result<Option<Album>, StorageError> {
+        let row = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums WHERE id = ?1"#,
+            id,
+        )
+        .fetch_optional(self.pool.read())
+        .await?;
+        row.map(Self::decode_row).transpose()
+    }
+
+    /// Fetch an album by its MusicBrainz id, or `None` if absent.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn by_mb_id(&self, mb_id: &MbId) -> Result<Option<Album>, StorageError> {
+        let mb = mb_id.as_str();
+        let row = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums WHERE mb_id = ?1"#,
+            mb,
+        )
+        .fetch_optional(self.pool.read())
+        .await?;
+        row.map(Self::decode_row).transpose()
+    }
+
+    /// List every album of `artist_id`, title then id.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn by_artist(&self, artist_id: i64) -> Result<Vec<Album>, StorageError> {
+        let rows = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums WHERE artist_id = ?1 ORDER BY title, id"#,
+            artist_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
+    /// The albums of `artist_id` the track refresh still has to (re)fill, title
+    /// then id, each with a release-group `mb_id`: the monitored or track-holding
+    /// ones without a `tracks_refreshed_at` stamp, and the monitored track-less
+    /// ones whose artist's discography was checked after their stamp.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn track_refresh_candidates(
+        &self,
+        artist_id: i64,
+    ) -> Result<Vec<Album>, StorageError> {
+        let rows = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   a.id AS "id!: i64",
+                   a.artist_id AS "artist_id!: i64",
+                   a.mb_id AS "mb_id?: String",
+                   a.title,
+                   a.release_type,
+                   a.released_at AS "released_at?: i64",
+                   a.monitored AS "monitored!: bool",
+                   a.cover_art_url AS "cover_art_url?: String"
+               FROM albums a
+               JOIN artists ar ON ar.id = a.artist_id
+               WHERE a.artist_id = ?1
+                 AND a.mb_id IS NOT NULL
+                 AND ((a.tracks_refreshed_at IS NULL
+                       AND (a.monitored = 1
+                            OR EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)))
+                      OR (a.tracks_refreshed_at < ar.discography_checked_at
+                          AND a.monitored = 1
+                          AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)))
+               ORDER BY a.title, a.id"#,
+            artist_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
+    /// The monitored albums of `artist_id` the track refresh still has to
+    /// compare with their standard edition, title then id: those with a
+    /// release-group `mb_id`, a `tracks_refreshed_at` stamp, at least one track
+    /// and no `edition_judged_at` stamp. An album without a
+    /// `tracks_refreshed_at` stamp is left to
+    /// [`Self::track_refresh_candidates`], whose refresh compares it too.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn edition_judge_candidates(
+        &self,
+        artist_id: i64,
+    ) -> Result<Vec<Album>, StorageError> {
+        let rows = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   a.id AS "id!: i64",
+                   a.artist_id AS "artist_id!: i64",
+                   a.mb_id AS "mb_id?: String",
+                   a.title,
+                   a.release_type,
+                   a.released_at AS "released_at?: i64",
+                   a.monitored AS "monitored!: bool",
+                   a.cover_art_url AS "cover_art_url?: String"
+               FROM albums a
+               WHERE a.artist_id = ?1
+                 AND a.monitored = 1
+                 AND a.mb_id IS NOT NULL
+                 AND a.tracks_refreshed_at IS NOT NULL
+                 AND a.edition_judged_at IS NULL
+                 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)
+               ORDER BY a.title, a.id"#,
+            artist_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
+    /// Which release album `id`'s tracklist came from; `None` when no album
+    /// has `id`.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a stored release id that is no
+    /// MusicBrainz id, or [`StorageError::Query`] on a query failure.
+    pub async fn edition(&self, id: i64) -> Result<Option<AlbumEdition>, StorageError> {
+        let row = sqlx::query_scalar!(
+            r#"SELECT release_mb_id AS "release_mb_id?: String" FROM albums WHERE id = ?1"#,
+            id,
+        )
+        .fetch_optional(self.pool.read())
+        .await?;
+        row.map(|release| {
+            str_to_mb_opt(release)
+                .map(|release| release.map_or(AlbumEdition::Standard, AlbumEdition::Release))
+        })
+        .transpose()
+    }
+
+    /// Stamp album `id`'s `tracks_refreshed_at` with `refreshed_at`, taking it
+    /// out of [`Self::track_refresh_candidates`], a track-less one until its
+    /// artist's next discography check. A missing album is a no-op.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn mark_tracks_refreshed(
+        &self,
+        id: i64,
+        refreshed_at: Timestamp,
+    ) -> Result<(), StorageError> {
+        let stamp = datetime_to_unix(refreshed_at);
+        sqlx::query!(
+            "UPDATE albums SET tracks_refreshed_at = ?2 WHERE id = ?1",
+            id,
+            stamp,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    /// Every album across the library joined with its owning artist's display
+    /// name, title then id.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn list_all_with_artist(&self) -> Result<Vec<AlbumWithArtist>, StorageError> {
+        // The read uses the runtime query API so the `albums`-plus-`artists` projection stays out of the compile-time `.sqlx` cache alongside the other music aggregates.
+        let mut builder = QueryBuilder::new(
+            "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
+                 a.released_at, a.monitored, a.cover_art_url, a.last_search_at, \
+                 ar.name AS artist_name \
+             FROM albums a \
+             JOIN artists ar ON a.artist_id = ar.id \
+             ORDER BY a.title, a.id",
+        );
+        let rows = builder
+            .build_query_as::<AlbumWithArtistRow>()
+            .fetch_all(self.pool.read())
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(AlbumWithArtist {
+                    album: Self::decode_row(row.album)?,
+                    artist_name: row.artist_name,
+                    last_search_at: unix_to_datetime_opt(
+                        row.last_search_at,
+                        "albums.last_search_at",
+                    )?,
+                })
+            })
+            .collect()
+    }
+
+    /// Albums released in `[start, end)`, oldest release first, each with its
+    /// artist's name and track count.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn releases_between(
+        &self,
+        start: Timestamp,
+        end: Timestamp,
+    ) -> Result<Vec<AlbumRelease>, StorageError> {
+        let mut builder = QueryBuilder::new(
+            "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
+                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name, \
+                 (SELECT COUNT(*) FROM tracks t \
+                  WHERE t.album_id = a.id AND t.edition_extra IS NOT ",
+        );
+        builder.push_bind(EditionExtra::Optional.as_str());
+        builder.push(
+            ") AS track_count \
+             FROM albums a \
+             JOIN artists ar ON a.artist_id = ar.id \
+             WHERE a.released_at >= ",
+        );
+        builder.push_bind(datetime_to_unix(start));
+        builder.push(" AND a.released_at < ");
+        builder.push_bind(datetime_to_unix(end));
+        builder.push(" ORDER BY a.released_at, a.id");
+        let rows = builder
+            .build_query_as::<AlbumReleaseRow>()
+            .fetch_all(self.pool.read())
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(AlbumRelease {
+                    album: Self::decode_row(row.album)?,
+                    released_at: unix_to_datetime(row.released_at, "released_at")?,
+                    artist_name: row.artist_name,
+                    track_count: i64_to_u32(row.track_count, "album track count")?,
+                })
+            })
+            .collect()
+    }
+
+    /// The number of albums in the library.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn count(&self) -> Result<u64, StorageError> {
+        sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: u32" FROM albums"#)
+            .fetch_one(self.pool.read())
+            .await
+            .map(u64::from)
+            .map_err(StorageError::from)
+    }
+
+    /// Album counts for `artist_ids`: total albums and how many are monitored,
+    /// keyed by `artist_id`.
+    ///
+    /// An artist with no albums
+    /// (or one not in the database) has no entry in the returned map; the caller
+    /// defaults its counts to `0`/`0`. An empty `artist_ids` slice returns an empty
+    /// map without touching the database.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn list_counts_for_artists(
+        &self,
+        artist_ids: &[i64],
+    ) -> Result<HashMap<i64, AlbumCounts>, StorageError> {
+        if artist_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut builder = QueryBuilder::new(
+            "SELECT artist_id, COUNT(*) AS total, \
+                 COALESCE(SUM(monitored), 0) AS monitored \
+             FROM albums WHERE artist_id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in artist_ids {
+            separated.push_bind(*id);
+        }
+        builder.push(") GROUP BY artist_id");
+        let rows = builder
+            .build_query_as::<(i64, i64, i64)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        rows.into_iter()
+            .map(|(artist_id, total, monitored)| {
+                Ok((
+                    artist_id,
+                    AlbumCounts {
+                        total: i64_to_u32(total, "album total")?,
+                        monitored: i64_to_u32(monitored, "monitored albums")?,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Per-artist album-state rollup inputs for `artist_ids`, keyed by
+    /// `artist_id` (returned as [`ArtistAlbumRollupCounts`]): the monitored album
+    /// total plus the missing-shaped and upcoming-shaped monitored-album counts
+    /// the unified library state needs to roll an artist up to `missing`
+    /// vs `upcoming`, in one aggregate pass. Unmonitored albums are excluded,
+    /// and so is an [`EditionExtra::Optional`] track from the file-less tracks
+    /// that make an album missing-shaped.
+    /// `now_unix` splits future from released; a NULL `released_at` counts as
+    /// released. An artist with no monitored albums has no entry in the map. An
+    /// empty `artist_ids` slice returns an empty map without touching the
+    /// database.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn album_rollup_for_artists(
+        &self,
+        artist_ids: &[i64],
+        now_unix: i64,
+    ) -> Result<HashMap<i64, ArtistAlbumRollupCounts>, StorageError> {
+        if artist_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut builder = QueryBuilder::new(
+            "SELECT a.artist_id AS artist_id, COUNT(*) AS monitored_album_total, \
+                 SUM(CASE WHEN \
+                     (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) > 0 \
+                     AND (a.released_at IS NULL OR a.released_at <= ",
+        );
+        builder.push_bind(now_unix);
+        builder.push(
+            ") AND (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id \
+                     AND t.edition_extra IS NOT ",
+        );
+        builder.push_bind(EditionExtra::Optional.as_str());
+        builder.push(
+            " AND NOT EXISTS ( \
+                         SELECT 1 FROM track_files tf WHERE tf.track_id = t.id \
+                     )) > 0 \
+                 THEN 1 ELSE 0 END) AS albums_missing_released_tracks, \
+                 SUM(CASE WHEN \
+                     (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) = 0 \
+                     OR (a.released_at > ",
+        );
+        builder.push_bind(now_unix);
+        builder.push(
+            " AND (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id \
+                     AND t.edition_extra IS NOT ",
+        );
+        builder.push_bind(EditionExtra::Optional.as_str());
+        builder.push(
+            " AND NOT EXISTS ( \
+                         SELECT 1 FROM track_files tf WHERE tf.track_id = t.id \
+                     )) > 0) \
+                 THEN 1 ELSE 0 END) AS albums_future_or_trackless \
+             FROM albums a WHERE a.monitored = 1 AND a.artist_id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in artist_ids {
+            separated.push_bind(*id);
+        }
+        builder.push(") GROUP BY a.artist_id");
+        let rows = builder
+            .build_query_as::<(i64, i64, i64, i64)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                let (
+                    artist_id,
+                    monitored_album_total,
+                    albums_missing_released_tracks,
+                    albums_future_or_trackless,
+                ) = row;
+                Ok((
+                    artist_id,
+                    ArtistAlbumRollupCounts {
+                        monitored_album_total: i64_to_u32(
+                            monitored_album_total,
+                            "monitored album total",
+                        )?,
+                        albums_missing_released_tracks: i64_to_u32(
+                            albums_missing_released_tracks,
+                            "albums missing released tracks",
+                        )?,
+                        albums_future_or_trackless: i64_to_u32(
+                            albums_future_or_trackless,
+                            "albums future or trackless",
+                        )?,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// A representative album cover per artist — the newest album (by
+    /// `released_at`, nulls last) that carries a Cover Art Archive URL — for
+    /// artists whose Wikidata portrait enrichment resolved nothing. Only artists
+    /// with at least one covered album appear in the map. An empty slice returns
+    /// an empty map without touching the database.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn cover_fallbacks_for_artists(
+        &self,
+        artist_ids: &[i64],
+    ) -> Result<HashMap<i64, String>, StorageError> {
+        if artist_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        // One row per artist: the newest covered album wins. `released_at DESC`
+        // with a NULL-guard first sort keeps dated albums ahead of undated ones.
+        let mut builder = QueryBuilder::new(
+            "SELECT artist_id, cover_art_url FROM (\
+                 SELECT artist_id, cover_art_url, \
+                     ROW_NUMBER() OVER (\
+                         PARTITION BY artist_id \
+                         ORDER BY released_at IS NULL, released_at DESC, id DESC\
+                     ) AS rn \
+                 FROM albums \
+                 WHERE cover_art_url IS NOT NULL AND artist_id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in artist_ids {
+            separated.push_bind(*id);
+        }
+        builder.push(")) WHERE rn = 1");
+        let rows = builder
+            .build_query_as::<(i64, String)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// The owning `artist_id` of each album in `album_ids`, keyed by album id.
+    /// An album
+    /// id with no row (a grab whose album was deleted mid-download) has no entry;
+    /// the caller leaves that item's `artist_id` `None`. An empty slice returns
+    /// an empty map without touching the database.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn artists_for(&self, album_ids: &[i64]) -> Result<HashMap<i64, i64>, StorageError> {
+        if album_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut builder = QueryBuilder::new("SELECT id, artist_id FROM albums WHERE id IN (");
+        let mut separated = builder.separated(", ");
+        for id in album_ids {
+            separated.push_bind(*id);
+        }
+        builder.push(")");
+        let rows = builder
+            .build_query_as::<(i64, i64)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// When the track refresh compared each of `album_ids` with its standard
+    /// edition (`edition_judged_at`), keyed by album id. An album not compared
+    /// yet, or no album at all, has no entry; an empty `album_ids` reads
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a stored time out of range, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn edition_judged_at(
+        &self,
+        album_ids: &[i64],
+    ) -> Result<HashMap<i64, Timestamp>, StorageError> {
+        if album_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids = serde_json::to_string(album_ids)?;
+        sqlx::query!(
+            r#"SELECT id AS "id!: i64", edition_judged_at AS "edition_judged_at!: i64"
+               FROM albums
+               WHERE edition_judged_at IS NOT NULL
+                 AND id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?
+        .into_iter()
+        .map(|row| {
+            unix_to_datetime(row.edition_judged_at, "albums.edition_judged_at")
+                .map(|judged_at| (row.id, judged_at))
+        })
+        .collect()
+    }
+
+    /// Track facets for `album_ids`: the count of tracks that count toward the
+    /// album being wanted — every track but an [`EditionExtra::Optional`] one —
+    /// and how many of those tracks have at least one imported file, keyed by
+    /// `album_id`.
+    ///
+    /// `have` counts *tracks* that have a file, not files: a track backed by two
+    /// files still counts once, so `have <= total` always holds. An album with no such tracks (or one not in the
+    /// database) has no entry in the returned map; the caller defaults its facets to `0`/`0`.
+    /// An empty `album_ids` slice returns an empty map without touching the
+    /// database.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn list_track_facets_for_albums(
+        &self,
+        album_ids: &[i64],
+    ) -> Result<HashMap<i64, AlbumTrackFacets>, StorageError> {
+        if album_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        // The query is a `LEFT JOIN` with `COUNT(DISTINCT …)` over both legs rather than a plain `COUNT`, which would inflate `total` per extra file and let `have` exceed `total`.
+        let mut builder = QueryBuilder::new(
+            "SELECT t.album_id, COUNT(DISTINCT t.id) AS total, \
+                 COUNT(DISTINCT tf.track_id) AS have \
+             FROM tracks t \
+             LEFT JOIN track_files tf ON tf.track_id = t.id \
+             WHERE t.edition_extra IS NOT ",
+        );
+        builder.push_bind(EditionExtra::Optional.as_str());
+        builder.push(" AND t.album_id IN (");
+        let mut separated = builder.separated(", ");
+        for id in album_ids {
+            separated.push_bind(*id);
+        }
+        builder.push(") GROUP BY t.album_id");
+        let rows = builder
+            .build_query_as::<(i64, i64, i64)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        rows.into_iter()
+            .map(|(album_id, total, have)| {
+                Ok((
+                    album_id,
+                    AlbumTrackFacets {
+                        total: i64_to_u32(total, "album track total")?,
+                        have: i64_to_u32(have, "album tracks with files")?,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Track-file aggregates for `album_ids`: the file count, summed size, most
+    /// recent import time, and dominant quality tier over every file backing an
+    /// album's tracks, keyed by `album_id`.
+    ///
+    /// The classified tier carried by the most files wins, a
+    /// frequency tie going to the higher-ranked [`QualityTier`] (its derived
+    /// `Ord`) so the result is order-independent. A file whose `quality` column is
+    /// NULL still counts toward the file count / size / latest-import roll-up but
+    /// casts no dominance vote; an album whose files are all unclassified reports
+    /// `None`. An album with no files (or one not in the database) has no entry in
+    /// the returned map; the caller defaults its aggregate. An empty `album_ids`
+    /// slice returns an empty map without touching the database.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on an unrecognised stored quality tier or a
+    /// count / size / timestamp that does not fit its domain type, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn list_file_aggregates_for_albums(
+        &self,
+        album_ids: &[i64],
+    ) -> Result<HashMap<i64, AlbumFileAggregate>, StorageError> {
+        if album_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut builder = QueryBuilder::new(
+            "SELECT t.album_id, tf.quality, COUNT(*) AS files, \
+                 COALESCE(SUM(tf.size_bytes), 0) AS size, \
+                 MAX(tf.imported_at) AS latest \
+             FROM track_files tf \
+             JOIN tracks t ON tf.track_id = t.id \
+             WHERE t.album_id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in album_ids {
+            separated.push_bind(*id);
+        }
+        builder.push(") GROUP BY t.album_id, tf.quality");
+        let rows = builder
+            .build_query_as::<(i64, Option<String>, i64, i64, i64)>()
+            .fetch_all(self.pool.read())
+            .await?;
+
+        let mut builders: HashMap<i64, AggregateBuilder> = HashMap::new();
+        for (album_id, quality, files, size, latest) in rows {
+            let files = i64_to_u32(files, "album file count")?;
+            let size = i64_to_u64(size)?;
+            let latest = unix_to_datetime(latest, "latest imported_at")?;
+            let quality = str_to_quality_opt(quality, "track_files")?;
+            let acc = builders.entry(album_id).or_default();
+            acc.add(files, size, latest, quality);
+        }
+        Ok(builders
+            .into_iter()
+            .map(|(album_id, acc)| (album_id, acc.finish()))
+            .collect())
+    }
+
+    /// Apply a partial update, writing only the fields it names, and return the
+    /// stored row, or `None` if no row has `id`.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn update(
+        &self,
+        id: i64,
+        update: &AlbumUpdate,
+    ) -> Result<Option<Album>, StorageError> {
+        let release_type = update.release_type.map(ReleaseType::as_str);
+        let row = sqlx::query_as!(
+            AlbumRow,
+            r#"UPDATE albums
+                   SET title = COALESCE(?2, title),
+                       release_type = COALESCE(?3, release_type),
+                       monitored = COALESCE(?4, monitored)
+                 WHERE id = ?1
+               RETURNING
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String""#,
+            id,
+            update.title,
+            release_type,
+            update.monitored,
+        )
+        .fetch_optional(self.pool.write())
+        .await?;
+        row.map(Self::decode_row).transpose()
+    }
+
+    /// Set album `id`'s `monitored` flag, leaving every other column as stored,
+    /// so a concurrent title or release-type write is never written over.
+    /// Returns whether the flag changed: `false` when no row has `id` or the
+    /// row already held `monitored`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn set_monitored(&self, id: i64, monitored: bool) -> Result<bool, StorageError> {
+        set_monitored_with(self.pool.write(), id, monitored).await
+    }
+
+    /// When the automatic search last searched each album of artist
+    /// `artist_id`, keyed by album id; an album never searched has no entry.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a stored time out of range, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn last_searched(
+        &self,
+        artist_id: i64,
+    ) -> Result<HashMap<i64, Timestamp>, StorageError> {
+        sqlx::query!(
+            r#"SELECT id AS "id!: i64", last_search_at AS "last_search_at!: i64"
+               FROM albums
+               WHERE artist_id = ?1 AND last_search_at IS NOT NULL"#,
+            artist_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?
+        .into_iter()
+        .map(|row| {
+            unix_to_datetime(row.last_search_at, "albums.last_search_at")
+                .map(|searched_at| (row.id, searched_at))
+        })
+        .collect()
+    }
+
+    /// The ids of the monitored albums holding a file on one track while
+    /// another track holds none, in id order.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn partly_filled(&self) -> Result<Vec<i64>, StorageError> {
+        sqlx::query_scalar(
+            "SELECT a.id FROM albums a
+              WHERE a.monitored = 1
+                AND EXISTS (SELECT 1 FROM tracks t JOIN track_files f ON f.track_id = t.id
+                             WHERE t.album_id = a.id)
+                AND EXISTS (SELECT 1 FROM tracks t
+                             WHERE t.album_id = a.id
+                               AND NOT EXISTS (SELECT 1 FROM track_files f
+                                                WHERE f.track_id = t.id))
+              ORDER BY a.id",
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
+    /// The ids of the albums holding a file, on any track, while a track that
+    /// makes its album wanted holds none, monitored or not, in id order.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn holding_files_missing_wanted(&self) -> Result<Vec<i64>, StorageError> {
+        let optional = EditionExtra::Optional.as_str();
+        Ok(sqlx::query_scalar!(
+            r#"SELECT a.id AS "id!: i64" FROM albums a
+               WHERE EXISTS (SELECT 1 FROM tracks t
+                               JOIN track_files f ON f.track_id = t.id
+                              WHERE t.album_id = a.id)
+                 AND EXISTS (SELECT 1 FROM tracks t
+                              WHERE t.album_id = a.id AND t.edition_extra IS NOT ?1
+                                AND NOT EXISTS (SELECT 1 FROM track_files f
+                                                 WHERE f.track_id = t.id))
+               ORDER BY a.id"#,
+            optional,
+        )
+        .fetch_all(self.pool.read())
+        .await?)
+    }
+
+    /// When the automatic search last searched album `id`; `None` when it
+    /// never did or no album has `id`.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a stored time out of range, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn last_search_at(&self, id: i64) -> Result<Option<Timestamp>, StorageError> {
+        let searched_at = sqlx::query_scalar!(
+            r#"SELECT last_search_at AS "last_search_at?: i64" FROM albums WHERE id = ?1"#,
+            id,
+        )
+        .fetch_optional(self.pool.read())
+        .await?
+        .flatten();
+        unix_to_datetime_opt(searched_at, "albums.last_search_at")
+    }
+
+    /// Stamp album `id`'s `last_search_at` at `searched_at`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn mark_searched(&self, id: i64, searched_at: Timestamp) -> Result<(), StorageError> {
+        let at = datetime_to_unix(searched_at);
+        sqlx::query!(
+            "UPDATE albums SET last_search_at = ?2 WHERE id = ?1",
+            id,
+            at,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    /// How many of album `id`'s own searches found nothing since an album grab
+    /// last gave one of its tracks a file; `None` when no album has `id`.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a stored count out of range, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn empty_search_cycles(&self, id: i64) -> Result<Option<u32>, StorageError> {
+        sqlx::query_scalar!(
+            r#"SELECT empty_search_cycles AS "cycles!: i64" FROM albums WHERE id = ?1"#,
+            id,
+        )
+        .fetch_optional(self.pool.read())
+        .await?
+        .map(|cycles| i64_to_u32(cycles, "albums.empty_search_cycles"))
+        .transpose()
+    }
+
+    /// Weigh one more loop search of album `id` on its empty-search count, as
+    /// `cycle` says.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn note_search_cycle(&self, id: i64, cycle: SearchCycle) -> Result<(), StorageError> {
+        search_outcome::note_search_cycle(self.pool, CycleItems::Albums, &[id], cycle).await
+    }
+
+    pub async fn count_empty_search_cycle(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query!(
+            "UPDATE albums SET empty_search_cycles = empty_search_cycles + 1 WHERE id = ?1",
+            id,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    pub async fn reset_empty_search_cycles(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query!(
+            "UPDATE albums SET empty_search_cycles = 0
+              WHERE id = ?1 AND empty_search_cycles <> 0",
+            id,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    /// Delete album `id` with its tracks, files and history, in one transaction
+    /// that retires its open grabs as failed and clears the album from every
+    /// grab, blocklist and refusal row naming it.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        let retired = remove_with(&mut tx, id).await?;
+        tx.commit().await?;
+        retired.log_left_on_client();
+        Ok(())
+    }
+
+    /// Delete album `id` as the operator does: everything an album delete
+    /// removes goes, and its release group, with every group merged into it, is
+    /// recorded as removed by the operator, in one transaction.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn delete_by_operator(&self, id: i64) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        sqlx::query(
+            "INSERT INTO deleted_release_groups (artist_id, mb_id, by_operator)
+             SELECT artist_id, mb_id, 1 FROM albums WHERE id = ?1 AND mb_id IS NOT NULL
+             ON CONFLICT (artist_id, mb_id) DO UPDATE SET by_operator = 1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE deleted_release_groups SET by_operator = 1 WHERE merged_into = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let retired = remove_with(&mut tx, id).await?;
+        tx.commit().await?;
+        retired.log_left_on_client();
+        Ok(())
+    }
+
+    /// The release groups of `artist_id`'s deleted albums.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn deleted_release_groups(&self, artist_id: i64) -> Result<Vec<MbId>, StorageError> {
+        sqlx::query_scalar!(
+            "SELECT mb_id FROM deleted_release_groups WHERE artist_id = ?1 ORDER BY mb_id",
+            artist_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?
+        .into_iter()
+        .map(str_to_mb)
+        .collect()
+    }
+
+    /// Mark each album of `artist_id` with a release group as left out of the
+    /// artist's discography when `listed` lacks its group, and as listed
+    /// otherwise; returns how many albums changed.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the groups cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn note_discography(
+        &self,
+        artist_id: i64,
+        listed: &[MbId],
+    ) -> Result<u64, StorageError> {
+        let listed = serde_json::to_string(&listed.iter().map(MbId::as_str).collect::<Vec<_>>())?;
+        let noted = sqlx::query!(
+            "UPDATE albums
+                SET left_out_of_discography = (mb_id NOT IN (SELECT value FROM json_each(?2)))
+              WHERE artist_id = ?1
+                AND mb_id IS NOT NULL
+                AND left_out_of_discography
+                    <> (mb_id NOT IN (SELECT value FROM json_each(?2)))",
+            artist_id,
+            listed,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(noted.rows_affected())
+    }
+
+    /// Whether the album of release group `release_group` under artist `artist`
+    /// was removed from the library by the operator and is not stored again:
+    /// the artist deleted, or the release group's album deleted under any artist.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn is_removed(
+        &self,
+        artist: &MbId,
+        release_group: &MbId,
+    ) -> Result<bool, StorageError> {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                        SELECT 1 FROM deleted_artists
+                         WHERE mb_id = ?1
+                           AND NOT EXISTS (SELECT 1 FROM artists WHERE mb_id = ?1))
+                 OR EXISTS (
+                        SELECT 1 FROM deleted_release_groups AS deleted
+                         WHERE deleted.mb_id = ?2
+                           AND deleted.by_operator = 1 AND deleted.merged_into IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM albums WHERE mb_id = ?2))",
+        )
+        .bind(artist.as_str())
+        .bind(release_group.as_str())
+        .fetch_one(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
+    /// The album holding release group `mb_id`: the one stored under it, else
+    /// the album a merge kept in place of the album that held it.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn holding(&self, mb_id: &MbId) -> Result<Option<Album>, StorageError> {
+        let mb = mb_id.as_str();
+        let row = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums
+               WHERE id = COALESCE(
+                   (SELECT id FROM albums WHERE mb_id = ?1),
+                   (SELECT merged_into FROM deleted_release_groups
+                     WHERE mb_id = ?1 AND merged_into IS NOT NULL
+                     ORDER BY artist_id LIMIT 1))"#,
+            mb,
+        )
+        .fetch_optional(self.pool.read())
+        .await?;
+        row.map(Self::decode_row).transpose()
+    }
+
+    /// The pairs of `artist_id`'s albums that are one work: each lists at least
+    /// one track, every track carries a recording, and the two carry the same
+    /// recordings one to one; in id order.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn one_work_pairs(&self, artist_id: i64) -> Result<Vec<OneWorkPair>, StorageError> {
+        let pairs = sqlx::query!(
+            r#"WITH works AS (
+                   SELECT t.album_id AS album_id,
+                          group_concat(t.mb_id, ' ' ORDER BY t.mb_id) AS recordings
+                     FROM tracks t JOIN albums a ON a.id = t.album_id
+                    WHERE a.artist_id = ?1
+                    GROUP BY t.album_id
+                   HAVING count(t.mb_id) = count(*)
+               )
+               SELECT one.album_id AS "lower!: i64", other.album_id AS "higher!: i64"
+                 FROM works one
+                 JOIN works other
+                   ON other.recordings = one.recordings AND one.album_id < other.album_id
+                ORDER BY one.album_id, other.album_id"#,
+            artist_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(pairs
+            .into_iter()
+            .map(|pair| OneWorkPair {
+                lower: pair.lower,
+                higher: pair.higher,
+            })
+            .collect())
+    }
+
+    /// Carry out `merge` in one transaction: retire the removed album's open
+    /// grabs, record its release group as merged into the album kept, monitor
+    /// the album kept when the removed one was, delete the removed one. `false`,
+    /// writing nothing, while the removed album holds a file or when the two are
+    /// not albums of one artist.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn merge_into(&self, merge: AlbumMerge) -> Result<bool, StorageError> {
+        debug_assert_ne!(
+            merge.removed, merge.kept,
+            "precondition: an album is never merged into itself"
+        );
+        let mut tx = self.pool.begin_immediate().await?;
+        let state = sqlx::query!(
+            r#"SELECT removed.monitored AS "monitored!: bool",
+                      EXISTS (SELECT 1 FROM track_files f JOIN tracks t ON t.id = f.track_id
+                               WHERE t.album_id = removed.id) AS "holds_files!: bool"
+                 FROM albums removed
+                 JOIN albums kept
+                   ON kept.id = ?2 AND kept.artist_id = removed.artist_id
+                WHERE removed.id = ?1"#,
+            merge.removed,
+            merge.kept,
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let retired = match state.filter(|state| !state.holds_files) {
+            Some(state) => {
+                if state.monitored {
+                    set_monitored_with(&mut *tx, merge.kept, true).await?;
+                }
+                sqlx::query!(
+                    "INSERT INTO deleted_release_groups (artist_id, mb_id, merged_into) \
+                     SELECT artist_id, mb_id, ?2 FROM albums WHERE id = ?1 AND mb_id IS NOT NULL \
+                     ON CONFLICT (artist_id, mb_id) \
+                     DO UPDATE SET merged_into = excluded.merged_into",
+                    merge.removed,
+                    merge.kept,
+                )
+                .execute(&mut *tx)
+                .await?;
+                Some(remove_with(&mut tx, merge.removed).await?)
+            }
+            None => None,
+        };
+        tx.commit().await?;
+        let merged = retired.is_some();
+        if let Some(retired) = retired {
+            retired.log_left_on_client();
+        }
+        Ok(merged)
+    }
+
+    /// The title and artist name of the albums among `ids`, by id; an absent id
+    /// is left out.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn titles_for(&self, ids: &[i64]) -> Result<HashMap<i64, AlbumTitle>, StorageError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut builder = QueryBuilder::new(
+            "SELECT al.id, al.title, ar.name FROM albums al \
+             JOIN artists ar ON ar.id = al.artist_id WHERE al.id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in ids {
+            separated.push_bind(*id);
+        }
+        builder.push(")");
+        let rows = builder
+            .build_query_as::<(i64, String, String)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, title, artist)| (id, AlbumTitle { title, artist }))
+            .collect())
+    }
+
+    /// The Cover Art Archive URLs for `ids`, keyed by album id, skipping albums
+    /// with no derived cover. An empty `ids` slice returns an empty map
+    /// without touching the database.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn covers_for(&self, ids: &[i64]) -> Result<HashMap<i64, String>, StorageError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut builder = QueryBuilder::new(
+            "SELECT id, cover_art_url FROM albums WHERE cover_art_url IS NOT NULL AND id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in ids {
+            separated.push_bind(*id);
+        }
+        builder.push(")");
+        let rows = builder
+            .build_query_as::<(i64, String)>()
+            .fetch_all(self.pool.read())
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Set (or clear) an album's derived Cover Art Archive URL.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn set_cover_art_url(&self, id: i64, url: Option<&str>) -> Result<(), StorageError> {
+        sqlx::query!(
+            "UPDATE albums SET cover_art_url = ?2 WHERE id = ?1",
+            id,
+            url
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    fn decode_row(row: AlbumRow) -> Result<Album, StorageError> {
+        let release_type = ReleaseType::parse(&row.release_type).ok_or_else(|| {
+            StorageError::MalformedData(format!(
+                "unknown album release_type {:?}",
+                row.release_type
+            ))
+        })?;
+        Ok(Album {
+            id: row.id,
+            artist_id: row.artist_id,
+            mb_id: str_to_mb_opt(row.mb_id)?,
+            title: row.title,
+            release_type,
+            released_at: unix_to_datetime_opt(row.released_at, "released_at")?,
+            monitored: row.monitored,
+            cover_art_url: row.cover_art_url,
+        })
+    }
+}
+
+#[derive(Default)]
+struct AggregateBuilder {
+    track_file_count: u32,
+    total_size_bytes: u64,
+    latest_imported_at: Option<Timestamp>,
+    dominant: Option<(QualityTier, u32)>,
+}
+
+impl AggregateBuilder {
+    fn add(&mut self, files: u32, size: u64, latest: Timestamp, quality: Option<QualityTier>) {
+        self.track_file_count = self.track_file_count.saturating_add(files);
+        self.total_size_bytes = self.total_size_bytes.saturating_add(size);
+        self.latest_imported_at = Some(
+            self.latest_imported_at
+                .map_or(latest, |current| current.max(latest)),
+        );
+        if let Some(tier) = quality {
+            let wins = match self.dominant {
+                Some((best_tier, best_files)) => (files, tier) > (best_files, best_tier),
+                None => true,
+            };
+            if wins {
+                self.dominant = Some((tier, files));
+            }
+        }
+    }
+
+    fn finish(self) -> AlbumFileAggregate {
+        AlbumFileAggregate {
+            track_file_count: self.track_file_count,
+            total_size_bytes: self.total_size_bytes,
+            latest_imported_at: self.latest_imported_at,
+            dominant_quality: self.dominant.map(|(tier, _files)| tier),
+        }
+    }
+}
+
+/// Set album `id`'s monitored flag through `executor`; returns whether it
+/// changed.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(super) async fn set_monitored_with<'executor, E>(
+    executor: E,
+    id: i64,
+    monitored: bool,
+) -> Result<bool, StorageError>
+where
+    E: Executor<'executor, Database = Sqlite>,
+{
+    let result = sqlx::query!(
+        "UPDATE albums SET monitored = ?2 WHERE id = ?1 AND monitored <> ?2",
+        id,
+        monitored,
+    )
+    .execute(executor)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+async fn remove_with(
+    conn: &mut SqliteConnection,
+    id: i64,
+) -> Result<RetiredOpenGrabs, StorageError> {
+    let deleted = DeletedTitle::One(GrabTarget {
+        kind: GrabTargetKind::Album,
+        id,
+    });
+    let retired = title_delete::retire_open(&mut *conn, deleted).await?;
+    sqlx::query!("DELETE FROM albums WHERE id = ?1", id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(retired)
+}

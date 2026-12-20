@@ -1,0 +1,41 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Звездный путь: Странные новые миры / Star Trek: Strange New Worlds / S2E1-10 of 10 (Крис Фишер, Аманда Роу, Энди Армаганян) [2023, США, фантастика, боевик, приключения, HEVC, HDR10+, Dolby Vision, WEB-DL 2160p] + Original + )"
+input_file: crates/cider-parser/tests/corpus/tv/star-trek-strange-new-worlds-s2e1-10-of-10-2023-hevc-hdr10-dolby-visio-e0d81de4.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2023,
+    ),
+    season: Some(
+        2,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: false,
+        },
+    ),
+}

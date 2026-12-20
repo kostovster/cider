@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Grateful Dead 1977-05-08 Barton Hall Cornell SBD FLAC etree
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/grateful-dead-1977-05-08-barton-hall-cornell-sbd-flac-etree-68ecfae0.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        1977,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

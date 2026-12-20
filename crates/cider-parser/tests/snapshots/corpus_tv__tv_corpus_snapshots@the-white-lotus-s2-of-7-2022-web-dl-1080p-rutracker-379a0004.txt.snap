@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "The White Lotus / S2 / : 1-7 7 [2022, WEB-DL 1080p] MVO + MVO (LostFilm) + MVO (AlexFilm) + MVO (HDrezka) + MVO (TVShows) + Original + Sub (Rus, Eng)"
+input_file: crates/cider-parser/tests/corpus/tv/the-white-lotus-s2-of-7-2022-web-dl-1080p-rutracker-379a0004.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2022,
+    ),
+    season: Some(
+        2,
+    ),
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

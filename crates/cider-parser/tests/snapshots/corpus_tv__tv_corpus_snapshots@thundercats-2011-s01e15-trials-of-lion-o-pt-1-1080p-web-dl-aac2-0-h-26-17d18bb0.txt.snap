@@ -1,0 +1,29 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Thundercats.2011.S01E15.Trials.of.Lion-O.Pt.1.1080p.WEB-DL.AAC2.0.H.264-iT00NZ
+input_file: crates/cider-parser/tests/corpus/tv/thundercats-2011-s01e15-trials-of-lion-o-pt-1-1080p-web-dl-aac2-0-h-26-17d18bb0.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "iT00NZ",
+    ),
+    year: Some(
+        2011,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        15,
+    ],
+    language: None,
+}

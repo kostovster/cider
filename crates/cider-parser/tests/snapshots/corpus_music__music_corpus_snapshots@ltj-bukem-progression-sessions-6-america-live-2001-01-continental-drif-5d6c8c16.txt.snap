@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: LTJ Bukem - Progression Sessions 6 - America Live 2001 - 01 - Continental Drift (vocal)
+input_file: crates/cider-parser/tests/corpus/music/ltj-bukem-progression-sessions-6-america-live-2001-01-continental-drif-5d6c8c16.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "vocal",
+    ),
+    year: Some(
+        2001,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

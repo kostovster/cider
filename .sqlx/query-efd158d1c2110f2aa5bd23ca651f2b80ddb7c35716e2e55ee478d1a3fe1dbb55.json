@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE track_history SET track_id = ?1 WHERE track_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "efd158d1c2110f2aa5bd23ca651f2b80ddb7c35716e2e55ee478d1a3fe1dbb55"
+}

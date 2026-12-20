@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Rookie S08E04 Cut and Run 1080p DSNP WEB-DL DDP5 1 H 264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s08e04-cut-and-run-1080p-dsnp-web-dl-ddp5-1-h-264-ntb-4714283c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        4,
+    ],
+    language: None,
+}

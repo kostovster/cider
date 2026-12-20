@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE track_files SET track_id = ?1\n                      WHERE id = ?2 AND track_id = ?3\n                        AND path >= ?4 AND path < ?5\n                        AND (?6 OR EXISTS (SELECT 1 FROM track_files kept\n                                            WHERE kept.track_id = ?3 AND kept.id <> ?2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "288a7977940163bd343475ce8d3c90049631934c52dafa61c1e3e88aff5ae71e"
+}

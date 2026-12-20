@@ -1,0 +1,86 @@
+{
+  "history": {
+    "total_size": "142 K",
+    "month_size": "142 K",
+    "week_size": "142 K",
+    "day_size": "142 K",
+    "slots": [
+      {
+        "completed": 1792406060,
+        "name": "Cider.PostProc.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "slow.sh",
+        "report": "",
+        "url": null,
+        "status": "Running",
+        "nzo_id": "e97512d1-8f11-47d8-95b3-1419eb6e77b9",
+        "storage": "",
+        "path": "/config/Downloads/incomplete/Cider.PostProc.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              ""
+            ]
+          },
+          {
+            "name": "Servers",
+            "actions": [
+              "stub=4 KB"
+            ]
+          },
+          {
+            "name": "Repair",
+            "actions": [
+              "Trying RAR renamer",
+              "[Cider.PostProc.Movie.2024.1080p.WEB-DL.x264-GRP] No par2 sets"
+            ]
+          },
+          {
+            "name": "Deobfuscate",
+            "actions": [
+              "Deobfuscate renamed 1 file(s)"
+            ]
+          },
+          {
+            "name": "Script",
+            "actions": [
+              "Running user script slow.sh"
+            ]
+          }
+        ],
+        "downloaded": 4400,
+        "completeness": null,
+        "fail_message": "",
+        "url_info": "",
+        "bytes": 4400,
+        "size": "4 KB",
+        "meta": null,
+        "series": "",
+        "duplicate_key": null,
+        "md5sum": "",
+        "password": null,
+        "action_line": "Running script: slow.sh",
+        "loaded": true,
+        "retry": false,
+        "archive": false,
+        "time_added": 1792406049
+      }
+    ],
+    "ppslots": 1,
+    "noofslots": 1,
+    "last_history_update": 73,
+    "version": "5.1.3"
+  }
+}

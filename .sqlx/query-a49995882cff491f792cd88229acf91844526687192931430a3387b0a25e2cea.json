@@ -1,0 +1,230 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE indexers\n                   SET name = ?2, url = ?3, auth_kind = ?4, auth_secret_enc = ?5,\n                       categories = ?6, enabled = ?7, priority = ?8, timeout_secs = ?9\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   kind,\n                   url,\n                   auth_kind,\n                   auth_secret_enc AS \"auth_secret_enc?: Vec<u8>\",\n                   categories,\n                   enabled AS \"enabled!: bool\",\n                   priority AS \"priority!: i64\",\n                   timeout_secs AS \"timeout_secs?: i64\",\n                   created_at AS \"created_at!: i64\",\n                   last_health_check_at AS \"last_health_check_at?: i64\",\n                   sit_out_cause AS \"sit_out_cause?: String\",\n                   sit_out_since AS \"sit_out_since?: i64\",\n                   sit_out_until AS \"sit_out_until?: i64\",\n                   sit_out_strikes AS \"sit_out_strikes?: i64\",\n                   sit_out_detail AS \"sit_out_detail?: String\",\n                   sit_out_judge AS \"sit_out_judge?: String\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "auth_kind",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "auth_kind"
+          }
+        }
+      },
+      {
+        "name": "auth_secret_enc?: Vec<u8>",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "auth_secret_enc"
+          }
+        }
+      },
+      {
+        "name": "categories",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "categories"
+          }
+        }
+      },
+      {
+        "name": "enabled!: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "name": "priority!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "name": "timeout_secs?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "timeout_secs"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "last_health_check_at?: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "last_health_check_at"
+          }
+        }
+      },
+      {
+        "name": "sit_out_cause?: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_cause"
+          }
+        }
+      },
+      {
+        "name": "sit_out_since?: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_since"
+          }
+        }
+      },
+      {
+        "name": "sit_out_until?: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_until"
+          }
+        }
+      },
+      {
+        "name": "sit_out_strikes?: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_strikes"
+          }
+        }
+      },
+      {
+        "name": "sit_out_detail?: String",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_detail"
+          }
+        }
+      },
+      {
+        "name": "sit_out_judge?: String",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_judge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a49995882cff491f792cd88229acf91844526687192931430a3387b0a25e2cea"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO webhook_subscribers\n                   (name, url, event_filter, bearer_enc, enabled, created_at)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6)\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   url,\n                   event_filter,\n                   bearer_enc AS \"bearer_enc?: Vec<u8>\",\n                   enabled AS \"enabled!: bool\",\n                   created_at AS \"created_at!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "event_filter",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "event_filter"
+          }
+        }
+      },
+      {
+        "name": "bearer_enc?: Vec<u8>",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "bearer_enc"
+          }
+        }
+      },
+      {
+        "name": "enabled!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "webhook_subscribers",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "d410eb8db45e3cf50bfefc7c8384a8a0ca4a1be1391f24ea91ccfb648e4ea452"
+}

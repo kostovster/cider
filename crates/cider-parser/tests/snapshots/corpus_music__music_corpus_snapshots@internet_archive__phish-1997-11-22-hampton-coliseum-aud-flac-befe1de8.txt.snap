@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Phish 1997-11-22 Hampton Coliseum AUD FLAC
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/phish-1997-11-22-hampton-coliseum-aud-flac-befe1de8.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        1997,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

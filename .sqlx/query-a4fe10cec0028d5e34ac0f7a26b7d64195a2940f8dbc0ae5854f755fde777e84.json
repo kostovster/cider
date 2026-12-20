@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tracks SET edition_extra = ?3\n                    WHERE id = ?1 AND album_id = ?2 AND edition_extra IS NULL\n                      AND NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = tracks.id)\n                   RETURNING id AS \"id!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a4fe10cec0028d5e34ac0f7a26b7d64195a2940f8dbc0ae5854f755fde777e84"
+}

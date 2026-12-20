@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n                   SELECT 1 FROM tracks\n                   WHERE id = ?1 AND album_id = ?2 AND mb_id IS ?3 AND disc_number = ?4\n                     AND track_number = ?5 AND title = ?6 AND duration_ms IS ?7\n               ) AS \"same!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "same!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "263fc9bd5d38a494d13ed92a832f75e39b1afeed7661bc0fdd5dce27f7259e28"
+}

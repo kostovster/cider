@@ -1,0 +1,68 @@
+{
+  "version": "1.1",
+  "result": [
+    {
+      "ID": 8,
+      "Name": "Cider.Park.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "RemainingFileCount": 0,
+      "RetryData": false,
+      "HistoryTime": 1792449572,
+      "Status": "DELETED/MANUAL",
+      "Log": [],
+      "NZBID": 8,
+      "NZBName": "Cider.Park.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.Park.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.Park.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/intermediate/Cider.Park.Movie.2024.1080p.WEB-DL.x264-GRP.#8",
+      "FinalDir": "",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "NONE",
+      "ScriptStatus": "NONE",
+      "DeleteStatus": "MANUAL",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 176000,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 40,
+      "SuccessArticles": 0,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": true,
+      "DownloadedSizeLo": 132,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 0,
+      "PostTotalTimeSec": 0,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 5,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        },
+        {
+          "Name": "CiderSlow:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [],
+      "ServerStats": []
+    }
+  ]
+}

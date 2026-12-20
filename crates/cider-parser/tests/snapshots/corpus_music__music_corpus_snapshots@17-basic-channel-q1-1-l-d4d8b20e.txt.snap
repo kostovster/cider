@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 17 Basic Channel - Q1.1_l
+input_file: crates/cider-parser/tests/corpus/music/17-basic-channel-q1-1-l-d4d8b20e.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

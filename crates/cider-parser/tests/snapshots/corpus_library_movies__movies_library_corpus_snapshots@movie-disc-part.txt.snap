@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_movies.rs
+description: Movie (2010)/CD2/movie.cd2.avi
+input_file: crates/cider-parser/tests/corpus/library/movies/movie-disc-part.txt
+---
+Some(
+    Movie {
+        title: "Movie",
+        year: Some(
+            2010,
+        ),
+    },
+)

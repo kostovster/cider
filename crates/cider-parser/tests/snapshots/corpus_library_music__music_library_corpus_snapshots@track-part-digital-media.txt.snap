@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: KAYTRANADA/TIMELESS (2024)/Digital Media 01/KAYTRANADA - TIMELESS - 04 - Weird.flac
+input_file: crates/cider-parser/tests/corpus/library/music/track-part-digital-media.txt
+---
+Some(
+    Track {
+        artist: "KAYTRANADA",
+        album: "TIMELESS",
+        album_year: Some(
+            2024,
+        ),
+        track_number: None,
+    },
+)

@@ -1,0 +1,768 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Link, Route, Routes } from "react-router";
+import { Toaster } from "sonner";
+import { z } from "zod";
+
+import type { CleanupReport, CleanupRunView, CleanupSettingsView } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
+import { makeCleanupPolicy, makeCleanupRuns } from "@/test/library";
+import { stubDesktop } from "@/test/music";
+import { renderWithProviders, testQueryClient } from "@/test/render";
+import { server } from "@/test/server";
+import { CleanupCard, CleanupPage } from "@/routes/admin/settings/CleanupCard";
+import { apiError } from "@/test/fixtures";
+
+const NOW = new Date(2026, 10, 13, 18, 0);
+
+const SETTINGS: CleanupSettingsView = {
+  enabled: true,
+  report_only: true,
+  cadence: "daily",
+  schedule_time: "05:00",
+  weekday: null,
+  margin_hours: 48,
+  watch_accounts: [
+    { id: 1, name: "owner" },
+    { id: 2, name: "kim" },
+  ],
+  watch_quorum: 2,
+  updated_at: 1700000000,
+};
+
+const DELETE_MODE: CleanupSettingsView = { ...SETTINGS, report_only: false };
+
+const putBody = z.record(z.string(), z.unknown());
+
+// The whole-row PUT that SETTINGS saves back unchanged.
+const BODY = {
+  enabled: true,
+  report_only: true,
+  cadence: "daily",
+  schedule_time: "05:00",
+  weekday: null,
+  margin_hours: 48,
+  watch_accounts: SETTINGS.watch_accounts,
+};
+
+function report(movies: number, episodes: number): CleanupReport {
+  return {
+    movies: Array.from({ length: movies }, (_, i) => ({
+      movie_id: i + 1,
+      title: `Movie ${i + 1}`,
+      bytes: 1_000_000_000,
+    })),
+    episodes: Array.from({ length: episodes }, (_, i) => ({
+      series_id: 1,
+      series_title: "Show",
+      season: 1,
+      episode: i + 1,
+      bytes: 1_000_000_000,
+      file_deleted: true,
+    })),
+    accounts: [],
+    skipped: 0,
+    reason: null,
+  };
+}
+
+function run(id: number, mode: string, body: CleanupReport): CleanupRunView {
+  return { id, mode, ran_at: Math.floor(NOW.getTime() / 1000) - 3600 * id, report: body };
+}
+
+function stubReads(settings: CleanupSettingsView = SETTINGS, runs: CleanupRunView[] = []) {
+  server.use(
+    http.get("/api/cleanup", () => HttpResponse.json(settings)),
+    http.get("/api/cleanup/runs", () => HttpResponse.json(runs)),
+    http.get("/api/cleanup/accounts", () =>
+      HttpResponse.json([
+        { id: 1, name: "owner" },
+        { id: 2, name: "kim" },
+        { id: 3, name: "alex" },
+      ]),
+    ),
+    http.get("/api/plex-settings", () =>
+      HttpResponse.json({ url: "http://127.0.0.1:32400", has_token: true }),
+    ),
+  );
+}
+
+// The 409 every cleanup action answers while Plex is not connected.
+const PLEX_NOT_CONNECTED =
+  "Watched-media cleanup needs a Plex server. Connect one under Settings → Media servers.";
+
+function plexNotConnected() {
+  return apiError(409, "conflict", PLEX_NOT_CONNECTED);
+}
+
+function capturePut(stored: CleanupSettingsView = SETTINGS) {
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.put("/api/cleanup", async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(stored);
+    }),
+  );
+  return bodies;
+}
+
+// The card with its form open, as a link to #cleanup opens it.
+const OPEN = "/admin/settings/library#cleanup";
+
+async function marginInput() {
+  const margin = await screen.findByLabelText("Hours to wait after the last watch");
+  // Type only after the baseline lands, or the reset clobbers the typed value.
+  await waitFor(() => expect(margin).toHaveValue("48"));
+  return margin;
+}
+
+describe("CleanupCard from lg", () => {
+  beforeEach(() => {
+    stubDesktop();
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("sums the policy up in four lines, the form behind Edit", async () => {
+    stubReads(SETTINGS, [run(1, "report", report(0, 0))]);
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />);
+
+    const group = await screen.findByRole("region", { name: "Watched-media cleanup" });
+    await waitFor(() =>
+      expect(within(group).getByText("Mode").parentElement).toHaveTextContent("ModeReport only"),
+    );
+    expect(within(group).getByText("Runs").parentElement).toHaveTextContent(
+      "RunsDaily at 05:00 · 48 h after the last watch",
+    );
+    expect(within(group).getByText("Counts").parentElement).toHaveTextContent(
+      "Counts2 of kim and owner must have watched",
+    );
+    expect(
+      await within(group).findByText("Today 17:00 · found nothing to delete"),
+    ).toBeInTheDocument();
+    expect(within(group).queryByLabelText("Hours to wait after the last watch")).toBeNull();
+
+    await user.click(within(group).getByRole("button", { name: "Edit cleanup" }));
+
+    expect(await within(group).findByText("Music is never deleted.")).toBeInTheDocument();
+    expect(within(group).getByLabelText("Hours to wait after the last watch")).toBeInTheDocument();
+  });
+
+  it("closes the form once a save lands", async () => {
+    stubReads();
+    capturePut();
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    const margin = await marginInput();
+    await user.type(margin, "1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Hours to wait after the last watch")).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: "Edit cleanup" })).toBeInTheDocument();
+  });
+
+  it("loads the policy and lists the discovered accounts", async () => {
+    stubReads();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    expect(await screen.findByLabelText("owner")).toBeChecked();
+    expect(screen.getByLabelText("kim")).toBeChecked();
+    // alex exists in Plex but is not part of the saved rule.
+    expect(screen.getByLabelText("alex")).not.toBeChecked();
+  });
+
+  it("saves the edited policy as a whole row with the ticked accounts", async () => {
+    stubReads();
+    const bodies = capturePut({ ...SETTINGS, watch_accounts: [] });
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    await user.click(await screen.findByLabelText("alex"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      enabled: true,
+      report_only: true,
+      cadence: "daily",
+      schedule_time: "05:00",
+      weekday: null,
+      margin_hours: 48,
+    });
+    const accounts = (bodies[0] as unknown as { watch_accounts: { id: number }[] }).watch_accounts;
+    expect(accounts.map((a) => a.id).sort()).toEqual([1, 2, 3]);
+  });
+
+  it("states when runs fire and how long they wait, with no cadence control", async () => {
+    stubReads();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    await marginInput();
+    expect(screen.getByText("Daily at")).toBeInTheDocument();
+    expect(screen.getByText("server time")).toBeInTheDocument();
+    expect(screen.getByText("hours after the last watch")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Cadence")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Weekday")).not.toBeInTheDocument();
+  });
+
+  it("names the weekday of a weekly schedule and echoes it back unchanged", async () => {
+    const weekly: CleanupSettingsView = { ...SETTINGS, cadence: "weekly", weekday: 6 };
+    stubReads(weekly);
+    const bodies = capturePut(weekly);
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    const margin = await marginInput();
+    expect(screen.getByText("Every Sunday at")).toBeInTheDocument();
+    await user.clear(margin);
+    await user.type(margin, "72");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ ...BODY, cadence: "weekly", weekday: 6, margin_hours: 72 });
+  });
+
+  it("blocks a zero wait before any PUT fires", async () => {
+    stubReads();
+    const bodies = capturePut();
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    const margin = await marginInput();
+    await user.clear(margin);
+    await user.type(margin, "0");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("At least 1 hour")).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("offers the saved and last-run accounts when Plex is not connected", async () => {
+    const lastRun = { ...report(0, 0), accounts: [{ id: 4, name: "guest" }] };
+    stubReads(SETTINGS, [run(1, "report", lastRun)]);
+    server.use(http.get("/api/cleanup/accounts", plexNotConnected));
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    expect(await screen.findByLabelText("owner")).toBeChecked();
+    expect(screen.getByLabelText("kim")).toBeChecked();
+    expect(screen.getByLabelText("guest")).not.toBeChecked();
+  });
+
+  it("runs a report on demand and confirms it", async () => {
+    stubReads();
+    let ran = false;
+    server.use(
+      http.post("/api/cleanup/run", ({ request }) => {
+        ran = new URL(request.url).searchParams.get("mode") === "report";
+        return HttpResponse.json(report(0, 0));
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <CleanupCard />
+        <Toaster />
+      </>,
+      [OPEN],
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Run report now" }));
+    await waitFor(() => expect(ran).toBe(true));
+    expect(await screen.findByText("Cleanup report ready")).toBeInTheDocument();
+  });
+
+  it("shows the server's sentence in the group when a report runs without Plex", async () => {
+    stubReads();
+    server.use(http.post("/api/cleanup/run", plexNotConnected));
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />, [OPEN]);
+
+    await user.click(await screen.findByRole("button", { name: "Run report now" }));
+    const group = screen.getByRole("region", { name: "Watched-media cleanup" });
+    expect(await within(group).findByRole("alert")).toHaveTextContent(PLEX_NOT_CONNECTED);
+  });
+
+  describe("mode", () => {
+    it.each([
+      ["Off", { ...SETTINGS, enabled: false }],
+      ["Report only", SETTINGS],
+      ["Delete watched", DELETE_MODE],
+    ])("shows %s as the one choice", async (label, settings) => {
+      stubReads(settings);
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const mode = await screen.findByRole("radiogroup", { name: "Mode" });
+      await waitFor(() =>
+        expect(within(mode).getByRole("radio", { name: label })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        ),
+      );
+    });
+
+    it("saves Off as a disabled, report-only row", async () => {
+      stubReads(DELETE_MODE);
+      const bodies = capturePut();
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Off" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toEqual({ ...BODY, enabled: false, report_only: true });
+    });
+
+    it("asks before choosing Delete watched, with the live figures, and saves it once confirmed", async () => {
+      stubReads(SETTINGS, [run(1, "report", report(0, 0))]);
+      const bodies = capturePut(DELETE_MODE);
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+
+      const confirm = await screen.findByRole("dialog", {
+        name: "Delete watched media every day?",
+      });
+      expect(confirm).toHaveTextContent(
+        "From the next run at 05:00, cider deletes the files of movies and episodes that 2 of the 2 accounts watched, 48 hours after the latest watch.",
+      );
+      expect(confirm).toHaveTextContent(
+        "The last run found nothing to delete. Music is never deleted.",
+      );
+      await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
+
+      await waitFor(() =>
+        expect(screen.getByRole("radio", { name: "Delete watched" })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        ),
+      );
+      expect(screen.getByText("Deleted files can't be recovered.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toEqual({ ...BODY, report_only: false });
+    });
+
+    it("says no account is ticked when Delete watched is chosen with none saved or ticked", async () => {
+      stubReads({ ...SETTINGS, watch_accounts: [], watch_quorum: 1 });
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+
+      const confirm = await screen.findByRole("dialog", {
+        name: "Delete watched media every day?",
+      });
+      expect(confirm).toHaveTextContent(
+        "No account is ticked, so from the next run at 05:00 cider deletes nothing until you tick the accounts whose watches count.",
+      );
+      expect(confirm).not.toHaveTextContent(/of the 0 accounts/);
+    });
+
+    it("keeps the mode when the Delete watched confirm is cancelled", async () => {
+      stubReads();
+      const bodies = capturePut();
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+      const confirm = await screen.findByRole("dialog");
+      expect(confirm).toHaveTextContent("No run has happened yet.");
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.getByRole("radio", { name: "Report only" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+      expect(bodies).toHaveLength(0);
+    });
+
+    it("saves a stored Delete watched without asking again", async () => {
+      stubReads(DELETE_MODE);
+      const bodies = capturePut(DELETE_MODE);
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const margin = await marginInput();
+      await user.clear(margin);
+      await user.type(margin, "24");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toEqual({ ...BODY, report_only: false, margin_hours: 24 });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("refuses to keep Delete watched once it was turned off elsewhere", async () => {
+      stubReads(DELETE_MODE);
+      const bodies = capturePut(DELETE_MODE);
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const margin = await marginInput();
+      server.use(http.get("/api/cleanup", () => HttpResponse.json(SETTINGS)));
+      await user.clear(margin);
+      await user.type(margin, "24");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText(
+          "Cleanup was switched to Report only elsewhere. Discard to load it, then choose Delete watched again.",
+        ),
+      ).toHaveAttribute("role", "alert");
+      expect(bodies).toHaveLength(0);
+
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      await waitFor(() =>
+        expect(screen.getByRole("radio", { name: "Report only" })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        ),
+      );
+    });
+
+    it("refuses a later save into Delete watched once a saved one was turned off elsewhere", async () => {
+      let stored = SETTINGS;
+      stubReads();
+      server.use(http.get("/api/cleanup", () => HttpResponse.json(stored)));
+      const bodies: Record<string, unknown>[] = [];
+      server.use(
+        http.put("/api/cleanup", async ({ request }) => {
+          bodies.push(putBody.parse(await request.json()));
+          stored = DELETE_MODE;
+          return HttpResponse.json(DELETE_MODE);
+        }),
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const margin = await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+      const confirm = await screen.findByRole("dialog");
+      await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
+      await user.click(await screen.findByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument(),
+      );
+
+      // Another tab turns cleanup back to Report only; this form still shows Delete watched.
+      stored = SETTINGS;
+      // The save closed the form; Edit opens it again.
+      expect(margin).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Edit cleanup" }));
+      const reopened = await marginInput();
+      await user.clear(reopened);
+      await user.type(reopened, "24");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText(
+          "Cleanup was switched to Report only elsewhere. Discard to load it, then choose Delete watched again.",
+        ),
+      ).toHaveAttribute("role", "alert");
+      expect(bodies).toHaveLength(1);
+    });
+
+    it("refuses a save into Delete watched over a turn-off elsewhere once its confirm was backed out of", async () => {
+      let stored = SETTINGS;
+      stubReads();
+      server.use(http.get("/api/cleanup", () => HttpResponse.json(stored)));
+      const bodies: Record<string, unknown>[] = [];
+      server.use(
+        http.put("/api/cleanup", async ({ request }) => {
+          bodies.push(putBody.parse(await request.json()));
+          return HttpResponse.json(stored);
+        }),
+      );
+      const queryClient = testQueryClient();
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN], { queryClient });
+
+      const margin = await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+      const confirm = await screen.findByRole("dialog");
+      await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await user.click(screen.getByRole("radio", { name: "Report only" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument(),
+      );
+
+      // Another tab turns Delete watched on, and this clean form takes it as its baseline.
+      stored = DELETE_MODE;
+      await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupSettings() });
+      await waitFor(() =>
+        expect(screen.getByRole("radio", { name: "Delete watched" })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        ),
+      );
+
+      // The other tab turns it off again; this form saves an unrelated edit.
+      stored = SETTINGS;
+      await user.clear(margin);
+      await user.type(margin, "24");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText(
+          "Cleanup was switched to Report only elsewhere. Discard to load it, then choose Delete watched again.",
+        ),
+      ).toHaveAttribute("role", "alert");
+      expect(bodies).toEqual([]);
+    });
+
+    it("keeps the Delete watched confirm through a failed save", async () => {
+      stubReads();
+      const bodies: Record<string, unknown>[] = [];
+      server.use(
+        http.put("/api/cleanup", async ({ request }) => {
+          bodies.push(putBody.parse(await request.json()));
+          return bodies.length === 1
+            ? apiError(500, "internal", "The disk is full.")
+            : HttpResponse.json(DELETE_MODE);
+        }),
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await marginInput();
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+      const confirm = await screen.findByRole("dialog");
+      await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
+      await user.click(await screen.findByRole("button", { name: "Save" }));
+      expect(await screen.findByText("The disk is full.")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      expect(bodies[1]).toEqual({ ...BODY, report_only: false });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("save bar", () => {
+    it("shows only while the form is dirty, and Discard puts the saved values back", async () => {
+      stubReads();
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const margin = await marginInput();
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+      await user.clear(margin);
+      await user.type(margin, "24");
+      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      expect(margin).toHaveValue("48");
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    });
+
+    it("says Saving while the save runs, with Save and Discard held", async () => {
+      stubReads();
+      let answer: () => void = () => undefined;
+      server.use(
+        http.put(
+          "/api/cleanup",
+          () =>
+            new Promise<Response>((resolve) => {
+              answer = () => resolve(HttpResponse.json({ ...SETTINGS, margin_hours: 24 }));
+            }),
+        ),
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const margin = await marginInput();
+      await user.clear(margin);
+      await user.type(margin, "24");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(await screen.findByText("Saving…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+      answer();
+      await waitFor(() => expect(screen.queryByText("Saving…")).not.toBeInTheDocument());
+    });
+
+    it("keeps a refused save's message in the bar, with the form still dirty", async () => {
+      stubReads();
+      server.use(http.put("/api/cleanup", () => apiError(400, "invalid", "No such account: 9")));
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      const margin = await marginInput();
+      await user.clear(margin);
+      await user.type(margin, "24");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      const alert = await screen.findByText("No such account: 9");
+      expect(alert.closest('[data-slot="save-bar"]')).not.toBeNull();
+      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    });
+  });
+
+  it("asks before navigating away from unsaved changes", async () => {
+    stubReads();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <CleanupCard />
+        <Link to="/elsewhere">Leave</Link>
+      </>,
+      [OPEN],
+    );
+
+    const margin = await marginInput();
+    await user.type(margin, "1");
+    await user.click(screen.getByRole("link", { name: "Leave" }));
+
+    const prompt = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(within(prompt).getByText(/Watched-media cleanup/)).toBeInTheDocument();
+  });
+
+  describe("last run", () => {
+    it("says when the last run ran and what it did", async () => {
+      stubReads(makeCleanupPolicy(), makeCleanupRuns(NOW));
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      expect(await screen.findByText("Today 05:00 · deleted nothing")).toBeInTheDocument();
+    });
+
+    it("keeps the report behind View report, capped with the rest counted", async () => {
+      stubReads(SETTINGS, [run(1, "report", report(55, 5))]);
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      expect(
+        await screen.findByText("Today 17:00 · would delete 60 items · 60.0 GB"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Movie 1 ·/)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "View report" }));
+      expect(screen.getByText("Movie 1 · 1.0 GB")).toBeInTheDocument();
+      expect(screen.getAllByRole("listitem")).toHaveLength(50);
+      expect(screen.getByText("and 10 more")).toBeInTheDocument();
+    });
+
+    it("names a reported episode by its unpadded code", async () => {
+      const body = report(0, 0);
+      const episode = {
+        series_id: 1,
+        series_title: "Show",
+        season: 2,
+        episode: 5,
+        bytes: 1_000_000_000,
+        file_deleted: true,
+      };
+      stubReads(SETTINGS, [run(1, "report", { ...body, episodes: [episode] })]);
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await user.click(await screen.findByRole("button", { name: "View report" }));
+      expect(screen.getByRole("listitem")).toHaveTextContent(/^Show S2E5$/);
+    });
+
+    it("drops View report when the runs can no longer be read", async () => {
+      stubReads(SETTINGS, [run(1, "report", report(1, 0))]);
+      const queryClient = testQueryClient();
+      renderWithProviders(<CleanupCard />, [OPEN], { queryClient });
+      expect(await screen.findByRole("button", { name: "View report" })).toBeInTheDocument();
+
+      server.use(
+        http.get("/api/cleanup/runs", () =>
+          apiError(500, "internal", "The runs could not be read."),
+        ),
+      );
+      await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupRuns() });
+
+      expect(await screen.findByText("The runs could not be read.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "View report" })).not.toBeInTheDocument();
+    });
+
+    it("says when no run has happened yet", async () => {
+      stubReads();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      expect(await screen.findByText("No run yet.")).toBeInTheDocument();
+    });
+  });
+});
+
+describe("CleanupPage below lg", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("pushes cleanup on its own page with the phone's labels and Run report now at its end", async () => {
+    stubReads(makeCleanupPolicy(), makeCleanupRuns(NOW));
+    server.use(
+      http.get("/api/cleanup/accounts", () =>
+        HttpResponse.json(makeCleanupPolicy().watch_accounts),
+      ),
+    );
+    renderWithProviders(
+      <Routes>
+        <Route path="/admin/settings/library/cleanup" element={<CleanupPage />} />
+      </Routes>,
+      ["/admin/settings/library/cleanup"],
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Cleanup" })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "Delete" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByText("5 of 5")).toBeInTheDocument();
+    expect(screen.getByText("Hours after the last watch")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run report now" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Today at 05:00/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByText("Today at 05:00 · deleted nothing")).toBeInTheDocument();
+    expect(screen.getByText("Nothing deleted in the last 20 days")).toBeInTheDocument();
+  });
+
+  it("states the server's bar for the saved accounts, and asks for a save once they change", async () => {
+    stubReads();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route path="/admin/settings/library/cleanup" element={<CleanupPage />} />
+      </Routes>,
+      ["/admin/settings/library/cleanup"],
+    );
+
+    expect(
+      await screen.findByText(
+        "An item is deleted once 2 of these 2 accounts have watched it, 48 hours after the latest of those watches.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("alex"));
+
+    expect(
+      screen.getByText("Save to see how many of these 3 accounts must have watched an item."),
+    ).toBeInTheDocument();
+  });
+});

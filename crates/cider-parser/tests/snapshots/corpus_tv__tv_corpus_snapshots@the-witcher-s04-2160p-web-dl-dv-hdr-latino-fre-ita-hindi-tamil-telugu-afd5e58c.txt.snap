@@ -1,0 +1,35 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Witcher.S04.2160p.WEB-DL.DV.HDR.LATINO.FRE.ITA.HINDI.TAMIL.TELUGU.MP4-BTM
+input_file: crates/cider-parser/tests/corpus/tv/the-witcher-s04-2160p-web-dl-dv-hdr-latino-fre-ita-hindi-tamil-telugu-afd5e58c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "BTM",
+    ),
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                French,
+                Italian,
+                Spanish,
+                Hindi,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

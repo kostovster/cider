@@ -1,0 +1,1518 @@
+//! Live health probes for configured indexers and download clients.
+//!
+//! Building the client needs the adapter factories,
+//! which live in adapter crates (`cider-indexers`, `cider-download`) — and
+//! `cider-api` may not depend on adapter crates. So the
+//! probe lives here, in an orchestrator that already composes those
+//! adapters via their traits.
+
+use std::fmt::Display;
+use std::time::{Duration, Instant};
+
+use cider_common::redact::redact_url_for_display;
+use cider_common::settings_validation::{EgressPolicy, INDEXER_URL_LABEL};
+use cider_core::{Health, IndexerTimeout, TrackerKind};
+use cider_download::{CategoryWrites, DownloadError, build as build_download};
+use cider_http::cache::CacheStatus;
+use cider_indexers::{Indexer, IndexerError, SearchRequest, build as build_tracker};
+use cider_storage::{
+    DownloadClientRecord, IndexerRecord, Judge, ProbeReport, ProbeVerdict, Prober, SitOutChange,
+    SourceCause, Storage, StorageError,
+};
+use jiff::Timestamp;
+
+use crate::AdapterCache;
+use crate::orchestrator::{FailureKind, SearchContext, fanout_deadline};
+use crate::service;
+
+/// The outcome of a live `/test` probe, in a shape the REST layer renders
+/// directly without leaking adapter-internal error types.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// The client was reachable and authenticated.
+    Healthy,
+    /// The client was built but the probe failed (unreachable, auth, …).
+    /// Carries a human-readable reason for the operator surface.
+    Unhealthy(String),
+}
+
+/// What probing an indexer found: a health verdict, or its site's rate limit,
+/// which is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexerProbe {
+    /// The probe's verdict on the indexer's health.
+    Verdict(ProbeOutcome),
+    /// The site answered with a rate limit, naming a wait or not.
+    RateLimited {
+        /// The adapter's words for it.
+        reason: String,
+        /// The wait the site named.
+        retry_after: Option<Duration>,
+    },
+    /// cider's own limit cut the probe before the indexer answered, so it
+    /// judged nothing.
+    Cut {
+        /// The adapter's words for it.
+        reason: String,
+    },
+}
+
+/// What probing a stored indexer found, and how it moved the indexer's run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredProbe {
+    pub probe: IndexerProbe,
+    pub change: SitOutChange,
+}
+
+impl ProbeOutcome {
+    #[must_use]
+    pub const fn health(&self) -> Health {
+        match self {
+            Self::Healthy => Health::Healthy,
+            Self::Unhealthy(_) => Health::Unhealthy,
+        }
+    }
+
+    /// The failure detail, or `None` on a healthy probe.
+    #[must_use]
+    pub fn health_detail(&self) -> Option<String> {
+        match self {
+            Self::Healthy => None,
+            Self::Unhealthy(reason) => Some(reason.clone()),
+        }
+    }
+}
+
+// What a test search asks for, and how many results: any answer before its
+// deadline passes, with releases or none.
+const TEST_SEARCH_QUERY: &str = "test";
+const TEST_SEARCH_LIMIT: u32 = 1;
+
+/// Probe `record` as `by` probes it, by the probe its run's judge names, and
+/// record the probe on its run.
+///
+/// A URL `policy` refuses is never dialled and records nothing. A failure the
+/// probe announces is published on `cache`'s bus.
+///
+/// # Errors
+/// The [`StorageError`] of a failed write.
+pub async fn probe_stored_indexer(
+    storage: &Storage,
+    cache: &AdapterCache,
+    record: &IndexerRecord,
+    policy: &EgressPolicy,
+    by: Prober,
+) -> Result<StoredProbe, StorageError> {
+    if let Some(reason) = policy.block_reason(&record.url, INDEXER_URL_LABEL) {
+        return Ok(StoredProbe {
+            probe: IndexerProbe::Verdict(unhealthy(&reason)),
+            change: SitOutChange::Unchanged,
+        });
+    }
+    let judge = judge_of(record, by);
+    let context = match by {
+        Prober::Loop => SearchContext::Background,
+        Prober::Operator => SearchContext::ApiRequest,
+    };
+    let probed_at = Timestamp::now().as_second();
+    let started = Instant::now();
+    let Probed { probe, verdict } = probe_as(record, policy, judge, context).await;
+    let report = ProbeReport {
+        indexer_id: record.id,
+        probed_at,
+        by,
+        judge,
+        duration: started.elapsed(),
+        verdict,
+    };
+    record_probe(storage, cache, &record.name, &report)
+        .await
+        .map(|change| StoredProbe { probe, change })
+}
+
+async fn record_probe(
+    storage: &Storage,
+    cache: &AdapterCache,
+    name: &str,
+    report: &ProbeReport,
+) -> Result<SitOutChange, StorageError> {
+    let reason = match &report.verdict {
+        ProbeVerdict::Passed { .. } | ProbeVerdict::Cut => "",
+        ProbeVerdict::RateLimited { reason, .. } | ProbeVerdict::Failed { reason, .. } => reason,
+    };
+    storage
+        .sit_outs()
+        .note_probe(report)
+        .await
+        .inspect(|change| crate::health::announce(cache, name, *change, reason))
+}
+
+// A Soulseek search settles over 30-60 s, past an API request's ceiling, so a Test checks slskd's login where it would search.
+fn judge_of(record: &IndexerRecord, by: Prober) -> Judge {
+    let judge = match (&record.sit_out, by) {
+        (None, _) => Judge::Probe,
+        (Some(run), Prober::Operator) if run.cause().is_search_cleared() => Judge::Search,
+        (Some(run), Prober::Loop | Prober::Operator) => run.judge(),
+    };
+    if matches!(record.kind, TrackerKind::Soulseek) && by == Prober::Operator {
+        Judge::Probe
+    } else {
+        judge
+    }
+}
+
+// A probe error routinely embeds the indexer/download URL — reqwest's transport-error `Display` formats the full URL, which for a private tracker carries the apikey in its query string.
+fn redacted_reason<T>(reason: &T) -> String
+where
+    T: Display + ?Sized,
+{
+    redact_url_for_display(&reason.to_string())
+}
+
+fn unhealthy<T>(reason: &T) -> ProbeOutcome
+where
+    T: Display + ?Sized,
+{
+    ProbeOutcome::Unhealthy(redacted_reason(reason))
+}
+
+// Under `ApiRequest` a budget from `fanout_deadline` stays under 30s, so the on-demand `POST /test` probe never rides cider-api's 30s router layer.
+async fn within_budget<F>(budget: Duration, probe: F) -> Result<F::Output, String>
+where
+    F: Future,
+{
+    tokio::time::timeout(budget, probe)
+        .await
+        .map_err(|_elapsed| format!("health probe timed out after {}s", budget.as_secs()))
+}
+
+struct Probed {
+    probe: IndexerProbe,
+    verdict: ProbeVerdict,
+}
+
+impl Probed {
+    fn failed<T>(cause: SourceCause, reason: &T) -> Self
+    where
+        T: Display + ?Sized,
+    {
+        let reason = redacted_reason(reason);
+        Self {
+            probe: IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason.clone())),
+            verdict: ProbeVerdict::Failed { cause, reason },
+        }
+    }
+
+    fn of_error(judge: Judge, err: &IndexerError) -> Self {
+        match (FailureKind::of(err), judge) {
+            (FailureKind::RateLimited { retry_after }, _) => {
+                let reason = redacted_reason(err);
+                Self {
+                    probe: IndexerProbe::RateLimited {
+                        reason: reason.clone(),
+                        retry_after,
+                    },
+                    verdict: ProbeVerdict::RateLimited {
+                        reason,
+                        retry_after,
+                    },
+                }
+            }
+            (FailureKind::Cut, Judge::Search) => Self {
+                probe: IndexerProbe::Cut {
+                    reason: redacted_reason(err),
+                },
+                verdict: ProbeVerdict::Cut,
+            },
+            (FailureKind::Cut | FailureKind::TimedOut, _) => {
+                Self::failed(timeout_cause(judge), err)
+            }
+            (FailureKind::Failed(cause), _) => Self::failed(cause, err),
+        }
+    }
+}
+
+// A test search's budget derives from the adapter's own timeout, so its timeout is the source's own deadline, as a search dial's is; the health probe reads a timeout as unreachable.
+const fn timeout_cause(judge: Judge) -> SourceCause {
+    match judge {
+        Judge::Search => SourceCause::TimedOut,
+        Judge::Probe => SourceCause::Unreachable,
+    }
+}
+
+async fn health_with_budget<F>(judge: Judge, budget: Duration, probe: F) -> Probed
+where
+    F: Future<Output = Result<Option<CacheStatus>, IndexerError>>,
+{
+    match within_budget(budget, probe).await {
+        Ok(Ok(cache)) => Probed {
+            probe: IndexerProbe::Verdict(ProbeOutcome::Healthy),
+            verdict: ProbeVerdict::Passed {
+                cache: cache.map(service::answer_cache),
+            },
+        },
+        Ok(Err(err)) => Probed::of_error(judge, &err),
+        Err(reason) => Probed::failed(timeout_cause(judge), &reason),
+    }
+}
+
+/// Build a live indexer from a stored record and run its health probe.
+///
+/// The stored URL is checked against `policy` **before** the tracker is built.
+pub async fn probe_indexer(record: &IndexerRecord, policy: EgressPolicy) -> IndexerProbe {
+    if let Some(reason) = policy.block_reason(&record.url, INDEXER_URL_LABEL) {
+        return IndexerProbe::Verdict(unhealthy(&reason));
+    }
+    probe_as(record, &policy, Judge::Probe, SearchContext::ApiRequest)
+        .await
+        .probe
+}
+
+async fn probe_as(
+    record: &IndexerRecord,
+    policy: &EgressPolicy,
+    judge: Judge,
+    context: SearchContext,
+) -> Probed {
+    match service::tracker_config(record, None, policy)
+        .map(|config| build_tracker(record.kind, config))
+    {
+        Ok(Ok(indexer)) => probe_built(indexer.as_ref(), record, judge, context).await,
+        Ok(Err(err)) => Probed::failed(SourceCause::Failed, &err),
+        Err(err) => Probed::failed(SourceCause::Failed, &err),
+    }
+}
+
+async fn probe_built(
+    indexer: &dyn Indexer,
+    record: &IndexerRecord,
+    judge: Judge,
+    context: SearchContext,
+) -> Probed {
+    let budget = probe_budget(judge, record, indexer, context);
+    match judge {
+        Judge::Probe => {
+            health_with_budget(judge, budget, async {
+                indexer.health().await.map(|()| None)
+            })
+            .await
+        }
+        Judge::Search => {
+            let request = SearchRequest {
+                query: TEST_SEARCH_QUERY.to_owned(),
+                categories: indexer.supported_categories().clone(),
+                limit: Some(TEST_SEARCH_LIMIT),
+                tv: None,
+            };
+            health_with_budget(judge, budget, async {
+                indexer.search(request).await.map(|answer| answer.cache)
+            })
+            .await
+        }
+    }
+}
+
+// A test search gets the budget the fan-out gives the adapter, so a Soulseek
+// search, which outlasts the stored timeout, can settle.
+fn probe_budget(
+    judge: Judge,
+    record: &IndexerRecord,
+    indexer: &dyn Indexer,
+    context: SearchContext,
+) -> Duration {
+    let timeout = match judge {
+        Judge::Probe => record.timeout_secs.map(IndexerTimeout::duration),
+        Judge::Search => indexer.request_timeout(),
+    };
+    fanout_deadline(timeout, context)
+}
+
+/// Probe the download client a stored record describes, built afresh, never cached.
+///
+/// A URL `policy` refuses is [`ProbeOutcome::Unhealthy`] in the guard's words
+/// and never dialled.
+pub async fn probe_download_client(
+    record: &DownloadClientRecord,
+    policy: EgressPolicy,
+    writes: CategoryWrites,
+) -> ProbeOutcome {
+    match probe_client(record, policy, writes).await {
+        ClientProbe::Probed(outcome) => outcome,
+        ClientProbe::Offline(reason) => unhealthy(&reason),
+    }
+}
+
+/// Whether the download client a stored record describes answers its probe,
+/// built afresh and writing nothing. A client off the network it downloads
+/// from answers: it still serves its queue.
+///
+/// # Errors
+/// Returns the probe's reason when the client fails it.
+pub async fn download_client_answers(
+    record: &DownloadClientRecord,
+    policy: EgressPolicy,
+) -> Result<(), String> {
+    match probe_client(record, policy, CategoryWrites::Never).await {
+        ClientProbe::Probed(ProbeOutcome::Healthy) | ClientProbe::Offline(_) => Ok(()),
+        ClientProbe::Probed(ProbeOutcome::Unhealthy(reason)) => Err(reason),
+    }
+}
+
+enum ClientProbe {
+    Probed(ProbeOutcome),
+    Offline(String),
+}
+
+async fn probe_client(
+    record: &DownloadClientRecord,
+    policy: EgressPolicy,
+    writes: CategoryWrites,
+) -> ClientProbe {
+    let mut config = match service::download_client_config(record, &policy) {
+        Ok(config) => config,
+        Err(err) => return ClientProbe::Probed(unhealthy(&err)),
+    };
+    config.category_writes = writes;
+    let client = match build_download(record.kind, config) {
+        Ok(client) => client,
+        Err(err) => return ClientProbe::Probed(unhealthy(&err)),
+    };
+    match within_budget(
+        fanout_deadline(None, SearchContext::ApiRequest),
+        client.health(),
+    )
+    .await
+    {
+        Ok(Ok(())) => ClientProbe::Probed(ProbeOutcome::Healthy),
+        Ok(Err(err @ DownloadError::Offline { .. })) => ClientProbe::Offline(err.to_string()),
+        Ok(Err(err)) => ClientProbe::Probed(unhealthy(&err)),
+        Err(timed_out) => ClientProbe::Probed(unhealthy(&timed_out)),
+    }
+}
+
+#[cfg(test)]
+mod test {
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::time::Duration;
+
+    use cider_core::{
+        ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, FormLoginCredential,
+        IndexerAuth, IndexerTimeout, TrackerKind,
+    };
+    use cider_http::error::HttpError;
+    use cider_indexers::IndexerError;
+    use cider_storage::test_util::{self, TestStorage, storage};
+    use cider_storage::{
+        DownloadClientRecord, IndexerRecord, IndexerSearchOutcome, IndexerUpdate, Judge,
+        NewIndexer, PathMappingPair, ProbeReport, ProbeVerdict, Prober, SearchDial,
+        SearchOutcomeKind, SitOut, SitOutChange, SourceCause, Storage,
+    };
+    use jiff::Timestamp;
+    use wiremock::matchers::{self, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use cider_common::settings_validation::EgressPolicy;
+
+    use crate::AdapterCache;
+    use crate::orchestrator::{self, SearchContext};
+    use crate::service;
+
+    use super::{
+        CategoryWrites, IndexerProbe, ProbeOutcome, StoredProbe, probe_download_client,
+        probe_indexer,
+    };
+
+    // Every probe fixture below is a wiremock server on `127.0.0.1`, which the fail-closed default policy refuses — these tests exercise the probe, not the guard, so they carry the operator's opt-in explicitly.
+    fn permissive() -> EgressPolicy {
+        EgressPolicy::new(true)
+    }
+
+    fn probe_budget(
+        kind: TrackerKind,
+        timeout_secs: Option<u32>,
+        judge: Judge,
+        context: SearchContext,
+    ) -> Duration {
+        let record = IndexerRecord {
+            timeout_secs: timeout_secs
+                .map(|secs| IndexerTimeout::new(secs).expect("a timeout in range")),
+            ..indexer_record(kind, "http://indexer.example/")
+        };
+        let indexer = cider_indexers::build(
+            kind,
+            service::tracker_config(&record, None, &permissive()).expect("the config builds"),
+        )
+        .expect("the indexer builds");
+        super::probe_budget(judge, &record, indexer.as_ref(), context)
+    }
+
+    #[test]
+    fn a_soulseek_test_search_gets_the_adapter_s_own_deadline_under_its_context() {
+        let own = Some(
+            cider_indexers::build(
+                TrackerKind::Soulseek,
+                service::tracker_config(
+                    &indexer_record(TrackerKind::Soulseek, "http://slskd.example/"),
+                    None,
+                    &permissive(),
+                )
+                .expect("the config builds"),
+            )
+            .expect("the slskd adapter builds")
+            .request_timeout()
+            .expect("slskd names its request timeout"),
+        );
+        assert_eq!(
+            (
+                orchestrator::fanout_deadline(own, SearchContext::Background),
+                orchestrator::fanout_deadline(own, SearchContext::ApiRequest),
+            ),
+            (
+                probe_budget(
+                    TrackerKind::Soulseek,
+                    None,
+                    Judge::Search,
+                    SearchContext::Background
+                ),
+                probe_budget(
+                    TrackerKind::Soulseek,
+                    None,
+                    Judge::Search,
+                    SearchContext::ApiRequest
+                ),
+            ),
+            "a benched slskd's test search runs over the adapter's own request timeout, under \
+             the Background ceiling in the loop and the 28 s one for a Test, never the stored \
+             timeout's 15 s floor",
+        );
+        assert!(
+            Duration::from_mins(1)
+                < probe_budget(
+                    TrackerKind::Soulseek,
+                    None,
+                    Judge::Search,
+                    SearchContext::Background
+                ),
+            "the loop's budget outlasts slskd's 60 s search ceiling",
+        );
+    }
+
+    #[test]
+    fn another_tracker_s_probe_budget_follows_its_stored_timeout() {
+        let stored = |secs: Option<i64>| {
+            orchestrator::fanout_deadline(
+                secs.map(|secs| Duration::from_secs(secs.unsigned_abs())),
+                SearchContext::Background,
+            )
+        };
+        assert_eq!(
+            vec![
+                stored(None),
+                stored(Some(25)),
+                stored(None),
+                stored(Some(25))
+            ],
+            vec![
+                probe_budget(
+                    TrackerKind::Newznab,
+                    None,
+                    Judge::Search,
+                    SearchContext::Background
+                ),
+                probe_budget(
+                    TrackerKind::Newznab,
+                    Some(25),
+                    Judge::Search,
+                    SearchContext::Background
+                ),
+                probe_budget(
+                    TrackerKind::Newznab,
+                    None,
+                    Judge::Probe,
+                    SearchContext::Background
+                ),
+                probe_budget(
+                    TrackerKind::Newznab,
+                    Some(25),
+                    Judge::Probe,
+                    SearchContext::Background
+                ),
+            ],
+            "a newznab row's test search and health probe both run over its stored timeout: \
+             15 s with none, 28 s with 25 s",
+        );
+    }
+
+    fn indexer_record(kind: TrackerKind, url: &str) -> IndexerRecord {
+        IndexerRecord {
+            id: 1,
+            name: "probe".to_owned(),
+            kind,
+            url: url.to_owned(),
+            auth: IndexerAuth::ApiKey(ApiKeyCredential::new("k".to_owned())),
+            categories: test_util::categories(&[2040]),
+            enabled: true,
+            priority: 0,
+            timeout_secs: None,
+            created_at: 1,
+            last_health_check_at: None,
+            sit_out: None,
+        }
+    }
+
+    async fn stored(storage: &Storage, id: i64) -> IndexerRecord {
+        storage
+            .indexers()
+            .by_id(id)
+            .await
+            .expect("read")
+            .expect("the indexer exists")
+    }
+
+    async fn probe_stored(storage: &Storage, id: i64, by: Prober) -> StoredProbe {
+        super::probe_stored_indexer(
+            storage,
+            &AdapterCache::with_policy(permissive()),
+            &stored(storage, id).await,
+            &permissive(),
+            by,
+        )
+        .await
+        .expect("the probe is recorded")
+    }
+
+    async fn search_outcome(storage: &Storage, id: i64, at: i64, kind: SearchOutcomeKind) {
+        storage
+            .sit_outs()
+            .note_search(
+                at,
+                &[SearchDial {
+                    outcome: IndexerSearchOutcome {
+                        indexer_id: id,
+                        kind,
+                        cache: None,
+                        duration: Duration::from_secs(9),
+                    },
+                    reason: format!("indexer said {}", kind.as_str()),
+                    retry_after: None,
+                }],
+            )
+            .await
+            .expect("a search is recorded");
+    }
+
+    fn cause_of(run: Option<&SitOut>) -> Option<SourceCause> {
+        run.map(SitOut::cause)
+    }
+
+    fn download_record(kind: DownloadClientKind, url: &str) -> DownloadClientRecord {
+        DownloadClientRecord {
+            downloads_dir: None,
+            id: 1,
+            name: "probe".to_owned(),
+            kind,
+            url: url.to_owned(),
+            auth_kind: DownloadClientAuthKind::Subnet,
+            username: None,
+            password: None,
+            path_mappings: Vec::new(),
+            enabled: true,
+            created_at: 1,
+            last_health_check_at: None,
+            health: None,
+            last_error: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_challenged_form_login_probes_with_the_challenge_s_detail() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/forum/login.php"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .append_header("cf-mitigated", "challenge")
+                    .set_body_string("<title>Just a moment...</title>"),
+            )
+            .mount(&server)
+            .await;
+        let mut record = indexer_record(TrackerKind::Rutracker, &format!("{}/", server.uri()));
+        record.auth = IndexerAuth::FormLogin(FormLoginCredential::new(
+            "alice".to_owned(),
+            "hunter2".to_owned(),
+        ));
+        let IndexerProbe::Verdict(outcome) = probe_indexer(&record, permissive()).await else {
+            panic!("a challenge is no rate limit");
+        };
+        let detail = outcome
+            .health_detail()
+            .expect("an unhealthy probe has a detail");
+        assert_eq!(
+            "indexer behind a bot challenge (403 Forbidden)", detail,
+            "a challenged login probes with the challenge's detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_challenged_form_login_sits_out_six_hours_as_challenged() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/forum/login.php"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .append_header("cf-mitigated", "challenge")
+                    .set_body_string("<title>Just a moment...</title>"),
+            )
+            .mount(&server)
+            .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = storage
+            .indexers()
+            .create(&NewIndexer {
+                auth: IndexerAuth::FormLogin(FormLoginCredential::new(
+                    "alice".to_owned(),
+                    "hunter2".to_owned(),
+                )),
+                ..test_util::new_indexer(
+                    "RuTracker",
+                    TrackerKind::Rutracker,
+                    &format!("{}/", server.uri()),
+                    &[2040],
+                )
+            })
+            .await
+            .expect("create")
+            .id;
+
+        let probed = probe_stored(&storage, id, Prober::Loop).await;
+        let run = stored(&storage, id).await.sit_out.expect("a run");
+
+        assert_eq!(
+            (
+                SitOutChange::Began(SourceCause::Challenged),
+                (SourceCause::Challenged, Judge::Probe, 21_600)
+            ),
+            (
+                probed.change,
+                (run.cause(), run.judge(), run.until() - run.since())
+            ),
+        );
+    }
+
+    #[test]
+    fn health_verdicts_and_detail_match_the_persisted_contract() {
+        assert_eq!("healthy", ProbeOutcome::Healthy.health().as_str());
+        assert_eq!(None, ProbeOutcome::Healthy.health_detail());
+        let unhealthy = ProbeOutcome::Unhealthy("boom".to_owned());
+        assert_eq!("unhealthy", unhealthy.health().as_str());
+        assert_eq!(Some("boom".to_owned()), unhealthy.health_detail());
+    }
+
+    #[tokio::test]
+    async fn newznab_caps_ok_probes_healthy() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "caps"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("<?xml version=\"1.0\"?><caps></caps>"),
+            )
+            .mount(&server)
+            .await;
+        let record = indexer_record(TrackerKind::Newznab, &format!("{}/api", server.uri()));
+        assert_eq!(
+            IndexerProbe::Verdict(ProbeOutcome::Healthy),
+            probe_indexer(&record, permissive()).await
+        );
+    }
+
+    async fn benched_indexer(storage: &Storage, url: String) -> i64 {
+        let id = storage
+            .indexers()
+            .create(&test_util::new_indexer(
+                "slow",
+                TrackerKind::Newznab,
+                &url,
+                &[2040],
+            ))
+            .await
+            .expect("create")
+            .id;
+        let now = Timestamp::now().as_second();
+        for searched_at in [now - 30, now - 20, now - 10] {
+            search_outcome(storage, id, searched_at, SearchOutcomeKind::TimedOut).await;
+        }
+        id
+    }
+
+    #[tokio::test]
+    async fn a_test_of_a_benched_indexer_whose_test_search_fails_keeps_it_out_for_its_reason() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "search"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>"#,
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = benched_indexer(&storage, format!("{}/api", server.uri())).await;
+
+        let probed = probe_stored(&storage, id, Prober::Operator).await;
+        let record = stored(&storage, id).await;
+
+        assert_eq!(
+            (
+                IndexerProbe::Verdict(ProbeOutcome::Unhealthy(
+                    "indexer error: the indexer answered error 100: Incorrect user credentials"
+                        .to_owned()
+                )),
+                SitOutChange::Grew {
+                    from: SourceCause::TimedOut,
+                    to: SourceCause::Failed
+                },
+                true,
+            ),
+            (
+                probed.probe,
+                probed.change,
+                record.sits_out_default_search(Timestamp::now().as_second()),
+            ),
+            "the Test's failed test search turns the run to its own reason, and it stays out",
+        );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_test_search_that_times_out_keeps_a_run_of_timeouts_a_timeout() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "search"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("<?xml version=\"1.0\"?><rss><channel></channel></rss>")
+                    .set_delay(Duration::from_secs(5)),
+            )
+            .mount(&server)
+            .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = benched_indexer(&storage, format!("{}/api", server.uri())).await;
+        sqlx::query("UPDATE indexers SET timeout_secs = 1 WHERE id = ?1")
+            .bind(id)
+            .execute(storage.pool().write())
+            .await
+            .expect("the row times out after a second");
+
+        let probed = probe_stored(&storage, id, Prober::Operator).await;
+
+        assert_eq!(
+            SitOutChange::Grew {
+                from: SourceCause::TimedOut,
+                to: SourceCause::TimedOut,
+            },
+            probed.change,
+            "a test search that times out is one more timeout, so the run stays a run of \
+             timeouts",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cut_test_search_answers_a_cut_not_an_unhealthy_verdict() {
+        let probed = super::health_with_budget(Judge::Search, Duration::from_secs(96), async {
+            Err(IndexerError::TurnTimedOut)
+        })
+        .await;
+
+        assert_eq!(
+            IndexerProbe::Cut {
+                reason: IndexerError::TurnTimedOut.to_string(),
+            },
+            probed.probe,
+            "a test search cider's own queue cut is a cut, never an unhealthy verdict",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_test_search_cut_at_cider_s_own_queue_records_a_cut_and_moves_no_run() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = indexer_failing_searches(&storage, "http://slskd.example/".to_owned()).await;
+        sqlx::query("UPDATE indexers SET kind = 'soulseek', categories = '[]' WHERE id = ?1")
+            .bind(id)
+            .execute(storage.pool().write())
+            .await
+            .expect("the row is an slskd");
+        let now = Timestamp::now().as_second();
+        for at in [now - 30, now - 20, now - 10] {
+            search_outcome(&storage, id, at, SearchOutcomeKind::Failed).await;
+        }
+        let run = stored(&storage, id).await.sit_out;
+
+        let verdict = super::health_with_budget(Judge::Search, Duration::from_secs(96), async {
+            Err(IndexerError::TurnTimedOut)
+        })
+        .await
+        .verdict;
+        let change = storage
+            .sit_outs()
+            .note_probe(&ProbeReport {
+                indexer_id: id,
+                probed_at: now,
+                by: Prober::Loop,
+                judge: Judge::Search,
+                duration: Duration::from_secs(96),
+                verdict,
+            })
+            .await
+            .expect("the probe is recorded");
+        let newest: (String, String) = sqlx::query_as(
+            "SELECT outcome, via FROM indexer_search_outcome WHERE indexer_id = ?1
+              ORDER BY id DESC LIMIT 1",
+        )
+        .bind(id)
+        .fetch_one(storage.pool().read())
+        .await
+        .expect("the probe's outcome");
+
+        assert_eq!(
+            (
+                SitOutChange::Unchanged,
+                run,
+                ("cut".to_owned(), "probe".to_owned())
+            ),
+            (change, stored(&storage, id).await.sit_out, newest),
+            "a loop test search that waited out its turn at slskd is cider's limit: it records \
+             a cut and neither ends nor grows the run",
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_health_probe_s_timeout_reads_unreachable_and_a_test_search_s_a_timeout() {
+        let cause = async |judge, timed_out: bool| {
+            let probed = if timed_out {
+                super::health_with_budget(judge, Duration::from_secs(15), async {
+                    Err(IndexerError::Unreachable {
+                        source: HttpError::Timeout,
+                    })
+                })
+                .await
+            } else {
+                super::health_with_budget(judge, Duration::from_secs(15), std::future::pending())
+                    .await
+            };
+            match probed.verdict {
+                ProbeVerdict::Failed { cause, .. } => cause,
+                other => panic!("expected a failed verdict, got {other:?}"),
+            }
+        };
+
+        assert_eq!(
+            [
+                SourceCause::Unreachable,
+                SourceCause::Unreachable,
+                SourceCause::TimedOut,
+                SourceCause::TimedOut,
+            ],
+            [
+                cause(Judge::Probe, true).await,
+                cause(Judge::Probe, false).await,
+                cause(Judge::Search, true).await,
+                cause(Judge::Search, false).await,
+            ],
+            "the health probe's own timeout and its budget's elapse read unreachable; a test \
+             search's read a timeout, as a search dial's do",
+        );
+    }
+
+    async fn caps_answering(template: ResponseTemplate) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "caps"))
+            .respond_with(template)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn indexer_failing_searches(storage: &Storage, url: String) -> i64 {
+        storage
+            .indexers()
+            .create(&test_util::new_indexer(
+                "failing",
+                TrackerKind::Newznab,
+                &url,
+                &[2040],
+            ))
+            .await
+            .expect("create")
+            .id
+    }
+
+    #[tokio::test]
+    async fn a_passing_probe_leaves_avg_search_ms_and_last_search_at_to_the_searches() {
+        let server = caps_answering(
+            ResponseTemplate::new(200).set_body_string("<?xml version=\"1.0\"?><caps></caps>"),
+        )
+        .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = indexer_failing_searches(&storage, format!("{}/api", server.uri())).await;
+        let now = Timestamp::now().as_second();
+        let last_search = now - 500;
+        for (at, kind) in [
+            (now - 1_000, SearchOutcomeKind::Answered),
+            (last_search, SearchOutcomeKind::Failed),
+        ] {
+            search_outcome(&storage, id, at, kind).await;
+        }
+
+        probe_stored(&storage, id, Prober::Operator).await;
+
+        let outcomes = storage.indexer_search_outcomes();
+        let last_search_at = outcomes
+            .last_searched_at()
+            .await
+            .expect("last")
+            .get(&id)
+            .copied();
+        let avg_search_ms = outcomes
+            .answer_times(now - 3_600)
+            .await
+            .expect("avg")
+            .get(&id)
+            .copied();
+        assert_eq!(
+            (Some(last_search), Some(9_000)),
+            (last_search_at, avg_search_ms),
+            "the probe is no search: the last search and the answered searches' mean stay the \
+             searches'",
+        );
+    }
+
+    #[tokio::test]
+    async fn timeouts_before_a_passing_probe_still_count_toward_a_run() {
+        let server = caps_answering(
+            ResponseTemplate::new(200).set_body_string("<?xml version=\"1.0\"?><caps></caps>"),
+        )
+        .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = indexer_failing_searches(&storage, format!("{}/api", server.uri())).await;
+        let now = Timestamp::now().as_second();
+        search_outcome(&storage, id, now - 30, SearchOutcomeKind::TimedOut).await;
+        search_outcome(&storage, id, now - 20, SearchOutcomeKind::TimedOut).await;
+
+        let probed = probe_stored(&storage, id, Prober::Loop).await;
+        search_outcome(&storage, id, now - 10, SearchOutcomeKind::TimedOut).await;
+
+        assert_eq!(
+            (
+                IndexerProbe::Verdict(ProbeOutcome::Healthy),
+                Some(SourceCause::TimedOut)
+            ),
+            (
+                probed.probe,
+                cause_of(stored(&storage, id).await.sit_out.as_ref())
+            ),
+            "a passing probe of a row with no run counts no search, so the third timeout \
+             starts a run",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_passing_loop_probe_leaves_a_rate_limit_whole_and_a_test_ends_it() {
+        let server = caps_answering(
+            ResponseTemplate::new(200).set_body_string("<?xml version=\"1.0\"?><caps></caps>"),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "search"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("<?xml version=\"1.0\"?><rss><channel></channel></rss>"),
+            )
+            .mount(&server)
+            .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = indexer_failing_searches(&storage, format!("{}/api", server.uri())).await;
+        let now = Timestamp::now().as_second();
+        search_outcome(&storage, id, now, SearchOutcomeKind::RateLimited).await;
+        search_outcome(&storage, id, now + 1, SearchOutcomeKind::RateLimited).await;
+        let limited = stored(&storage, id).await.sit_out;
+
+        let looped = probe_stored(&storage, id, Prober::Loop).await;
+        let kept = stored(&storage, id).await.sit_out;
+        let tested = probe_stored(&storage, id, Prober::Operator).await;
+
+        assert_eq!(
+            (
+                (SitOutChange::Unchanged, limited.clone()),
+                (SitOutChange::Ended, None),
+                Some(2),
+            ),
+            (
+                (looped.change, kept),
+                (tested.change, stored(&storage, id).await.sit_out),
+                limited.map(|run| run.strikes().get()),
+            ),
+            "a probe the cache answers never ends a rate limit nor resets its strikes; the \
+             operator's Test does",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_probe_starts_a_run_for_the_site_s_wait() {
+        let server =
+            caps_answering(ResponseTemplate::new(429).insert_header("Retry-After", "300")).await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = indexer_failing_searches(&storage, format!("{}/api", server.uri())).await;
+
+        let before = Timestamp::now().as_second();
+        let probed = probe_stored(&storage, id, Prober::Operator).await;
+        let after = Timestamp::now().as_second();
+
+        assert_eq!(
+            (
+                IndexerProbe::RateLimited {
+                    reason: "indexer rate limited".to_owned(),
+                    retry_after: Some(Duration::from_mins(5)),
+                },
+                SitOutChange::Began(SourceCause::RateLimited)
+            ),
+            (probed.probe, probed.change),
+            "a rate-limited probe starts a rate limit",
+        );
+        let run = stored(&storage, id).await.sit_out.expect("a run");
+        assert!(
+            (before..=after).contains(&run.since())
+                && (before + 300..=after + 300).contains(&run.until()),
+            "{run:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_blocked_url_is_never_dialled_and_its_probe_writes_nothing() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = indexer_failing_searches(&storage, "http://127.0.0.1:1/api".to_owned()).await;
+        let record = stored(&storage, id).await;
+
+        let probed = super::probe_stored_indexer(
+            &storage,
+            &AdapterCache::with_policy(EgressPolicy::new(false)),
+            &record,
+            &EgressPolicy::new(false),
+            Prober::Operator,
+        )
+        .await
+        .expect("the probe answers");
+
+        assert_eq!(
+            (SitOutChange::Unchanged, record),
+            (probed.change, stored(&storage, id).await),
+            "the guard's verdict is answered and nothing is recorded",
+        );
+    }
+
+    async fn benched_slskd(
+        storage: &Storage,
+        searches: u64,
+        health_reads: u64,
+    ) -> (MockServer, i64) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v0/searches"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(searches)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(matchers::path_regex(r"^/api/v0/searches/.+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "search",
+                "isComplete": true,
+                "responses": []
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(matchers::path_regex(r"^/api/v0/searches/.+$"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v0/application"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "server": {"state": "Connected, LoggedIn", "isConnected": true, "isLoggedIn": true}
+            })))
+            .expect(health_reads)
+            .mount(&server)
+            .await;
+        let id = benched_indexer(storage, server.uri()).await;
+        sqlx::query("UPDATE indexers SET kind = 'soulseek', categories = '[]' WHERE id = ?1")
+            .bind(id)
+            .execute(storage.pool().write())
+            .await
+            .expect("the row is an slskd");
+        (server, id)
+    }
+
+    #[tokio::test]
+    async fn the_loop_tests_a_benched_slskd_by_a_search() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (server, id) = benched_slskd(&storage, 1, 0).await;
+
+        let probed = probe_stored(&storage, id, Prober::Loop).await;
+
+        assert_eq!(
+            IndexerProbe::Verdict(ProbeOutcome::Healthy),
+            probed.probe,
+            "the loop tests a benched slskd by a search, whose answer passes it",
+        );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_test_of_a_benched_slskd_reads_its_login_and_its_pass_ends_the_run() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (server, id) = benched_slskd(&storage, 0, 1).await;
+
+        let probed = probe_stored(&storage, id, Prober::Operator).await;
+
+        assert_eq!(
+            (
+                IndexerProbe::Verdict(ProbeOutcome::Healthy),
+                SitOutChange::Ended,
+                None
+            ),
+            (
+                probed.probe,
+                probed.change,
+                stored(&storage, id).await.sit_out
+            ),
+            "a Soulseek search outlasts the API's limit, so the Test checks slskd's login, \
+             and its pass readmits slskd",
+        );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_disabled_benched_indexer_is_tested_by_a_search_not_its_health_probe() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "caps"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("<?xml version=\"1.0\"?><caps></caps>"),
+            )
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "search"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("<?xml version=\"1.0\"?><rss><channel></channel></rss>"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = benched_indexer(&storage, format!("{}/api", server.uri())).await;
+        let enabled = |enabled| IndexerUpdate {
+            enabled: Some(enabled),
+            ..IndexerUpdate::default()
+        };
+        storage
+            .indexers()
+            .update(id, &enabled(false))
+            .await
+            .expect("disable");
+
+        let probed = probe_stored(&storage, id, Prober::Operator).await;
+
+        assert_eq!(
+            (IndexerProbe::Verdict(ProbeOutcome::Healthy), None),
+            (probed.probe, stored(&storage, id).await.sit_out),
+            "a disabled benched indexer is tested by a search, and its pass ends the run",
+        );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn unhealthy_reason_redacts_the_apikey_bearing_url() {
+        const SECRET: &str = "supersecretapikey";
+        let mut record = indexer_record(TrackerKind::Newznab, "http://127.0.0.1:1/api");
+        record.auth = IndexerAuth::ApiKey(ApiKeyCredential::new(SECRET.to_owned()));
+        match probe_indexer(&record, permissive()).await {
+            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason)) => assert!(
+                !reason.contains(SECRET),
+                "probe reason must not carry the apikey: {reason}"
+            ),
+            other => panic!("expected Unhealthy, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hanging_health_probe_times_out_unhealthy() {
+        // A hanging tracker must yield a recorded Unhealthy outcome
+        // within the probe's own budget, never ride the 30s router layer.
+        let budget = probe_budget(
+            TrackerKind::Newznab,
+            None,
+            Judge::Probe,
+            SearchContext::ApiRequest,
+        );
+        match super::health_with_budget(Judge::Probe, budget, std::future::pending())
+            .await
+            .probe
+        {
+            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason)) => assert!(
+                reason.contains("timed out"),
+                "timeout reason should name the budget: {reason}"
+            ),
+            other => panic!("expected Unhealthy, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn probe_budget_tracks_the_indexer_timeout() {
+        // The probe budget is derived from the per-indexer timeout via
+        // the same helper the search fan-out uses, so an indexer whose good path
+        // exceeds the 15s floor (apibay/The Pirate Bay at ~24s, timeout_secs=25)
+        // is probed under its full derived budget (28s).
+        let budget = |timeout_secs| {
+            probe_budget(
+                TrackerKind::Newznab,
+                timeout_secs,
+                Judge::Probe,
+                SearchContext::ApiRequest,
+            )
+        };
+        match super::health_with_budget(Judge::Probe, budget(Some(25)), std::future::pending())
+            .await
+            .probe
+        {
+            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason)) => assert!(
+                reason.contains("28s"),
+                "timeout reason should name the derived 28s budget: {reason}"
+            ),
+            other => panic!("expected Unhealthy, got {other:?}"),
+        }
+        // No configured timeout falls back to the 15s floor.
+        match super::health_with_budget(Judge::Probe, budget(None), std::future::pending())
+            .await
+            .probe
+        {
+            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason)) => assert!(
+                reason.contains("15s"),
+                "a no-timeout probe should name the 15s floor: {reason}"
+            ),
+            other => panic!("expected Unhealthy, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn qbit_version_ok_probes_healthy() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/app/webapiVersion"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("2.11.2"))
+            .mount(&server)
+            .await;
+        let record = download_record(DownloadClientKind::Qbittorrent, &server.uri());
+        assert_eq!(
+            ProbeOutcome::Healthy,
+            probe_download_client(&record, permissive(), CategoryWrites::Never).await
+        );
+    }
+
+    #[tokio::test]
+    async fn a_qbittorrent_probe_is_unchanged() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/app/webapiVersion"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("2.11.2"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let record = download_record(DownloadClientKind::Qbittorrent, &server.uri());
+
+        assert_eq!(
+            ProbeOutcome::Healthy,
+            probe_download_client(&record, permissive(), CategoryWrites::CreateWhenMissing).await,
+            "a category map changes nothing for qBittorrent"
+        );
+        assert_eq!(
+            1,
+            server.received_requests().await.expect("recorded").len(),
+            "the probe reads qBittorrent once"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_saved_sabnzbd_probe_creates_the_cider_category() {
+        let server = sabnzbd_without_the_category(1).await;
+
+        assert_eq!(
+            ProbeOutcome::Healthy,
+            probe_download_client(
+                &sabnzbd_record(&server.uri()),
+                permissive(),
+                CategoryWrites::CreateWhenMissing
+            )
+            .await,
+            "a saved SABnzbd probe passes once it made the category"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unsaved_sabnzbd_probe_writes_nothing() {
+        let server = sabnzbd_without_the_category(0).await;
+
+        assert_eq!(
+            ProbeOutcome::Healthy,
+            probe_download_client(
+                &sabnzbd_record(&server.uri()),
+                permissive(),
+                CategoryWrites::Never
+            )
+            .await,
+            "an unsaved SABnzbd probe passes without writing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_soulseek_probe_reads_its_downloads_directory_through_the_path_mappings() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v0/application"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "server": {"state": "Connected, LoggedIn", "isConnected": true, "isLoggedIn": true}
+            })))
+            .mount(&server)
+            .await;
+        let host_dir = tempfile::tempdir().expect("host directory");
+        std::fs::create_dir(host_dir.path().join("downloads")).expect("host downloads directory");
+        let record = DownloadClientRecord {
+            auth_kind: DownloadClientAuthKind::ApiKey,
+            password: Some("slskd-key".to_owned()),
+            downloads_dir: Some("/cider-probe-container/downloads".to_owned()),
+            path_mappings: vec![PathMappingPair {
+                remote: "/cider-probe-container".to_owned(),
+                local: host_dir.path().display().to_string(),
+            }],
+            ..download_record(DownloadClientKind::Soulseek, &server.uri())
+        };
+
+        assert_eq!(
+            ProbeOutcome::Healthy,
+            probe_download_client(&record, permissive(), CategoryWrites::Never).await,
+            "the container's downloads directory is read where the mapping puts it on the host"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_soulseek_probe_off_the_soulseek_network_is_unhealthy_naming_the_state() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v0/application"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "server": {"state": "Disconnecting", "isConnected": false, "isLoggedIn": false}
+            })))
+            .mount(&server)
+            .await;
+        let downloads = tempfile::tempdir().expect("downloads directory");
+        let record = DownloadClientRecord {
+            auth_kind: DownloadClientAuthKind::ApiKey,
+            password: Some("slskd-key".to_owned()),
+            downloads_dir: Some(downloads.path().display().to_string()),
+            ..download_record(DownloadClientKind::Soulseek, &server.uri())
+        };
+
+        assert_eq!(
+            ProbeOutcome::Unhealthy(
+                "download client error: slskd is not logged in to the Soulseek network \
+                 (its server state is Disconnecting)"
+                    .to_owned()
+            ),
+            probe_download_client(&record, permissive(), CategoryWrites::Never).await,
+            "the /test verdict names the state, though the delete guard counts it as answering"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_blocked_download_client_url_is_reported_unhealthy_without_being_dialled() {
+        // 127.0.0.1:1 is reliably refused, so a probe that actually dialled would
+        // report a connection error. The egress reason instead proves the guard
+        // short-circuited before the client was built.
+        let record = download_record(DownloadClientKind::Qbittorrent, "http://127.0.0.1:1");
+        assert_eq!(
+            ProbeOutcome::Unhealthy(
+                "download-client url host must not be a loopback or private address unless \
+                 Allow local-network addresses is turned on in Settings → Network"
+                    .to_owned()
+            ),
+            probe_download_client(&record, EgressPolicy::new(false), CategoryWrites::Never).await,
+            "the probe reports the egress guard's own wording, not a dial failure",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_blocked_indexer_url_is_reported_unhealthy_without_being_dialled() {
+        let record = indexer_record(TrackerKind::Newznab, "http://127.0.0.1:1/api");
+        match probe_indexer(&record, EgressPolicy::new(false)).await {
+            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason)) => assert_eq!(
+                "indexer url host must not be a loopback or private address unless \
+                 Allow local-network addresses is turned on in Settings → Network",
+                reason,
+                "the probe reports the egress guard's own wording, not a dial failure",
+            ),
+            other => panic!("expected Unhealthy, got {other:?}"),
+        }
+    }
+
+    async fn sabnzbd_without_the_category(creations: u64) -> MockServer {
+        let server = MockServer::start().await;
+        // Assembled: SABnzbd's replies to the probe's reads and its write.
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("mode", "queue"))
+            .and(query_param("apikey", "sab-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"queue": {"paused": false, "noofslots_total": 0, "slots": []}}
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("mode", "get_cats"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"categories": ["*", "movies"]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("mode", "set_config"))
+            .and(query_param("name", "cider"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"config": {"categories": [{"name": "cider"}]}}
+            )))
+            .expect(creations)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn sabnzbd_record(url: &str) -> DownloadClientRecord {
+        DownloadClientRecord {
+            auth_kind: DownloadClientAuthKind::ApiKey,
+            password: Some("sab-key".to_owned()),
+            ..download_record(DownloadClientKind::Sabnzbd, url)
+        }
+    }
+}

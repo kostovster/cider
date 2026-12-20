@@ -1,0 +1,35 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Spider-Man Homecoming (2017) WEBRip 1080p x264 EAC3 ITA ENG SUB ITA ENG-Lulloz
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/spider-man-homecoming-2017-webrip-1080p-x264-eac3-ita-eng-su-473bc257.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "Lulloz",
+    ),
+    year: Some(
+        2017,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+                Italian,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

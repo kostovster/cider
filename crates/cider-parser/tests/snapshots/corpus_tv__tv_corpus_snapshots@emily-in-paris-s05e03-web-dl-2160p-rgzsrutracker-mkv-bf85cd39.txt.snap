@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Emily.in.Paris.S05E03.WEB-DL.2160p.RGzsRutracker.mkv
+input_file: crates/cider-parser/tests/corpus/tv/emily-in-paris-s05e03-web-dl-2160p-rgzsrutracker-mkv-bf85cd39.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        5,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

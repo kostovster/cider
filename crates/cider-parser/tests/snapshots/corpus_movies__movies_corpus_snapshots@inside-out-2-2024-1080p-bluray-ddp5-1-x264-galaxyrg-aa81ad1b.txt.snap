@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Inside.Out.2.2024.1080p.BluRay.DDP5.1.x264-GalaxyRG
+input_file: crates/cider-parser/tests/corpus/movies/inside-out-2-2024-1080p-bluray-ddp5-1-x264-galaxyrg-aa81ad1b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "GalaxyRG",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

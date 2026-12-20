@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET matcher_version = NULL\n           WHERE album_id = ?1 AND status = ?2 AND matcher_version IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b792575726f11585b34abb4a7652215fa84d734413a8f5b0586b3793483a3d38"
+}

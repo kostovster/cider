@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: After Henry (1988-1992)
+input_file: crates/cider-parser/tests/corpus/movies/after-henry-1988-1992-379a0031.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "1988-1992",
+    ),
+    year: Some(
+        1988,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

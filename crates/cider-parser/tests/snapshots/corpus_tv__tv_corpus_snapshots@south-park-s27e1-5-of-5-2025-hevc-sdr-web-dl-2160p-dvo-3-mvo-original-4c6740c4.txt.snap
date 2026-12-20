@@ -1,0 +1,36 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Южный Парк / South Park / S27E1-5 of 5 [2025, США, комедия, сатира, HEVC, SDR, WEB-DL 2160p] DVO + 3 MVO + Original + )"
+input_file: crates/cider-parser/tests/corpus/tv/south-park-s27e1-5-of-5-2025-hevc-sdr-web-dl-2160p-dvo-3-mvo-original-4c6740c4.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2025,
+    ),
+    season: Some(
+        27,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Reefer Madness 1936 480p Public Domain
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/reefer-madness-1936-480p-public-domain-099a3888.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R480p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1936,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

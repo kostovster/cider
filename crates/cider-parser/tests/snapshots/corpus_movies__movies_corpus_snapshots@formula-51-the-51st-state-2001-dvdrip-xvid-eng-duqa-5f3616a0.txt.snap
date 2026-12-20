@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "Formula 51 [The 51st State][2001]DVDRIP.XVID.[Eng]-DUQA"
+input_file: crates/cider-parser/tests/corpus/movies/formula-51-the-51st-state-2001-dvdrip-xvid-eng-duqa-5f3616a0.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: Some(
+        DvdRip,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "DUQA",
+    ),
+    year: Some(
+        2001,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

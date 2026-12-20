@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Family Guy (Season 14, Episode 12) - \"Dancing, Walking, Rearranging Furniture\" Scene"
+input_file: crates/cider-parser/tests/corpus/tv/family-guy-season-14-episode-12-scene-379a0019.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        14,
+    ),
+    episodes: [
+        12,
+    ],
+    language: None,
+}

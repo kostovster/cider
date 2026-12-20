@@ -1,0 +1,8 @@
+{
+  "release-count": 2,
+  "release-offset": 0,
+  "releases": [
+    {"id": "01470d42-9546-4437-a226-613756b65594", "title": "DJ-Kicks: Motor City Drum Ensemble", "status": "Official", "date": "2011-07-04", "disambiguation": "Unmixed", "media": [{"position": 1, "format": "Digital Media", "track-count": 23}], "release-group": {"id": "e3560079-94d7-4067-a778-15a5bbf89aae", "title": "DJ-Kicks: Motor City Drum Ensemble"}},
+    {"id": "94a75bed-0d21-46d1-81b2-e8ffffb581b7", "title": "DJ-Kicks: Motor City Drum Ensemble", "status": "Official", "date": "2011-07-04", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 22}], "release-group": {"id": "e3560079-94d7-4067-a778-15a5bbf89aae", "title": "DJ-Kicks: Motor City Drum Ensemble"}}
+  ]
+}

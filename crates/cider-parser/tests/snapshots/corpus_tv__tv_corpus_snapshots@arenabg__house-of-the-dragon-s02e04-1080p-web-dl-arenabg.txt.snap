@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: House of the Dragon S02E04 1080p WEB-DL DDP5.1 Atmos H.264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/arenabg/house-of-the-dragon-s02e04-1080p-web-dl-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        4,
+    ],
+    language: None,
+}

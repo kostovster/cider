@@ -1,0 +1,239 @@
+//! Repository layer — persistence only.
+//!
+//! Repos hold no business logic
+//! and no clock: timestamps are `i64` Unix seconds supplied by the caller.
+
+// A `query!` source is string literals joined by `+`, never a const, so each
+// derived monitored rule is written once here and spliced in as a literal. A
+// `name!()` in the source splices the literal its row module's macro `name`
+// holds, a row type's column list, so the list lives beside its row and
+// compiles under the row's own features.
+macro_rules! with_sql {
+    ($($callee:ident)::+ { $($body:tt)* }) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [] $($body)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $columns:ident!() $($rest:tt)*) => {
+        $columns!(@splice [$($callee)::+] [$($done)*] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] SERIES_MONITORED $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
+            "(EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) \
+             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1))"
+        ] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] ARTIST_MONITORED $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
+            "EXISTS(SELECT 1 FROM albums WHERE albums.artist_id = artists.id AND albums.monitored = 1)"
+        ] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $next:tt $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)* $next] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*]) => {
+        $($callee)::+!($($done)*)
+    };
+}
+pub(crate) use with_sql;
+
+pub mod activity;
+pub mod activity_event;
+pub mod album;
+pub mod api_key;
+pub mod artist;
+pub mod blocklist;
+pub mod browse_settings;
+#[cfg(feature = "auth")]
+pub mod calendar_token;
+pub mod cleanup;
+pub(crate) mod convert;
+#[cfg(feature = "auth")]
+pub(crate) mod credential;
+pub mod cutoff;
+#[cfg(feature = "crypto")]
+pub mod download_client;
+pub mod download_hold;
+pub mod download_settings;
+pub mod episode;
+pub mod episode_file;
+pub mod episode_history;
+pub mod failure_backoff;
+pub mod grab_history;
+pub mod grab_refusal;
+pub mod grab_track;
+#[cfg(feature = "crypto")]
+pub mod indexer;
+pub mod indexer_health_settings;
+mod indexer_search_outcome;
+#[cfg(feature = "crypto")]
+mod jellyfin_settings;
+pub mod metadata_profile;
+#[cfg(feature = "crypto")]
+pub mod metadata_settings;
+pub mod movie;
+pub mod movie_file;
+pub mod movie_history;
+#[cfg(feature = "crypto")]
+mod optional_secret;
+#[cfg(feature = "crypto")]
+pub mod plex_settings;
+pub mod quality_profile;
+pub mod reconcile_settings;
+pub mod request;
+pub mod root_folder;
+pub mod scan;
+pub mod search_outcome;
+pub mod season;
+pub mod series;
+pub mod session;
+pub mod setup_settings;
+mod sit_out;
+pub mod soulseek_expectation;
+#[cfg(feature = "crypto")]
+pub mod subscriber;
+mod title_delete;
+pub mod track;
+pub mod track_file;
+pub mod track_history;
+#[cfg(feature = "crypto")]
+pub mod tracker_session;
+pub mod user;
+pub mod webhooks_settings;
+
+pub use activity::{
+    ACTIVITY_PAGE_MAX, ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
+    ActivityPage, ActivityRecord, ActivityRepo,
+};
+pub use activity_event::{
+    ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
+    CutoffSweep, SetAsideFile, StoredSearchOutcome,
+};
+pub use album::{
+    AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTrackFacets,
+    AlbumUpdate, AlbumWithArtist, ArtistAlbumRollupCounts, NewAlbum, OneWorkPair,
+};
+pub use api_key::{ApiKeyRecord, ApiKeyRepo};
+pub use artist::{
+    ArtistEnrichment, ArtistRepo, ArtistUpdate, ArtistWrite, DueDiscography, NewArtist,
+};
+pub use blocklist::{
+    BlocklistEntry, BlocklistKind, BlocklistRepo, BlocklistSnapshot, MatcherVersion,
+    NewBlocklistEntry,
+};
+pub use browse_settings::{BrowseSettings, BrowseSettingsRepo, BrowseSettingsUpdate};
+#[cfg(feature = "auth")]
+pub use calendar_token::{CalendarToken, CalendarTokenRepo, CalendarTokenView};
+pub use cleanup::{
+    CleanupRunRecord, CleanupRunRepo, CleanupSettings, CleanupSettingsRepo, CleanupSettingsUpdate,
+    NewCleanupRun, WatchAccount,
+};
+pub use cutoff::CutoffRepo;
+#[cfg(feature = "crypto")]
+pub use download_client::{
+    DownloadClientHealth, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
+    NewDownloadClient, PathMappingPair,
+};
+pub use download_hold::{DownloadHoldRepo, HeldDownload};
+pub use download_settings::{DownloadSettings, DownloadSettingsRepo, DownloadSettingsUpdate};
+pub use episode::{
+    CalendarEpisode, EpisodeRepo, EpisodeUpdate, EpisodeWithFile, NewEpisode, NextAiring,
+    SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesListFacets, SeriesMonitoredCounts,
+};
+pub use episode_file::{
+    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, GrabbedEpisodeFile,
+    HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, SettledEpisodeCopy,
+};
+pub use episode_history::{
+    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,
+    REMOVED_AFTER_WATCHING, RemovedAfterWatching,
+};
+pub use failure_backoff::ConsecutiveFailures;
+pub use grab_history::{
+    GrabHistoryRepo, GrabOutcomes, GrabOutcomesByTarget, GrabRecord, GrabTarget, JudgedRelease,
+    NewGrab, OpenGrabTarget, RetryScope, StuckGrab,
+};
+pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
+pub use grab_track::{
+    Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack, TRACK_DELETED_REASON,
+};
+#[cfg(feature = "crypto")]
+pub use indexer::{FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, NewIndexer};
+pub use indexer_health_settings::{
+    IndexerHealthSettings, IndexerHealthSettingsRepo, IndexerHealthSettingsUpdate,
+};
+pub use indexer_search_outcome::{
+    AnswerCache, IndexerSearchOutcome, IndexerSearchOutcomeRepo, IndexerStreak, SearchOutcomeKind,
+    Streak,
+};
+#[cfg(feature = "crypto")]
+pub use jellyfin_settings::{JellyfinSettings, JellyfinSettingsRepo, JellyfinSettingsUpdate};
+pub use metadata_profile::{MetadataProfileRepo, NewMetadataProfile};
+#[cfg(feature = "crypto")]
+pub use metadata_settings::{MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate};
+pub use movie::{
+    MovieMetadataPatch, MovieRepo, MovieTitleKey, MovieUpdate, NewMovie, TrackedMovie,
+};
+pub use movie_file::{
+    MovieCopyChange, MovieFileRepo, MovieRelocation, NewMovieFile, NewMovieImport,
+    RecordedMovieImport, SettledMovieCopy,
+};
+pub use movie_history::{MovieFailure, MovieHistoryRepo, NewMovieHistory};
+#[cfg(feature = "crypto")]
+pub use plex_settings::{PlexSettings, PlexSettingsRepo, PlexSettingsUpdate};
+pub use quality_profile::{
+    NewQualityProfile, ProfileReferenceCounts, QualityProfileRecord, QualityProfileRepo,
+    QualityProfileUpdate,
+};
+pub use reconcile_settings::{ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate};
+pub use request::{ActiveRequest, DecideOutcome, NewRequest, RequestDecision, RequestRepo};
+pub use root_folder::{
+    NewRootFolder, RootFolderDeletion, RootFolderRepo, RootFolderStats, RootFolderUse,
+};
+pub use scan::{
+    NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanEnd, ScanPhase,
+    ScanProgress, ScanReviewItem, ScanReviewItemRepo, ScanRun, ScanRunRepo,
+};
+pub use search_outcome::{
+    SearchCycle, SearchEnd, SearchOutcomeReason, SourceNames, TargetSearchOutcome,
+};
+pub use season::{NewSeason, SeasonRepo};
+pub use series::{
+    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, SeriesMetadataPatch,
+    SeriesRepo, SeriesUpdate, UpsertChildrenCounts,
+};
+pub use session::{NewSession, SessionRecord, SessionRepo};
+pub use setup_settings::{SetupSettings, SetupSettingsRepo};
+pub use sit_out::{
+    DialEdit, Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange,
+    SitOutDetail, SitOutNote, SitOutRepo, SourceCause,
+};
+pub use soulseek_expectation::SoulseekExpectationRepo;
+#[cfg(feature = "crypto")]
+pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, SubscriberUpdate};
+pub use track::{
+    AlbumFileCounts, AlbumFill, EditionRewrite, EditionTrack, FileAdoption, KeptTrack, NewTrack,
+    PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,
+};
+pub use track_file::{
+    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordingFile, Refile, RejudgedSet,
+    Relocation, Replacement, SettledUnit, TrackFileRepo,
+};
+pub use track_history::{AlbumEntry, AlbumTracks, EntryGrab, NewTrackHistory, TrackHistoryRepo};
+#[cfg(feature = "crypto")]
+pub use tracker_session::{TrackerSession, TrackerSessionRepo};
+pub use user::{
+    KEY_OWNER_PASSWORD_HASH, UserDeletion, UserProfile, UserRecord, UserRepo, UserUpdate,
+    UserUpdateOutcome,
+};
+pub use webhooks_settings::{WebhooksSettings, WebhooksSettingsRepo, WebhooksSettingsUpdate};
+
+const VANISHED_LEAD: &str = "file disappeared outside cider: ";
+
+fn vanished_note(path: &str) -> String {
+    format!("{VANISHED_LEAD}{path}")
+}
+
+const IMPORT_CONFLICT_LEAD: &str = "import conflict: ";
+
+fn import_conflict_note(path: &str) -> String {
+    format!("{IMPORT_CONFLICT_LEAD}{path} already exists")
+}

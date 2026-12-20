@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM soulseek_match_expectations WHERE matched_at < ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "203c376a3ceaf3665bec684143694cf627c6092aa49db33a1b535026eb312ecb"
+}

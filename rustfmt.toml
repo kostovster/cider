@@ -1,0 +1,7 @@
+edition = "2024"
+
+# Stable rustfmt config. We intentionally omit the unstable options
+# `imports_granularity = "Crate"` and `group_imports = "StdExternalCrate"` —
+# they would otherwise emit a warning on every `cargo fmt` run on the pinned
+# stable toolchain. Reintroduce inside a `cfg_attr(nightly, ...)` setup if the
+# workspace ever moves to a nightly fmt step.

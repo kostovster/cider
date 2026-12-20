@@ -1,0 +1,8 @@
+{
+  "release-count": 2,
+  "release-offset": 0,
+  "releases": [
+    {"id": "692672fc-73a3-4157-9d66-9228f38397cd", "title": "Art and Cash", "status": "Official", "date": "2009-11-11", "disambiguation": "", "media": [{"position": 1, "format": "Vinyl", "track-count": 2}], "release-group": {"id": "6d5fc96f-57d1-4885-a701-93949b93632e", "title": "Art & Cash"}},
+    {"id": "9c3a4ee4-21c0-4018-a237-2a71f62e983f", "title": "Art & Cash Remixes", "status": "Official", "date": "2010-08-27", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 4}], "release-group": {"id": "6d5fc96f-57d1-4885-a701-93949b93632e", "title": "Art & Cash"}}
+  ]
+}

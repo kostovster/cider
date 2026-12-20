@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 50 Cent - The Big 10 Mixtape 2011
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-50-cent-the-big-10.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2011,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

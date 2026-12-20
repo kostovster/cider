@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: S01E07 Blowfish.mkv
+input_file: crates/cider-parser/tests/corpus/tv/s01e07-blowfish-mkv-2041c6cc.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

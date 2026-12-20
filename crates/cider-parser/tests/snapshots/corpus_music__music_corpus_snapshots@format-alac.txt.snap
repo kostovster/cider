@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Massive Attack - Mezzanine (1998) [ALAC]"
+input_file: crates/cider-parser/tests/corpus/music/format-alac.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Alac,
+    ),
+    release_group: Some(
+        "ALAC",
+    ),
+    year: Some(
+        1998,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

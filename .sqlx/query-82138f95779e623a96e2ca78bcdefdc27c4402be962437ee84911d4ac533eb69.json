@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tracker_sessions WHERE indexer_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "82138f95779e623a96e2ca78bcdefdc27c4402be962437ee84911d4ac533eb69"
+}

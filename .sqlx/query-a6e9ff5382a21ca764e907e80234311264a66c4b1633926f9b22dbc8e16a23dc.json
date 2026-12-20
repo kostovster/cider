@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history\n               SET matcher_version = ?3\n               WHERE download_client = ?1 AND external_id = ?2 AND status <> ?4\n                 AND album_id = ?5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "a6e9ff5382a21ca764e907e80234311264a66c4b1633926f9b22dbc8e16a23dc"
+}

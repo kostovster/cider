@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Last of Us S01E05 1080p WEB-DL DDP5 1 Atmos H 264-CAKES
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/the-last-of-us-s01e05-1080p-web-dl-ddp5-1-atmos-h-264-cakes-2e80c98f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "CAKES",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

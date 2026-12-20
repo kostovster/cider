@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Challengers.2024.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX
+input_file: crates/cider-parser/tests/corpus/movies/challengers-2024-1080p-amzn-web-dl-ddp5-1-h-264-flux-8b912d9f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

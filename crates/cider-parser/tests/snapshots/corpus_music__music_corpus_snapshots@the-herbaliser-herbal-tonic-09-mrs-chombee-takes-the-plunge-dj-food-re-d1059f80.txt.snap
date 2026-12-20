@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: The Herbaliser - Herbal Tonic - 09 - Mrs Chombee Takes the Plunge (DJ Food re-bake)
+input_file: crates/cider-parser/tests/corpus/music/the-herbaliser-herbal-tonic-09-mrs-chombee-takes-the-plunge-dj-food-re-d1059f80.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

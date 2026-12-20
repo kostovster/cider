@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Rookie.S08E16.1080p.x265-ELiTE
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s08e16-1080p-x265-elite-d1e07f33.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "ELiTE",
+    ),
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        16,
+    ],
+    language: None,
+}

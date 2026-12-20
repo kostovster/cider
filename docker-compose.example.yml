@@ -1,0 +1,79 @@
+# docker-compose.example.yml — a minimal single-service cider deployment.
+#
+# No config file is required: --data-dir sets the storage location, and metadata
+# providers, Plex and Jellyfin are configured from the Settings UI after first run. Copy to
+# docker-compose.yml, then:
+#
+#   mkdir -p ./data
+#   # The distroless image runs as UID 65532; ./data must be writable by it or
+#   # first boot cannot write cider.db + instance_key (see the chown note below).
+#   sudo chown -R 65532:65532 ./data
+#   docker compose up -d
+#
+# A config file holds only boot keys: the bind host and port, the shutdown
+# timeout, the trusted proxies, the cookie `Secure` mode and the database path
+# (examples/config.example.toml, which also names test-only overrides). Every
+# runtime setting is a database row, edited in Settings or through the API. To
+# use a config file, bind-mount it and add `--config /config/ciderd.toml` to the
+# command.
+# Upgrade notes: CHANGELOG.md.
+
+services:
+  cider:
+    image: ghcr.io/kostovster/cider:latest
+    # --host 0.0.0.0 overrides the default bind of 127.0.0.1, which would only be
+    # reachable from inside the container. --data-dir /data puts cider.db and its
+    # sibling secret files on the mounted volume below.
+    #
+    # Cookie/scheme trust behind a reverse proxy: under bridge networking (the
+    # default below) the container sees the bridge GATEWAY as the TCP peer, never
+    # the proxy's real address — so a "127.0.0.1/32" trusted_proxies entry never
+    # matches. With no trusted proxy declared, forwarded https is ignored, the
+    # auth cookies drop `Secure`, and login throttling coarsens to per-proxy.
+    # Two ways to fix a proxied deployment:
+    #   (a) run the container with `network_mode: host` (see below) so the peer
+    #       is the proxy's real address, then trust that address; or
+    #   (b) stay on bridge networking and trust the bridge subnet, e.g. add
+    #       `--trusted-proxy 172.16.0.0/12` (cover your bridge subnet) so the
+    #       fronting proxy's X-Forwarded-Proto is honoured. --trusted-proxy is
+    #       repeatable; --cookie-secure auto|always|never is the override.
+    # For a direct plain-http LAN deployment (no proxy) leave both off — cookies
+    # are set without `Secure` and first-run bootstrap/login work out of the box.
+    command: ["--host", "0.0.0.0", "--data-dir", "/data"]
+    # Proxied example (bridge networking, fronting proxy sets X-Forwarded-Proto):
+    # command: ["--host", "0.0.0.0", "--data-dir", "/data", "--trusted-proxy", "172.16.0.0/12"]
+    ports:
+      - "8080:8080"
+    volumes:
+      # cider.db + instance_key + api_key_pepper all live here (--data-dir /data).
+      # IMPORTANT: ./data must be owned by UID 65532 (the image's nonroot user)
+      # before the first `up`, or the first boot fails writing instance_key 0600:
+      #   sudo chown -R 65532:65532 ./data
+      - ./data:/data
+      # For a config file of boot keys (see the header), add
+      # `--config /config/ciderd.toml` to the command and uncomment:
+      # - ./config/ciderd.toml:/config/ciderd.toml:ro
+      # Mount ONE parent volume containing BOTH the completed-downloads dir and
+      # the library so the import pipeline can hardlink across them. The standard
+      # *arr single-/data layout (e.g. /data/torrents + /data/media on one host
+      # filesystem) keeps both on the same mount, so imports hardlink instead of
+      # copying. Splitting downloads and library into two SEPARATE bind mounts
+      # makes the kernel report them as different filesystems (EXDEV) — even when
+      # both sit on ONE host filesystem: `link(2)` compares the mount, not the
+      # device, so equal `st_dev` (an `ls`/`stat`/`ln` that succeeds on the host)
+      # does NOT mean hardlinks work inside the container. Every import then
+      # silently degrades to a full byte copy — 2x disk and no hardlink dedup.
+      # cider's startup hard-link probe logs a prominent WARN naming both paths at
+      # every boot when this happens; the fix is one parent mount, not two.
+      #
+      # The in-container paths must match the browse roots saved in Settings AND
+      # the root-folders rows in cider's DB (root folders are DB rows, NOT compose
+      # config) — a single-parent mount here only helps if every configured root
+      # folder ALSO lives under it. Adjust + uncomment:
+      # - /path/to/data:/data
+    # panic=abort + a bad config would crash-loop under `unless-stopped`; cap the
+    # restart attempts instead so a misconfiguration surfaces rather than spins.
+    restart: on-failure:5
+    # cider drains for up to 60 s on a stop (shutdown_timeout_secs) and waits for
+    # its boot passes as long; Docker's own 10 s would kill one mid-move.
+    stop_grace_period: 75s

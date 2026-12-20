@@ -1,0 +1,42 @@
+{
+  "version": "1.1",
+  "id": 1,
+  "result": [
+    {
+      "Name": "MainDir",
+      "Value": "/config"
+    },
+    {
+      "Name": "DestDir",
+      "Value": "/downloads/completed"
+    },
+    {
+      "Name": "InterDir",
+      "Value": "/downloads/intermediate"
+    },
+    {
+      "Name": "AppendCategoryDir",
+      "Value": "yes"
+    },
+    {
+      "Name": "DupeCheck",
+      "Value": "yes"
+    },
+    {
+      "Name": "HealthCheck",
+      "Value": "park"
+    },
+    {
+      "Name": "KeepHistory",
+      "Value": "30"
+    },
+    {
+      "Name": "Category5.Name",
+      "Value": "cider"
+    },
+    {
+      "Name": "Category5.DestDir",
+      "Value": ""
+    }
+  ]
+}

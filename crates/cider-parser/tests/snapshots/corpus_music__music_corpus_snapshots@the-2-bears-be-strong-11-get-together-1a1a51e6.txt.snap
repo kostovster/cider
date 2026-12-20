@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: The 2 Bears - Be Strong - 11 - Get Together
+input_file: crates/cider-parser/tests/corpus/music/the-2-bears-be-strong-11-get-together-1a1a51e6.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

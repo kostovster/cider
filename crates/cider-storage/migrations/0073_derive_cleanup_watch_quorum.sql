@@ -1,0 +1,40 @@
+-- The cleanup watch quorum becomes DERIVED from the included accounts, not
+-- stored operator state (#663).
+--
+-- `required_watchers` asked the operator for a number they had no basis to
+-- choose: it only means anything relative to how many accounts they ticked, and
+-- the two were edited in separate controls that could disagree (the API had to
+-- reject `required_watchers > watch_accounts.len()` at the write boundary
+-- precisely because they could). The quorum is now computed from the included
+-- accounts at each firing by `apps/ciderd`'s cleanup loop, so ticking or
+-- unticking an account moves the quorum with it and the two can no longer drift.
+--
+-- The derived quorum is `max(ceil(n/2), min(n, 2))`, NOT plain `ceil(n/2)`. The
+-- stored column defaulted to 2 and the write boundary capped it at the account
+-- count, so a default instance stored `min(n, 2)`. Mapping that onto derived:
+--
+--   accounts  0  1  2  3  4  5  6  7
+--   stored    2  1  2  2  2  2  2  2   (default, capped at n)
+--   derived   1  1  2  2  2  3  3  4
+--
+-- Every column is >= the stored value except n=0, where an empty include list
+-- makes nothing eligible either way. Plain `ceil(n/2)` was the first shape and
+-- is wrong here: it yields 1 at n=2, so a two-account household that required
+-- both watches would start deleting on one — widening an irreversible-deletion
+-- guard with no operator action. From n=5 the quorum rises above the stored 2,
+-- which is the safe direction.
+--
+-- ROLLBACK: this migration is not backward-compatible with the previous binary.
+-- The old `CleanupSettingsRepo` names `required_watchers` in its SELECT and
+-- UPDATE, so it fails against a migrated database. Rolling back means restoring
+-- the pre-deploy DB snapshot alongside the old image, not swapping the image
+-- alone (see docs/cutover.md and the ROLLBACK recipe in the deploy tree).
+--
+-- The column goes rather than staying as an override: a stored value nothing
+-- reads is not an escape hatch, it is a second source of truth for a number the
+-- loop now computes. This follows migration 0055, which dropped the top-level
+-- `monitored` columns when that value became derived. `DROP COLUMN` is
+-- STRICT-safe here — no index, FK, PK, generated column or CHECK references
+-- `required_watchers` — so the canonical table rebuild is unnecessary.
+
+ALTER TABLE cleanup_settings DROP COLUMN required_watchers;

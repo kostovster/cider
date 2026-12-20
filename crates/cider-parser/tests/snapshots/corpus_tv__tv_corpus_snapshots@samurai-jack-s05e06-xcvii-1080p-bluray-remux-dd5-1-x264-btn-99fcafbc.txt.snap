@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Samurai.Jack.S05E06.XCVII.1080p.BluRay.Remux.DD5.1.x264.-BTN
+input_file: crates/cider-parser/tests/corpus/tv/samurai-jack-s05e06-xcvii-1080p-bluray-remux-dd5-1-x264-btn-99fcafbc.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "BTN",
+    ),
+    year: None,
+    season: Some(
+        5,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

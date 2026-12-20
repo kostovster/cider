@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_tv.rs
+description: Show/Series 2/05 - Title.mkv
+input_file: crates/cider-parser/tests/corpus/library/tv/episode-series-folder-season.txt
+---
+Some(
+    Episode {
+        series_title: "Show",
+        season: 2,
+        episode: 5,
+        episode_title: None,
+    },
+)

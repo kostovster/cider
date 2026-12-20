@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT NOT EXISTS (\n                   SELECT 1 FROM movie_files WHERE movie_id = ?1 AND id <> ?2\n               ) AS \"left_without_file!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "left_without_file!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8b59434c26999342a6d66fb1885d9dad9c889e18f1bebdfd65e4c16ca447a3d5"
+}

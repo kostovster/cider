@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The Matrix 1999 2160p UHD BluRay x265-TERMINAL
+input_file: crates/cider-parser/tests/corpus/movies/btdirectory/the-matrix-1999-2160p-uhd-bluray-x265-terminal-e1a9f03b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "TERMINAL",
+    ),
+    year: Some(
+        1999,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

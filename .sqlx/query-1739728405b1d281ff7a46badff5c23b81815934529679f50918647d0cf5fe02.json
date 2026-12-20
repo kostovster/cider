@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT episode_id AS \"episode_id!: i64\"\n               FROM episode_file_episodes\n               WHERE episode_file_id = ?1\n               ORDER BY episode_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_file_episodes",
+            "name": "episode_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1739728405b1d281ff7a46badff5c23b81815934529679f50918647d0cf5fe02"
+}

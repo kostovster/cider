@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE episodes SET monitored = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e6726cdd66039d44bacd5c512d73a0af351fb867e0c0a0b1b10989cf65d3f5a5"
+}

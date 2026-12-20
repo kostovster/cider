@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "LTJ Bukem - Earth, Volume Two - 07 - Adrift on Deep Water"
+input_file: crates/cider-parser/tests/corpus/music/ltj-bukem-earth-volume-two-07-adrift-on-deep-water-1fd31091.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

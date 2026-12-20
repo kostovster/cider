@@ -1,0 +1,31 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "Deadpool &amp; Wolverine [2024, WEB-DL 1080p] Dub (MovieDalen, Flarrow Films, Red Head Sound, TVShows) + MVO (LostFilm, Jaskier) + VO + Dub (Ukr) + Original (Eng) + Sub (Rus, Eng, Rom, Ukr, Multi)"
+input_file: crates/cider-parser/tests/corpus/movies/rutracker/rutracker-deadpool-amp-wolverine-2024-web-dl-1080p-dub-moviedalen-flar.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+                Ukrainian,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

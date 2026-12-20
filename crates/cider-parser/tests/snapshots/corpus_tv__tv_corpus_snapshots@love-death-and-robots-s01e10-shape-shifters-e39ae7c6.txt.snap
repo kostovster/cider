@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Love Death and Robots s01e10 Shape-Shifters
+input_file: crates/cider-parser/tests/corpus/tv/love-death-and-robots-s01e10-shape-shifters-e39ae7c6.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "Shifters",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

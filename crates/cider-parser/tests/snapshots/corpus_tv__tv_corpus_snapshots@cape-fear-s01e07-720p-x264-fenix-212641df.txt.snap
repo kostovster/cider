@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Cape.Fear.S01E07.720p.x264-FENiX
+input_file: crates/cider-parser/tests/corpus/tv/cape-fear-s01e07-720p-x264-fenix-212641df.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "FENiX",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

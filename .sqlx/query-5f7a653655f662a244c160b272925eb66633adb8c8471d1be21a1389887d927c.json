@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE calendar_tokens SET last_used_at = ?2\n              WHERE id = ?1 AND (last_used_at IS NULL OR last_used_at <= ?2 - ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5f7a653655f662a244c160b272925eb66633adb8c8471d1be21a1389887d927c"
+}

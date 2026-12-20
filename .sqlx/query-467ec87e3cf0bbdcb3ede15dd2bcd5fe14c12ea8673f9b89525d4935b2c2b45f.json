@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   season_id AS \"season_id!: i64\",\n                   COUNT(*) AS \"total!: i64\",\n                   SUM(\n                       CASE WHEN EXISTS (\n                           SELECT 1 FROM episode_file_episodes\n                           WHERE episode_file_episodes.episode_id = episodes.id\n                       ) THEN 1 ELSE 0 END\n                   ) AS \"downloaded!: i64\"\n               FROM episodes\n               WHERE series_id = ?1\n               GROUP BY season_id\n               ORDER BY season_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "total!: i64",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "downloaded!: i64",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "467ec87e3cf0bbdcb3ede15dd2bcd5fe14c12ea8673f9b89525d4935b2c2b45f"
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "Name": "Movies",
+    "Locations": [
+      "/media/movies"
+    ],
+    "CollectionType": "movies",
+    "LibraryOptions": {
+      "Enabled": true,
+      "EnableRealtimeMonitor": false,
+      "PathInfos": [
+        {
+          "Path": "/media/movies"
+        }
+      ],
+      "SeasonZeroDisplayName": "Specials",
+      "TypeOptions": []
+    },
+    "ItemId": "f137a2dd21bbc1b99aa5c0f6bf02a805",
+    "RefreshStatus": "Idle"
+  },
+  {
+    "Name": "Shows",
+    "Locations": [
+      "/media/shows"
+    ],
+    "CollectionType": "tvshows",
+    "LibraryOptions": {
+      "Enabled": true,
+      "EnableRealtimeMonitor": false,
+      "PathInfos": [
+        {
+          "Path": "/media/shows"
+        }
+      ],
+      "SeasonZeroDisplayName": "Specials",
+      "TypeOptions": []
+    },
+    "ItemId": "a656b907eb3a73532e40e44b968d0225",
+    "RefreshStatus": "Idle"
+  },
+  {
+    "Name": "Music",
+    "Locations": [
+      "/media/music"
+    ],
+    "CollectionType": "music",
+    "LibraryOptions": {
+      "Enabled": true,
+      "EnableRealtimeMonitor": false,
+      "PathInfos": [
+        {
+          "Path": "/media/music"
+        }
+      ],
+      "SeasonZeroDisplayName": "Specials",
+      "TypeOptions": []
+    },
+    "ItemId": "7e64e319657a9516ec78490da03edccb",
+    "RefreshStatus": "Idle"
+  }
+]

@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Mister T/2013 - Mister T. - Play It Loud Remixes/01 - Track.mp3
+input_file: crates/cider-parser/tests/corpus/library/music/track-leading-year-dash.txt
+---
+Some(
+    Track {
+        artist: "Mister T",
+        album: "Play It Loud Remixes",
+        album_year: Some(
+            2013,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

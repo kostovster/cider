@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Shy FX/Voltage_and_Shy_FX_feat._Assassin_aka_Agent_Sasco--Amazing-SINGLE-WEB-2022-OMA/01-voltage_and_shy_fx_feat._assassin_aka_agent_sasco--amazing-oma.mp3
+input_file: crates/cider-parser/tests/corpus/library/music/track-scene-single.txt
+---
+Some(
+    Track {
+        artist: "Shy FX",
+        album: "Amazing",
+        album_year: Some(
+            2022,
+        ),
+        track_number: None,
+    },
+)

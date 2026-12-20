@@ -1,0 +1,11 @@
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "itemId": [
+      "The value 'not-a-guid' is not valid."
+    ]
+  },
+  "traceId": "00-b8c28c5daf2e8efb88814208428572fa-aac6605ff5476901-00"
+}

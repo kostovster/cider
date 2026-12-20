@@ -1,0 +1,93 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   username,\n                   role,\n                   email AS \"email?: String\",\n                   thumb_url AS \"thumb_url?: String\",\n                   auto_approve AS \"auto_approve!: bool\",\n                   password_hash = ?1 AS \"service_account!: bool\"\n               FROM users ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "username",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "email?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "thumb_url?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "thumb_url"
+          }
+        }
+      },
+      {
+        "name": "auto_approve!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "auto_approve"
+          }
+        }
+      },
+      {
+        "name": "service_account!: bool",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "5ba231c29f4fa7097b4210464d1b58185f93f02333b499f59e420a44054a21db"
+}

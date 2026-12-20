@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Family Guy S24E10 720p WEB H264-JFF
+input_file: crates/cider-parser/tests/corpus/tv/family-guy-s24e10-720p-web-h264-jff-3eafac89.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "JFF",
+    ),
+    year: None,
+    season: Some(
+        24,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

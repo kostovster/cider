@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Boys.S05E02.1080p.WEB.h264-ETHEL
+input_file: crates/cider-parser/tests/corpus/tv/the-boys-s05e02-1080p-web-h264-ethel-818be728.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "ETHEL",
+    ),
+    year: None,
+    season: Some(
+        5,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

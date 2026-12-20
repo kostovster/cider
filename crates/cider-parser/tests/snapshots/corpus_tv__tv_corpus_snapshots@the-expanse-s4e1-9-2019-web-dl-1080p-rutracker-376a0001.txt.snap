@@ -1,0 +1,40 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "The Expanse / S4E1-9 [2019, WEB-DL 1080p] MVO + Original + Sub (Rus, Eng)"
+input_file: crates/cider-parser/tests/corpus/tv/the-expanse-s4e1-9-2019-web-dl-1080p-rutracker-376a0001.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2019,
+    ),
+    season: Some(
+        4,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Diplomat.S01E01.The.Cinderella.Thing.2160p.10bit.NF.WEB-DL.DDP5.1.HEVC-Vyndros
+input_file: crates/cider-parser/tests/corpus/tv/the-diplomat-s01e01-the-cinderella-thing-2160p-10bit-nf-web-dl-ddp5-1-79f64303.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "Vyndros",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

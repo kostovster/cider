@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Dunkirk.2017.IMAX.1080p.BluRay.DTS.x264-IFT
+input_file: crates/cider-parser/tests/corpus/movies/dunkirk-2017-imax-1080p-bluray-dts-x264-ift-86d7d981.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Dts,
+    ),
+    release_group: Some(
+        "IFT",
+    ),
+    year: Some(
+        2017,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

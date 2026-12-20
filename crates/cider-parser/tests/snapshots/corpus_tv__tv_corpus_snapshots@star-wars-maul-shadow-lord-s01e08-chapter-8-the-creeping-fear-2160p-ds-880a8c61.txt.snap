@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star Wars Maul - Shadow Lord S01E08 Chapter 8 The Creeping Fear 2160p DSNP WEB-DL DDP5 1 Atmos DV HDR H 265-FLUX.mkv
+input_file: crates/cider-parser/tests/corpus/tv/star-wars-maul-shadow-lord-s01e08-chapter-8-the-creeping-fear-2160p-ds-880a8c61.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: La.Haine.CC.1995.BDRemux.1080p.4xRus.Fre
+input_file: crates/cider-parser/tests/corpus/movies/la-haine-cc-1995-bdremux-1080p-4xrus-fre-3717e5d4.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1995,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                French,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

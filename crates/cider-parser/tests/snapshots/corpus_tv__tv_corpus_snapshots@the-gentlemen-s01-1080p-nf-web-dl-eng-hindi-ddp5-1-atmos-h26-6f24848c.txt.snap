@@ -1,0 +1,33 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Gentlemen.S01.1080p.NF.WEB-DL.ENG.HINDI.DDP5.1.Atmos.H264-BEN.THE.MEN
+input_file: crates/cider-parser/tests/corpus/tv/the-gentlemen-s01-1080p-nf-web-dl-eng-hindi-ddp5-1-atmos-h26-6f24848c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+                Hindi,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Несвършена Работа 2024 1080p WEB-DL DD5.1 H264 BG
+input_file: crates/cider-parser/tests/corpus/movies/zamunda/2024-1080p-web-dl-dd5-1-h264-bg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: None,
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Bulgarian,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

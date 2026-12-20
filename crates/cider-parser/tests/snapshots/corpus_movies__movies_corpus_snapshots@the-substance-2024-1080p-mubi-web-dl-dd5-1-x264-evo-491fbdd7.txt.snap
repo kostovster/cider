@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The.Substance.2024.1080p.MUBI.WEB-DL.DD5.1.x264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/the-substance-2024-1080p-mubi-web-dl-dd5-1-x264-evo-491fbdd7.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

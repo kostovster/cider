@@ -1,0 +1,40 @@
+-- The per-client qBittorrent category is retired (#663); cider files everything
+-- under the fixed `cider` category (`cider_search::CIDER_CATEGORY`).
+--
+-- The column was never a preference. It is the isolation boundary
+-- `QbitClient::queue` scopes to so cider never acts on a torrent another tool
+-- owns, and any unique name serves that equally well. Since the runtime builds
+-- its category map from a constant, nothing reads the column, and a stored value
+-- nothing reads is a second source of truth rather than an escape hatch — the
+-- same call migration 0073 made for the cleanup quorum. The create/update DTOs
+-- gain `deny_unknown_fields` in the same change, so a caller still sending
+-- `category` gets a 400 naming it rather than a 200 that silently drops it.
+--
+-- ACCEPTED LIMITATION: two cider instances sharing one qBittorrent no longer
+-- have separate scopes. The per-client category was the only lever that gave a
+-- second instance its own view, so both now see — and the reconciler retires —
+-- each other's torrents. Split instances are already out of scope for cider
+-- (see the project README / CLAUDE.md), and the supported shape is one cider per
+-- qBittorrent; recorded here because the capability did exist before this
+-- change, and a staging instance pointed at the production client is the
+-- realistic way to hit it.
+--
+-- UPGRADE HAZARD: this changes which category cider *scopes to*, not what is
+-- already downloading. An instance whose stored category was something else
+-- keeps those torrents filed under the old name in qBittorrent, `queue()` no
+-- longer sees them, and the reconciler classifies those grabs as vanished and
+-- retires them. A `Removed` retirement does not blocklist (ADR 0026 §5), so the
+-- release stays acquirable — but the partial data on disk is abandoned and the
+-- next grab re-downloads from zero. Re-categorise anything in flight to `cider`
+-- in qBittorrent BEFORE upgrading. Production already stored `cider`, so it is
+-- unaffected.
+--
+-- ROLLBACK: not backward-compatible with the previous binary. The pre-0074
+-- `DownloadClientRepo` names `category` in its INSERT, SELECT and UPDATE, so the
+-- old image fails against a migrated database. Rolling back means restoring the
+-- pre-deploy DB snapshot alongside the old image, not swapping the image alone.
+--
+-- `DROP COLUMN` is STRICT-safe here — no index, FK, PK, generated column or
+-- CHECK references `category` — following migrations 0055 and 0073.
+
+ALTER TABLE download_clients DROP COLUMN category;

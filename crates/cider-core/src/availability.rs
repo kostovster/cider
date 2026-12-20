@@ -1,0 +1,231 @@
+use core::cmp::Ordering;
+
+use jiff::Timestamp;
+
+/// A movie's stored release dates, each when known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseDates {
+    pub(crate) cinema: Option<Timestamp>,
+    pub(crate) digital: Option<Timestamp>,
+    pub(crate) physical: Option<Timestamp>,
+}
+
+impl ReleaseDates {
+    /// When the movie's search opens, as of `now`: on its first release, the
+    /// earliest of the three; [`SearchOpening::Undated`] while none is known.
+    #[must_use]
+    pub fn opening(self, now: Timestamp) -> SearchOpening {
+        match self.days().min_by_key(|day| day.at) {
+            Some(first) if first.at <= now => SearchOpening::Open,
+            Some(first) => SearchOpening::On(first),
+            None => SearchOpening::Undated,
+        }
+    }
+
+    /// Whether the movie's search is open at `now`.
+    #[must_use]
+    pub fn is_open(self, now: Timestamp) -> bool {
+        matches!(self.opening(now), SearchOpening::Open)
+    }
+
+    /// The movie's release days: its cinema release, then its first home
+    /// release (the earlier of digital and physical), each when known.
+    pub fn days(self) -> impl Iterator<Item = ReleaseDate> + use<> {
+        self.cinema
+            .map(|at| ReleaseDate {
+                release: MovieRelease::Cinema,
+                at,
+            })
+            .into_iter()
+            .chain(self.first_home_release())
+    }
+
+    /// Whether a home release (digital or physical) has come out by `now`.
+    #[must_use]
+    pub fn home_release_out(self, now: Timestamp) -> bool {
+        self.first_home_release().is_some_and(|home| home.at <= now)
+    }
+
+    /// The latest of the movie's release days that has come out by `now`.
+    #[must_use]
+    pub fn latest_out(self, now: Timestamp) -> Option<Timestamp> {
+        self.days().map(|day| day.at).filter(|at| *at <= now).max()
+    }
+
+    fn first_home_release(self) -> Option<ReleaseDate> {
+        match (self.digital, self.physical) {
+            (Some(digital), Some(physical)) => Some(match digital.cmp(&physical) {
+                Ordering::Less => (MovieRelease::Digital, digital),
+                Ordering::Equal => (MovieRelease::DigitalAndPhysical, digital),
+                Ordering::Greater => (MovieRelease::Physical, physical),
+            }),
+            (Some(digital), None) => Some((MovieRelease::Digital, digital)),
+            (None, Some(physical)) => Some((MovieRelease::Physical, physical)),
+            (None, None) => None,
+        }
+        .map(|(release, at)| ReleaseDate { release, at })
+    }
+}
+
+/// A release a movie comes out with on a day of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MovieRelease {
+    Cinema,
+    Digital,
+    Physical,
+    /// Its digital and physical releases, out on the same day.
+    DigitalAndPhysical,
+}
+
+/// A release of a movie and the day it comes out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseDate {
+    pub release: MovieRelease,
+    pub at: Timestamp,
+}
+
+/// When a movie's search opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchOpening {
+    Open,
+    On(ReleaseDate),
+    /// No release date is known, so the search stays shut.
+    Undated,
+}
+
+#[cfg(test)]
+mod test {
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use jiff::Timestamp;
+
+    use super::{MovieRelease, ReleaseDate, ReleaseDates, SearchOpening};
+
+    fn at(secs: i64) -> Timestamp {
+        Timestamp::from_second(secs).expect("fixed timestamp is valid")
+    }
+
+    fn dates(cinemas: Option<i64>, digital: Option<i64>, physical: Option<i64>) -> ReleaseDates {
+        ReleaseDates {
+            cinema: cinemas.map(at),
+            digital: digital.map(at),
+            physical: physical.map(at),
+        }
+    }
+
+    fn on(release: MovieRelease, secs: i64) -> SearchOpening {
+        SearchOpening::On(ReleaseDate {
+            release,
+            at: at(secs),
+        })
+    }
+
+    #[test]
+    fn the_search_opens_on_the_earliest_release_date_of_each_shape() {
+        let now = at(1_000);
+        assert_eq!(
+            [
+                on(MovieRelease::Cinema, 2_000),
+                on(MovieRelease::Digital, 1_500),
+                on(MovieRelease::Physical, 3_000),
+                on(MovieRelease::DigitalAndPhysical, 4_000),
+                on(MovieRelease::Cinema, 2_000),
+                SearchOpening::Undated,
+            ],
+            [
+                dates(Some(2_000), None, None).opening(now),
+                dates(Some(2_000), Some(1_500), Some(5_000)).opening(now),
+                dates(None, None, Some(3_000)).opening(now),
+                dates(None, Some(4_000), Some(4_000)).opening(now),
+                dates(Some(2_000), Some(2_000), None).opening(now),
+                dates(None, None, None).opening(now),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_search_is_open_once_the_first_release_has_come_out() {
+        let now = at(1_000);
+        assert_eq!(
+            [true, true, true, false, false],
+            [
+                dates(Some(1_000), None, None).is_open(now),
+                dates(Some(9_000), Some(500), None).is_open(now),
+                dates(None, Some(9_000), Some(999)).is_open(now),
+                dates(Some(1_001), Some(5_000), Some(6_000)).is_open(now),
+                dates(None, None, None).is_open(Timestamp::MAX),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_digital_release_still_ahead_never_holds_a_movie_out_in_cinemas() {
+        assert_eq!(
+            SearchOpening::Open,
+            dates(Some(100), Some(5_000), None).opening(at(1_000)),
+        );
+    }
+
+    #[test]
+    fn a_home_release_is_out_once_its_digital_or_physical_date_has_passed() {
+        let now = at(1_000);
+        assert_eq!(
+            [false, false, false, true, true],
+            [
+                dates(None, None, None).home_release_out(now),
+                dates(Some(100), None, None).home_release_out(now),
+                dates(Some(100), Some(1_001), None).home_release_out(now),
+                dates(Some(100), Some(1_000), None).home_release_out(now),
+                dates(None, Some(5_000), Some(900)).home_release_out(now),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_latest_release_out_is_the_first_home_release_once_it_passed() {
+        let now = at(1_000);
+        assert_eq!(
+            [
+                None,
+                Some(at(100)),
+                Some(at(800)),
+                Some(at(800)),
+                Some(at(900))
+            ],
+            [
+                dates(Some(1_001), None, None).latest_out(now),
+                dates(Some(100), Some(1_001), None).latest_out(now),
+                dates(Some(100), Some(800), Some(900)).latest_out(now),
+                dates(None, Some(800), None).latest_out(now),
+                dates(Some(900), Some(800), None).latest_out(now),
+            ],
+        );
+    }
+
+    #[test]
+    fn release_days_are_the_cinema_release_and_the_first_home_release() {
+        let day = |release, secs| ReleaseDate {
+            release,
+            at: at(secs),
+        };
+        let days = |cinemas, digital, physical| {
+            dates(cinemas, digital, physical).days().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            [
+                vec![
+                    day(MovieRelease::Cinema, 100),
+                    day(MovieRelease::Physical, 200)
+                ],
+                vec![day(MovieRelease::DigitalAndPhysical, 300)],
+                vec![day(MovieRelease::Cinema, 100)],
+                Vec::new(),
+            ],
+            [
+                days(Some(100), Some(300), Some(200)),
+                days(None, Some(300), Some(300)),
+                days(Some(100), None, None),
+                days(None, None, None),
+            ],
+        );
+    }
+}

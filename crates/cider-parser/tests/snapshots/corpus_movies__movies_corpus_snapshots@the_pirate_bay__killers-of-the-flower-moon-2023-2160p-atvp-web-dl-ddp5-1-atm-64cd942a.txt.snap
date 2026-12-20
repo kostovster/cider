@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Killers of the Flower Moon 2023 2160p ATVP WEB-DL DDP5 1 Atmos H 265-FLUX
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/killers-of-the-flower-moon-2023-2160p-atvp-web-dl-ddp5-1-atm-64cd942a.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: Some(
+        2023,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

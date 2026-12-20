@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Formula.1.Drive.to.Survive.S08E08.Call.Me.Chucky.720p.NF.WEB-DL.DD+5.1.Atmos.H.264-playWEB
+input_file: crates/cider-parser/tests/corpus/tv/formula-1-drive-to-survive-s08e08-call-me-chucky-720p-nf-web-dl-dd-5-1-05473ad2.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Atmos,
+    ),
+    release_group: Some(
+        "playWEB",
+    ),
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

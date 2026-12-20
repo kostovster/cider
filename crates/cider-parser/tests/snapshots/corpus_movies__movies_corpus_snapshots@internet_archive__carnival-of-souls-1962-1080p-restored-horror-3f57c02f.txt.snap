@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Carnival of Souls 1962 1080p Restored Horror
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/carnival-of-souls-1962-1080p-restored-horror-3f57c02f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1962,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

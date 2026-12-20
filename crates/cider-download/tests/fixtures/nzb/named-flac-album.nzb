@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <head>
+  <meta type="title">Example Artist - Example Album (2021) [FLAC]</meta>
+  <meta type="category">Audio &gt; Lossless</meta>
+ </head>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [01/18] - &quot;01 - Example Artist - Morning Tide.flac&quot; yEnc (1/1) 26214400">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa01.Kx7Qm2Lp@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [02/18] - &quot;02 - Example Artist - Glass Harbour.flac&quot; yEnc (1/1) 28311552">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa02.Rt5Wc9Zn@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [03/18] - &quot;03 - Example Artist - Paper Lanterns.flac&quot; yEnc (1/1) 24117248">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa03.Hy2Bv8Qe@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [04/18] - &quot;04 - Example Artist - Salt &amp; Iron.flac&quot; yEnc (1/1) 30408704">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa04.Mn6Jd3Xs@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [05/18] - &quot;05 - Example Artist - Low Orbit.flac&quot; yEnc (1/1) 22020096">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa05.Pq1Tf7Ug@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [06/18] - &quot;06 - Example Artist - The Long Field.flac&quot; yEnc (1/1) 33554432">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa06.Wz4Gk2Ra@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [07/18] - &quot;07 - Example Artist - Copper Sky.flac&quot; yEnc (1/1) 26214400">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa07.Bc9Ly5Hm@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [08/18] - &quot;08 - Example Artist - Night Ferry.flac&quot; yEnc (1/1) 27262976">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa08.Ds3Np8Vw@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [09/18] - &quot;09 - Example Artist - Stillwater.flac&quot; yEnc (1/1) 25165824">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa09.Fe7Xr1Ck@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [10/18] - &quot;10 - Example Artist - Wire and Wind.flac&quot; yEnc (1/1) 29360128">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa10.Gh2Ms6Ty@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [11/18] - &quot;11 - Example Artist - Lighthouse Keeper.flac&quot; yEnc (1/1) 23068672">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa11.Jk8Qa4Bn@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [12/18] - &quot;12 - Example Artist - Ashfall.flac&quot; yEnc (1/1) 31457280">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa12.Lm5Ru9Dp@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [13/18] - &quot;13 - Example Artist - Northbound.flac&quot; yEnc (1/1) 26214400">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa13.Nv1Ew3Fq@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [14/18] - &quot;14 - Example Artist - Home Again.flac&quot; yEnc (1/1) 34603008">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa14.Qs6Hy7Gt@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [15/18] - &quot;Example Artist - Example Album.nfo&quot; yEnc (1/1) 2048">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="2210" number="1">fa15.Tu2Jz5Hv@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [16/18] - &quot;Example Artist - Example Album.sfv&quot; yEnc (1/1) 1024">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="1150" number="1">fa16.Vw9Kb1Jx@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [17/18] - &quot;Example Artist - Example Album.par2&quot; yEnc (1/1) 40960">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="42100" number="1">fa17.Xy4Lc6Kz@news.example.invalid</segment></segments>
+ </file>
+ <file poster="Example Poster &lt;poster@example.invalid&gt;" date="1700000000" subject="Example Artist - Example Album (2021) [FLAC] [18/18] - &quot;Example Artist - Example Album.vol00+01.par2&quot; yEnc (1/1) 1048576">
+  <groups><group>alt.binaries.sounds.flac</group></groups>
+  <segments><segment bytes="739625" number="1">fa18.Za7Md2Lb@news.example.invalid</segment></segments>
+ </file>
+</nzb>

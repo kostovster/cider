@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 02 Frequencies (feat. Pupajim)
+input_file: crates/cider-parser/tests/corpus/music/02-frequencies-feat-pupajim-ad65a980.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

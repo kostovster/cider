@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE metadata_profiles\n                   SET name = ?2, kind = ?3, allowed_release_types = ?4\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   kind,\n                   allowed_release_types,\n                   is_default AS \"is_default!: bool\",\n                   created_at AS \"created_at!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "allowed_release_types",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "allowed_release_types"
+          }
+        }
+      },
+      {
+        "name": "is_default!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "is_default"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c27982c65b5781f57e3a569cbb82a9fd3b5601278f093255eef8150e1d284802"
+}

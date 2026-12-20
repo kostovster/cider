@@ -1,0 +1,56 @@
+[package]
+name = "cider-search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Test-only escape hatch: construct a `ReleaseView` with an arbitrary
+# `blocklisted` flag, for fixtures that model a search's output. Never enable in
+# a production build — outside a test the flag is mintable only by
+# `ReleaseView::from_ranked`, from a `BlocklistSnapshot`, which is what stops a
+# second release source auto-grabbing a reconciler-retired release.
+test-util = []
+
+[dependencies]
+cider-core = { path = "../cider-core" }
+cider-common = { path = "../cider-common" }
+cider-download = { path = "../cider-download" }
+cider-events = { path = "../cider-events" }
+cider-http = { path = "../cider-http" }
+cider-indexers = { path = "../cider-indexers" }
+cider-parser = { path = "../cider-parser" }
+cider-storage = { path = "../cider-storage", features = ["crypto"] }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+# `net` resolves a release URL's hostname so every address it names is checked
+# against the egress policy before the `.torrent` is fetched.
+tokio = { workspace = true, features = ["net"] }
+tracing = { workspace = true }
+url = { workspace = true }
+utoipa = { workspace = true }
+
+[dev-dependencies]
+cider-common = { path = "../cider-common", features = ["test-util"] }
+cider-download = { path = "../cider-download", features = ["test-util"] }
+cider-events = { path = "../cider-events", features = ["test-util"] }
+cider-http = { path = "../cider-http", features = ["test-util"] }
+cider-storage = { path = "../cider-storage", features = ["test-util"] }
+cider-test-support = { path = "../cider-test-support" }
+proptest = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+url = { workspace = true }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

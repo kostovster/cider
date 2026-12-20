@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Love Death and Robots s01e16 Ice Age
+input_file: crates/cider-parser/tests/corpus/tv/love-death-and-robots-s01e16-ice-age-efec17e2.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        16,
+    ],
+    language: None,
+}

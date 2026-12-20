@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Emily.in.Paris.S05E09.WEB-DL.2160p.RGzsRutracker.mkv
+input_file: crates/cider-parser/tests/corpus/tv/emily-in-paris-s05e09-web-dl-2160p-rgzsrutracker-mkv-a9ac57d6.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        5,
+    ),
+    episodes: [
+        9,
+    ],
+    language: None,
+}

@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "AllttA - Touch Down, Pt. I - 01 - Touch Down, Pt. I"
+input_file: crates/cider-parser/tests/corpus/music/alltta-touch-down-pt-i-01-touch-down-pt-i-c856e2d3.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Plan 9 from Outer Space 1959 480p Public Domain
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/plan-9-from-outer-space-1959-480p-public-domain-ac220413.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R480p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1959,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>cider</title>
+    <link rel="icon" type="image/svg+xml" href="/src/assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="/src/assets/apple-touch-icon.png" />
+    <script>
+      // Flash-free theme boot. Synchronous, runs
+      // before first paint — NOT a React effect. Reads the mirrored choice in
+      // localStorage['cider.theme']; absent → system via matchMedia. Applies
+      // the .dark class on <html> so the first paint matches the resolved theme.
+      (function () {
+        try {
+          const stored = localStorage.getItem("cider.theme");
+          const systemDark =
+            window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          const dark = stored === "dark" || ((!stored || stored === "system") && systemDark);
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (e) {
+          /* localStorage/matchMedia unavailable — fall back to light */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

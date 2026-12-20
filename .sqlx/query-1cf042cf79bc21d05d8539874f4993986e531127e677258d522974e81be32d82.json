@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   file.id AS \"id!: i64\",\n                   file.path,\n                   file.size_bytes AS \"size_bytes!: i64\",\n                   file.quality AS \"quality?: String\",\n                   file.parsed AS \"parsed?: String\",\n                   file.imported_at AS \"imported_at!: i64\",\n                   file.grab_id AS \"grab_id?: i64\",\n                   link.episode_id AS \"episode_id!: i64\",\n                   grab.title AS \"release_title!: String\",\n                   grab.grabbed_at AS \"grabbed_at!: i64\"\n               FROM episode_files AS file\n               JOIN episode_file_episodes AS link ON link.episode_file_id = file.id\n               JOIN episodes AS episode ON episode.id = link.episode_id\n               JOIN grab_history AS grab ON grab.id = file.grab_id\n               WHERE episode.series_id = ?1\n                 AND NOT EXISTS (\n                   SELECT 1 FROM episode_file_episodes AS other\n                   WHERE other.episode_file_id = file.id\n                     AND other.episode_id <> link.episode_id\n                 )\n               ORDER BY file.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "parsed?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "parsed"
+          }
+        }
+      },
+      {
+        "name": "imported_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "imported_at"
+          }
+        }
+      },
+      {
+        "name": "grab_id?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "grab_id"
+          }
+        }
+      },
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_file_episodes",
+            "name": "episode_id"
+          }
+        }
+      },
+      {
+        "name": "release_title!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "grabbed_at!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "grabbed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1cf042cf79bc21d05d8539874f4993986e531127e677258d522974e81be32d82"
+}

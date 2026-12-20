@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Young Thug - Barter 6 (2015)
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-young-thug-barter-6.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2015,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Tulsa.King.S03E07.1080p.WEB.h264-ETHEL[EZTVx.to].mkv"
+input_file: crates/cider-parser/tests/corpus/tv/tulsa-king-s03e07-1080p-web-h264-ethel-eztvx-to-mkv-d67a37f2.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

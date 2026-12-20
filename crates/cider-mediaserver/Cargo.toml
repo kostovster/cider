@@ -1,0 +1,42 @@
+[package]
+name = "cider-mediaserver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Test-only seam: `JellyfinClient::with_probe_deadline` shortens the Test
+# probe's deadline so a stalled server is observable. Never enable in a
+# production build.
+test-util = []
+
+[dependencies]
+cider-core = { path = "../cider-core" }
+cider-common = { path = "../cider-common" }
+cider-http = { path = "../cider-http" }
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+# `log_capture` for the refresh log test, which asserts on what reaches the log.
+cider-common = { path = "../cider-common", features = ["test-util"] }
+# `EgressGuard::with_lookup` for the dial-time egress refusal test, and
+# `test_util` for the fast retry, roomy bucket and open egress guard most test
+# clients take.
+cider-http = { path = "../cider-http", features = ["test-util"] }
+tempfile = { workspace = true }
+wiremock = { workspace = true }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

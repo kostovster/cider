@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "MobLand S01E02 Jigsaw Puzzle 720p AMZN WEB-DL DDP5 1 H 264-FLUX[EZTVx.to].mkv"
+input_file: crates/cider-parser/tests/corpus/tv/mobland-s01e02-jigsaw-puzzle-720p-amzn-web-dl-ddp5-1-h-264-flux-eztvx-4d287df4.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

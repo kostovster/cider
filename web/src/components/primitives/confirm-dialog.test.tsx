@@ -1,0 +1,603 @@
+import { describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ShieldX, type LucideIcon } from "lucide-react";
+
+import {
+  ConfirmCancelledError,
+  useConfirmDialog,
+  type ConfirmRequest,
+  type UseConfirmDialog,
+} from "@/components/primitives/confirm-dialog";
+import { ApiError } from "@/lib/api";
+import { AT_REST_AND_HOVERED, classesOf, expectText } from "@/test/contrast";
+
+function Harness({
+  onResult,
+  icon,
+  extraCheckboxLabel,
+}: {
+  onResult: (result: unknown) => void;
+  icon?: LucideIcon;
+  extraCheckboxLabel?: string;
+}) {
+  const { confirm, dialog } = useConfirmDialog();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          confirm({
+            title: "Delete 3 movies?",
+            description: "This cannot be undone.",
+            checkboxLabel: "Delete files from disk?",
+            ...(icon ? { icon } : {}),
+            ...(extraCheckboxLabel ? { extraCheckboxLabel } : {}),
+          }).then(
+            (result) => onResult({ ok: true, result }),
+            (error) => onResult({ ok: false, error: String(error) }),
+          );
+        }}
+      >
+        open
+      </button>
+      {dialog}
+    </>
+  );
+}
+
+function RequestHarness({
+  request,
+  onResult,
+}: {
+  request: () => ConfirmRequest;
+  onResult: (result: unknown) => void;
+}) {
+  const { confirm, dialog } = useConfirmDialog();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          confirm(request()).then(
+            (result) => onResult({ ok: true, result }),
+            (error: unknown) => onResult({ ok: false, error }),
+          );
+        }}
+      >
+        open
+      </button>
+      {dialog}
+    </>
+  );
+}
+
+function ExposedHarness({ expose }: { expose: (confirm: UseConfirmDialog["confirm"]) => void }) {
+  const { confirm, dialog } = useConfirmDialog();
+  expose(confirm);
+  return dialog;
+}
+
+function gate<T>(): { wait: Promise<T>; open: (value: T) => void; fail: (error: Error) => void } {
+  let open: (value: T) => void = () => {};
+  let fail: (error: Error) => void = () => {};
+  const wait = new Promise<T>((resolve, reject) => {
+    open = resolve;
+    fail = reject;
+  });
+  return { wait, open, fail };
+}
+
+describe("useConfirmDialog", () => {
+  it("resolves with the checkbox state on confirm", async () => {
+    const onResult = vi.fn();
+    render(<Harness onResult={onResult} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    expect(screen.getByText("Delete 3 movies?")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Delete files from disk?" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() =>
+      expect(onResult).toHaveBeenCalledWith({
+        ok: true,
+        result: { checkbox: true, extraCheckbox: false },
+      }),
+    );
+  });
+
+  it("resolves both checkbox states independently", async () => {
+    const onResult = vi.fn();
+    render(<Harness onResult={onResult} extraCheckboxLabel="Don't download this release again" />);
+
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Don't download this release again" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() =>
+      expect(onResult).toHaveBeenCalledWith({
+        ok: true,
+        result: { checkbox: false, extraCheckbox: true },
+      }),
+    );
+  });
+
+  it("renders no second checkbox when none is asked for", async () => {
+    render(<Harness onResult={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  });
+
+  it("rejects on cancel", async () => {
+    const onResult = vi.fn();
+    render(<Harness onResult={onResult} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(onResult).toHaveBeenCalledWith({
+        ok: false,
+        error: "Error: cancelled",
+      }),
+    );
+  });
+
+  it("renders the confirm button as a solid destructive CTA", async () => {
+    render(<Harness onResult={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+    expect(confirm).toHaveClass("bg-destructive", "text-background");
+    expect(confirm).not.toHaveClass("bg-status-failed-soft");
+    expect(confirm).toHaveAttribute("data-variant", "default");
+  });
+
+  it("renders the cancel button as an outline", async () => {
+    render(<Harness onResult={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
+  });
+
+  it("renders the danger template — badge + wider surface — when an icon is given", async () => {
+    render(<Harness onResult={() => {}} icon={ShieldX} />);
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    const surface = screen.getByRole("dialog");
+    expect(surface).toHaveClass("sm:max-w-[430px]");
+    expect(surface.querySelector(".lucide-shield-x")).not.toBeNull();
+  });
+
+  it("keeps the compact surface with no badge when no icon is given", async () => {
+    render(<Harness onResult={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    const surface = screen.getByRole("dialog");
+    expect(surface).toHaveClass("sm:max-w-[340px]");
+    expect(surface.querySelector(".lucide-shield-x")).toBeNull();
+  });
+
+  describe("with an action", () => {
+    it("runs the action with the dialog open and the confirm pending, then resolves", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const write = gate<void>();
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({
+            title: "Delete qbit?",
+            description: "Gone for good.",
+            confirmLabel: "Delete",
+            action: () => write.wait,
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+
+      expect(screen.getByRole("dialog", { name: "Delete qbit?" })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: "Delete" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(onResult).not.toHaveBeenCalled();
+
+      write.open();
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: true,
+          result: { checkbox: false, extraCheckbox: false },
+        }),
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("keeps the dialog open on failure, shows the message and turns Cancel into Close", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const message = 'Download client "qbit" has 3 active download(s).';
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({
+            title: "Disable qbit?",
+            description: "Downloads stop.",
+            confirmLabel: "Disable",
+            action: () => Promise.reject(new ApiError(409, "conflict", message)),
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Disable" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByRole("dialog", { name: "Disable qbit?" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Disable" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+      expect(onResult).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: false,
+          error: expect.any(ConfirmCancelledError),
+        }),
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("keeps focus on the pending confirm while the action runs, and runs it once", async () => {
+      const user = userEvent.setup();
+      const write = gate<void>();
+      const action = vi.fn(() => write.wait);
+      render(
+        <RequestHarness
+          onResult={vi.fn()}
+          request={() => ({
+            title: "Delete qbit?",
+            description: "Gone for good.",
+            confirmLabel: "Delete",
+            action,
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      const pending = screen.getByRole("button", { name: "Delete" });
+      await user.click(pending);
+
+      // A disabled button drops focus to the page behind the modal; an
+      // aria-disabled one keeps it inside the dialog.
+      expect(pending).toBeEnabled();
+      expect(pending).toHaveFocus();
+      await user.click(pending);
+      await user.keyboard("{Enter}");
+      expect(action).toHaveBeenCalledTimes(1);
+
+      write.open();
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    it("moves focus to Close when the action fails", async () => {
+      const user = userEvent.setup();
+      render(
+        <RequestHarness
+          onResult={vi.fn()}
+          request={() => ({
+            title: "Disable qbit?",
+            description: "Downloads stop.",
+            confirmLabel: "Disable",
+            action: () => Promise.reject(new ApiError(409, "conflict", "busy")),
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Disable" }));
+
+      await screen.findByRole("alert");
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    });
+
+    it("shows a generic message for a failure that is not a server error", async () => {
+      const user = userEvent.setup();
+      render(
+        <RequestHarness
+          onResult={vi.fn()}
+          request={() => ({
+            title: "Disable qbit?",
+            description: "Downloads stop.",
+            confirmLabel: "Disable",
+            action: () => Promise.reject(new TypeError("Failed to fetch")),
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Disable" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+      expect(screen.getByRole("alert")).not.toHaveTextContent("Failed to fetch");
+    });
+
+    it("rejects a replaced confirm with its action's error", async () => {
+      const user = userEvent.setup();
+      let confirm: UseConfirmDialog["confirm"] | null = null;
+      render(
+        <ExposedHarness
+          expose={(next) => {
+            confirm = next;
+          }}
+        />,
+      );
+      const open = (request: ConfirmRequest) => {
+        if (!confirm) {
+          throw new Error("harness not mounted");
+        }
+        return confirm(request);
+      };
+      const write = gate<void>();
+      const failure = new ApiError(500, "error", "boom");
+
+      let first: Promise<unknown> = Promise.resolve();
+      act(() => {
+        first = open({
+          title: "Delete qbit?",
+          description: "Gone for good.",
+          confirmLabel: "Delete",
+          action: () => write.wait,
+        });
+      });
+      const settled = first.then(
+        () => "resolved",
+        (error: unknown) => error,
+      );
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      act(() => {
+        void open({
+          title: "Delete sab?",
+          description: "Gone for good.",
+          confirmLabel: "Delete",
+        }).catch(() => undefined);
+      });
+      write.fail(failure);
+
+      await expect(settled).resolves.toBe(failure);
+      expect(screen.getByRole("dialog", { name: "Delete sab?" })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("ignores Escape while the action runs", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const write = gate<void>();
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({
+            title: "Delete qbit?",
+            description: "Gone for good.",
+            confirmLabel: "Delete",
+            action: () => write.wait,
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.keyboard("{Escape}");
+
+      expect(screen.getByRole("dialog", { name: "Delete qbit?" })).toBeInTheDocument();
+      write.open();
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ ok: true })),
+      );
+    });
+
+    it("hands the action the checkbox choices as they stand on confirm", async () => {
+      const user = userEvent.setup();
+      const action = vi.fn(() => Promise.resolve());
+      render(
+        <RequestHarness
+          onResult={vi.fn()}
+          request={() => ({
+            title: "Delete this file?",
+            confirmLabel: "Delete file",
+            checkboxLabel: "Delete from disk",
+            checkboxDefault: true,
+            extraCheckboxLabel: "Blocklist this release",
+            action,
+          })}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Blocklist this release" }));
+      await user.click(screen.getByRole("button", { name: "Delete file" }));
+
+      await waitFor(() =>
+        expect(action).toHaveBeenCalledWith({ checkbox: true, extraCheckbox: true }),
+      );
+    });
+  });
+
+  describe("returnFocus", () => {
+    function renderWithTargets(request: () => ConfirmRequest) {
+      render(
+        <>
+          <button type="button">row menu</button>
+          <button type="button">fallback</button>
+          <RequestHarness onResult={vi.fn()} request={request} />
+        </>,
+      );
+    }
+
+    it("focuses its unconfirmed target after a cancel", async () => {
+      const user = userEvent.setup();
+      renderWithTargets(() => ({
+        title: "Delete qbit?",
+        description: "Gone for good.",
+        confirmLabel: "Delete",
+        returnFocus: (confirmed) => screen.getByText(confirmed ? "fallback" : "row menu"),
+      }));
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.getByText("row menu")).toHaveFocus());
+    });
+
+    it("focuses its confirmed target after the action succeeds", async () => {
+      const user = userEvent.setup();
+      renderWithTargets(() => ({
+        title: "Delete qbit?",
+        description: "Gone for good.",
+        confirmLabel: "Delete",
+        action: () => Promise.resolve(),
+        returnFocus: (confirmed) => screen.getByText(confirmed ? "fallback" : "row menu"),
+      }));
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(screen.getByText("fallback")).toHaveFocus());
+    });
+
+    it("focuses its unconfirmed target when Close follows a failure", async () => {
+      const user = userEvent.setup();
+      renderWithTargets(() => ({
+        title: "Delete qbit?",
+        description: "Gone for good.",
+        confirmLabel: "Delete",
+        action: () => Promise.reject(new ApiError(409, "conflict", "busy")),
+        returnFocus: (confirmed) => screen.getByText(confirmed ? "fallback" : "row menu"),
+      }));
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Close" }));
+
+      await waitFor(() => expect(screen.getByText("row menu")).toHaveFocus());
+    });
+  });
+
+  describe("with a loader", () => {
+    it("shows a checking state with Confirm disabled until the options load", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const load = gate<{ title: string; description: string; confirmLabel: string }>();
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({ title: "Allow local network", load: () => load.wait })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      const checking = screen.getByRole("dialog", { name: "Allow local network" });
+      expect(checking).toHaveTextContent("Checking what this change affects…");
+      expect(checking).toHaveAttribute("aria-busy", "true");
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+
+      load.open({
+        title: "Block 2 connections?",
+        description: "They stop.",
+        confirmLabel: "Block",
+      });
+      await user.click(await screen.findByRole("button", { name: "Block" }));
+
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: true,
+          result: { checkbox: false, extraCheckbox: false },
+        }),
+      );
+    });
+
+    it("closes and rejects with the load error when the options fail to load", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const failure = new Error("lookup failed");
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({ title: "Allow local network", load: () => Promise.reject(failure) })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: false, error: failure }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("closes and rejects when the loader throws before returning a promise", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const failure = new Error("lookup failed");
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({
+            title: "Allow local network",
+            load: () => {
+              throw failure;
+            },
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: false, error: failure }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    it("cancelling while loading rejects as cancelled and drops the late options", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const load = gate<{ title: string; description: string; confirmLabel: string }>();
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({ title: "Allow local network", load: () => load.wait })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      load.open({ title: "Block?", description: "They stop.", confirmLabel: "Block" });
+
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: false,
+          error: expect.any(ConfirmCancelledError),
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "Block" })).not.toBeInTheDocument();
+      expect(onResult).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("ConfirmDialog palette A contrast", () => {
+  it("keeps the confirm button's label at AA at rest and hovered", async () => {
+    render(<Harness onResult={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    const confirm = classesOf(screen.getByRole("button", { name: "Confirm" }));
+    for (const [state, variants] of AT_REST_AND_HOVERED) {
+      expectText(`confirm button ${state}`, confirm, ["--card"], { variants });
+    }
+  });
+});

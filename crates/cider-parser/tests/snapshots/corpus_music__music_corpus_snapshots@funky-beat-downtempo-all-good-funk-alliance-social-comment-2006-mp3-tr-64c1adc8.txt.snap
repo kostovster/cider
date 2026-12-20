@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "(Funky, Beat, Downtempo) All Good Funk Alliance - Social Comment - 2006, MP3 (tracks), VBR 192-320 kbps"
+input_file: crates/cider-parser/tests/corpus/music/funky-beat-downtempo-all-good-funk-alliance-social-comment-2006-mp3-tr-64c1adc8.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    release_group: None,
+    year: Some(
+        2006,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

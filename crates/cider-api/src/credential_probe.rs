@@ -1,0 +1,103 @@
+//! The credential probes the metadata, Plex and Jellyfin settings routes run
+//! before they store a row.
+
+use async_trait::async_trait;
+use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
+
+use crate::config_routes::plex_settings::PlexSectionView;
+
+/// A candidate credential failed its live authentication probe. It never
+/// carries the credential value.
+#[derive(Debug, Clone)]
+pub struct ProbeError {
+    message: String,
+}
+
+impl ProbeError {
+    /// Build an error from an operator-facing message.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    /// The operator-facing message (never contains a secret).
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProbeError {}
+
+/// Probes candidate metadata, Plex and Jellyfin credentials against the live
+/// services, persisting nothing.
+///
+/// Every method receives the already-merged (omit-keeps-stored), decrypted
+/// settings. The MusicBrainz leg has no credential, so a metadata probe with no
+/// TMDB key has nothing to authenticate and passes.
+#[async_trait]
+pub trait CredentialProbe: Send + Sync {
+    /// Validate the metadata credentials without persisting.
+    ///
+    /// # Errors
+    /// [`ProbeError`] when a present TMDB key fails to authenticate.
+    async fn probe_metadata(&self, settings: &MetadataSettingsUpdate) -> Result<(), ProbeError>;
+
+    /// Validate the Plex credential without persisting.
+    ///
+    /// # Errors
+    /// [`ProbeError`] when a configured Plex URL + token fails to
+    /// authenticate.
+    async fn probe_plex(&self, settings: &PlexSettingsUpdate) -> Result<(), ProbeError>;
+
+    /// Validate the Jellyfin URL and API key without persisting.
+    ///
+    /// # Errors
+    /// [`ProbeError`] carrying the plain-language Test sentence when a
+    /// configured server fails the probe.
+    async fn probe_jellyfin(&self, settings: &JellyfinSettingsUpdate) -> Result<(), ProbeError>;
+
+    /// List the Plex server's movie, TV and music library sections with the
+    /// supplied credential, without persisting.
+    ///
+    /// # Errors
+    /// [`ProbeError`] when no Plex URL + token is configured, or the server
+    /// rejects the token or cannot be reached.
+    async fn plex_sections(
+        &self,
+        settings: &PlexSettingsUpdate,
+    ) -> Result<Vec<PlexSectionView>, ProbeError>;
+}
+
+/// A prober that probes nothing: every call succeeds.
+pub struct NoopProbe;
+
+#[async_trait]
+impl CredentialProbe for NoopProbe {
+    async fn probe_metadata(&self, _settings: &MetadataSettingsUpdate) -> Result<(), ProbeError> {
+        Ok(())
+    }
+
+    async fn probe_plex(&self, _settings: &PlexSettingsUpdate) -> Result<(), ProbeError> {
+        Ok(())
+    }
+
+    async fn probe_jellyfin(&self, _settings: &JellyfinSettingsUpdate) -> Result<(), ProbeError> {
+        Ok(())
+    }
+
+    async fn plex_sections(
+        &self,
+        _settings: &PlexSettingsUpdate,
+    ) -> Result<Vec<PlexSectionView>, ProbeError> {
+        Ok(Vec::new())
+    }
+}

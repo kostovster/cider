@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT subject_id AS \"subject_id!: i64\"\n               FROM activity_event\n               WHERE subject_kind = 'album' AND kind = 'copy_settled' AND reason = 'moved'\n               GROUP BY subject_id\n               HAVING max(at) BETWEEN ?1 AND ?2\n               ORDER BY subject_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "subject_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "activity_event",
+            "name": "subject_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "261b0a837436ad01b91d87cc2e22ced84935329f3fb8285d090a09dfef6d8023"
+}

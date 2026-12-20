@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums SET empty_search_cycles = 0\n              WHERE id = ?1 AND empty_search_cycles <> 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e6e25572c783e0dd51d9377aeb1f1186dbe015ef8441e646ec81550d3a7e30fb"
+}

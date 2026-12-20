@@ -1,0 +1,24 @@
+allowBuilds:
+  esbuild: false
+  msw: false
+overrides:
+  # brace-expansion floors across five DoS advisories. Every line is floored
+  # at the 2026-09-14 wave's patches (GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p,
+  # GHSA-q2hr-2g5m-vwhr: >= 1.1.21, >= 2.1.7, >= 3.0.9, >= 5.0.12), which
+  # supersede the earlier GHSA-mh99-v99m-4gvg and GHSA-rgw5-rvv9-x895 floors.
+  # The 4.x line has NO patched release for any of them, so a 4.x consumer is
+  # routed onto the patched 5.x continuation instead — loud on
+  # incompatibility, never silently vulnerable.
+  brace-expansion@1: ^1.1.21
+  brace-expansion@2: ^2.1.7
+  brace-expansion@3: ^3.0.9
+  brace-expansion@4: ^5.0.12
+  brace-expansion@5: ^5.0.12
+  # GHSA-5p4m-2wfm-xmqj (quadratic !!omap resolution) is patched in 4.3.1;
+  # GHSA-2883-xcg3-v3hh (merge-key CPU exhaustion) in 4.3.2.
+  js-yaml@4: ^4.3.2
+  "@babel/core@7": ^7.29.1
+auditConfig:
+  ignoreGhsas:
+    # Accepted 2026-11-17: remove when picomatch 4.0.8 (or the first fixed release) ships.
+    - GHSA-fc5q-39xc-vjpf

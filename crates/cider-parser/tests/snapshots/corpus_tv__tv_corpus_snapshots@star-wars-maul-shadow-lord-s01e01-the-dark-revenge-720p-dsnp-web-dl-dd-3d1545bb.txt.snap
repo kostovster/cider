@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star Wars Maul Shadow Lord S01E01 The Dark Revenge 720p DSNP WEB-DL DDP5 1
+input_file: crates/cider-parser/tests/corpus/tv/star-wars-maul-shadow-lord-s01e01-the-dark-revenge-720p-dsnp-web-dl-dd-3d1545bb.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

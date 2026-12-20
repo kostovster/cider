@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   request_user_id AS \"request_user_id!: i64\",\n                   season_partial AS \"season_partial?: String\"\n               FROM requests\n               WHERE target_kind = ?1\n                 AND (?2 IS NULL OR target_tmdb_id = ?2)\n                 AND (?3 IS NULL OR target_tvdb_id = ?3)\n                 AND status IN (?4, ?5)\n               ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "request_user_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "request_user_id"
+          }
+        }
+      },
+      {
+        "name": "season_partial?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "season_partial"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "2644c561a0d8d5a236f6d62312d18fc5daa59f4d1030316034d9843c3725b66f"
+}

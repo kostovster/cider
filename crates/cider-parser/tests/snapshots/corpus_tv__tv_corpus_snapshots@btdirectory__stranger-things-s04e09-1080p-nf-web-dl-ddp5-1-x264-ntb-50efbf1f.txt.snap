@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Stranger Things S04E09 1080p NF WEB-DL DDP5 1 x264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/btdirectory/stranger-things-s04e09-1080p-nf-web-dl-ddp5-1-x264-ntb-50efbf1f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [
+        9,
+    ],
+    language: None,
+}

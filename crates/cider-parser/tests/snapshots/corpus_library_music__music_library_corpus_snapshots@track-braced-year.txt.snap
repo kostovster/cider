@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: "Nine Inch Nails/Ghosts I–IV ({2008})/01 - 1 Ghosts I.flac"
+input_file: crates/cider-parser/tests/corpus/library/music/track-braced-year.txt
+---
+Some(
+    Track {
+        artist: "Nine Inch Nails",
+        album: "Ghosts I–IV",
+        album_year: Some(
+            2008,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

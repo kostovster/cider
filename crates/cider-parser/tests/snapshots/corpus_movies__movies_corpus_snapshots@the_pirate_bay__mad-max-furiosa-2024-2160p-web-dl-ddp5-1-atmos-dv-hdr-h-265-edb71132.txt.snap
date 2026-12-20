@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Mad Max Furiosa 2024 2160p WEB-DL DDP5 1 Atmos DV HDR H 265-FLUX
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/mad-max-furiosa-2024-2160p-web-dl-ddp5-1-atmos-dv-hdr-h-265-edb71132.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

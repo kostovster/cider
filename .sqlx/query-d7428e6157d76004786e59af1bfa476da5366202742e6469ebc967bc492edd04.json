@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM episode_files WHERE id = ?1 AND path = ?2 AND grab_id IS ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "d7428e6157d76004786e59af1bfa476da5366202742e6469ebc967bc492edd04"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "e735aeec-3772-4ab8-b33a-dc2933625272",
+  "title": "Water 4 The Soul",
+  "media": [
+    {
+      "position": 1, "format": "Digital Media", "track-count": 9,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "The Unfallen Kingdom", "length": 227000, "recording": {"id": "5f469a21-5fc8-445e-bf5b-2377a2eb1e21"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Virtual Insight", "length": 274000, "recording": {"id": "a6a59488-6ed7-4e93-970c-232938c6e53f"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "3", "position": 3, "title": "Swucca Chust", "length": 246152, "recording": {"id": "7b26588a-4558-4cc4-999f-a4095557e763"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "4", "position": 4, "title": "No Way Out", "length": 259828, "recording": {"id": "0eda4845-c7ba-4d09-9f5c-7bbb06ad8120"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "5", "position": 5, "title": "Afternoon Soul", "length": 255809, "recording": {"id": "cdbb5ada-9275-4b57-8b23-bf0cfc2532eb"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "6", "position": 6, "title": "Epic Destiny", "length": 431044, "recording": {"id": "70c8e7d3-3231-4336-ba59-d7530d5b2367"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "7", "position": 7, "title": "Late Night Jazz", "length": 272852, "recording": {"id": "3af38e3b-6cff-424b-8b69-2fc9fcff1847"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "8", "position": 8, "title": "Hold On", "length": 274810, "recording": {"id": "6c9bd69e-f8fa-4160-92d1-b9605f4bc38b"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]},
+        {"number": "9", "position": 9, "title": "Guitar Madness", "length": 308165, "recording": {"id": "8409ce3b-ef55-484a-b6f9-5de366ed75fb"}, "artist-credit": [{"name": "Gramatik", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

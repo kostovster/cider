@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO movie_history (movie_id, event, detail, created_at)\n               VALUES (?1, ?2, ?3, ?4)\n               RETURNING\n                   id AS \"id!: i64\",\n                   movie_id AS \"movie_id!: i64\",\n                   event,\n                   detail AS \"detail?: String\",\n                   created_at AS \"created_at!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "movie_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "name": "event",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "event"
+          }
+        }
+      },
+      {
+        "name": "detail?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "detail"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "90620e24d6e37953ce23fa80fe3fe453a084a1f6ac21b2ea9c785d39a13032af"
+}

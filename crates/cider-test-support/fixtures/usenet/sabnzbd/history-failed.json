@@ -1,0 +1,62 @@
+{
+  "history": {
+    "total_size": "137 K",
+    "month_size": "137 K",
+    "week_size": "137 K",
+    "day_size": "137 K",
+    "slots": [
+      {
+        "completed": 1792406030,
+        "name": "Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "None",
+        "report": "",
+        "url": null,
+        "status": "Failed",
+        "nzo_id": "01ddceb5-8866-4b6a-8ea5-fbb2d796aaae",
+        "storage": "/config/Downloads/incomplete/Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "path": "/config/Downloads/incomplete/Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              "1 articles were missing",
+              "Download failed - Not on your server(s) - https://sabnzbd.org/not-complete"
+            ]
+          }
+        ],
+        "downloaded": 0,
+        "completeness": null,
+        "fail_message": "Download failed - Not on your server(s) - https://sabnzbd.org/not-complete",
+        "url_info": "",
+        "bytes": 0,
+        "meta": null,
+        "series": null,
+        "md5sum": "086d85fe673f354b4f5bcdb71480d2e7",
+        "password": null,
+        "duplicate_key": "cider missing movie",
+        "archive": false,
+        "time_added": 1792406030,
+        "size": "0 B",
+        "action_line": "",
+        "loaded": false,
+        "retry": true
+      }
+    ],
+    "ppslots": 0,
+    "noofslots": 1,
+    "last_history_update": 68,
+    "version": "5.1.3"
+  }
+}

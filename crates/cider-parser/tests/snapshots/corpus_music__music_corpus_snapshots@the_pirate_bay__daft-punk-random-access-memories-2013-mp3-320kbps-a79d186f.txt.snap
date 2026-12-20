@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Daft Punk Random Access Memories 2013 MP3 320kbps
+input_file: crates/cider-parser/tests/corpus/music/the_pirate_bay/daft-punk-random-access-memories-2013-mp3-320kbps-a79d186f.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    release_group: None,
+    year: Some(
+        2013,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

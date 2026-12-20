@@ -1,0 +1,43 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Очень странные дела: Байки из 85-го / Stranger Things: Tales from '85 / S1E1-10 of 10 [2026, США, Австралия, мультсериал, ужасы, фантастика, драма, WEB-DL 1080p] Dub (Videofilm Int.) + Dub (Ukr) + Original + )"
+input_file: crates/cider-parser/tests/corpus/tv/85-stranger-things-tales-from-85-s1e1-10-of-10-2026-web-dl-1080p-dub-v-d4115d4c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2026,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Ukrainian,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

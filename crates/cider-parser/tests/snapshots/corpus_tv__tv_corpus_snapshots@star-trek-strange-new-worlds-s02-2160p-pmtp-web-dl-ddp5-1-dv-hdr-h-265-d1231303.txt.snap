@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star.Trek.Strange.New.Worlds.S02.2160p.PMTP.WEB-DL.DDP5.1.DV.HDR.H.265
+input_file: crates/cider-parser/tests/corpus/tv/star-trek-strange-new-worlds-s02-2160p-pmtp-web-dl-ddp5-1-dv-hdr-h-265-d1231303.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [],
+    language: None,
+}

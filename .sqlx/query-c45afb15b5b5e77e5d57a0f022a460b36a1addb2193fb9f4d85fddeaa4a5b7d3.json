@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   mb_id AS \"mb_id!: String\",\n                   metadata_profile_id AS \"metadata_profile_id!: i64\",\n                   added_at AS \"added_at!: i64\"\n               FROM artists\n               WHERE mb_id IS NOT NULL\n                 AND (discography_checked_at IS NULL OR discography_checked_at < ?1)\n               ORDER BY discography_checked_at IS NOT NULL, discography_checked_at, id\n               LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "mb_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "mb_id"
+          }
+        }
+      },
+      {
+        "name": "metadata_profile_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "metadata_profile_id"
+          }
+        }
+      },
+      {
+        "name": "added_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "added_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "c45afb15b5b5e77e5d57a0f022a460b36a1addb2193fb9f4d85fddeaa4a5b7d3"
+}

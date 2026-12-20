@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Rookie S07E08 Wildfire 1080p DSNP WEB DL DDP5 1 H 264 NTb TGx
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s07e08-wildfire-1080p-dsnp-web-dl-ddp5-1-h-264-ntb-tgx-046d6b78.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        7,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

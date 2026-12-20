@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Joker 2019 1080p WEB-DL DD5 1 H264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/btdirectory/joker-2019-1080p-web-dl-dd5-1-h264-evo-8e51b217.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2019,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Kendrick Lamar To Pimp a Butterfly 2015 FLAC
+input_file: crates/cider-parser/tests/corpus/music/btdirectory/kendrick-lamar-to-pimp-a-butterfly-2015-flac-a74b94f9.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        2015,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,22 @@
+-- #668: a retired grab recorded too little to debug the tracker that failed.
+--
+-- Two columns, both nullable so every carried row is untouched and reads as
+-- "not recorded" rather than a fabricated value.
+--
+-- `grab_history.failure_reason` makes the GRAB the forensic record. Every
+-- retirement seam writes it -- the reconciler, the TV import loop's unusable
+-- retirement, and the music loop's drained-download retirement -- including the
+-- two that used to leave nothing durable: a vanished (`Removed`) download, which
+-- deliberately does not blocklist, and a grab with a null `external_id`, which
+-- used to return early from the whole retirement. It also carries the download client's own error text where the
+-- client exposes one, so an unregistered torrent, a bad passkey, and a ratio ban
+-- stop serialising identically -- and it gives the music leg a reason its
+-- `track_history` rows have no column for.
+--
+-- `download_blocklist.indexer` attributes an entry to the indexer that produced
+-- the grab, which the blocklist could not express at all.
+--
+-- The announce URL stays unpersisted: `release_id` remains a one-way hash of it,
+-- and neither column carries a credential-bearing value.
+ALTER TABLE grab_history ADD COLUMN failure_reason TEXT;
+ALTER TABLE download_blocklist ADD COLUMN indexer TEXT;

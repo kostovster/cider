@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Andor S02E08 Who Are You 2160p DSNP WEB-DL DDP5 1 DV HDR H 265-NTb
+input_file: crates/cider-parser/tests/corpus/tv/andor-s02e08-who-are-you-2160p-dsnp-web-dl-ddp5-1-dv-hdr-h-265-ntb-ec49cbcc.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

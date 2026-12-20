@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: London Elektricity - Hospital Mix.Five - 06 - Haunted by Her Yesterdays
+input_file: crates/cider-parser/tests/corpus/music/london-elektricity-hospital-mix-five-06-haunted-by-her-yesterdays-556ccfd8.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

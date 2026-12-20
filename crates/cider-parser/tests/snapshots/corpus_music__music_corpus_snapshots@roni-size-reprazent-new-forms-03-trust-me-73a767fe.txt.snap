@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Roni Size + Reprazent - New Forms - 03 - Trust Me
+input_file: crates/cider-parser/tests/corpus/music/roni-size-reprazent-new-forms-03-trust-me-73a767fe.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

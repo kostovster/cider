@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE episode_file_episodes SET episode_id = ?1\n                 WHERE episode_file_id = ?2 AND episode_id = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "05bdd37a444448447a1a291e886eac1279ce3a0a62429207d59ad97ae21b70af"
+}

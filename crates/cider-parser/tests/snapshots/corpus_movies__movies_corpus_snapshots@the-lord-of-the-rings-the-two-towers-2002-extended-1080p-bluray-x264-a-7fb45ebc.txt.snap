@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The.Lord.of.the.Rings.The.Two.Towers.2002.EXTENDED.1080p.BluRay.x264-AMIABLE
+input_file: crates/cider-parser/tests/corpus/movies/the-lord-of-the-rings-the-two-towers-2002-extended-1080p-bluray-x264-a-7fb45ebc.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "AMIABLE",
+    ),
+    year: Some(
+        2002,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

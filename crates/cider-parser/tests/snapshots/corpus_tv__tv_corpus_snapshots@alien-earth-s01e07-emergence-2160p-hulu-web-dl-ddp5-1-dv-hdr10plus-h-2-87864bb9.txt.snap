@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Alien Earth S01E07 Emergence 2160p HULU WEB-DL DDP5 1 DV HDR10Plus H 265-Kitsune.mkv
+input_file: crates/cider-parser/tests/corpus/tv/alien-earth-s01e07-emergence-2160p-hulu-web-dl-ddp5-1-dv-hdr10plus-h-2-87864bb9.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "Kitsune",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

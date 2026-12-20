@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star.Trek.Strange.New.Worlds.S03E02.WEB-DL.2160p.DV.HDR10.RGzsRutracker
+input_file: crates/cider-parser/tests/corpus/tv/star-trek-strange-new-worlds-s03e02-web-dl-2160p-dv-hdr10-rgzsrutracke-b82be9c5.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

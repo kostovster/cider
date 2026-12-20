@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Moderator/2022 - Moderator & Drips Zacheer - Pale Blue EP/01. Kite.mp3
+input_file: crates/cider-parser/tests/corpus/library/music/track-collaborator-prefix.txt
+---
+Some(
+    Track {
+        artist: "Moderator",
+        album: "Pale Blue EP",
+        album_year: Some(
+            2022,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

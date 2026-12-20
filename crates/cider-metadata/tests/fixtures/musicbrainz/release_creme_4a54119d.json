@@ -1,0 +1,43 @@
+{
+  "id": "4a54119d-5a8d-450c-a2ca-81a81067ef0a",
+  "title": "Crème 2 la crème (Summertape)",
+  "media": [
+    {
+      "position": 1, "format": "Digital Media", "track-count": 32,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "Crème 2 l’intro", "length": 189913, "recording": {"id": "e1f705a7-160d-4c98-8676-c8943ebeacc5"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "DJ Myst", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Bandana muzik", "length": 159866, "recording": {"id": "3098fbb7-089d-4e08-893b-6ca817ef9741"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "3", "position": 3, "title": "Lever l’encre", "length": 219559, "recording": {"id": "38401962-2636-41ce-a3cc-13272af3a55f"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "4", "position": 4, "title": "Escale à Mexico", "length": 160418, "recording": {"id": "09807766-e95e-4884-bc73-449df3a8cb97"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "RC Lorakl", "joinphrase": ""}]},
+        {"number": "5", "position": 5, "title": "JFK (Des Halls V2)", "length": 170710, "recording": {"id": "d06e4b44-45df-4e92-b7cd-b6abdfb40448"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "6", "position": 6, "title": "10 piges d’avance", "length": 136801, "recording": {"id": "19301c73-bd66-497b-b2ec-686105a5973d"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "7", "position": 7, "title": "Promo Freestyle", "length": 120080, "recording": {"id": "035e0612-9993-4c39-8215-ee1cb8f7b762"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "8", "position": 8, "title": "On oublie rien", "length": 151880, "recording": {"id": "40972ccf-0323-4fbf-b330-ab7f9b6825fb"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "9", "position": 9, "title": "Parti de rien", "length": 232358, "recording": {"id": "5b8845e2-e9ad-48c4-a8ca-393e1618e426"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Jango Jack", "joinphrase": ""}]},
+        {"number": "10", "position": 10, "title": "Wesh alors", "length": 155479, "recording": {"id": "61805440-147f-40b4-82dc-e8da0a79b4c4"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Seth Gueko", "joinphrase": ""}]},
+        {"number": "11", "position": 11, "title": "Ta bouche", "length": 130281, "recording": {"id": "c1f723c6-220a-47e1-9695-b871281f207d"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "12", "position": 12, "title": "Le mal est fait", "length": 175517, "recording": {"id": "4c71bb64-862a-4f75-b7df-6087ccec9e8b"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Alkpote", "joinphrase": ""}]},
+        {"number": "13", "position": 13, "title": "Favori", "length": 72626, "recording": {"id": "86b4afb7-e068-49b2-9c89-809a685c37bc"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "14", "position": 14, "title": "G point (remix)", "length": 42320, "recording": {"id": "c012bdcf-7d0e-4444-a242-99c2a79b3624"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "15", "position": 15, "title": "Flashback", "length": 107675, "recording": {"id": "6a5ac606-6285-4c93-9ef2-faa88949fed0"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "16", "position": 16, "title": "Sérieux dans nos diezzz", "length": 143228, "recording": {"id": "c7775f2b-2b3a-425f-97b3-531af559b205"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "17", "position": 17, "title": "Dans la zone", "length": 212992, "recording": {"id": "dd959adc-3a56-4b4a-97de-4830dcdf1744"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Nakk Mendosa", "joinphrase": ""}]},
+        {"number": "18", "position": 18, "title": "Pour ma banlieue", "length": 165318, "recording": {"id": "ff3f4810-6c52-4658-b159-5275aaa34bda"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Ol’ Kainry", "joinphrase": ""}]},
+        {"number": "19", "position": 19, "title": "Magnific Freestyle", "length": 171859, "recording": {"id": "dbbf7bd2-78c4-4e7f-aa45-75413a54f397"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Ayaman", "joinphrase": ""}]},
+        {"number": "20", "position": 20, "title": "Charme du ghetto", "length": 223084, "recording": {"id": "7d4b80a0-bb19-450a-af36-3fe1281d339c"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "21", "position": 21, "title": "Royal Flush Freestyle", "length": 131473, "recording": {"id": "06041f75-11d7-4b65-bec3-577a1df3a1a4"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "22", "position": 22, "title": "Banlieusard", "length": 68980, "recording": {"id": "379f01a7-88a7-4dff-a899-d10d4b60c631"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Seth Gueko", "joinphrase": ""}]},
+        {"number": "23", "position": 23, "title": "Sucre pimenté (Remix)", "length": 241080, "recording": {"id": "a090ae71-a7e6-483f-bf66-5fd32d6f8a8c"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Oxmo Puccino", "joinphrase": ", "}, {"name": "OrelSan", "joinphrase": ", "}, {"name": "Greg Frite", "joinphrase": ", "}, {"name": "Busta Flex", "joinphrase": ", "}, {"name": "Youssoupha", "joinphrase": ", "}, {"name": "Dabaaz", "joinphrase": ", "}, {"name": "3010", "joinphrase": " & "}, {"name": "20syl", "joinphrase": ""}]},
+        {"number": "24", "position": 24, "title": "Kinshasa Boss", "length": 61880, "recording": {"id": "e40c22f5-10c9-4f30-a409-95168ace40d9"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "25", "position": 25, "title": "Mon petit", "length": 127080, "recording": {"id": "07aa6936-eda8-4f03-9ab9-365b4ea85498"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "26", "position": 26, "title": "Frères des halls", "length": 43161, "recording": {"id": "93df2ed1-5b31-44b8-aec9-e50e72338ee9"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "27", "position": 27, "title": "Le Bruit du chargeur", "length": 71078, "recording": {"id": "a1d6e681-3a47-4b53-b86d-a99d5e93102c"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "28", "position": 28, "title": "Diplômés du tiex", "length": 81813, "recording": {"id": "831f1395-980e-4940-b945-ef3e0f452d78"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]},
+        {"number": "29", "position": 29, "title": "L’underground s’exprime", "length": 112957, "recording": {"id": "ceec920c-5962-4f77-b03d-c49c6955dbf3"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Rockin’ Squat", "joinphrase": ""}]},
+        {"number": "30", "position": 30, "title": "Flashback (remix)", "length": 196257, "recording": {"id": "8d2ae47e-9b4f-4339-bacb-1db62be249f7"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "Youssoupha", "joinphrase": ", "}, {"name": "Rockin’ Squat", "joinphrase": " & "}, {"name": "Elegant", "joinphrase": ""}]},
+        {"number": "31", "position": 31, "title": "91 Superthugz (remix)", "length": 264672, "recording": {"id": "31d9895f-67d6-4f53-8e20-5cf2fc0e14ec"}, "artist-credit": [{"name": "Grödash", "joinphrase": " feat. "}, {"name": "LMC Click", "joinphrase": ", "}, {"name": "Ol’ Kainry", "joinphrase": ", "}, {"name": "Alkpote", "joinphrase": ", "}, {"name": "Smoker", "joinphrase": ", "}, {"name": "Nubi", "joinphrase": " & "}, {"name": "Gazel", "joinphrase": ""}]},
+        {"number": "32", "position": 32, "title": "Juicy Freestyle", "length": 203350, "recording": {"id": "4a350f6a-3701-4069-8e94-e555313f0ed5"}, "artist-credit": [{"name": "Grödash", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

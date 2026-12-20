@@ -1,0 +1,29 @@
+{
+  "responseHeader": {
+    "status": 0,
+    "QTime": 12
+  },
+  "response": {
+    "numFound": 2,
+    "start": 0,
+    "docs": [
+      {
+        "identifier": "ubuntu-2004",
+        "title": "Ubuntu 20.04 Desktop",
+        "mediatype": "movies",
+        "item_size": 2888490240,
+        "downloads": 4213,
+        "btih": "232CD67EB3FFBD7C37BF9EC3EE887417E5AE1EE6",
+        "publicdate": "2021-10-25T16:44:43Z"
+      },
+      {
+        "identifier": "ubuntu-soundtrack-2019",
+        "title": "Ubuntu Free Software Song Collection 2019",
+        "mediatype": "audio",
+        "item_size": 104857600,
+        "downloads": 318,
+        "publicdate": "2019-06-14T09:00:00Z"
+      }
+    ]
+  }
+}

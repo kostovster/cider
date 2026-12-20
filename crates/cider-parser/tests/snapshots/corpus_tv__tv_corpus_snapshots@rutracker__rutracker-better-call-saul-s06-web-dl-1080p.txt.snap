@@ -1,0 +1,37 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Better Call Saul S6E1-13 (2022) WEB-DL 1080p
+input_file: crates/cider-parser/tests/corpus/tv/rutracker/rutracker-better-call-saul-s06-web-dl-1080p.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2022,
+    ),
+    season: Some(
+        6,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+    ],
+    language: None,
+}

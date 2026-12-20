@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Rookie S07E02 The Watcher 1080p WEBRip 10Bit DDP5 1 HEVC-d3g
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s07e02-the-watcher-1080p-webrip-10bit-ddp5-1-hevc-d3g-b26529df.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "d3g",
+    ),
+    year: None,
+    season: Some(
+        7,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

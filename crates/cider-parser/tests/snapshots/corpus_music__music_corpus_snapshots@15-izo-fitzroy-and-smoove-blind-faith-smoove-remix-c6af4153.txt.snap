@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 15-izo_fitzroy_and_smoove_-_blind_faith_(smoove_remix)
+input_file: crates/cider-parser/tests/corpus/music/15-izo-fitzroy-and-smoove-blind-faith-smoove-remix-c6af4153.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

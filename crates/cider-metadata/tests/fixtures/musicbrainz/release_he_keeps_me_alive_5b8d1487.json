@@ -1,0 +1,22 @@
+{
+  "id": "5b8d1487-dcc5-4ea5-a3ab-d2c0bc9a38ab",
+  "title": "He Keeps Me Alive",
+  "media": [
+    {
+      "position": 1, "format": "12\" Vinyl", "track-count": 3,
+      "tracks": [
+        {"number": "A", "position": 1, "title": "He Keeps Me Alive (Extended Mix)", "length": 311000, "recording": {"id": "55e12e5c-bbd9-45a4-8319-ae898fe1629b"}, "artist-credit": [{"name": "Sally Shapiro", "joinphrase": ""}]},
+        {"number": "B1", "position": 2, "title": "My Fantasy", "length": 201000, "recording": {"id": "cf75c322-0ba8-4577-9e02-89ce8af489a8"}, "artist-credit": [{"name": "Sally Shapiro", "joinphrase": ""}]},
+        {"number": "B2", "position": 3, "title": "Time To Let Go (CFCF Remix)", "length": 315000, "recording": {"id": "6ba5a7ee-4dd1-4a49-bfab-c229bd475d15"}, "artist-credit": [{"name": "Sally Shapiro", "joinphrase": ""}]}
+      ]
+    },
+    {
+      "position": 2, "format": "12\" Vinyl", "track-count": 3,
+      "tracks": [
+        {"number": "C1", "position": 1, "title": "I'll Be By Your Side (Tensnake Remix)", "length": 455000, "recording": {"id": "59d7875b-3ac8-4fd8-bc5f-6866a5f2f25d"}, "artist-credit": [{"name": "Sally Shapiro", "joinphrase": ""}]},
+        {"number": "C2", "position": 2, "title": "I Know You're My Love (Juan MacLean Remix)", "length": 478000, "recording": {"id": "4c3c30ac-0ee1-423f-bfed-85d448bac21a"}, "artist-credit": [{"name": "Sally Shapiro", "joinphrase": ""}]},
+        {"number": "D", "position": 3, "title": "Time To Let Go (Lindstrøm Remix)", "length": 654000, "recording": {"id": "5688346f-0392-496c-8b7a-ca5740f4f809"}, "artist-credit": [{"name": "Sally Shapiro", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

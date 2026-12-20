@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "The.Legend.of.Aang.The.Last.Airbender.2026.WEBRip.1080p.AAC2.0.H264-[LEAK]"
+input_file: crates/cider-parser/tests/corpus/movies/the-legend-of-aang-the-last-airbender-2026-webrip-1080p-aac2-0-h264-le-2a445fef.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "LEAK",
+    ),
+    year: Some(
+        2026,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

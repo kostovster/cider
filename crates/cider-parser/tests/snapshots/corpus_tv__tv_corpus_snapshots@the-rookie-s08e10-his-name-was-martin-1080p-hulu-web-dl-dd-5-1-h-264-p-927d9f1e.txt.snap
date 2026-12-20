@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "The Rookie S08E10 His Name Was Martin 1080p HULU WEB-DL DD 5 1 H 264-playWEB[EZTVx.to].mkv"
+input_file: crates/cider-parser/tests/corpus/tv/the-rookie-s08e10-his-name-was-martin-1080p-hulu-web-dl-dd-5-1-h-264-p-927d9f1e.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

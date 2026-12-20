@@ -1,0 +1,37 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Wednesday / S1E1-E8 of 8 (Tim Burton, / James Marshall, / Gandja Monteiro) [2022, WEB-DL-AVC] AVO + Original (Eng) + Sub (Rus, Eng)"
+input_file: crates/cider-parser/tests/corpus/tv/wednesday-s1e1-e8-of-8-2022-web-dl-avc-rutracker-379a0002.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2022,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

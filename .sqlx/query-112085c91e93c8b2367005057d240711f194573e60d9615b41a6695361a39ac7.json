@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   COUNT(*) AS \"count!: u32\",\n                   MAX(created_at) AS \"last_failed_at?: i64\"\n               FROM movie_history\n               WHERE movie_id = ?1\n                 AND event = ?2\n                 AND created_at > COALESCE(\n                     (SELECT MAX(created_at) FROM movie_history\n                      WHERE movie_id = ?1 AND event IN (?3, ?5)),\n                     ?4)",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "last_failed_at?: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "112085c91e93c8b2367005057d240711f194573e60d9615b41a6695361a39ac7"
+}

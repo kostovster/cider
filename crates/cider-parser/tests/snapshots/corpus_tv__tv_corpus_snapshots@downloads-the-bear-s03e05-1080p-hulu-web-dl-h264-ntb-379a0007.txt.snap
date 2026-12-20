@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: /downloads/complete/The.Bear.S03E05.1080p.HULU.WEB-DL.DDP5.1.H.264-NTb.mkv
+input_file: crates/cider-parser/tests/corpus/tv/downloads-the-bear-s03e05-1080p-hulu-web-dl-h264-ntb-379a0007.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

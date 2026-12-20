@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Fallout S01E04 The Ghouls 1080p AMZN WEB-DL DDP5 1 H 264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/fallout-s01e04-the-ghouls-1080p-amzn-web-dl-ddp5-1-h-264-ntb-0344230a.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        4,
+    ],
+    language: None,
+}

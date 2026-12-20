@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Joker.2019.PROPER.1080p.BluRay.x264-AAA
+input_file: crates/cider-parser/tests/corpus/movies/joker-2019-proper-1080p-bluray-x264-aaa-be3b0ba5.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "AAA",
+    ),
+    year: Some(
+        2019,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

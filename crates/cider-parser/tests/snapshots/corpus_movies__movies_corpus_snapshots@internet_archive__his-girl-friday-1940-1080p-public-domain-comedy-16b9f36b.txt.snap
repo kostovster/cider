@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: His Girl Friday 1940 1080p Public Domain Comedy
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/his-girl-friday-1940-1080p-public-domain-comedy-16b9f36b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1940,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

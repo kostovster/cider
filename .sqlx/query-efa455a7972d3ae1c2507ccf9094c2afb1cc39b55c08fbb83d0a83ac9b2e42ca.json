@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO movie_history (movie_id, event, detail, created_at)\n                   SELECT ?1, ?2, ?3, ?4\n                    WHERE (?5 IS NULL OR EXISTS (SELECT 1 FROM grab_history\n                                                  WHERE id = ?5 AND movie_id = ?1))\n                      AND NOT COALESCE((SELECT h.event = ?2 AND h.detail IS ?3\n                                          FROM movie_history h\n                                         WHERE h.movie_id = ?1\n                                         ORDER BY h.created_at DESC, h.id DESC\n                                         LIMIT 1), 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "efa455a7972d3ae1c2507ccf9094c2afb1cc39b55c08fbb83d0a83ac9b2e42ca"
+}

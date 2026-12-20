@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM movie_files WHERE id = ?1 AND path = ?2 AND movie_id = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5f96f21ff1634faa258ef5d97be74f655a54cfc56bee709af117657d7779d657"
+}

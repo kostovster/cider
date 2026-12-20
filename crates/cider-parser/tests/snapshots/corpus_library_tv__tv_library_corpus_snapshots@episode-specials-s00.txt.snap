@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_tv.rs
+description: Show (2019)/Specials/S00E01 - Pilot Promo.mkv
+input_file: crates/cider-parser/tests/corpus/library/tv/episode-specials-s00.txt
+---
+Some(
+    Episode {
+        series_title: "Show",
+        season: 0,
+        episode: 1,
+        episode_title: None,
+    },
+)

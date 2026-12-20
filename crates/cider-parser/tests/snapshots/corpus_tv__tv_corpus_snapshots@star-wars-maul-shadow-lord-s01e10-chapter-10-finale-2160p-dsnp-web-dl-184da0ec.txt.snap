@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star Wars Maul Shadow Lord S01E10 Chapter 10 Finale 2160p DSNP WEB-DL DDP5
+input_file: crates/cider-parser/tests/corpus/tv/star-wars-maul-shadow-lord-s01e10-chapter-10-finale-2160p-dsnp-web-dl-184da0ec.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

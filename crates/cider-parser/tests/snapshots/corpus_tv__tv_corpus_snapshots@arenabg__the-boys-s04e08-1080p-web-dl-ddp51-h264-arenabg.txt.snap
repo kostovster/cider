@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Boys S04E08 1080p WEB-DL DDP5.1 H.264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/arenabg/the-boys-s04e08-1080p-web-dl-ddp51-h264-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The General 1926 Buster Keaton 720p Public Domain
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/the-general-1926-buster-keaton-720p-public-domain-205f425d.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1926,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

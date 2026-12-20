@@ -1,0 +1,813 @@
+//! Wire-format DTOs for the series routes.
+//!
+//! The cider-core domain records ([`Series`], [`Season`], [`Episode`],
+//! [`EpisodeHistory`]) and the metadata transfer type [`SeriesCandidate`] carry
+//! `Url`, `Timestamp`, and validated newtypes. These response *views*
+//! project them onto plain wire types — URLs as strings, timestamps as RFC3339
+//! strings, identifiers as their inner scalars — so the OpenAPI schema stays
+//! simple and the wire shape is stable. None of these carries a secret.
+
+use cider_common::rfc3339;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use std::collections::{HashMap, HashSet};
+
+use cider_core::{
+    Episode, EpisodeAiring, EpisodeFile, EpisodeHistory, SPECIALS_SEASON_NUMBER, Season, Series,
+    SeriesAlias, SeriesCandidate, SeriesStatus,
+};
+use cider_storage::{EpisodeWithFile, NextAiring, OwnedFiles, RemovedAfterWatching};
+
+use crate::library_state::LibraryStateView;
+use crate::series_routes::port::{CalendarEntry, SeasonWithCounts, SeriesDetail, SeriesRefresh};
+
+// Pinned here so the wire shape does not depend on the storage repo's private mapping.
+fn status_str(status: SeriesStatus) -> String {
+    match status {
+        SeriesStatus::Continuing => "continuing",
+        SeriesStatus::Ended => "ended",
+        SeriesStatus::Upcoming => "upcoming",
+    }
+    .to_owned()
+}
+
+/// Read view of a tracked series.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeriesView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// TVDB identifier (the natural key).
+    pub tvdb_id: u32,
+    /// TMDB identifier, when cross-referenced.
+    pub tmdb_id: Option<u32>,
+    /// IMDb identifier, when linked.
+    pub imdb_id: Option<String>,
+    /// Display title.
+    pub title: String,
+    /// Original-language title, when it differs.
+    pub original_title: Option<String>,
+    /// First-air year, when known.
+    pub year: Option<u16>,
+    /// Broadcast lifecycle status (`continuing`, `ended`, `upcoming`).
+    pub status: String,
+    /// Synopsis, when present.
+    pub overview: Option<String>,
+    /// Originating network / broadcaster, when known.
+    pub network: Option<String>,
+    /// Poster artwork URL, when present.
+    pub poster_url: Option<String>,
+    /// Backdrop artwork URL, when present.
+    pub backdrop_url: Option<String>,
+    /// Whether the search loop includes this series.
+    pub monitored: bool,
+    /// Quality profile the grab/upgrade decision uses.
+    pub quality_profile_id: i64,
+    /// Root folder the series' files live under.
+    pub root_folder_id: i64,
+    /// Absolute path of the series' library folder, when laid down.
+    pub path: Option<String>,
+    /// Episodes with at least one attached file across the regular seasons
+    /// (specials excluded).
+    pub downloaded_episodes: u32,
+    /// Total episodes across the regular seasons (specials excluded).
+    pub total_episodes: u32,
+    /// Distinct regular seasons (specials excluded) that carry at least one
+    /// episode.
+    pub season_count: u32,
+    /// The monitored episodes whose `state` is `missing`: aired, with no file, and
+    /// not downloading now.
+    pub missing_episodes: u32,
+    /// The episode airing next across the series; `null` when no episode is yet
+    /// to air, and on the add, update, release-name and refresh responses.
+    pub next_airing: Option<NextAiringView>,
+    /// The extra release names the series is known by, in the order they were
+    /// set.
+    pub aliases: Vec<SeriesAliasView>,
+    /// When the series was added (RFC3339).
+    pub added_at: String,
+    /// Last search-loop run (RFC3339), when ever.
+    pub last_search_at: Option<String>,
+    /// The unified library state: the worst of the series' monitored
+    /// episodes' states under `downloading > missing > upcoming > available`.
+    /// Distinct from `status` (the broadcast lifecycle) and `monitored`.
+    pub state: LibraryStateView,
+}
+
+/// An extra release name of a series.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeriesAliasView {
+    /// The whole title a release writes before its season marker.
+    pub title: String,
+    /// The year a release may write beside the title; `null` admits any year.
+    #[schema(required = true)]
+    pub year: Option<u16>,
+}
+
+impl From<&SeriesAlias> for SeriesAliasView {
+    fn from(alias: &SeriesAlias) -> Self {
+        Self {
+            title: alias.title().to_owned(),
+            year: alias.year(),
+        }
+    }
+}
+
+/// The episode of a series that airs next.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct NextAiringView {
+    /// Its air date (RFC3339).
+    pub at: String,
+    /// Its season's number.
+    pub season_number: u16,
+    /// Its number within the season.
+    pub episode_number: u16,
+}
+
+impl From<NextAiring> for NextAiringView {
+    fn from(next: NextAiring) -> Self {
+        Self {
+            at: rfc3339::print(next.at),
+            season_number: next.season_number,
+            episode_number: next.episode_number,
+        }
+    }
+}
+
+/// A series' episode counts, as [`SeriesView`] carries them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SeriesCounts {
+    pub downloaded_episodes: u32,
+    pub total_episodes: u32,
+    pub season_count: u32,
+    pub missing_episodes: u32,
+}
+
+impl SeriesView {
+    /// Project a [`Series`] onto the wire view with explicit series-wide episode
+    /// counts and its computed [`LibraryStateView`]. The counts are supplied by
+    /// the caller rather than read from the `Series`, which carries no file link.
+    pub(crate) fn with_counts(
+        series: Series,
+        counts: SeriesCounts,
+        next_airing: Option<NextAiring>,
+        state: LibraryStateView,
+    ) -> Self {
+        Self {
+            id: series.id,
+            tvdb_id: series.tvdb_id.get(),
+            tmdb_id: series.tmdb_id.map(cider_core::TmdbId::get),
+            imdb_id: series.imdb_id.map(|id| id.as_str().to_owned()),
+            title: series.title,
+            original_title: series.original_title,
+            year: series.year,
+            status: status_str(series.status),
+            overview: series.overview,
+            network: series.network,
+            poster_url: series.poster_url.map(|u| u.to_string()),
+            backdrop_url: series.backdrop_url.map(|u| u.to_string()),
+            monitored: series.monitored,
+            quality_profile_id: series.quality_profile_id,
+            root_folder_id: series.root_folder_id,
+            path: series.path,
+            downloaded_episodes: counts.downloaded_episodes,
+            total_episodes: counts.total_episodes,
+            season_count: counts.season_count,
+            missing_episodes: counts.missing_episodes,
+            next_airing: next_airing.map(NextAiringView::from),
+            aliases: series.aliases.iter().map(SeriesAliasView::from).collect(),
+            added_at: rfc3339::print(series.added_at),
+            last_search_at: series.last_search_at.map(rfc3339::print),
+            state,
+        }
+    }
+}
+
+impl From<Series> for SeriesView {
+    /// Project a [`Series`] with zero episode counts and a neutral `available`
+    /// state (a freshly-added
+    /// series has no episodes, so its rollup is genuinely `available`).
+    fn from(series: Series) -> Self {
+        Self::with_counts(
+            series,
+            SeriesCounts::default(),
+            None,
+            LibraryStateView::Available,
+        )
+    }
+}
+
+/// Read view of one season.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeasonView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// Owning series.
+    pub series_id: i64,
+    /// Season number (`0` for specials).
+    pub number: u16,
+    /// Whether the search loop includes this season.
+    pub monitored: bool,
+}
+
+impl From<Season> for SeasonView {
+    fn from(season: Season) -> Self {
+        Self {
+            id: season.id,
+            series_id: season.series_id,
+            number: season.number,
+            monitored: season.monitored,
+        }
+    }
+}
+
+/// Read view of one season paired with its episode counts (series detail).
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeasonDetailView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// Owning series.
+    pub series_id: i64,
+    /// Season number (`0` for specials).
+    pub number: u16,
+    /// Whether the search loop includes this season.
+    pub monitored: bool,
+    /// When cider stopped watching the season on its own because every episode
+    /// of the ended series' season reached its quality profile's cutoff
+    /// (RFC3339), while that is why it is unmonitored; `null` for a monitored
+    /// season, one cider never unmonitored, one monitored again since, and one
+    /// unmonitored before this was recorded.
+    #[schema(required = true)]
+    pub auto_unmonitored_at: Option<String>,
+    /// Total episodes in the season.
+    pub total_episodes: u32,
+    /// Episodes with at least one attached file.
+    pub downloaded_episodes: u32,
+    /// The unified library state: the worst of the season's monitored
+    /// episodes' states.
+    pub state: LibraryStateView,
+    /// Whether the season's next automatic search asks for the whole season as
+    /// one pack, its missing episodes having found nothing in two automatic
+    /// searches since the season's last grab.
+    pub pack_fallback: bool,
+}
+
+impl SeasonDetailView {
+    /// Project a season-with-counts onto the wire view with its computed
+    /// [`LibraryStateView`] (the rollup of the season's monitored episodes),
+    /// the time cider unmonitored it on its own, when that is why it is
+    /// unmonitored, and whether its next automatic search is a season pack.
+    pub(crate) fn with_state(
+        season: &SeasonWithCounts,
+        state: LibraryStateView,
+        auto_unmonitored_at: Option<Timestamp>,
+        pack_fallback: bool,
+    ) -> Self {
+        Self {
+            id: season.season.id,
+            series_id: season.season.series_id,
+            number: season.season.number,
+            monitored: season.season.monitored,
+            auto_unmonitored_at: auto_unmonitored_at.map(rfc3339::print),
+            total_episodes: season.total_episodes,
+            downloaded_episodes: season.downloaded_episodes,
+            state,
+            pack_fallback,
+        }
+    }
+}
+
+/// Read view of one episode.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct EpisodeView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// Owning series.
+    pub series_id: i64,
+    /// Owning season.
+    pub season_id: i64,
+    /// Episode number within its season.
+    pub number: u16,
+    /// Series-absolute episode number, when the provider tracks one.
+    pub absolute_number: Option<u16>,
+    /// Episode title, when present.
+    pub title: Option<String>,
+    /// First-aired timestamp (RFC3339), when known.
+    pub aired_at: Option<String>,
+    /// Whether the search loop includes this episode.
+    pub monitored: bool,
+    /// When cider stopped watching the episode on its own because a grab's
+    /// import brought it to its quality profile's cutoff (RFC3339), while that
+    /// is why it is unmonitored; `null` for a monitored episode, one cider
+    /// never unmonitored, one monitored again since, and one unmonitored before
+    /// this was recorded. `null` on the monitor-toggle response and
+    /// in calendar entries, which do not read it.
+    #[schema(required = true)]
+    pub auto_unmonitored_at: Option<String>,
+    /// Whether at least one file is attached to the episode (the "downloaded"
+    /// marker the series-detail UI shows per episode).
+    pub has_file: bool,
+    /// Total size in bytes of the files backing the episode, when any are
+    /// attached (the per-episode size the series-detail UI shows).
+    pub size_bytes: Option<i64>,
+    /// The quality tier of the newest file backing the episode; `null` when it
+    /// has none or its quality is unknown, on the monitor-toggle response and in
+    /// calendar entries, which do not read it.
+    #[schema(required = true)]
+    pub quality: Option<String>,
+    /// The unified library state of this episode, own-row (computed
+    /// ignoring its `monitored` flag): file → available; else an in-flight grab →
+    /// downloading; else unaired → upcoming; else missing.
+    pub state: LibraryStateView,
+    /// When cleanup removed the episode's file after it was watched, while it
+    /// has no file since; `null` otherwise, on the monitor-toggle response and in
+    /// calendar entries, which do not read it.
+    #[schema(required = true)]
+    pub removed_after_watching: Option<RemovedAfterWatchingView>,
+}
+
+/// A file cleanup removed after its episode was watched.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct RemovedAfterWatchingView {
+    /// When cleanup removed the file (RFC3339).
+    pub at: String,
+    /// The removed file's quality tier, when it was known.
+    #[schema(required = true)]
+    pub quality: Option<String>,
+}
+
+impl From<RemovedAfterWatching> for RemovedAfterWatchingView {
+    fn from(removal: RemovedAfterWatching) -> Self {
+        Self {
+            at: rfc3339::print(removal.at),
+            quality: removal.quality.map(|tier| tier.as_str().to_owned()),
+        }
+    }
+}
+
+impl EpisodeView {
+    /// Project an [`Episode`] onto the wire view with an explicit `has_file`
+    /// flag, per-episode `size_bytes`, its computed [`LibraryStateView`], and the
+    /// time cider unmonitored it on its own. All four are supplied by the caller
+    /// rather than read from the `Episode` (which carries no file link) so the
+    /// source of the signals is always visible at the call site.
+    pub(crate) fn new(
+        episode: Episode,
+        has_file: bool,
+        size_bytes: Option<i64>,
+        state: LibraryStateView,
+        auto_unmonitored_at: Option<Timestamp>,
+    ) -> Self {
+        Self {
+            id: episode.id,
+            series_id: episode.series_id,
+            season_id: episode.season_id,
+            number: episode.number,
+            absolute_number: episode.absolute_number,
+            title: episode.title,
+            aired_at: episode.aired_at.map(rfc3339::print),
+            monitored: episode.monitored,
+            auto_unmonitored_at: auto_unmonitored_at.map(rfc3339::print),
+            has_file,
+            size_bytes,
+            quality: None,
+            state,
+            removed_after_watching: None,
+        }
+    }
+
+    /// Project an [`EpisodeWithFile`] with its computed [`LibraryStateView`],
+    /// the time cider unmonitored it on its own, and cleanup's removal of its
+    /// file after it was watched.
+    pub(crate) fn from_with_file(
+        row: EpisodeWithFile,
+        state: LibraryStateView,
+        auto_unmonitored_at: Option<Timestamp>,
+        removed_after_watching: Option<RemovedAfterWatching>,
+    ) -> Self {
+        Self {
+            quality: row.quality.map(|tier| tier.as_str().to_owned()),
+            removed_after_watching: removed_after_watching.map(RemovedAfterWatchingView::from),
+            ..Self::new(
+                row.episode,
+                row.has_file,
+                row.size_bytes,
+                state,
+                auto_unmonitored_at,
+            )
+        }
+    }
+}
+
+/// The files a series delete with `delete_files` would remove: those backing no
+/// other series' episode.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeriesOwnedFilesView {
+    /// How many files.
+    pub count: u64,
+    /// Their total size in bytes.
+    pub size_bytes: u64,
+}
+
+impl From<OwnedFiles> for SeriesOwnedFilesView {
+    fn from(files: OwnedFiles) -> Self {
+        Self {
+            count: files.count,
+            size_bytes: files.size_bytes,
+        }
+    }
+}
+
+/// Read view of one imported episode file.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct EpisodeFileView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// Absolute path of the imported file.
+    pub path: String,
+    /// File size in bytes.
+    pub size_bytes: u64,
+    /// Quality string the import resolved to, when classified.
+    pub quality: Option<String>,
+    /// Every episode the file backs, ascending. More than one entry means a
+    /// season-pack / multi-episode file — deleting it removes it for all of
+    /// them.
+    pub episode_ids: Vec<i64>,
+    /// When the file was imported (RFC3339).
+    pub imported_at: String,
+}
+
+impl EpisodeFileView {
+    /// Project an [`EpisodeFile`] onto the wire view with its full episode
+    /// attachment set, supplied by the caller (the file row itself carries no
+    /// episode links — they live in the join table).
+    pub(crate) fn new(file: EpisodeFile, episode_ids: Vec<i64>) -> Self {
+        Self {
+            id: file.id,
+            path: file.path,
+            size_bytes: file.size_bytes,
+            quality: file.quality.map(|tier| tier.as_str().to_owned()),
+            episode_ids,
+            imported_at: rfc3339::print(file.imported_at),
+        }
+    }
+}
+
+/// Read view of one episode-history row.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct EpisodeHistoryView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// Owning episode.
+    pub episode_id: i64,
+    /// What happened (`grabbed`, `imported`, `upgraded`, `failed`, `deleted`).
+    pub event: String,
+    /// The release title involved, when relevant.
+    pub release_title: Option<String>,
+    /// Quality string involved, when relevant.
+    pub quality: Option<String>,
+    /// Error message, when the event is a failure.
+    pub error: Option<String>,
+    /// When the event occurred (RFC3339).
+    pub created_at: String,
+}
+
+impl From<EpisodeHistory> for EpisodeHistoryView {
+    fn from(history: EpisodeHistory) -> Self {
+        Self {
+            id: history.id,
+            episode_id: history.episode_id,
+            event: history.kind.as_str().to_owned(),
+            release_title: history.release_title,
+            quality: history.quality.map(|tier| tier.as_str().to_owned()),
+            error: history.error,
+            created_at: rfc3339::print(history.created_at),
+        }
+    }
+}
+
+/// Full series-detail view: the series, its seasons with counts, and recent
+/// history.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeriesDetailView {
+    /// The tracked series.
+    pub series: SeriesView,
+    /// The series' seasons, each with its episode counts.
+    pub seasons: Vec<SeasonDetailView>,
+    /// Recent episode history across the series, newest first.
+    pub recent_history: Vec<EpisodeHistoryView>,
+}
+
+impl SeriesDetailView {
+    /// Assemble the series-detail view. A season with no entry in `season_states`
+    /// defaults to `available` (no monitored episodes); one with an entry in
+    /// `season_notes` carries the time cider unmonitored it on its own; one in
+    /// `pack_fallbacks` is searched next as a season pack.
+    pub(crate) fn assemble(
+        detail: SeriesDetail,
+        series_state: LibraryStateView,
+        missing_episodes: u32,
+        next_airing: Option<NextAiring>,
+        season_states: &HashMap<i64, LibraryStateView>,
+        season_notes: &HashMap<i64, Timestamp>,
+        pack_fallbacks: &HashSet<i64>,
+    ) -> Self {
+        // The detail's series-wide counts are the sum of the per-season counts the
+        // detail already carries — no extra query (the same N+1-free counts the
+        // list pass would compute). Like the list's aggregates it reads over the
+        // regular seasons: the Specials season keeps its own row in `seasons` but
+        // is neither counted as a season nor summed into the totals.
+        let regular_seasons = || {
+            detail
+                .seasons
+                .iter()
+                .filter(|season| season.season.number != SPECIALS_SEASON_NUMBER)
+        };
+        let downloaded_episodes = regular_seasons()
+            .map(|season| season.downloaded_episodes)
+            .sum();
+        let total_episodes = regular_seasons().map(|season| season.total_episodes).sum();
+        // Seasons that carry any episode, matching the list's season count.
+        let season_count = regular_seasons()
+            .filter(|season| season.total_episodes > 0)
+            .map(|_| 1_u32)
+            .sum();
+        Self {
+            series: SeriesView::with_counts(
+                detail.series,
+                SeriesCounts {
+                    downloaded_episodes,
+                    total_episodes,
+                    season_count,
+                    missing_episodes,
+                },
+                next_airing,
+                series_state,
+            ),
+            seasons: detail
+                .seasons
+                .iter()
+                .map(|season| {
+                    let state = season_states
+                        .get(&season.season.id)
+                        .copied()
+                        .unwrap_or(LibraryStateView::Available);
+                    let note = season_notes.get(&season.season.id).copied();
+                    SeasonDetailView::with_state(
+                        season,
+                        state,
+                        note,
+                        pack_fallbacks.contains(&season.season.id),
+                    )
+                })
+                .collect(),
+            recent_history: detail
+                .recent_history
+                .into_iter()
+                .map(EpisodeHistoryView::from)
+                .collect(),
+        }
+    }
+}
+
+/// The wire outcome of a series metadata refresh: the refreshed series
+/// view plus the counts of season / episode rows the refresh newly inserted.
+///
+/// Projects the port's `SeriesRefresh` — `new_seasons` / `new_episodes` count
+/// only the rows the reconcile *inserted*; an in-place update of an existing
+/// episode is not counted.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeriesRefreshView {
+    /// The series after its metadata columns were refreshed from the provider.
+    pub series: SeriesView,
+    /// Seasons newly inserted by this refresh.
+    pub new_seasons: u32,
+    /// Episodes newly inserted by this refresh.
+    pub new_episodes: u32,
+}
+
+impl From<SeriesRefresh> for SeriesRefreshView {
+    fn from(refresh: SeriesRefresh) -> Self {
+        Self {
+            series: SeriesView::from(refresh.series),
+            new_seasons: refresh.new_seasons,
+            new_episodes: refresh.new_episodes,
+        }
+    }
+}
+
+/// Read view of a series metadata search candidate.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct SeriesCandidateView {
+    /// Display title.
+    pub title: String,
+    /// Original-language title, when it differs.
+    pub original_title: Option<String>,
+    /// First-air year, when known.
+    pub year: Option<u16>,
+    /// Short synopsis, when present.
+    pub overview: Option<String>,
+    /// TMDB identifier, when known (the add key).
+    pub tmdb_id: Option<u32>,
+    /// IMDb identifier, when linked.
+    pub imdb_id: Option<String>,
+    /// Poster artwork URL, when present.
+    pub poster_url: Option<String>,
+}
+
+impl From<SeriesCandidate> for SeriesCandidateView {
+    fn from(candidate: SeriesCandidate) -> Self {
+        Self {
+            title: candidate.title,
+            original_title: candidate.original_title,
+            year: candidate.year,
+            overview: candidate.overview,
+            tmdb_id: candidate.tmdb_id.map(cider_core::TmdbId::get),
+            imdb_id: candidate.imdb_id.map(|id| id.as_str().to_owned()),
+            poster_url: candidate.poster_url.map(|u| u.to_string()),
+        }
+    }
+}
+
+/// Read view of one calendar entry: an episode plus its owning series.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct CalendarEntryView {
+    /// The episode airing in the window.
+    pub episode: EpisodeView,
+    /// The series the episode belongs to.
+    pub series: SeriesView,
+    /// The number of the season the episode belongs to — the "SxxEyy" subtitle.
+    pub season_number: u16,
+    /// How many episodes its season lists, aired or not, monitored or not.
+    pub season_episode_count: u32,
+    /// When the automatic search last searched the episode (RFC3339); `null`
+    /// when it never did.
+    #[schema(required = true)]
+    pub last_search_at: Option<String>,
+}
+
+impl CalendarEntryView {
+    /// Project a calendar entry onto the wire view at reference time `now`.
+    ///
+    /// The calendar does not read the download queue (a
+    /// secondary surface), so the in-flight overlay is not applied here — an
+    /// aired, file-less entry reads `missing`, a future one `upcoming`.
+    pub(crate) fn with_now(entry: CalendarEntry, now: Timestamp) -> Self {
+        // A calendar entry sits in its window by its own air date, so its
+        // season's first air date is never read.
+        let airing = EpisodeAiring::new(entry.episode.aired_at, None);
+        let episode_state = cider_core::episode_state(entry.has_file, false, airing, now).into();
+        Self {
+            episode: EpisodeView::new(
+                entry.episode,
+                entry.has_file,
+                entry.size_bytes,
+                episode_state,
+                None,
+            ),
+            series: SeriesView::from(entry.series),
+            season_number: entry.season_number,
+            season_episode_count: entry.season_episode_count,
+            last_search_at: entry.last_search_at.map(rfc3339::print),
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    #![allow(clippy::expect_used, clippy::panic)]
+    use super::{EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView};
+    use crate::library_state::LibraryStateView;
+    use cider_core::{Episode, QualityTier, Series, SeriesStatus, TmdbId, TvdbId};
+    use jiff::Timestamp;
+
+    fn series() -> Series {
+        Series {
+            id: 7,
+            tvdb_id: TvdbId::try_from(81189_u32).expect("tvdb"),
+            tmdb_id: Some(TmdbId::try_from(1396_u32).expect("tmdb")),
+            imdb_id: None,
+            title: "Breaking Bad".to_owned(),
+            original_title: None,
+            original_language: None,
+            year: Some(2008),
+            status: SeriesStatus::Ended,
+            overview: None,
+            network: Some("AMC".to_owned()),
+            poster_url: url::Url::parse("https://image.example/poster.jpg").ok(),
+            backdrop_url: None,
+            monitored: true,
+            quality_profile_id: 2,
+            root_folder_id: 1,
+            path: Some("/data/tv/Breaking Bad".to_owned()),
+            added_at: Timestamp::from_second(1_000).expect("ts"),
+            last_search_at: None,
+            aliases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn series_view_projects_newtypes_and_status_to_scalars() {
+        let view = SeriesView::from(series());
+        assert_eq!(81189, view.tvdb_id);
+        assert_eq!(Some(1396), view.tmdb_id);
+        assert_eq!("ended", view.status);
+        assert_eq!(Some("AMC".to_owned()), view.network);
+        assert_eq!("1970-01-01T00:16:40+00:00", view.added_at);
+        // Artwork is projected to a string URL; `From` defaults counts to 0/0.
+        assert_eq!(
+            Some("https://image.example/poster.jpg".to_owned()),
+            view.poster_url,
+        );
+        assert_eq!(None, view.backdrop_url);
+        assert_eq!(0, view.downloaded_episodes);
+        assert_eq!(0, view.total_episodes);
+        assert_eq!(0, view.season_count);
+        assert_eq!(0, view.missing_episodes);
+        assert_eq!(None, view.next_airing);
+    }
+
+    #[test]
+    fn series_view_with_counts_carries_the_fraction() {
+        let view = SeriesView::with_counts(
+            series(),
+            SeriesCounts {
+                downloaded_episodes: 3,
+                total_episodes: 8,
+                season_count: 2,
+                missing_episodes: 4,
+            },
+            Timestamp::from_second(2_000).ok().map(|at| NextAiring {
+                at,
+                season_number: 2,
+                episode_number: 9,
+            }),
+            LibraryStateView::Missing,
+        );
+        assert_eq!(LibraryStateView::Missing, view.state);
+        assert_eq!(3, view.downloaded_episodes);
+        assert_eq!(8, view.total_episodes);
+        assert_eq!(2, view.season_count);
+        assert_eq!(
+            4, view.missing_episodes,
+            "the view carries the missing count"
+        );
+        assert_eq!(
+            Some(NextAiringView {
+                at: "1970-01-01T00:33:20+00:00".to_owned(),
+                season_number: 2,
+                episode_number: 9,
+            }),
+            view.next_airing,
+            "the view names the next airing episode and its day",
+        );
+    }
+
+    #[test]
+    fn episode_view_renders_air_date_as_rfc3339_and_carries_has_file() {
+        let episode = Episode {
+            id: 3,
+            series_id: 7,
+            season_id: 9,
+            number: 7,
+            absolute_number: Some(20),
+            title: Some("One Minute".to_owned()),
+            aired_at: Timestamp::from_second(2_000).ok(),
+            monitored: true,
+        };
+        let view = EpisodeView::from_with_file(
+            cider_storage::EpisodeWithFile {
+                episode,
+                has_file: true,
+                size_bytes: Some(2_048),
+                quality: Some(QualityTier::WebDl1080p),
+            },
+            LibraryStateView::Available,
+            Timestamp::from_second(3_000).ok(),
+            None,
+        );
+        assert_eq!(LibraryStateView::Available, view.state);
+        assert_eq!(
+            Some("1970-01-01T00:50:00+00:00".to_owned()),
+            view.auto_unmonitored_at,
+            "the note time is rendered as RFC3339",
+        );
+        assert_eq!(7, view.number);
+        assert_eq!(Some("1970-01-01T00:33:20+00:00".to_owned()), view.aired_at);
+        assert!(
+            view.has_file,
+            "EpisodeWithFile threads has_file onto the view"
+        );
+        assert_eq!(
+            Some(2_048),
+            view.size_bytes,
+            "EpisodeWithFile threads size_bytes onto the view"
+        );
+        assert_eq!(
+            Some("WebDl1080p".to_owned()),
+            view.quality,
+            "the view carries the episode's file quality",
+        );
+    }
+}

@@ -1,0 +1,50 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Family Guy / S8E1-E19, 21 21 (Seth MacFarlane) [2009-2010, WEB-DL 1080p] MVO (2x2, Filiza Studio) + Original + Sub (Rus, Eng)"
+input_file: crates/cider-parser/tests/corpus/tv/family-guy-s8e1-e19-21-2009-2010-web-dl-1080p-379a0017.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2009,
+    ),
+    season: Some(
+        8,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

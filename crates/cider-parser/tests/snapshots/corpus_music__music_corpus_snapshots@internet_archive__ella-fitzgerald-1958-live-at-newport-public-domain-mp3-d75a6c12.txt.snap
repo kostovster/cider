@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Ella Fitzgerald 1958 Live at Newport Public Domain MP3
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/ella-fitzgerald-1958-live-at-newport-public-domain-mp3-d75a6c12.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    release_group: None,
+    year: Some(
+        1958,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

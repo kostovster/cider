@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET status = ?1, failure_reason = ?2, finished_at = ?3\n            WHERE status = ?4\n              AND EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = grab_history.id)\n              AND NOT EXISTS (SELECT 1 FROM grab_tracks c\n                               WHERE c.grab_id = grab_history.id AND c.track_id IS NOT NULL)\n           RETURNING id AS \"id!\", download_client AS \"download_client!\", external_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "download_client!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "download_client"
+          }
+        }
+      },
+      {
+        "name": "external_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "external_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "60521626a3dc2139271b2c3aac8ee74c2bf25ff93e18adeeb14a405b606cb16b"
+}

@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Pearl Jam 2000-10-22 MGM Grand Live FLAC etree
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/pearl-jam-2000-10-22-mgm-grand-live-flac-etree-82e9c487.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        2000,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

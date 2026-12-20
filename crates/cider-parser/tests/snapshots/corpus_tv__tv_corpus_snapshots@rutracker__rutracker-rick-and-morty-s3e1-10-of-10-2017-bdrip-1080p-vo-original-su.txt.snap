@@ -1,0 +1,41 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Rick and Morty / S3E1-10 of 10 [2017, BDRip 1080p] VO + Original + Sub (Rus, Eng)"
+input_file: crates/cider-parser/tests/corpus/tv/rutracker/rutracker-rick-and-morty-s3e1-10-of-10-2017-bdrip-1080p-vo-original-su.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BdRip,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2017,
+    ),
+    season: Some(
+        3,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

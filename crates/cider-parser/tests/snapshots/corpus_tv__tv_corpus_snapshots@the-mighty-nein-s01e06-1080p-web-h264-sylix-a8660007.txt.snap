@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Mighty.Nein.S01E06.1080p.WEB.H264-SYLiX
+input_file: crates/cider-parser/tests/corpus/tv/the-mighty-nein-s01e06-1080p-web-h264-sylix-a8660007.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "SYLiX",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

@@ -1,0 +1,21 @@
+# Changelog
+
+What changed for someone who runs cider, newest version first. Each version says what to do before and after the upgrade; "Nothing to do" means pull the image and start it.
+
+**Before every upgrade, take a snapshot of the database**, with cider stopped. It is the way back if you need the older version again:
+
+```bash
+docker compose stop cider
+sqlite3 ./data/cider.db ".backup './cider.db.pre-upgrade'"
+```
+
+To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.db-wal` and `cider.db-shm` if they exist, and start the older image.
+
+**Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are `UPGRADING-v0.68.0.md`.
+
+## v0.69.0
+
+- cider is open source, under the GNU General Public License, version 3.
+- The image can be pulled without signing in to GitHub.
+
+No database migration. Nothing to do.

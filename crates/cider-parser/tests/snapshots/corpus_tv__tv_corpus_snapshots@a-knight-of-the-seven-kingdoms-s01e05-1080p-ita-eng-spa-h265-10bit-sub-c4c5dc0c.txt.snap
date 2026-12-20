@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "A Knight of the Seven Kingdoms S01e05 [1080p Ita Eng Spa h265 10bit SubS] byMe7a"
+input_file: crates/cider-parser/tests/corpus/tv/a-knight-of-the-seven-kingdoms-s01e05-1080p-ita-eng-spa-h265-10bit-sub-c4c5dc0c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        5,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+                Italian,
+                Spanish,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

@@ -1,0 +1,9 @@
+{
+  "LocalAddress": "http://172.17.0.2:8096",
+  "ServerName": "cider-recon",
+  "Version": "12.2.0",
+  "ProductName": "Jellyfin Server",
+  "OperatingSystem": "",
+  "Id": "45341ea891e64e2ca1863e70a2801362",
+  "StartupWizardCompleted": true
+}

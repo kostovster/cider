@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Козелът 1982 BG 720p BluRay x264-CLASSIC
+input_file: crates/cider-parser/tests/corpus/movies/arenabg/kozelat-1982-bg-720p-bluray-x264-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "CLASSIC",
+    ),
+    year: Some(
+        1982,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Bulgarian,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums\n                SET left_out_of_discography = (mb_id NOT IN (SELECT value FROM json_each(?2)))\n              WHERE artist_id = ?1\n                AND mb_id IS NOT NULL\n                AND left_out_of_discography\n                    <> (mb_id NOT IN (SELECT value FROM json_each(?2)))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4b8affd5113b84c6a4a847489c416d0d65784f2ef20087176fb27470d5523746"
+}

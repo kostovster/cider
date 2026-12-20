@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tracker_sessions (indexer_id, session_enc, expires_at, updated_at)\n                 VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT(indexer_id) DO UPDATE\n                 SET session_enc = ?2, expires_at = ?3, updated_at = ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "fda8b18c6d024792c2c1ef6258fc72608e8bc16fc902980e493973badde80e08"
+}

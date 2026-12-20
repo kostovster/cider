@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Lil Wayne - Dedication 2 (Gangsta Grillz) Hosted By DJ Drama 2006
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-lil-wayne-dedication-2-gangsta-grillz.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2006,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

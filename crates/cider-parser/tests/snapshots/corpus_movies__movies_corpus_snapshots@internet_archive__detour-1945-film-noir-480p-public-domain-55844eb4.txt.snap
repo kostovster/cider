@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Detour 1945 Film Noir 480p Public Domain
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/detour-1945-film-noir-480p-public-domain-55844eb4.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R480p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1945,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

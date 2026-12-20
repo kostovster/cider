@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE episodes SET last_search_at = ?2\n              WHERE id IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e640dc7493fa7834afd1b8085864adce361db9b0ad4f6922c368c13086a7c973"
+}

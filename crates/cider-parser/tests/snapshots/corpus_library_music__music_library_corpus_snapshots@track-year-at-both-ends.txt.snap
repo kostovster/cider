@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Brock Berrigan/2011 Beat Tape (2011)/01 - Credo’s Roach Clip.flac
+input_file: crates/cider-parser/tests/corpus/library/music/track-year-at-both-ends.txt
+---
+Some(
+    Track {
+        artist: "Brock Berrigan",
+        album: "2011 Beat Tape",
+        album_year: Some(
+            2011,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!: i64\" FROM albums a\n               WHERE EXISTS (SELECT 1 FROM tracks t\n                               JOIN track_files f ON f.track_id = t.id\n                              WHERE t.album_id = a.id)\n                 AND EXISTS (SELECT 1 FROM tracks t\n                              WHERE t.album_id = a.id AND t.edition_extra IS NOT ?1\n                                AND NOT EXISTS (SELECT 1 FROM track_files f\n                                                 WHERE f.track_id = t.id))\n               ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9a51c8b3b47166296387f7abe9082cca9a8016e1e3efef4c6240b4256b030828"
+}

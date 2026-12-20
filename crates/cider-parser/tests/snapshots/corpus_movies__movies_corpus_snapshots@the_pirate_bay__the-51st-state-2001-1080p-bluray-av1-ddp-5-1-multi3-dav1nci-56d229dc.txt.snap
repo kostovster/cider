@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The 51st State 2001 1080p BluRay AV1 DDP 5 1 Multi3-dAV1nci
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/the-51st-state-2001-1080p-bluray-av1-ddp-5-1-multi3-dav1nci-56d229dc.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "dAV1nci",
+    ),
+    year: Some(
+        2001,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: true,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

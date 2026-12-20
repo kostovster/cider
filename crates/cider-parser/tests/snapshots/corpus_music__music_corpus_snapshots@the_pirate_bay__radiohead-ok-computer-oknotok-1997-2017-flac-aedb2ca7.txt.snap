@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Radiohead OK Computer OKNOTOK 1997 2017 FLAC
+input_file: crates/cider-parser/tests/corpus/music/the_pirate_bay/radiohead-ok-computer-oknotok-1997-2017-flac-aedb2ca7.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        1997,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

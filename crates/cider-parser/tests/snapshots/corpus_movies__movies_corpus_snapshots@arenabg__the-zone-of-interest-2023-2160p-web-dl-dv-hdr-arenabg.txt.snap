@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The Zone of Interest 2023 2160p WEB-DL DV HDR DDP5.1 H.265-FLUX
+input_file: crates/cider-parser/tests/corpus/movies/arenabg/the-zone-of-interest-2023-2160p-web-dl-dv-hdr-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: Some(
+        2023,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,29 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Thundercats.2011.S01E03.Ramlak.Rising.1080p.WEB-DL.AAC2.0.H.264-iT00NZ
+input_file: crates/cider-parser/tests/corpus/tv/thundercats-2011-s01e03-ramlak-rising-1080p-web-dl-aac2-0-h-264-it00nz-505524a9.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "iT00NZ",
+    ),
+    year: Some(
+        2011,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

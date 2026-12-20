@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH works AS (\n                   SELECT t.album_id AS album_id,\n                          group_concat(t.mb_id, ' ' ORDER BY t.mb_id) AS recordings\n                     FROM tracks t JOIN albums a ON a.id = t.album_id\n                    WHERE a.artist_id = ?1\n                    GROUP BY t.album_id\n                   HAVING count(t.mb_id) = count(*)\n               )\n               SELECT one.album_id AS \"lower!: i64\", other.album_id AS \"higher!: i64\"\n                 FROM works one\n                 JOIN works other\n                   ON other.recordings = one.recordings AND one.album_id < other.album_id\n                ORDER BY one.album_id, other.album_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "lower!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "name": "higher!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "4d5d4c23d3a52eff60213641a77f59edf0c85f13094f58273458ca3796f3bc93"
+}

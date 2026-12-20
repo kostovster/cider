@@ -1,0 +1,8 @@
+{
+  "release-count": 2,
+  "release-offset": 0,
+  "releases": [
+    {"id": "e735aeec-3772-4ab8-b33a-dc2933625272", "title": "Water 4 The Soul", "status": "Official", "date": "2012", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 9}], "release-group": {"id": "41339d38-1a6b-474e-b5e5-359798551c34", "title": "Water 4 the Soul"}},
+    {"id": "fff6387a-2359-498c-8da3-82ba43c27f45", "title": "Water 4 the Soul", "status": "Official", "date": "2009-07-29", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 8}], "release-group": {"id": "41339d38-1a6b-474e-b5e5-359798551c34", "title": "Water 4 the Soul"}}
+  ]
+}

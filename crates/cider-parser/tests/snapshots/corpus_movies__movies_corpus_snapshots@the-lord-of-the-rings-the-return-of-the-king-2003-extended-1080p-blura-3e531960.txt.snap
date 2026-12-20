@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The.Lord.of.the.Rings.The.Return.of.the.King.2003.EXTENDED.1080p.BluRay.x264-AMIABLE
+input_file: crates/cider-parser/tests/corpus/movies/the-lord-of-the-rings-the-return-of-the-king-2003-extended-1080p-blura-3e531960.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "AMIABLE",
+    ),
+    year: Some(
+        2003,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

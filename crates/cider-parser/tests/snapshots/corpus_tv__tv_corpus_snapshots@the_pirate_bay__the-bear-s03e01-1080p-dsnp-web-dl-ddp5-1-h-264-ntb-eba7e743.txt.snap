@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The Bear S03E01 1080p DSNP WEB-DL DDP5 1 H 264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/the-bear-s03e01-1080p-dsnp-web-dl-ddp5-1-h-264-ntb-eba7e743.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

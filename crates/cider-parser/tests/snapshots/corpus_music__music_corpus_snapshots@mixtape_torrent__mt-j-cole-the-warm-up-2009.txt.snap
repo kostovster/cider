@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: J Cole - The Warm Up (2009)
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-j-cole-the-warm-up-2009.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2009,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

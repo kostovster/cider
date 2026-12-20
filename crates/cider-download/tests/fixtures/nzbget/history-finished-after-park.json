@@ -1,0 +1,79 @@
+{
+  "version": "1.1",
+  "result": [
+    {
+      "ID": 10,
+      "Name": "Cider.Finishing.Show.S01E03.1080p.WEB-DL.x264-GRP",
+      "RemainingFileCount": 0,
+      "RetryData": true,
+      "HistoryTime": 1792449617,
+      "Status": "SUCCESS/HEALTH",
+      "Log": [],
+      "NZBID": 10,
+      "NZBName": "Cider.Finishing.Show.S01E03.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.Finishing.Show.S01E03.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.Finishing.Show.S01E03.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/completed/cider/Cider.Finishing.Show.S01E03.1080p.WEB-DL.x264-GRP",
+      "FinalDir": "",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "SUCCESS",
+      "ScriptStatus": "SUCCESS",
+      "DeleteStatus": "NONE",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 26400,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 6,
+      "SuccessArticles": 6,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": false,
+      "DownloadedSizeLo": 26112,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 3,
+      "PostTotalTimeSec": 41,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 20,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        },
+        {
+          "Name": "CiderSlow:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [
+        {
+          "Name": "CiderSlow",
+          "Status": "SUCCESS"
+        }
+      ],
+      "ServerStats": [
+        {
+          "ServerID": 1,
+          "SuccessArticles": 6,
+          "FailedArticles": 0
+        }
+      ]
+    }
+  ]
+}

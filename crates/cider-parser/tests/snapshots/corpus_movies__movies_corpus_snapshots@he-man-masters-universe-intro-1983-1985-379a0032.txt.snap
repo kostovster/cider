@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: He-Man & The Masters Of The Universe Intro (1983-1985) (NTSC)
+input_file: crates/cider-parser/tests/corpus/movies/he-man-masters-universe-intro-1983-1985-379a0032.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "NTSC",
+    ),
+    year: Some(
+        1983,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

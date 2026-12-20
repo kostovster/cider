@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Eyes.of.Wakanda.S01E04.1080p.DSNP.WEB-DL.DDP5.1.Atmos.H.264-BiOMA
+input_file: crates/cider-parser/tests/corpus/tv/eyes-of-wakanda-s01e04-1080p-dsnp-web-dl-ddp5-1-atmos-h-264-bioma-d6c8151f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "BiOMA",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        4,
+    ],
+    language: None,
+}

@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Bach Brandenburg Concertos Public Domain Recording FLAC
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/bach-brandenburg-concertos-public-domain-recording-flac-acb31fea.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

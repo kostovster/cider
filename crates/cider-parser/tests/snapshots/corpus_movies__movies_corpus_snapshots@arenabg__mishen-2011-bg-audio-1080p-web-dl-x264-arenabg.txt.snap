@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Mishen 2011 BG AUDIO 1080p WEB-DL x264-ARENABG
+input_file: crates/cider-parser/tests/corpus/movies/arenabg/mishen-2011-bg-audio-1080p-web-dl-x264-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "ARENABG",
+    ),
+    year: Some(
+        2011,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Bulgarian,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

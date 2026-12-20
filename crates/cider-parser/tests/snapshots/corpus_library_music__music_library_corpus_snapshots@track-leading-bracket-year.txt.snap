@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: "CloZee/[2014] CloZee - Inner Peace EP/01 - Inner Peace.flac"
+input_file: crates/cider-parser/tests/corpus/library/music/track-leading-bracket-year.txt
+---
+Some(
+    Track {
+        artist: "CloZee",
+        album: "Inner Peace EP",
+        album_year: Some(
+            2014,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

@@ -1,0 +1,60 @@
+[package]
+name = "cider-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Test-only seams the integration suite drives. Currently exposes
+# `with_refresh_timeout` on `ImportPipeline`, `TvImportPipeline` and
+# `MusicImportPipeline`, letting a test drive the best-effort media-server
+# refresh bound to a near-zero value so a hung server is observable
+# deterministically. Off in every production build — mirrors the
+# `cider-events` / `cider-search` `test-util` precedent.
+test-util = []
+
+[dependencies]
+cider-core = { path = "../cider-core", features = ["serde"] }
+cider-common = { path = "../cider-common" }
+cider-parser = { path = "../cider-parser" }
+cider-storage = { path = "../cider-storage", features = ["crypto"] }
+cider-events = { path = "../cider-events" }
+cider-metadata = { path = "../cider-metadata" }
+cider-download = { path = "../cider-download" }
+cider-mediaserver = { path = "../cider-mediaserver" }
+
+async-trait = { workspace = true }
+jiff = { workspace = true }
+lofty = { workspace = true }
+rustfft = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+symphonia = { workspace = true }
+thiserror = { workspace = true }
+# `process` runs the audio fingerprint's decode in a child process.
+tokio = { workspace = true, features = ["process"] }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+# Turns on this crate's own `test-util` seam for its tests, so the hung-refresh
+# suites run in every `cargo test`, not only under `--all-features`.
+cider-import = { path = ".", features = ["test-util"] }
+cider-common = { path = "../cider-common", features = ["test-util"] }
+cider-download = { path = "../cider-download", features = ["test-util"] }
+cider-events = { path = "../cider-events", features = ["test-util"] }
+cider-http = { path = "../cider-http", features = ["test-util"] }
+cider-storage = { path = "../cider-storage", features = ["test-util"] }
+cider-test-support = { path = "../cider-test-support" }
+proptest = { workspace = true }
+sqlx = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+tracing-subscriber = { workspace = true }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

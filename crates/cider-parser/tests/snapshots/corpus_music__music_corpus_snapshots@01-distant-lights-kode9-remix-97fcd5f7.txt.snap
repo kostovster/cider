@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 01 Distant Lights (Kode9 remix)
+input_file: crates/cider-parser/tests/corpus/music/01-distant-lights-kode9-remix-97fcd5f7.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

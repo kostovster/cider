@@ -1,0 +1,22 @@
+{
+  "id": "b1d94363-3005-4728-a409-990ae362bb32",
+  "title": "Leftism",
+  "media": [
+    {
+      "position": 1, "format": "CD", "track-count": 11,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "Release the Pressure", "length": 460333, "recording": {"id": "9d247f29-3b85-4ca7-991c-2c5b819546bb"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Afro‐Left", "length": 454493, "recording": {"id": "f1f9190f-143c-4d06-8d6b-70e4655e3930"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "3", "position": 3, "title": "Melt", "length": 312333, "recording": {"id": "310fe15f-c4f8-45ab-9121-1e15aa2bbe03"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "4", "position": 4, "title": "Song of Life", "length": 423373, "recording": {"id": "333776f3-4d80-4c57-83b9-f3d6f407f5ed"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "5", "position": 5, "title": "Original", "length": 382693, "recording": {"id": "413895da-4180-459e-831c-e02cc296c9e3"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "6", "position": 6, "title": "Black Flute", "length": 226106, "recording": {"id": "2d9348c1-1a87-4574-967a-220440e56ea5"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "7", "position": 7, "title": "Space Shanty", "length": 435760, "recording": {"id": "67c1daf3-b62b-442c-8ed1-869eda153398"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "8", "position": 8, "title": "Inspection (Check One)", "length": 389200, "recording": {"id": "61d11cdd-0434-459c-859e-0526756b599f"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "9", "position": 9, "title": "Storm 3000", "length": 344106, "recording": {"id": "4d249604-475d-4e92-a9f8-464f93909004"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "10", "position": 10, "title": "Open Up", "length": 411466, "recording": {"id": "727a970b-8cdd-4d31-91e4-c65aa2d8b196"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]},
+        {"number": "11", "position": 11, "title": "21st Century Poem", "length": 345760, "recording": {"id": "e7c1f2e1-6cc5-4042-a14e-7b7dfbd681b7"}, "artist-credit": [{"name": "Leftfield", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

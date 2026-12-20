@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Bananas In Pyjamas Opener (1992-2001)
+input_file: crates/cider-parser/tests/corpus/movies/bananas-in-pyjamas-opener-1992-2001-379a0034.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "1992-2001",
+    ),
+    year: Some(
+        1992,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

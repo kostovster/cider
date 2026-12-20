@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Big Bud - Points in Time 007 - 01 - 09 - Blue 52
+input_file: crates/cider-parser/tests/corpus/music/big-bud-points-in-time-007-01-09-blue-52-c8ae8a8e.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

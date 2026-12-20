@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Joker.2019.HDR.2160p.WEB.h265-WATCHER
+input_file: crates/cider-parser/tests/corpus/movies/joker-2019-hdr-2160p-web-h265-watcher-fb4c3407.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "WATCHER",
+    ),
+    year: Some(
+        2019,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

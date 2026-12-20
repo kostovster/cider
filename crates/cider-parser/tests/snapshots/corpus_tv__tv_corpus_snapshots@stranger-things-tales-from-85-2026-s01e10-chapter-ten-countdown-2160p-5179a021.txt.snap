@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Stranger.Things.Tales.From.'85.2026.S01E10.Chapter.Ten.Countdown.2160p.NF.WEB-DL.DV.HDR.TYMBLER"
+input_file: crates/cider-parser/tests/corpus/tv/stranger-things-tales-from-85-2026-s01e10-chapter-ten-countdown-2160p-5179a021.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2026,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

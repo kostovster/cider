@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT subject_id AS \"subject_id!: i64\", detail AS \"detail?: String\"\n               FROM activity_event\n               WHERE subject_kind = 'album' AND kind = 'copy_settled' AND reason = 'set_aside'\n               ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "subject_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "activity_event",
+            "name": "subject_id"
+          }
+        }
+      },
+      {
+        "name": "detail?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_event",
+            "name": "detail"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "64d5baaf03c10224cbfcb4ea896dc02f73ad47ac6682d6c449640ae614b53e8c"
+}

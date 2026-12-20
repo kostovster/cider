@@ -1,0 +1,13 @@
+-- Per-grab last-progress timestamp — the load-bearing column for stall-TTL
+-- detection (#146). The queue itself is a live pull from the download client and
+-- is never persisted, so "when did this grab's downloaded-bytes last advance" has
+-- nowhere to live. This column records it: the queue-poll reconcile loop bumps it
+-- only when an item's downloaded-bytes increase, never on a poll that observed no
+-- progress. The dashboard's stall predicate then reads it
+-- at request time — a `downloading` grab whose `last_progress_at` is older than
+-- the configured TTL is stalled.
+--
+-- Nullable: every pre-existing row, and a freshly-recorded grab the poll has not
+-- yet observed making progress, carries no timestamp (and is therefore not a
+-- stall candidate until the loop first records progress for it).
+ALTER TABLE grab_history ADD COLUMN last_progress_at INTEGER;

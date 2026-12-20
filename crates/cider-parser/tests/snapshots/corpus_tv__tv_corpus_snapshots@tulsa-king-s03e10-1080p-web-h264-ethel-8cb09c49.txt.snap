@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Tulsa.King.S03E10.1080p.WEB.h264-ETHEL
+input_file: crates/cider-parser/tests/corpus/tv/tulsa-king-s03e10-1080p-web-h264-ethel-8cb09c49.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "ETHEL",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

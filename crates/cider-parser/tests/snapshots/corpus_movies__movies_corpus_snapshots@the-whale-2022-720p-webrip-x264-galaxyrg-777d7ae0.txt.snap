@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The.Whale.2022.720p.WEBRip.x264-GalaxyRG
+input_file: crates/cider-parser/tests/corpus/movies/the-whale-2022-720p-webrip-x264-galaxyrg-777d7ae0.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "GalaxyRG",
+    ),
+    year: Some(
+        2022,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

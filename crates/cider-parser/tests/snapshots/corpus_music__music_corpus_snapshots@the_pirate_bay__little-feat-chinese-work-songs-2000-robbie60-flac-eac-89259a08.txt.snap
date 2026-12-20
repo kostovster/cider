@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Little Feat - Chinese Work Songs  [2000]  [Robbie60] [FLAC] [EAC"
+input_file: crates/cider-parser/tests/corpus/music/the_pirate_bay/little-feat-chinese-work-songs-2000-robbie60-flac-eac-89259a08.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        2000,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

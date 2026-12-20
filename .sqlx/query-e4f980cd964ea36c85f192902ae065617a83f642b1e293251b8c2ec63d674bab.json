@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT empty_search_cycles AS \"cycles!: i64\" FROM albums WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "cycles!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "empty_search_cycles"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e4f980cd964ea36c85f192902ae065617a83f642b1e293251b8c2ec63d674bab"
+}

@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "Парни со стволами / War Dogs [2016, США, драма, комедия, криминал, военный, BDRip 1080p] Dub (Blu-ray CEE) + Original Eng"
+input_file: crates/cider-parser/tests/corpus/movies/war-dogs-2016-bdrip-1080p-dub-blu-ray-cee-original-eng-44526986.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BdRip,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2016,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

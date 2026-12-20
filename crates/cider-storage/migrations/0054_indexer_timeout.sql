@@ -1,0 +1,15 @@
+-- Per-indexer HTTP request timeout override (indexer-reliability work).
+--
+-- The shared cider-http client's default 10s per-request timeout is too tight
+-- for some otherwise-alive upstreams — apibay (The Pirate Bay) good-path
+-- responses currently take ~24s, so every request timed out at 10s and the
+-- indexer produced zero results while technically reachable. A nullable
+-- timeout_secs lets an operator raise the per-request timeout for a
+-- slow-but-alive tracker.
+--
+-- NULL (the default, and every carried row) keeps the client default. The API
+-- write boundary validates a supplied value to 1..=25 seconds; the search
+-- fan-out derives its per-indexer deadline from it (timeout + margin), capped
+-- below the router's 30s request ceiling. ADD COLUMN on a STRICT table is
+-- allowed for a nullable column with no default.
+ALTER TABLE indexers ADD COLUMN timeout_secs INTEGER;

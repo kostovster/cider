@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Samurai.Jack.S01E05.V.Jack.in.Space.1080p.BluRay.Remux.DD2.0.x264.-BTN
+input_file: crates/cider-parser/tests/corpus/tv/samurai-jack-s01e05-v-jack-in-space-1080p-bluray-remux-dd2-0-x264-btn-a52846c9.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "BTN",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

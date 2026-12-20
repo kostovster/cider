@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_tv.rs
+description: Blade Runner 2099 (2026)/Season 01/Blade Runner 2099 - S01E01 - Pilot.mkv
+input_file: crates/cider-parser/tests/corpus/library/tv/series-title-holds-a-year.txt
+---
+Some(
+    Episode {
+        series_title: "Blade Runner 2099",
+        season: 1,
+        episode: 1,
+        episode_title: None,
+    },
+)

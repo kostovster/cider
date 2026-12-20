@@ -1,0 +1,13 @@
+{
+  "id": "692672fc-73a3-4157-9d66-9228f38397cd",
+  "title": "Art and Cash",
+  "media": [
+    {
+      "position": 1, "format": "Vinyl", "track-count": 2,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "Art", "length": 112000, "recording": {"id": "e13b41eb-5950-4cd1-b0ce-c0dc55c0f9e1"}, "artist-credit": [{"name": "Modeselektor", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Cash", "length": 326000, "recording": {"id": "e263c3a0-1ef4-4b5a-ad24-6575d1e8a85b"}, "artist-credit": [{"name": "Modeselektor", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

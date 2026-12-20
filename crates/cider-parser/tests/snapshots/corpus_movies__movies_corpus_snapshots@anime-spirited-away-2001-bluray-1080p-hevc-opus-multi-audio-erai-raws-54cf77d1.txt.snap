@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "[Anime] Spirited Away (2001) [BluRay 1080p HEVC OPUS Multi Audio] [Erai-raws]"
+input_file: crates/cider-parser/tests/corpus/movies/anime-spirited-away-2001-bluray-1080p-hevc-opus-multi-audio-erai-raws-54cf77d1.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Opus,
+    ),
+    release_group: Some(
+        "Erai-raws",
+    ),
+    year: Some(
+        2001,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: true,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

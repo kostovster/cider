@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Love Death and Robots s01e04 Suits
+input_file: crates/cider-parser/tests/corpus/tv/love-death-and-robots-s01e04-suits-8c6b3a48.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        4,
+    ],
+    language: None,
+}

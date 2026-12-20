@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO episode_history\n                   (episode_id, kind, release_title, quality, error, grab_id, created_at)\n                   SELECT ?1, ?2, ?3, NULL, ?4, ?5, ?6\n                    WHERE NOT COALESCE((SELECT h.kind = ?2\n                                               AND (NOT ?7 OR h.release_title IS ?3)\n                                               AND h.error IS ?4\n                                          FROM episode_history h\n                                         WHERE h.episode_id = ?1\n                                         ORDER BY h.created_at DESC, h.id DESC\n                                         LIMIT 1), 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "49097b4d3221d5b068e23d8e8b5a9ea191cf0f260da83e73befc1c2656d01b32"
+}

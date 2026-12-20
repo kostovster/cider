@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE movies SET monitored = ?2 WHERE id = ?1 AND monitored <> ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c30b30d05b6ad430990b55d78c4e6b5cc172dd775e8d43b6604dbdf65e525099"
+}

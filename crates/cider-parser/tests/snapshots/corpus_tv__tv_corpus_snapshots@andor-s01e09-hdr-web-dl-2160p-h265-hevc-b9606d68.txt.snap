@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Andor.S01E09.HDR.WEB-DL.2160p.H265.HEVC
+input_file: crates/cider-parser/tests/corpus/tv/andor-s01e09-hdr-web-dl-2160p-h265-hevc-b9606d68.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        9,
+    ],
+    language: None,
+}

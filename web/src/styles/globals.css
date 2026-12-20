@@ -1,0 +1,435 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./fonts.css";
+
+/* The theme is the `.dark` class the boot script sets, so `dark:` utilities follow
+ * the chosen theme; Tailwind's default `dark:` reads the system colour scheme. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Tailwind v4 ships no default border color, so a bare `border`/`border-b`
+ * utility falls back to currentColor — which reads as a white hairline in the
+ * dark theme (tables, dialogs, popovers, sheets). Restore the design-system
+ * default so unqualified borders always use the semantic token; a field's
+ * stronger line says `border-input` explicitly. */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-border);
+  }
+
+  /* Pale artwork (cream posters, white covers) melts into the white page in
+   * light; a 1px outline over the image edge keeps it a shape. Transparent in
+   * dark. */
+  img {
+    outline: 1px solid var(--image-outline);
+    outline-offset: -1px;
+  }
+}
+
+/*
+ * cider design tokens: palette A (shadcn/ui Zinc with the Blue accent, Tailwind
+ * v4.3.0 status colours), three layers in order:
+ *   1. RAW       — literal oklch() values live ONLY here.
+ *   2. SEMANTIC  — :root (light) / .dark (dark) intent vars → raw.
+ *   3. COMPONENT — @theme inline maps semantic vars → Tailwind utilities.
+ *
+ * Light/dark is driven by the `.dark` class on <html>; `system` is resolved in
+ * JS (no prefers-color-scheme media block).
+ */
+
+/* ───────────────────────── 1. RAW palette ───────────────────────── */
+:root {
+  --raw-white: oklch(1 0 0);
+  --raw-white-10: oklch(1 0 0 / 10%);
+  --raw-white-15: oklch(1 0 0 / 15%);
+  --raw-zinc-50: oklch(0.985 0 0);
+  --raw-zinc-100: oklch(0.967 0.001 286.375);
+  --raw-zinc-200: oklch(0.92 0.004 286.32);
+  --raw-zinc-400: oklch(0.705 0.015 286.067);
+  --raw-zinc-500: oklch(0.552 0.016 285.938);
+  --raw-zinc-800: oklch(0.274 0.006 286.033);
+  --raw-zinc-900: oklch(0.21 0.006 285.885);
+  --raw-zinc-950: oklch(0.141 0.005 285.823);
+
+  --raw-blue-50: oklch(0.97 0.014 254.604);
+  --raw-blue-500: oklch(0.623 0.214 259.815);
+  --raw-blue-700: oklch(0.488 0.243 264.376);
+  --raw-blue-800: oklch(0.424 0.199 265.638);
+
+  --raw-green-400: oklch(79.2% 0.209 151.711);
+  --raw-green-600: oklch(62.7% 0.194 149.214);
+  --raw-green-700: oklch(52.7% 0.154 150.069);
+  --raw-amber-400: oklch(82.8% 0.189 84.429);
+  --raw-amber-600: oklch(66.6% 0.179 58.318);
+  --raw-amber-700: oklch(55.5% 0.163 48.998);
+  --raw-red-400: oklch(70.4% 0.191 22.216);
+  --raw-red-600: oklch(57.7% 0.245 27.325);
+  --raw-red-700: oklch(50.5% 0.213 27.518);
+  --raw-violet-400: oklch(70.2% 0.183 293.541);
+  --raw-violet-600: oklch(54.1% 0.281 293.009);
+  --raw-violet-700: oklch(49.1% 0.27 292.581);
+  --raw-sky-400: oklch(74.6% 0.16 232.661);
+  --raw-sky-600: oklch(58.8% 0.158 241.966);
+  --raw-sky-700: oklch(50% 0.134 242.749);
+}
+
+/* ───────────────────────── 2. SEMANTIC — light (:root) ───────────────────────── */
+:root {
+  color-scheme: light;
+
+  --background: var(--raw-white);
+  --foreground: var(--raw-zinc-950);
+  --card: var(--raw-white);
+  --card-foreground: var(--raw-zinc-950);
+  --popover: var(--raw-white);
+  --popover-foreground: var(--raw-zinc-950);
+
+  --primary: var(--raw-blue-700);
+  --primary-foreground: var(--raw-blue-50);
+  --secondary: var(--raw-zinc-100);
+  --secondary-foreground: var(--raw-zinc-950);
+  --muted: var(--raw-zinc-100);
+  --muted-foreground: var(--raw-zinc-500);
+  --accent: var(--raw-zinc-100);
+  --accent-foreground: var(--raw-zinc-950);
+  --destructive: var(--raw-red-600);
+  --link: var(--raw-blue-700);
+
+  --border: var(--raw-zinc-200);
+  --input: var(--raw-zinc-200);
+  --ring: var(--raw-zinc-400);
+
+  /* Light status text is the 700 step, its dot the 600 step. */
+  --status-available: var(--raw-green-700);
+  --status-available-dot: var(--raw-green-600);
+  --status-missing: var(--raw-amber-700);
+  --status-missing-dot: var(--raw-amber-600);
+  --status-failed: var(--raw-red-700);
+  --status-failed-dot: var(--raw-red-600);
+  --status-downloading: var(--raw-violet-700);
+  --status-downloading-dot: var(--raw-violet-600);
+  --status-upcoming: var(--raw-sky-700);
+  --status-upcoming-dot: var(--raw-sky-600);
+
+  --sidebar: var(--raw-zinc-50);
+  --sidebar-foreground: var(--raw-zinc-500);
+  --sidebar-primary: var(--raw-blue-700);
+  --sidebar-primary-foreground: var(--raw-blue-50);
+  --sidebar-accent: var(--raw-zinc-100);
+  --sidebar-accent-foreground: var(--raw-zinc-950);
+  --sidebar-border: var(--raw-zinc-200);
+  --sidebar-ring: var(--raw-zinc-400);
+
+  /* Light-only fixes. A white scrim on a white page loses the dialog's edge,
+   * so light dims with the foreground. Cards sit on a white page behind a
+   * 1.2:1 border, so a token shadow restores their edge. An off switch's
+   * --input track is 1.2:1 against white, so it takes the muted foreground
+   * with a white thumb, the drawn switch's too. A --secondary progress track is 1.07:1 against
+   * white, so it takes --input. Muted text is under AA on a selected fill or
+   * a soft tint, so text the dark design keeps muted there takes --foreground. */
+  --overlay: color-mix(in srgb, var(--foreground) 40%, transparent);
+  --card-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 8%, transparent);
+  --switch-track: var(--muted-foreground);
+  --switch-border: var(--muted-foreground);
+  --switch-thumb: var(--background);
+  --switch-thumb-checked: var(--background);
+  --switch-drawn-track: var(--muted-foreground);
+  --switch-drawn-thumb: var(--background);
+  --image-outline: var(--border);
+  --progress-track: var(--input);
+  --muted-on-fill: var(--foreground);
+}
+
+/* ───────────────────────── 2. SEMANTIC — dark (.dark) ───────────────────────── */
+.dark {
+  color-scheme: dark;
+
+  --background: var(--raw-zinc-950);
+  --foreground: var(--raw-zinc-50);
+  --card: var(--raw-zinc-900);
+  --card-foreground: var(--raw-zinc-50);
+  --popover: var(--raw-zinc-900);
+  --popover-foreground: var(--raw-zinc-50);
+
+  --primary: var(--raw-blue-800);
+  --primary-foreground: var(--raw-blue-50);
+  --secondary: var(--raw-zinc-800);
+  --secondary-foreground: var(--raw-zinc-50);
+  --muted: var(--raw-zinc-800);
+  --muted-foreground: var(--raw-zinc-400);
+  --accent: var(--raw-zinc-800);
+  --accent-foreground: var(--raw-zinc-50);
+  --destructive: var(--raw-red-400);
+  --link: var(--raw-blue-500);
+
+  --border: var(--raw-white-10);
+  --input: var(--raw-white-15);
+  --ring: var(--raw-zinc-500);
+
+  /* Dark status text and dot are both the 400 step. */
+  --status-available: var(--raw-green-400);
+  --status-available-dot: var(--raw-green-400);
+  --status-missing: var(--raw-amber-400);
+  --status-missing-dot: var(--raw-amber-400);
+  --status-failed: var(--raw-red-400);
+  --status-failed-dot: var(--raw-red-400);
+  --status-downloading: var(--raw-violet-400);
+  --status-downloading-dot: var(--raw-violet-400);
+  --status-upcoming: var(--raw-sky-400);
+  --status-upcoming-dot: var(--raw-sky-400);
+
+  --sidebar: var(--raw-zinc-900);
+  --sidebar-foreground: var(--raw-zinc-400);
+  --sidebar-primary: var(--raw-blue-500);
+  --sidebar-primary-foreground: var(--raw-blue-50);
+  --sidebar-accent: var(--raw-zinc-800);
+  --sidebar-accent-foreground: var(--raw-zinc-50);
+  --sidebar-border: var(--raw-white-10);
+  --sidebar-ring: var(--raw-zinc-500);
+
+  --overlay: color-mix(in srgb, var(--background) 72%, transparent);
+  /* No shadow, but not `none`: Tailwind lists it in one box-shadow with any ring, and a
+   * `none` item invalidates the whole list, ring included. */
+  --card-shadow: 0 0 #0000;
+  --switch-track: var(--secondary);
+  --switch-border: var(--input);
+  --switch-thumb: var(--muted-foreground);
+  --switch-thumb-checked: var(--foreground);
+  --switch-drawn-track: var(--input);
+  --switch-drawn-thumb: var(--foreground);
+  --progress-track: var(--secondary);
+  --muted-on-fill: var(--muted-foreground);
+  --image-outline: transparent;
+}
+
+:root,
+.dark {
+  --status-available-soft: color-mix(in srgb, var(--status-available-dot) 15%, transparent);
+  --status-missing-soft: color-mix(in srgb, var(--status-missing-dot) 15%, transparent);
+  --status-failed-soft: color-mix(in srgb, var(--status-failed-dot) 15%, transparent);
+  --status-downloading-soft: color-mix(in srgb, var(--status-downloading-dot) 15%, transparent);
+  --status-upcoming-soft: color-mix(in srgb, var(--status-upcoming-dot) 15%, transparent);
+}
+
+/* Surface-ramp sRGB fallbacks. An engine that cannot parse oklch() drops
+ * `background-color: var(--card)` at computed-value time (custom properties
+ * are never parse-validated, so a same-property hex double declaration would
+ * NOT survive — the later var() always wins), leaving dialog panels
+ * transparent over the overlay. Overriding the raw layer keeps the three-layer
+ * ripple intact: every semantic surface token (light and dark) heals through
+ * its var() chain. Exact in-gamut sRGB equivalents, inert on healthy engines. */
+@supports not (color: oklch(1 0 0)) {
+  :root {
+    --raw-white: #ffffff;
+    --raw-zinc-50: #fafafa;
+    --raw-zinc-100: #f4f4f5;
+    --raw-zinc-800: #27272a;
+    --raw-zinc-900: #18181b;
+    --raw-zinc-950: #09090b;
+  }
+}
+
+@theme {
+  --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Type scale: each step pairs size, line height and, for headings, weight
+   * and tracking, so one `text-{name}` utility carries the whole step. Weights
+   * are 400, 500 and 600. */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
+  --text-body-m: 1rem;
+  --text-body-m--line-height: 1.5rem;
+  --text-subsection: 1.125rem;
+  --text-subsection--line-height: 1.625rem;
+  --text-subsection--font-weight: 600;
+  --text-section: 1.375rem;
+  --text-section--line-height: 1.75rem;
+  --text-section--font-weight: 600;
+  --text-section--letter-spacing: -0.01em;
+  --text-page-title: 1.75rem;
+  --text-page-title--line-height: 2.125rem;
+  --text-page-title--font-weight: 600;
+  --text-page-title--letter-spacing: -0.02em;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-link: var(--link);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+
+  --color-status-available: var(--status-available);
+  --color-status-available-dot: var(--status-available-dot);
+  --color-status-available-soft: var(--status-available-soft);
+  --color-status-missing: var(--status-missing);
+  --color-status-missing-dot: var(--status-missing-dot);
+  --color-status-missing-soft: var(--status-missing-soft);
+  --color-status-failed: var(--status-failed);
+  --color-status-failed-dot: var(--status-failed-dot);
+  --color-status-failed-soft: var(--status-failed-soft);
+  --color-status-downloading: var(--status-downloading);
+  --color-status-downloading-dot: var(--status-downloading-dot);
+  --color-status-downloading-soft: var(--status-downloading-soft);
+  --color-status-upcoming: var(--status-upcoming);
+  --color-status-upcoming-dot: var(--status-upcoming-dot);
+  --color-status-upcoming-soft: var(--status-upcoming-soft);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-switch-track: var(--switch-track);
+  --color-switch-border: var(--switch-border);
+  --color-switch-thumb: var(--switch-thumb);
+  --color-switch-thumb-checked: var(--switch-thumb-checked);
+  --color-switch-drawn-track: var(--switch-drawn-track);
+  --color-switch-drawn-thumb: var(--switch-drawn-thumb);
+  --color-progress-track: var(--progress-track);
+  --color-muted-on-fill: var(--muted-on-fill);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-card: var(--card-shadow);
+}
+
+body {
+  margin: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Device insets. `viewport-fit=cover` lays the page under the notch and the
+ * home indicator, so the shells, the sign-in screen and the sheets pad by these.
+ * Toasts clear the phone tab bar, or a task screen's action bar and its reason
+ * line, while one shows. */
+:root {
+  --inset-right: env(safe-area-inset-right, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --inset-left: env(safe-area-inset-left, 0px);
+  --sidebar-width: calc(232px + var(--inset-left));
+  --tab-bar-height: 3.5rem;
+  --action-bar-height: 3.25rem;
+  --action-bar-reason-height: 1.75rem;
+  --toast-bottom: calc(1rem + var(--inset-bottom));
+}
+@media (width >= 64rem) {
+  :root {
+    --toast-bottom: 2rem;
+  }
+}
+
+/* A dialog the admin screens draw over the content area: centred right of the sidebar. */
+@utility left-content-center {
+  left: calc(50% + var(--sidebar-width) / 2);
+}
+@media (width < 64rem) {
+  :root:has([data-slot="tab-bar"]) {
+    --toast-bottom: calc(var(--tab-bar-height) + var(--inset-bottom) + 1rem);
+  }
+  :root:has([data-slot="action-bar"]) {
+    --toast-bottom: calc(var(--action-bar-height) + max(0.5rem, var(--inset-bottom)) + 1rem);
+  }
+  :root:has([data-slot="action-bar"][data-reason]) {
+    --toast-bottom: calc(
+      var(--action-bar-height) + var(--action-bar-reason-height) +
+        max(0.5rem, var(--inset-bottom)) + 1rem
+    );
+  }
+}
+
+/* Route-content fade. The content column fades
+ * in on each route change; `.cd-main-pre` holds it transparent with no
+ * transition for one frame so the fade always plays from zero. */
+.cd-main {
+  transition: opacity 0.22s ease;
+}
+.cd-main.cd-main-pre {
+  opacity: 0;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-main {
+    transition: none;
+  }
+}
+
+/* cdShimmer skeleton treatment (DS "Loading", @keyframes cdShimmer). A brand-
+ * neutral highlight band sweeps across the host via an overlay pseudo-element,
+ * leaving the host's own resting background (bg-accent / bg-card / hatch)
+ * untouched. Hosts supply the positioning context and clipping (relative +
+ * overflow-hidden). Under reduced motion the sweep is dropped for a static
+ * fill. */
+@keyframes cdShimmer {
+  0% {
+    background-position: -180% 0;
+  }
+  100% {
+    background-position: 180% 0;
+  }
+}
+.cd-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--foreground) 12%, transparent) 50%,
+    transparent 100%
+  );
+  background-repeat: no-repeat;
+  background-size: 200% 100%;
+  animation: cdShimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-shimmer::after {
+    background-image: none;
+    animation: none;
+  }
+}
+
+/* Reduced-motion guard. tw-animate-css ships no global
+ * prefers-reduced-motion reset, so its modal/menu enter/leave animations would
+ * otherwise still play; this neutralizes all animation and transition timing
+ * when the user asks for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

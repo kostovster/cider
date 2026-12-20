@@ -1,0 +1,33 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "X-Men '97 / S2E1-E2 of 9 [2026, WEB-DL 1080p] MVO + Original"
+input_file: crates/cider-parser/tests/corpus/tv/x-men-97-s2e1-e2-of-9-2026-web-dl-1080p-rutracker-374a0002.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2026,
+    ),
+    season: Some(
+        2,
+    ),
+    episodes: [
+        1,
+        2,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

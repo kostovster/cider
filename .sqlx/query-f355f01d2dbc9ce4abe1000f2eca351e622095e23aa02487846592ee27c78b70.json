@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT lower(hex(randomblob(8))) AS \"sweep_id!: String\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "sweep_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f355f01d2dbc9ce4abe1000f2eca351e622095e23aa02487846592ee27c78b70"
+}

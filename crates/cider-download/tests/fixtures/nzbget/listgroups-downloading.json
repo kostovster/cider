@@ -1,0 +1,82 @@
+{
+  "version": "1.1",
+  "id": 1,
+  "result": [
+    {
+      "FirstID": 11,
+      "LastID": 11,
+      "RemainingSizeLo": 158400,
+      "RemainingSizeHi": 0,
+      "RemainingSizeMB": 0,
+      "PausedSizeLo": 0,
+      "PausedSizeHi": 0,
+      "PausedSizeMB": 0,
+      "RemainingFileCount": 1,
+      "RemainingParCount": 0,
+      "MinPriority": 0,
+      "MaxPriority": 0,
+      "ActiveDownloads": 2,
+      "Status": "DOWNLOADING",
+      "NZBID": 11,
+      "NZBName": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/intermediate/Cider.Long.Show.S01E01.1080p.WEB-DL.x264-GRP.#11",
+      "FinalDir": "",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "NONE",
+      "ScriptStatus": "NONE",
+      "DeleteStatus": "NONE",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 176000,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 40,
+      "SuccessArticles": 4,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": false,
+      "DownloadedSizeLo": 17448,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 8,
+      "PostTotalTimeSec": 0,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 2,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [],
+      "ServerStats": [
+        {
+          "ServerID": 1,
+          "SuccessArticles": 4,
+          "FailedArticles": 0
+        }
+      ],
+      "PostInfoText": "NONE",
+      "PostStageProgress": 1995166517,
+      "PostStageTimeSec": 0,
+      "Log": []
+    }
+  ]
+}

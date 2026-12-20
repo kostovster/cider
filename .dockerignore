@@ -1,0 +1,81 @@
+# .dockerignore — narrows the build context. It does NOT inherit .gitignore, so
+# every sensitive/heavy entry is restated here. The one deliberate KEEP is
+# .sqlx/ (the offline query cache the release build needs); it is intentionally
+# absent from the exclusions below.
+
+# Rust build output
+target/
+**/target/
+**/*.rs.bk
+*.pdb
+Cargo.lock.bak
+
+# Frontend deps + prebuilt bundles. The web-builder runs `pnpm build` from
+# source, so a stale local node_modules / dist must never enter the context.
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vite/
+**/.vite/
+*.tsbuildinfo
+.pnpm-store/
+
+# Local runtime / data — never bake a live DB, snapshot, or the instance key
+# into a layer.
+data/
+**/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+**/instance_key
+/snapshots/
+/tmp/
+
+# Secrets / local config
+.env
+.env.*
+*.secret
+*.key
+*.pem
+
+# Logs + reports
+*.log
+logs/
+/reports/
+
+# VCS + harness + editor state
+.git/
+.gitignore
+.github/
+.claude/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+coverage/
+*.profraw
+*.profdata
+tarpaulin-report.html
+
+# Build artifacts that should never land in a layer
+*.so
+*.dylib
+*.dll
+
+# Docs + packaging files irrelevant to the build context
+Dockerfile
+.dockerignore
+docker-compose.example.yml
+examples/
+docs/
+README.md
+CHANGELOG.md
+UPGRADING-v0.68.0.md
+LICENSE

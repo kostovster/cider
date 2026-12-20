@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO track_history (track_id, kind, release_title, created_at)\n                   SELECT ?1, ?2, ?3, ?4\n                    WHERE NOT COALESCE((SELECT h.kind = ?2 AND h.release_title IS ?3\n                                          FROM track_history h\n                                         WHERE h.track_id = ?1\n                                         ORDER BY h.created_at DESC, h.id DESC\n                                         LIMIT 1), 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "7fad9e8d3f4c08e5473110b15074b5fc11dc2f62d8523cdc8c1c2675de85df4c"
+}

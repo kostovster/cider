@@ -1,0 +1,823 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use std::collections::BTreeSet;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use cider_api::acquisition_routes::view::SearchResultView;
+use cider_api::request_routes::{
+    AvailableLine, DownloadingLine, PortalProgressView, RequestProgressView, SearchEndView,
+    SeasonsLine, WaitingToAirLine,
+};
+use cider_api::test_util::seed_admin_key;
+use cider_api::{EventHub, RouterDeps, build_router};
+use cider_common::auth::session::SessionStore as _;
+use cider_common::rfc3339;
+use cider_core::{
+    DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind, MediaType,
+    ProfileLanguage, QualityProfile, QualityTier, RequestStatus, RequestTarget, Role,
+    SeasonPartial, SeriesStatus, TmdbId, TvdbId,
+};
+use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+use cider_storage::test_util::{self, TestStorage, storage};
+use cider_storage::{
+    ActivitySubject, GrabTarget, NewDownloadClient, NewEpisode, NewGrab, NewMovie,
+    NewQualityProfile, NewRequest, NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries,
+    RequestDecision, SqliteSessionStore, Storage, TargetSearchOutcome,
+};
+use cider_test_support::fault;
+use jiff::{SignedDuration, Timestamp};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt as _;
+
+struct Harness {
+    router: Router,
+    storage: Storage,
+    hub: EventHub,
+    bearer: String,
+    requester: i64,
+    movie_placement: (i64, i64),
+    tv_placement: (i64, i64),
+    // Whole seconds, as storage keeps them, so served times compare exactly.
+    now: Timestamp,
+    _dir: TempDir,
+}
+
+fn whole_seconds(at: Timestamp) -> Timestamp {
+    Timestamp::from_second(at.as_second()).expect("a valid timestamp")
+}
+
+async fn placement(storage: &Storage, media_type: MediaType, path: &str) -> (i64, i64) {
+    let root = storage
+        .root_folders()
+        .create(&NewRootFolder {
+            path: path.to_owned(),
+            media_type,
+            created_at: Timestamp::now(),
+        })
+        .await
+        .expect("root");
+    let profile = storage
+        .quality_profiles()
+        .create(&NewQualityProfile {
+            profile: QualityProfile {
+                name: format!("HD {path}"),
+                media_type,
+                allowed: BTreeSet::from([QualityTier::WebDl1080p]),
+                preferred_order: vec![QualityTier::WebDl1080p],
+                upgrade_allowed: false,
+                cutoff: QualityTier::WebDl1080p,
+                language: ProfileLanguage::Any,
+            },
+            created_at: Timestamp::now(),
+        })
+        .await
+        .expect("profile");
+    (root.id, profile.id)
+}
+
+async fn harness() -> Harness {
+    let TestStorage { storage, dir } = storage().await;
+    let hub = EventHub::new();
+    let (router, _token) = build_router(RouterDeps {
+        events: hub.clone(),
+        ..RouterDeps::for_tests(storage.clone())
+    });
+    let now = whole_seconds(Timestamp::now());
+    let key = seed_admin_key(&storage).await;
+    let requester = storage
+        .users()
+        .create("sam", "!seed", Role::User, now.as_second())
+        .await
+        .expect("requester")
+        .id;
+    let movie_placement = placement(&storage, MediaType::Movies, "/data/movies").await;
+    let tv_placement = placement(&storage, MediaType::Tv, "/data/tv").await;
+    Harness {
+        router,
+        storage,
+        hub,
+        bearer: format!("Bearer {key}"),
+        requester,
+        movie_placement,
+        tv_placement,
+        now,
+        _dir: dir,
+    }
+}
+
+// A movie's release dates, as offsets in days from now.
+#[derive(Clone, Copy)]
+struct Dates {
+    cinema: Option<i64>,
+    digital: Option<i64>,
+}
+
+impl Harness {
+    fn days(&self, days: i64) -> Timestamp {
+        self.now + SignedDuration::from_hours(24 * days)
+    }
+
+    async fn movie(&self, tmdb: u32, dates: Dates) -> i64 {
+        let (root_folder_id, quality_profile_id) = self.movie_placement;
+        self.storage
+            .movies()
+            .create(&NewMovie {
+                tmdb_id: TmdbId::try_from(tmdb).expect("tmdb"),
+                imdb_id: None,
+                title: format!("Movie {tmdb}"),
+                original_title: None,
+                original_language: None,
+                year: Some(2026),
+                runtime_minutes: None,
+                overview: None,
+                genres: Vec::new(),
+                poster_url: None,
+                backdrop_url: None,
+                monitored: true,
+                root_folder_id,
+                quality_profile_id,
+                in_cinemas_at: dates.cinema.map(|days| self.days(days)),
+                digital_release_at: dates.digital.map(|days| self.days(days)),
+                physical_release_at: None,
+                added_at: self.now,
+            })
+            .await
+            .expect("movie")
+            .id
+    }
+
+    // Stores the series with `seasons` as `(number, [(aired in days, has file)])`.
+    async fn series(&self, tvdb: u32, seasons: &[(u16, &[(i64, bool)])]) -> i64 {
+        let (root_folder_id, quality_profile_id) = self.tv_placement;
+        let groups: Vec<NewSeasonWithEpisodes> = seasons
+            .iter()
+            .map(|&(number, episodes)| NewSeasonWithEpisodes {
+                season: NewSeason {
+                    series_id: 0,
+                    number,
+                    monitored: true,
+                },
+                episodes: episodes
+                    .iter()
+                    .zip(1_u16..)
+                    .map(|(&(aired, _has_file), episode)| NewEpisode {
+                        series_id: 0,
+                        season_id: 0,
+                        number: episode,
+                        absolute_number: None,
+                        title: None,
+                        aired_at: Some(self.days(aired)),
+                        monitored: true,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let series = self
+            .storage
+            .series()
+            .create_with_children(
+                &NewSeries {
+                    tvdb_id: TvdbId::try_from(tvdb).expect("tvdb"),
+                    tmdb_id: None,
+                    imdb_id: None,
+                    title: format!("Series {tvdb}"),
+                    original_title: None,
+                    original_language: None,
+                    year: Some(2026),
+                    status: SeriesStatus::Continuing,
+                    overview: None,
+                    network: None,
+                    poster_url: None,
+                    backdrop_url: None,
+                    quality_profile_id,
+                    root_folder_id,
+                    path: None,
+                    added_at: self.now,
+                },
+                &groups,
+            )
+            .await
+            .expect("series");
+        self.file_episodes(series.id, seasons).await;
+        series.id
+    }
+
+    async fn file_episodes(&self, series_id: i64, seasons: &[(u16, &[(i64, bool)])]) {
+        let numbers: Vec<(i64, u16)> = self
+            .storage
+            .seasons()
+            .by_series(series_id)
+            .await
+            .expect("seasons")
+            .into_iter()
+            .map(|season| (season.id, season.number))
+            .collect();
+        for episode in self
+            .storage
+            .episodes()
+            .by_series(series_id)
+            .await
+            .expect("episodes")
+        {
+            let number = numbers
+                .iter()
+                .find(|(id, _number)| *id == episode.season_id)
+                .map(|(_id, number)| *number)
+                .expect("the episode's season");
+            let filed = seasons
+                .iter()
+                .find(|(season, _episodes)| *season == number)
+                .and_then(|(_season, episodes)| {
+                    episodes.get(usize::from(episode.number.saturating_sub(1)))
+                })
+                .is_some_and(|(_aired, has_file)| *has_file);
+            if filed {
+                let file = self
+                    .storage
+                    .episode_files()
+                    .create(&test_util::episode_file(
+                        format!("/data/tv/{}.mkv", episode.id),
+                        1_000,
+                        Some(QualityTier::WebDl1080p),
+                        None,
+                        self.now,
+                    ))
+                    .await
+                    .expect("file");
+                self.storage
+                    .episode_files()
+                    .attach(file.id, &[episode.id])
+                    .await
+                    .expect("attach");
+            }
+        }
+    }
+
+    // A request for `target` decided to `status` at `decided_at` (Unix
+    // seconds); a pending one is left undecided.
+    async fn request(
+        &self,
+        target: RequestTarget,
+        partial: Option<&[u16]>,
+        status: RequestStatus,
+        decided_at: i64,
+    ) -> i64 {
+        let request = self
+            .storage
+            .requests()
+            .create(&NewRequest {
+                requester_id: self.requester,
+                target,
+                target_title: "title".to_owned(),
+                target_year: None,
+                target_poster_url: None,
+                partial: partial.map(|seasons| SeasonPartial {
+                    season_numbers: seasons.iter().copied().collect(),
+                }),
+                created_at: 1,
+            })
+            .await
+            .expect("request");
+        let steps: &[RequestStatus] = match status {
+            RequestStatus::Pending => &[],
+            RequestStatus::Approved => &[RequestStatus::Approved],
+            RequestStatus::Declined => &[RequestStatus::Declined],
+            RequestStatus::Completed => &[RequestStatus::Approved, RequestStatus::Completed],
+        };
+        let mut from = RequestStatus::Pending;
+        for &to in steps {
+            self.storage
+                .requests()
+                .decide(
+                    request.id,
+                    &RequestDecision {
+                        from,
+                        status: to,
+                        decided_at,
+                        decided_by: None,
+                        decline_reason: None,
+                    },
+                )
+                .await
+                .expect("decide");
+            from = to;
+        }
+        request.id
+    }
+
+    async fn open_grab(&self, kind: GrabTargetKind, id: i64, handle: &str) {
+        self.storage
+            .grab_history()
+            .insert(&NewGrab {
+                release_id: format!("rid-{handle}"),
+                title: format!("Release.{handle}"),
+                indexer: None,
+                download_client: 1,
+                external_id: Some(handle.to_owned()),
+                target: None,
+                media_target: Some(GrabTarget { kind, id }),
+                status: GrabStatus::Grabbed,
+                grabbed_at: self.now.as_second(),
+            })
+            .await
+            .expect("grab");
+    }
+
+    async fn client_down(&self) {
+        self.storage
+            .download_clients()
+            .create(&NewDownloadClient {
+                downloads_dir: None,
+                name: "qbittorrent".to_owned(),
+                kind: DownloadClientKind::Qbittorrent,
+                url: "http://127.0.0.1:1".to_owned(),
+                auth_kind: DownloadClientAuthKind::Password,
+                username: Some("admin".to_owned()),
+                password: Some("secret".to_owned()),
+                path_mappings: Vec::new(),
+                enabled: true,
+                created_at: 1,
+            })
+            .await
+            .expect("download client");
+    }
+
+    fn queue(&self, downloads: &[(&str, f32)]) {
+        self.hub
+            .publish_queue(QueueSnapshot::Complete(queue_items(downloads)));
+    }
+
+    fn queue_leaving_a_client_out(&self, downloads: &[(&str, f32)]) {
+        self.hub
+            .publish_queue(QueueSnapshot::Partial(queue_items(downloads)));
+    }
+
+    async fn get(&self, uri: &str, header: (&str, String)) -> (String, Value) {
+        let resp = self
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(uri)
+                    .header(header.0, header.1)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(StatusCode::OK, resp.status(), "{uri}");
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let text = String::from_utf8(bytes.to_vec()).expect("utf-8 body");
+        let value = serde_json::from_str(&text).expect("json body");
+        (text, value)
+    }
+
+    async fn admin_progress(&self) -> Vec<(i64, Value)> {
+        let (_text, body) = self
+            .get(
+                "/api/admin/requests",
+                ("authorization", self.bearer.clone()),
+            )
+            .await;
+        progress_by_id(&body)
+    }
+
+    async fn portal(&self) -> (String, Value) {
+        let session = SqliteSessionStore::new(self.storage.pool().clone())
+            .create_session(self.requester, 86_400, self.now.as_second(), None, None)
+            .await
+            .expect("session");
+        self.get(
+            "/api/request/me/requests",
+            ("cookie", format!("cider_session={}", session.id)),
+        )
+        .await
+    }
+}
+
+fn queue_items(downloads: &[(&str, f32)]) -> Vec<QueueItemView> {
+    downloads
+        .iter()
+        .map(|&(handle, progress)| QueueItemView {
+            id: handle.to_owned(),
+            client_id: 1,
+            name: handle.to_owned(),
+            client: "qbittorrent".to_owned(),
+            category: "cider".to_owned(),
+            progress,
+            state: QueueStateView::Downloading,
+            size_bytes: 1_000,
+            downloaded_bytes: 500,
+            speed_bytes_per_sec: 10,
+            eta_secs: None,
+            save_path: "/downloads".to_owned(),
+            movie_id: None,
+            series_id: None,
+            poster_url: None,
+            album_id: None,
+            artist_id: None,
+            title: None,
+            artist: None,
+        })
+        .collect()
+}
+
+fn progress_by_id(body: &Value) -> Vec<(i64, Value)> {
+    let mut rows: Vec<(i64, Value)> = body
+        .as_array()
+        .expect("a request list")
+        .iter()
+        .map(|row| (row["id"].as_i64().expect("an id"), row["progress"].clone()))
+        .collect();
+    rows.sort_by_key(|(id, _progress)| *id);
+    rows
+}
+
+fn wire<T>(progress: T) -> Value
+where
+    T: serde::Serialize,
+{
+    serde_json::to_value(progress).expect("a status line serializes")
+}
+
+fn movie_target(tmdb: u32) -> RequestTarget {
+    RequestTarget::Movie {
+        tmdb_id: TmdbId::try_from(tmdb).expect("tmdb"),
+    }
+}
+
+fn series_target(tvdb: u32) -> RequestTarget {
+    RequestTarget::Series {
+        tvdb_id: TvdbId::try_from(tvdb).expect("tvdb"),
+        tmdb_id: None,
+    }
+}
+
+#[tokio::test]
+async fn a_series_says_when_it_airs_until_a_requested_season_has_aired() {
+    let h = harness().await;
+    h.series(1, &[(1, &[(6, false), (13, false)])]).await;
+    h.series(2, &[(1, &[(-30, true), (-23, true)]), (2, &[(-2, false)])])
+        .await;
+    let waiting = h
+        .request(series_target(1), None, RequestStatus::Approved, 2)
+        .await;
+    let aired = h
+        .request(series_target(2), None, RequestStatus::Approved, 2)
+        .await;
+
+    assert_eq!(
+        vec![
+            (
+                waiting,
+                wire(RequestProgressView::WaitingToAir(WaitingToAirLine {
+                    on: Some(rfc3339::print(h.days(6))),
+                })),
+            ),
+            (
+                aired,
+                wire(RequestProgressView::Seasons(SeasonsLine {
+                    complete: 1,
+                    requested: 2,
+                })),
+            ),
+        ],
+        h.admin_progress().await,
+        "nothing aired names the next air date; an aired request counts its complete seasons",
+    );
+}
+
+#[tokio::test]
+async fn a_completed_request_says_since_when_and_a_series_its_seasons() {
+    let h = harness().await;
+    h.movie(
+        551,
+        Dates {
+            cinema: Some(-200),
+            digital: Some(-100),
+        },
+    )
+    .await;
+    h.series(3, &[(1, &[(-30, true)]), (2, &[(-20, true)])])
+        .await;
+    let completed_at = h.days(-1).as_second();
+    let movie = h
+        .request(
+            movie_target(551),
+            None,
+            RequestStatus::Completed,
+            completed_at,
+        )
+        .await;
+    let series = h
+        .request(
+            series_target(3),
+            None,
+            RequestStatus::Completed,
+            completed_at,
+        )
+        .await;
+    let gone = h
+        .request(
+            series_target(4),
+            None,
+            RequestStatus::Completed,
+            completed_at,
+        )
+        .await;
+
+    let since = rfc3339::print(h.days(-1));
+    assert_eq!(
+        vec![
+            (
+                movie,
+                wire(RequestProgressView::Available(AvailableLine {
+                    since: since.clone(),
+                    seasons: None,
+                })),
+            ),
+            (
+                series,
+                wire(RequestProgressView::Available(AvailableLine {
+                    since: since.clone(),
+                    seasons: Some(2),
+                })),
+            ),
+            (
+                gone,
+                wire(RequestProgressView::Available(AvailableLine {
+                    since,
+                    seasons: None,
+                })),
+            ),
+        ],
+        h.admin_progress().await,
+        "a completed row is available since its completion; only a series still in the library \
+         counts seasons",
+    );
+}
+
+#[tokio::test]
+async fn a_completed_request_prints_its_completion_as_rfc3339_with_a_utc_offset() {
+    let h = harness().await;
+    let gone = h
+        .request(
+            series_target(4),
+            None,
+            RequestStatus::Completed,
+            1_700_000_000,
+        )
+        .await;
+
+    assert_eq!(
+        vec![(
+            gone,
+            wire(RequestProgressView::Available(AvailableLine {
+                since: "2023-11-14T22:13:20+00:00".to_owned(),
+                seasons: None,
+            })),
+        )],
+        h.admin_progress().await,
+    );
+}
+
+#[tokio::test]
+async fn a_downloading_title_serves_its_furthest_download() {
+    let h = harness().await;
+    let movie = h
+        .movie(
+            552,
+            Dates {
+                cinema: Some(-200),
+                digital: Some(-100),
+            },
+        )
+        .await;
+    let series = h.series(5, &[(1, &[(-30, false)])]).await;
+    h.open_grab(GrabTargetKind::Movie, movie, "low").await;
+    h.open_grab(GrabTargetKind::Movie, movie, "high").await;
+    h.open_grab(GrabTargetKind::Series, series, "pack").await;
+    h.queue(&[("low", 0.25), ("high", 0.75), ("pack", 0.5)]);
+    let movie_request = h
+        .request(movie_target(552), None, RequestStatus::Approved, 2)
+        .await;
+    let series_request = h
+        .request(series_target(5), Some(&[1]), RequestStatus::Approved, 2)
+        .await;
+
+    assert_eq!(
+        vec![
+            (
+                movie_request,
+                wire(RequestProgressView::Downloading(DownloadingLine {
+                    progress: 0.75,
+                })),
+            ),
+            (
+                series_request,
+                wire(RequestProgressView::Downloading(DownloadingLine {
+                    progress: 0.5,
+                })),
+            ),
+        ],
+        h.admin_progress().await,
+        "a title with two downloads in flight serves the further one",
+    );
+}
+
+#[tokio::test]
+async fn a_searched_movie_serves_its_last_search_and_the_requester_no_release_name() {
+    let h = harness().await;
+    let movie = h
+        .movie(
+            553,
+            Dates {
+                cinema: Some(-200),
+                digital: Some(-100),
+            },
+        )
+        .await;
+    h.storage
+        .activity_events()
+        .record_search_outcome(
+            ActivitySubject::Movie(movie),
+            &TargetSearchOutcome::Grabbed {
+                candidates: 3,
+                release_title: "Movie.553.2026.1080p.WEB-DL".to_owned(),
+            }
+            .into(),
+            h.days(-1),
+        )
+        .await
+        .expect("record the outcome");
+    let id = h
+        .request(movie_target(553), None, RequestStatus::Approved, 2)
+        .await;
+
+    let (text, portal) = h.portal().await;
+    assert_eq!(
+        (
+            vec![(
+                id,
+                wire(RequestProgressView::Searching {
+                    last_search_at: None,
+                    outcome: Some(SearchResultView::Grabbed {
+                        candidates: 3,
+                        release_title: "Movie.553.2026.1080p.WEB-DL".to_owned(),
+                    }),
+                }),
+            )],
+            vec![(
+                id,
+                json!({"kind": "searching", "last_search_at": null, "outcome": "grabbed"}),
+            )],
+            false,
+        ),
+        (
+            h.admin_progress().await,
+            progress_by_id(&portal),
+            text.contains("Movie.553"),
+        ),
+        "the operator reads the grabbed release; the requester reads only that it was grabbed",
+    );
+    assert_eq!(
+        wire(PortalProgressView::Searching {
+            last_search_at: None,
+            outcome: Some(SearchEndView::Grabbed),
+        }),
+        progress_by_id(&portal)[0].1,
+    );
+}
+
+#[tokio::test]
+async fn pending_declined_and_absent_titles_serve_no_status_line() {
+    let h = harness().await;
+    h.movie(
+        554,
+        Dates {
+            cinema: Some(-200),
+            digital: Some(-100),
+        },
+    )
+    .await;
+    h.request(movie_target(554), None, RequestStatus::Pending, 0)
+        .await;
+    h.request(movie_target(554), None, RequestStatus::Declined, 2)
+        .await;
+    h.request(series_target(6), None, RequestStatus::Approved, 2)
+        .await;
+
+    let (_text, portal) = h.portal().await;
+    let kinds = |rows: &Value| -> Vec<Value> {
+        rows.as_array()
+            .expect("a request list")
+            .iter()
+            .map(|row| row["progress"]["kind"].clone())
+            .collect()
+    };
+    let (_text, admin) = h
+        .get("/api/admin/requests", ("authorization", h.bearer.clone()))
+        .await;
+    assert_eq!(
+        (vec![Value::Null; 3], vec![Value::Null; 3]),
+        (kinds(&admin), kinds(&portal)),
+        "a pending, a declined and an approved request whose title is not in the library serve \
+         no status line",
+    );
+}
+
+#[tokio::test]
+async fn a_failed_downloading_read_serves_no_status_line_for_an_approved_row() {
+    let h = harness().await;
+    let movie = h
+        .movie(
+            555,
+            Dates {
+                cinema: Some(-200),
+                digital: Some(-100),
+            },
+        )
+        .await;
+    h.open_grab(GrabTargetKind::Movie, movie, "live").await;
+    h.queue(&[("live", 0.5)]);
+    let approved = h
+        .request(movie_target(555), None, RequestStatus::Approved, 2)
+        .await;
+    fault::rename_column(&h.storage, "grab_history", "movie_id", "movie_gone").await;
+
+    assert_eq!(
+        vec![(approved, Value::Null)],
+        h.admin_progress().await,
+        "an open-grab read that fails leaves the line out instead of reading the movie as not \
+         downloading",
+    );
+}
+
+#[tokio::test]
+async fn a_download_client_that_is_down_leaves_an_approved_row_without_a_status_line() {
+    let h = harness().await;
+    h.movie(
+        556,
+        Dates {
+            cinema: Some(-200),
+            digital: Some(-100),
+        },
+    )
+    .await;
+    let approved = h
+        .request(movie_target(556), None, RequestStatus::Approved, 2)
+        .await;
+    let completed = h
+        .request(movie_target(556), None, RequestStatus::Completed, 3)
+        .await;
+    h.client_down().await;
+
+    assert_eq!(
+        vec![
+            (approved, Value::Null),
+            (
+                completed,
+                wire(RequestProgressView::Available(AvailableLine {
+                    since: rfc3339::print(Timestamp::from_second(3).expect("a valid timestamp"),),
+                    seasons: None,
+                })),
+            ),
+        ],
+        h.admin_progress().await,
+        "a download client nothing answers leaves the approved row's line null; the completed \
+         row still serves available",
+    );
+}
+
+#[tokio::test]
+async fn an_approved_row_has_no_status_line_while_the_poll_leaves_a_client_out() {
+    let h = harness().await;
+    let movie = h
+        .movie(
+            557,
+            Dates {
+                cinema: Some(-200),
+                digital: Some(-100),
+            },
+        )
+        .await;
+    h.open_grab(GrabTargetKind::Movie, movie, "left-out").await;
+    let approved = h
+        .request(movie_target(557), None, RequestStatus::Approved, 2)
+        .await;
+    h.client_down().await;
+    h.queue_leaving_a_client_out(&[]);
+
+    assert_eq!(
+        vec![(approved, Value::Null)],
+        h.admin_progress().await,
+        "a queue snapshot that left the unreadable client out leaves the approved row's line \
+         null, never not downloading",
+    );
+}

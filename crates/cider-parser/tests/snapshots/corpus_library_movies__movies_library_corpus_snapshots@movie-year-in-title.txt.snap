@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_movies.rs
+description: 2001 A Space Odyssey (1968)/2001 A Space Odyssey (1968) Bluray-1080p.mkv
+input_file: crates/cider-parser/tests/corpus/library/movies/movie-year-in-title.txt
+---
+Some(
+    Movie {
+        title: "2001 A Space Odyssey",
+        year: Some(
+            1968,
+        ),
+    },
+)

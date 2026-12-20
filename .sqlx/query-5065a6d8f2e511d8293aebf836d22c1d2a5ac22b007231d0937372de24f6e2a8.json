@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM download_blocklist WHERE kind = ?1 AND album_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5065a6d8f2e511d8293aebf836d22c1d2a5ac22b007231d0937372de24f6e2a8"
+}

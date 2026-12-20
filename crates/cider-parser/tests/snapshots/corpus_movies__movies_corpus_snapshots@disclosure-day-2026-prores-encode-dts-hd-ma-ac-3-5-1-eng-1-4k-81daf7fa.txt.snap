@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "День Разоблачения / Disclosure Day [2026, фантастика, ProRes encode, DTS-HD MA/AC-3 5.1 ENG] Трейлер #1 (4K)"
+input_file: crates/cider-parser/tests/corpus/movies/disclosure-day-2026-prores-encode-dts-hd-ma-ac-3-5-1-eng-1-4k-81daf7fa.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: None,
+    audio_codec: Some(
+        DtsHdMa,
+    ),
+    release_group: Some(
+        "4K",
+    ),
+    year: Some(
+        2026,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

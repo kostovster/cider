@@ -1,0 +1,138 @@
+name: release
+
+# Pushing a version tag (v1.2.3) publishes it: the image goes to GHCR as the tag
+# and as :latest, and a GitHub release opens with the version's CHANGELOG.md
+# entry, the list of merged pull requests and an SBOM of the image.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Only a commit of main that passed CI is published: main's push run of `ci` on
+  # the tagged commit, with rust (its all-features run), web, checks and
+  # serial-tests green. `advisories` is not required: it can stay red on an
+  # advisory with no fix yet. The gate looks once and never waits.
+  ci-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Require a green ci run on the tagged commit
+        run: |
+          set -euo pipefail
+          required=("rust" "web" "checks" "serial-tests")
+          run=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&branch=main&per_page=1" \
+            --jq '.workflow_runs[0] | select(. != null) | "\(.id) \(.status) \(.head_sha)"')
+          read -r run_id status run_sha <<<"$run"
+          if [ "${run_sha:-}" != "$SHA" ]; then
+            echo "::error::no ci push run on ${SHA}; tag a commit that main's CI has run on"
+            exit 1
+          fi
+          if [ "$status" != "completed" ]; then
+            echo "::error::ci run ${run_id} on ${SHA} is ${status}; once it completes, re-run this release: gh run rerun ${GITHUB_RUN_ID} --failed"
+            exit 1
+          fi
+          jobs=$(gh api "repos/${REPO}/actions/runs/${run_id}/jobs?per_page=100" \
+            --jq '.jobs[] | "\(.name)=\(.conclusion)"')
+          failed=0
+          for name in "${required[@]}"; do
+            if ! grep -qxF "${name}=success" <<<"$jobs"; then
+              echo "::error::ci run ${run_id} on ${SHA}: job '${name}' did not succeed"
+              failed=1
+            fi
+          done
+          [ "$failed" -eq 0 ] || exit 1
+          echo "ci run ${run_id} on ${SHA}: ${required[*]} succeeded"
+
+  release:
+    needs: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # Full history so gh release --generate-notes can diff against the prior tag.
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      # A binary built from a tag without its version bump would report the
+      # previous version, and a version without a changelog entry leaves whoever
+      # upgrades by it without instructions.
+      - name: Verify the tag against Cargo.toml and CHANGELOG.md
+        run: |
+          set -euo pipefail
+          if ! grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$GITHUB_REF_NAME"; then
+            echo "::error::not a release tag: ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          version=$(grep -m1 -E '^version = "[^"]+"$' Cargo.toml | sed -E 's/^version = "([^"]+)"$/\1/')
+          if [ "v${version}" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version:-(none found)}"
+            exit 1
+          fi
+          awk -v heading="## ${GITHUB_REF_NAME}" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > "${RUNNER_TEMP}/notes.md"
+          if ! grep -q '[^[:space:]]' "${RUNNER_TEMP}/notes.md"; then
+            echo "::error::CHANGELOG.md has no entry under '## ${GITHUB_REF_NAME}'"
+            exit 1
+          fi
+
+      - name: Log in to GHCR
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/kostovster/cider:${{ github.ref_name }}
+            ghcr.io/kostovster/cider:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/kostovster/cider
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=GPL-3.0-only
+
+      - name: Generate SBOM (Syft)
+        uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
+        with:
+          image: ghcr.io/kostovster/cider:${{ github.ref_name }}
+          format: spdx-json
+          output-file: cider-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Last on purpose: a release that exists has its image pushed.
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "${RUNNER_TEMP}/notes.md" \
+            --generate-notes \
+            cider-sbom.spdx.json

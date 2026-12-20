@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Celtics City S01E08 Chapter VIII Ubuntu 720p AMZN WEB-DL DDP5 1 H 264-RAWR
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/celtics-city-s01e08-chapter-viii-ubuntu-720p-amzn-web-dl-ddp-51d5280a.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "RAWR",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

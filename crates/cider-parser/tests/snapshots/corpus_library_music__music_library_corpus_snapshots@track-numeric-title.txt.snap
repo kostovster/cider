@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Prince/1999 (1982)/01 - 1999.flac
+input_file: crates/cider-parser/tests/corpus/library/music/track-numeric-title.txt
+---
+Some(
+    Track {
+        artist: "Prince",
+        album: "1999",
+        album_year: Some(
+            1982,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

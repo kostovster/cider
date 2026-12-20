@@ -1,0 +1,29 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Shogun S01E10 2024 2160p WEB-DL DV HDR DDP5.1 H.265-NTb
+input_file: crates/cider-parser/tests/corpus/tv/arenabg/shogun-s01e10-2024-2160p-web-dl-dv-hdr-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

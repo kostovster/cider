@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: South.Park.S27E05.Conflict.of.Interest.2160p.ATV.WEB-DL.2160p.by.AKTEP
+input_file: crates/cider-parser/tests/corpus/tv/south-park-s27e05-conflict-of-interest-2160p-atv-web-dl-2160p-by-aktep-e316210c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        27,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

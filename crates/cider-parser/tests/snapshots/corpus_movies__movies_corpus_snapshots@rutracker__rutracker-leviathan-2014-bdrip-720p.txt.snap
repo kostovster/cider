@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Leviathan (2014) BDRip 720p
+input_file: crates/cider-parser/tests/corpus/movies/rutracker/rutracker-leviathan-2014-bdrip-720p.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        BdRip,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2014,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

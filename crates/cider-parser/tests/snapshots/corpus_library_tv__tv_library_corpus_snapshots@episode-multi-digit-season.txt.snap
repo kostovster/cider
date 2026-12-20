@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_tv.rs
+description: Show (2019)/Season 12/S12E34 - Title.mkv
+input_file: crates/cider-parser/tests/corpus/library/tv/episode-multi-digit-season.txt
+---
+Some(
+    Episode {
+        series_title: "Show",
+        season: 12,
+        episode: 34,
+        episode_title: None,
+    },
+)

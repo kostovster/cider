@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history\n               SET status = ?3, failure_reason = ?4, finished_at = ?6, retry_at_once = ?7\n               WHERE download_client = ?1 AND external_id = ?2 AND status = ?5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "0771a7f8977db9b1df44b1a98faa89a1809f19ee6df6502e71e7bc67bae08953"
+}

@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(movie_id) FILTER (WHERE status = ?2) AS \"movie_imported!: i64\",\n                      COUNT(movie_id) FILTER (WHERE status = ?3) AS \"movie_failed!: i64\",\n                      COUNT(series_id) FILTER (WHERE status = ?2) AS \"series_imported!: i64\",\n                      COUNT(series_id) FILTER (WHERE status = ?3) AS \"series_failed!: i64\",\n                      COUNT(album_id) FILTER (WHERE status = ?2) AS \"album_imported!: i64\",\n                      COUNT(album_id) FILTER (WHERE status = ?3) AS \"album_failed!: i64\"\n               FROM grab_history\n               WHERE finished_at >= ?1 AND status IN (?2, ?3)",
+  "describe": {
+    "columns": [
+      {
+        "name": "movie_imported!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "movie_failed!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "series_imported!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "series_failed!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "album_imported!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "album_failed!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "66db119c584e8b18dcfe55df17ee29c3ff6fbc7d677c8824f1c2e8ae3d9c1edb"
+}

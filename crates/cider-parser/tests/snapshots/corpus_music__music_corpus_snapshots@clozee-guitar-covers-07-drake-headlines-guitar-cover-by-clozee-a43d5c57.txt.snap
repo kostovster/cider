@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: CloZee - Guitar Covers - 07 Drake - Headlines (Guitar cover by CloZee)
+input_file: crates/cider-parser/tests/corpus/music/clozee-guitar-covers-07-drake-headlines-guitar-cover-by-clozee-a43d5c57.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

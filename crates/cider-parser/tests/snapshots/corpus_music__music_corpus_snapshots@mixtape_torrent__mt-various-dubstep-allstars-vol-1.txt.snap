@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Various Artists - Dubstep Allstars Vol 1 Mixed By DJ Hatcha
+input_file: crates/cider-parser/tests/corpus/music/mixtape_torrent/mt-various-dubstep-allstars-vol-1.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: The.Diplomat.2023.S02.2160p.10bit.NF.WEBRip.DDP5.1.HEVC.x265-Vyndros
+input_file: crates/cider-parser/tests/corpus/tv/the-diplomat-2023-s02-2160p-10bit-nf-webrip-ddp5-1-hevc-x265-vyndros-7fca3b2c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "Vyndros",
+    ),
+    year: Some(
+        2023,
+    ),
+    season: Some(
+        2,
+    ),
+    episodes: [],
+    language: None,
+}

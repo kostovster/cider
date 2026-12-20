@@ -1,0 +1,827 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router";
+import { Toaster } from "sonner";
+import { http, HttpResponse } from "msw";
+
+import type {
+  EpisodeFileView,
+  EpisodeHistoryView,
+  EpisodeView,
+  QueueItemView,
+  SeriesDetailView,
+  SeriesView,
+} from "@/lib/api";
+import { server } from "@/test/server";
+import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
+import {
+  QUALITY_PROFILE,
+  apiError,
+  makeEpisodeView,
+  makeMobLandMockup,
+  makeSeasonDetailView,
+  makeSeriesDetailView,
+  makeSeriesView,
+} from "@/test/fixtures";
+import { renderMusicInShell, stubDesktop } from "@/test/music";
+import { SeriesDetail } from "@/routes/admin/SeriesDetail";
+
+const MOBLAND = makeMobLandMockup(new Date());
+const OWNED = { count: 4, size_bytes: 9_900_000_000 };
+
+function serveSeries({
+  detail = MOBLAND.detail,
+  episodes = MOBLAND.episodes,
+  history = MOBLAND.history,
+  files = MOBLAND.files,
+  owned = OWNED,
+}: {
+  detail?: SeriesDetailView;
+  episodes?: EpisodeView[];
+  history?: EpisodeHistoryView[];
+  files?: EpisodeFileView[];
+  owned?: { count: number; size_bytes: number };
+} = {}): { history: number; ownedFiles: number } {
+  const calls = { history: 0, ownedFiles: 0 };
+  server.use(
+    http.get("/api/series/1", () => HttpResponse.json(detail)),
+    http.get("/api/series/1/episodes", () => HttpResponse.json(episodes)),
+    http.get("/api/series/1/history", () => {
+      calls.history += 1;
+      return HttpResponse.json(history);
+    }),
+    http.get("/api/series/1/owned-files", () => {
+      calls.ownedFiles += 1;
+      return HttpResponse.json(owned);
+    }),
+    http.get("/api/quality-profiles", () => HttpResponse.json([QUALITY_PROFILE])),
+    http.get("/api/series/1/episodes/:episodeId/files", ({ params }) =>
+      HttpResponse.json(
+        files.filter((file) => file.episode_ids.includes(Number(params.episodeId))),
+      ),
+    ),
+  );
+  return calls;
+}
+
+function serveMissingWithoutAiring({ status }: { status: SeriesView["status"] }) {
+  serveSeries({
+    detail: makeSeriesDetailView({
+      series: makeSeriesView({ status, missing_episodes: 2, next_airing: null }),
+      seasons: [makeSeasonDetailView({ id: 1, number: 1 })],
+    }),
+    episodes: [1, 2].map((n) =>
+      makeEpisodeView({ id: n, number: n, season_id: 1, state: "missing", monitored: true }),
+    ),
+    history: [],
+    owned: { count: 0, size_bytes: 0 },
+  });
+}
+
+async function openWithDownloadAt40() {
+  const queue: QueueItemView[] = [
+    {
+      id: "h",
+      name: "Episode",
+      client: "qbit",
+      category: "tv",
+      progress: 0.4,
+      state: { kind: "downloading" },
+      size_bytes: 100,
+      downloaded_bytes: 40,
+      speed_bytes_per_sec: 0,
+      save_path: "/data",
+      series_id: 1,
+    },
+  ];
+  const sockets: { send: (data: string) => void }[] = [];
+  renderMusicInShell("/admin/series/1", (client) => sockets.push(client));
+  await waitFor(() => expect(sockets).toHaveLength(1));
+  act(() => sockets[0]?.send(JSON.stringify({ type: "queue.update", payload: queue })));
+}
+
+function renderAtRoute(path = "/admin/series/1", queryClient?: QueryClient) {
+  return renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/admin/series/:id" element={<SeriesDetail />} />
+        <Route path="/admin/series" element={<div>Series list page</div>} />
+      </Routes>
+      <Toaster />
+    </>,
+    [path],
+    queryClient === undefined ? {} : { queryClient },
+  );
+}
+
+function episodeRow(code: string): HTMLElement {
+  const row = screen.getByRole("switch", { name: `Monitor ${code}` }).closest("li");
+  if (!(row instanceof HTMLElement)) {
+    throw new Error(`no row for ${code}`);
+  }
+  return row;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("Series page", () => {
+  it("says when the next episode airs and what is missing, then the files and their size", async () => {
+    stubDesktop();
+    serveSeries();
+    renderAtRoute();
+
+    expect(await screen.findByRole("heading", { level: 1, name: "MobLand" })).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^S2E9 airs \w{3} \d{1,2} \w{3} · 3 episodes of Season 1 missing$/),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("4 of 20 episodes have files · 9.9 GB")).toBeInTheDocument();
+    expect(
+      await screen.findByText("2025 · Paramount+ · Continuing · HD English"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Series" })).toHaveAttribute("href", "/admin/series");
+  });
+
+  it("splits the sentence over two lines on the phone, the missing line in the missing colour", async () => {
+    serveSeries();
+    renderAtRoute();
+
+    expect(await screen.findByText(/^S2E9 airs /)).toBeInTheDocument();
+    expect(await screen.findByText("3 episodes of Season 1 missing")).toHaveClass(
+      "text-status-missing",
+    );
+    expect(screen.getByText("2025 · Paramount+ · HD English")).toBeInTheDocument();
+    expect(screen.queryByText(/episodes have files/)).toBeNull();
+  });
+
+  it.each([
+    { status: "continuing", words: "Nothing missing" },
+    { status: "ended", words: "Ended, nothing missing" },
+  ] as const)(
+    "never says $words on the phone above its missing line when no episode is announced",
+    async ({ status, words }) => {
+      serveMissingWithoutAiring({ status });
+      renderAtRoute();
+
+      expect(await screen.findByText("2 episodes of Season 1 missing")).toBeInTheDocument();
+      expect(screen.queryByText(words)).toBeNull();
+    },
+  );
+
+  it.each([
+    { series: { status: "ended" }, words: "Ended, nothing missing" },
+    { series: { monitored: false }, words: "Not monitored" },
+  ] as const)(
+    "says $words on the phone with nothing airing, missing or downloading",
+    async ({ series, words }) => {
+      serveSeries({
+        detail: makeSeriesDetailView({ series: makeSeriesView(series), seasons: [] }),
+        episodes: [],
+        history: [],
+      });
+      renderAtRoute();
+
+      expect(await screen.findByText(words)).toBeInTheDocument();
+    },
+  );
+
+  it("leads with the download in a capital when nothing airs or is missing", async () => {
+    stubDesktop();
+    serveSeries({
+      detail: makeSeriesDetailView({ series: makeSeriesView(), seasons: [] }),
+      episodes: [],
+      history: [],
+    });
+    await openWithDownloadAt40();
+
+    expect(await screen.findByText("Downloading 40%")).toBeInTheDocument();
+  });
+
+  it("keeps the download on the phone's first line, beside the next airing", async () => {
+    serveSeries();
+    await openWithDownloadAt40();
+
+    expect(
+      await screen.findByText(/^S2E9 airs \w{3} \d{1,2} \w{3} · downloading 40%$/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3 episodes of Season 1 missing")).toBeInTheDocument();
+  });
+
+  it("puts the download above the missing line on the phone when nothing is announced", async () => {
+    serveMissingWithoutAiring({ status: "continuing" });
+    await openWithDownloadAt40();
+
+    const download = await screen.findByText("Downloading 40%");
+    const missing = screen.getByText("2 episodes of Season 1 missing");
+    expect(
+      download.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    {
+      mix: "one missing in Season 1 and one downloading in Season 2",
+      states: ["missing", "downloading"],
+      served: 1,
+      sentence: "1 episode of Season 1 missing",
+      wanted: ["1 wanted"],
+    },
+    {
+      mix: "every missing episode downloading",
+      states: ["downloading", "downloading"],
+      served: 0,
+      sentence: "Nothing missing",
+      wanted: [],
+    },
+  ] as const)(
+    "counts only what nothing is downloading, with $mix",
+    async ({ states, served, sentence, wanted }) => {
+      stubDesktop();
+      const seasons = [1, 2].map((n) => makeSeasonDetailView({ id: n, number: n }));
+      serveSeries({
+        detail: makeSeriesDetailView({
+          series: makeSeriesView({ missing_episodes: served, next_airing: null }),
+          seasons,
+        }),
+        episodes: states.map((state, i) =>
+          makeEpisodeView({ id: i + 1, number: 1, season_id: i + 1, state }),
+        ),
+        history: [],
+      });
+      renderAtRoute();
+
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      await screen.findByRole("switch", { name: "Monitor season 1" });
+      expect(screen.queryAllByText(/^\d+ wanted$/).map((node) => node.textContent)).toEqual(wanted);
+    },
+  );
+
+  it("draws every season as a section, newest first and open, the rest collapsed", async () => {
+    stubDesktop();
+    serveSeries();
+    renderAtRoute();
+
+    const two = await screen.findByRole("button", { name: "Season 2, collapse" });
+    const one = screen.getByRole("button", { name: "Season 1, expand" });
+    expect(two.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(two).getByText("4 of 10 with files · 2 airing soon")).toBeInTheDocument();
+    expect(screen.getByText("Nervous Breakdown")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Season 1" })).toBeNull();
+
+    await userEvent.click(one);
+    expect(await screen.findByRole("list", { name: "Season 1" })).toBeInTheDocument();
+  });
+
+  it("says a season falls back to a pack, with Search season pack opening its packs", async () => {
+    stubDesktop();
+    serveSeries();
+    let searched = "";
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([])),
+      http.post("/api/series/1/seasons/:number/search", ({ params }) => {
+        searched = String(params.number);
+        return HttpResponse.json({ releases: [], failures: [] });
+      }),
+    );
+    renderAtRoute();
+
+    const one = await screen.findByRole("button", { name: "Season 1, expand" });
+    expect(one).toHaveTextContent(
+      "0 of 10 with files · 3 wanted · E8 to E10 found nothing twice · season pack next",
+    );
+    expect(within(one).getByText("3 wanted")).toHaveClass("text-status-missing");
+    await userEvent.click(screen.getByRole("button", { name: "Search season pack" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(within(dialog).getByText(/^MobLand · season 1 packs/)).toBeInTheDocument();
+    await waitFor(() => expect(searched).toBe("1"));
+  });
+
+  it("a season's pack search opens a dialog named Releases over 'MobLand · season 1 packs'", async () => {
+    serveSeries();
+    let searched = "";
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([])),
+      http.post("/api/series/1/seasons/:number/search", ({ params }) => {
+        searched = String(params.number);
+        return HttpResponse.json({ releases: [], failures: [] });
+      }),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search season 1 pack" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(dialog).toHaveAccessibleDescription("MobLand · season 1 packs");
+    await waitFor(() => expect(searched).toBe("1"));
+  });
+
+  it("names the pack search on the phone and moves its reason to a line of its own", async () => {
+    serveSeries();
+    renderAtRoute();
+
+    const one = await screen.findByRole("button", { name: "Season 1, expand" });
+    expect(
+      within(one).getByText("E8 to E10 found nothing twice · season pack next"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Search season 1 pack" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Search season 2" })).toBeInTheDocument();
+  });
+
+  it("draws each episode row with its air day, file chip, size and note", async () => {
+    stubDesktop();
+    serveSeries();
+    renderAtRoute();
+    await screen.findByText("Birdland");
+
+    const e1 = episodeRow("E1");
+    expect(within(e1).getByText("Removed after watching")).toBeInTheDocument();
+    expect(within(e1).getByText("Not monitored")).toBeInTheDocument();
+    expect(within(e1).getByText("None")).toBeInTheDocument();
+    expect(
+      within(episodeRow("E4")).getByText("Had WEB-DL 1080p · removed after watching"),
+    ).toBeInTheDocument();
+    const e5 = episodeRow("E5");
+    expect(
+      within(e5).getByText("WEB-DL 1080p · cutoff reached, no longer monitored"),
+    ).toBeInTheDocument();
+    expect(within(e5).getByText("Available")).toBeInTheDocument();
+    expect(within(e5).getByText("2.9 GB")).toBeInTheDocument();
+    const e9 = episodeRow("E9");
+    expect(within(e9).getByText("Upcoming")).toBeInTheDocument();
+    expect(within(e9).getByText(/^\w{3} \d{1,2} \w{3}$/)).toBeInTheDocument();
+    expect(within(e9).getByRole("switch", { name: "Monitor E9" })).toBeChecked();
+    expect(within(e5).getByRole("switch", { name: "Monitor E5" })).not.toBeChecked();
+  });
+
+  it("puts the state word, day and size on the second line of a phone episode row", async () => {
+    serveSeries();
+    renderAtRoute();
+    await screen.findByText("Birdland");
+
+    expect(episodeRow("E1")).toHaveTextContent(
+      /I Wanna Be Your Dog\d{1,2} \w{3} · removed after watching/,
+    );
+    const e5 = episodeRow("E5");
+    expect(within(e5).getByText("Available")).toHaveClass("text-status-available");
+    expect(e5).toHaveTextContent(/Available · \d{1,2} \w{3} · 2\.9 GB/);
+  });
+
+  it("monitors a season from its switch, every episode with it", async () => {
+    stubDesktop();
+    serveSeries();
+    let body: unknown = null;
+    server.use(
+      http.patch("/api/series/1/seasons/2", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ id: 2, series_id: 1, number: 2, monitored: false });
+      }),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("switch", { name: "Monitor season 2" }));
+
+    await waitFor(() => expect(body).toEqual({ monitored: false }));
+  });
+
+  it("monitors one episode from its row switch", async () => {
+    stubDesktop();
+    serveSeries();
+    let body: unknown = null;
+    server.use(
+      http.patch("/api/series/1/episodes/201", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(makeEpisodeView({ id: 201, monitored: true }));
+      }),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("switch", { name: "Monitor E1" }));
+
+    await waitFor(() => expect(body).toEqual({ monitored: true }));
+  });
+
+  it("shows a failed monitor change under its row, with no toast", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.patch("/api/series/1/episodes/201", () =>
+        apiError(409, "conflict", "the episode is busy"),
+      ),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("switch", { name: "Monitor E1" }));
+
+    expect(await within(episodeRow("E1")).findByRole("alert")).toHaveTextContent(
+      "the episode is busy",
+    );
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
+
+  it("opens an episode's releases from its row search", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([])),
+      http.post("/api/series/1/episodes/209/search", () =>
+        HttpResponse.json({ releases: [], failures: [] }),
+      ),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search E9" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(dialog).toHaveAccessibleDescription(/^MobLand · S2E9 · Nervous Breakdown/);
+  });
+
+  it("opens the series' releases from Find releases", async () => {
+    stubDesktop();
+    serveSeries();
+    let searched = false;
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([])),
+      http.post("/api/series/1/search", () => {
+        searched = true;
+        return HttpResponse.json({ releases: [], failures: [] });
+      }),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Find releases" }));
+
+    expect(await screen.findByRole("dialog", { name: "Releases" })).toBeInTheDocument();
+    await waitFor(() => expect(searched).toBe(true));
+  });
+
+  it("opens a filed episode's files and deletes one", async () => {
+    stubDesktop();
+    serveSeries();
+    let deleteUrl = "";
+    server.use(
+      http.delete("/api/series/1/episodes/205/files/1", ({ request }) => {
+        deleteUrl = request.url;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Show the files of E5" }));
+    const name = "MobLand - S02E05 - Birdland WEBDL-1080p.mkv";
+    expect(await screen.findByText(name)).toBeInTheDocument();
+    expect(screen.getByText("WEB-DL 1080p · 2.9 GB")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: `Delete ${name}` }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("E5 · 2.9 GB")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete file" }));
+
+    await waitFor(() => expect(deleteUrl).not.toBe(""));
+    expect(new URL(deleteUrl).searchParams.get("delete_from_disk")).toBe("true");
+  });
+
+  it("opens the season of the episode a link names, and marks its row", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    serveSeries();
+    renderAtRoute("/admin/series/1?episode=109");
+
+    expect(await screen.findByRole("list", { name: "Season 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Season 2" })).toBeNull();
+    expect(episodeRow("E9")).toHaveAttribute("aria-current", "true");
+    expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("lists the history newest first, four rows then the earlier events", async () => {
+    stubDesktop();
+    serveSeries();
+    renderAtRoute();
+
+    expect(await screen.findByText("Imported S2E8 · We Don't Talk Anymore")).toBeInTheDocument();
+    expect(
+      screen.getByText("MobLand S02E08 We Dont Talk Anymore 1080p AMZN WEB-DL DDP5 1 H 264-RAWR"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "75 earlier events" })).toBeInTheDocument();
+  });
+
+  it("lists three history rows on the phone, each its event and episode", async () => {
+    serveSeries();
+    renderAtRoute();
+
+    expect(await screen.findByText("Imported S2E8")).toBeInTheDocument();
+    expect(screen.getByText("Grabbed S2E8")).toBeInTheDocument();
+    expect(screen.getByText("Imported S2E7")).toBeInTheDocument();
+    expect(screen.queryByText("Grabbed S2E7")).toBeNull();
+    expect(screen.getByRole("button", { name: "76 earlier events" })).toBeInTheDocument();
+  });
+
+  it("reads the history once, with no polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls = serveSeries();
+    renderAtRoute();
+    await waitFor(() => expect(calls.history).toBe(1));
+
+    await vi.advanceTimersByTimeAsync(16_000);
+
+    expect(calls.history).toBe(1);
+  });
+
+  it("searches the missing episodes and confirms what it grabbed", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.post("/api/series/1/search-missing", () =>
+        HttpResponse.json({
+          considered: 3,
+          grabbed: 2,
+          rejected: 1,
+          errored: 0,
+          unmatched: 0,
+          unreached: 0,
+        }),
+      ),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search missing" }));
+
+    expect(await screen.findByText("Grabbed 2 missing episodes")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a failed Search missing under the header, not in a toast", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.post("/api/series/1/search-missing", () =>
+        HttpResponse.json({
+          considered: 0,
+          grabbed: 0,
+          rejected: 0,
+          errored: 1,
+          unmatched: 0,
+          unreached: 0,
+        }),
+      ),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search missing" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
+
+  it("refreshes the metadata from More and confirms what it found", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.post("/api/series/1/refresh", () =>
+        HttpResponse.json({ series: makeSeriesView(), new_seasons: 1, new_episodes: 8 }),
+      ),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh metadata" }));
+
+    expect(
+      await screen.findByText("Metadata refreshed: 1 new season, 8 new episodes"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a failed refresh under the header", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.post("/api/series/1/refresh", () => apiError(502, "error", "tmdb answered 502")),
+    );
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh metadata" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("tmdb answered 502");
+  });
+
+  it("deletes the series with its files once ticked, then goes back to the list", async () => {
+    stubDesktop();
+    serveSeries();
+    let deleteUrl = "";
+    server.use(
+      http.delete("/api/series/1", ({ request }) => {
+        deleteUrl = request.url;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderAtRoute();
+    await screen.findByText("Birdland");
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete MobLand?" });
+    expect(
+      within(dialog).getByText("MobLand, its 20 episodes and their history leave cider."),
+    ).toBeInTheDocument();
+    const box = within(dialog).getByRole("checkbox", { name: "Also delete files" });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription("");
+    await userEvent.click(box);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete series" }));
+
+    expect(await screen.findByText("Series list page")).toBeInTheDocument();
+    expect(new URL(deleteUrl).searchParams.get("delete_files")).toBe("true");
+  });
+
+  it("reads nothing of a deleted series again, and marks Home and the calendar stale", async () => {
+    stubDesktop();
+    serveSeries();
+    let deleted = false;
+    const readsAfter: string[] = [];
+    const record = ({ request }: { request: Request }) => {
+      const path = new URL(request.url).pathname;
+      if (deleted && request.method === "GET" && path.startsWith("/api/series/1")) {
+        readsAfter.push(path);
+      }
+    };
+    server.events.on("request:start", record);
+    server.use(
+      http.delete("/api/series/1", () => {
+        deleted = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const queryClient = clientHoldingHome();
+    renderAtRoute("/admin/series/1", queryClient);
+    await screen.findByText("Birdland");
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete MobLand?" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete series" }));
+    await screen.findByText("Series list page");
+    await screen.findByText("Deleted “MobLand”");
+    server.events.removeListener("request:start", record);
+
+    expect({ readsAfter, stale: staleHomeReads(queryClient) }).toEqual({
+      readsAfter: [],
+      stale: { home: true, calendar: true },
+    });
+  });
+
+  it("sets the release names from More, and a reopen shows the names saved", async () => {
+    stubDesktop();
+    let stored: SeriesView["aliases"] = [];
+    serveSeries();
+    server.use(
+      http.get("/api/series/1", () =>
+        HttpResponse.json({
+          ...MOBLAND.detail,
+          series: { ...MOBLAND.detail.series, aliases: stored },
+        }),
+      ),
+      http.put("/api/series/1/aliases", async ({ request }) => {
+        const body = (await request.json()) as { aliases: { title: string; year?: number }[] };
+        stored = body.aliases.map((alias) => ({ title: alias.title, year: alias.year ?? null }));
+        return HttpResponse.json({ ...MOBLAND.detail.series, aliases: stored });
+      }),
+    );
+    renderAtRoute();
+    await screen.findByText("Birdland");
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Release names" }));
+    const dialog = await screen.findByRole("dialog", { name: "Release names" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add a name" }));
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Release name 1" }),
+      "MobLand Origins",
+    );
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Year 1" }), "2026");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Release names saved")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Release names" })).not.toBeInTheDocument(),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Release names" }));
+    const reopened = await screen.findByRole("dialog", { name: "Release names" });
+    expect(within(reopened).getByRole("textbox", { name: "Release name 1" })).toHaveValue(
+      "MobLand Origins",
+    );
+    expect(within(reopened).getByRole("textbox", { name: "Year 1" })).toHaveValue("2026");
+  });
+
+  it("opens the release names afresh each time, dropping what was typed and not saved", async () => {
+    stubDesktop();
+    serveSeries();
+    renderAtRoute();
+    await screen.findByText("Birdland");
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Release names" }));
+    const dialog = await screen.findByRole("dialog", { name: "Release names" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add a name" }));
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Release name 1" }),
+      "Not saved",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Release names" })).not.toBeInTheDocument(),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Release names" }));
+    const reopened = await screen.findByRole("dialog", { name: "Release names" });
+    expect(within(reopened).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(reopened).getByText("No release names yet.")).toBeInTheDocument();
+  });
+
+  it("opens the delete dialog without reading the series' files again", async () => {
+    stubDesktop();
+    const calls = serveSeries();
+    renderAtRoute();
+    await screen.findByText("Birdland");
+    await waitFor(() => expect(calls.ownedFiles).toBe(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete MobLand?" });
+    await within(dialog).findByRole("checkbox");
+
+    expect(calls.ownedFiles).toBe(1);
+  });
+
+  it("shows a failed episodes or history read in its own band, the rest of the page standing", async () => {
+    stubDesktop();
+    serveSeries();
+    const failed = (message: string) => () => apiError(500, "internal", message);
+    server.use(
+      http.get("/api/series/1/episodes", failed("the episodes are locked")),
+      http.get("/api/series/1/history", failed("the history is locked")),
+    );
+    renderAtRoute();
+
+    expect(await screen.findByText("the episodes are locked")).toBeInTheDocument();
+    expect(await screen.findByText("the history is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load episodes")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load history")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(2);
+    expect(screen.getByRole("heading", { level: 1, name: "MobLand" })).toBeInTheDocument();
+  });
+
+  it("names a failed files or profiles read where its value would be", async () => {
+    stubDesktop();
+    serveSeries();
+    server.use(
+      http.get("/api/series/1/owned-files", () =>
+        apiError(500, "internal", "the files are locked"),
+      ),
+      http.get("/api/quality-profiles", () => apiError(500, "internal", "the profiles are locked")),
+    );
+    renderAtRoute();
+
+    const files = await screen.findByText("the files are locked");
+    expect(files).toHaveAttribute("role", "alert");
+    expect(files.parentElement).toHaveTextContent(
+      "4 of 20 episodes have files · the files are locked",
+    );
+    const profiles = await screen.findByText("the profiles are locked");
+    expect(profiles.parentElement).toHaveTextContent(
+      "2025 · Paramount+ · Continuing · the profiles are locked",
+    );
+  });
+
+  it("says a series with no seasons has none", async () => {
+    serveSeries({ detail: makeSeriesDetailView({ seasons: [] }), episodes: [], history: [] });
+    renderAtRoute();
+
+    expect(await screen.findByText("No seasons")).toBeInTheDocument();
+  });
+
+  it("names the specials last", async () => {
+    stubDesktop();
+    serveSeries({
+      detail: makeSeriesDetailView({
+        seasons: [
+          makeSeasonDetailView({ id: 7, number: 0 }),
+          makeSeasonDetailView({ id: 8, number: 1 }),
+        ],
+      }),
+      episodes: [],
+      history: [],
+    });
+    renderAtRoute();
+
+    const one = await screen.findByRole("button", { name: "Season 1, collapse" });
+    const specials = screen.getByRole("button", { name: "Specials, expand" });
+    expect(one.compareDocumentPosition(specials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Battleship.2012.MULTi.4K.HDR.WEB-DL.DD5.1.h.265-AGT
+input_file: crates/cider-parser/tests/corpus/movies/battleship-2012-multi-4k-hdr-web-dl-dd5-1-h-265-agt-986e63c1.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "AGT",
+    ),
+    year: Some(
+        2012,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: true,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

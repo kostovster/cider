@@ -1,0 +1,43 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Эмили в Париже / Emily in Paris / S5E1-10 of 10 [2025, США, драма, мелодрама, комедия, WEB-DL 1080p] Dub (Movie Dubbing) + Dub (Ukr) + Original + )"
+input_file: crates/cider-parser/tests/corpus/tv/emily-in-paris-s5e1-10-of-10-2025-web-dl-1080p-dub-movie-dubbing-dub-u-8e7bc75a.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2025,
+    ),
+    season: Some(
+        5,
+    ),
+    episodes: [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Ukrainian,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

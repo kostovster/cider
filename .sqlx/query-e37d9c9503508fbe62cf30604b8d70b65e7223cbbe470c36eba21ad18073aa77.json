@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT profile.name AS \"name!: String\"\n             FROM artists\n             JOIN metadata_profiles AS profile ON profile.id = artists.metadata_profile_id\n            WHERE artists.id = ?1\n              AND EXISTS(SELECT 1 FROM albums WHERE albums.artist_id = artists.id)",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metadata_profiles",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e37d9c9503508fbe62cf30604b8d70b65e7223cbbe470c36eba21ad18073aa77"
+}

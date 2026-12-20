@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "VoK 814: DragonCast – \"The Red Dragon and the Gold\" House of the Dragon (S02E04 Review)"
+input_file: crates/cider-parser/tests/corpus/tv/dragoncast-house-of-the-dragon-s02e04-review-379a0013.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        4,
+    ],
+    language: None,
+}

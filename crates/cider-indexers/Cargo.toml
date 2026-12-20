@@ -1,0 +1,36 @@
+[package]
+name = "cider-indexers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+cider-common = { path = "../cider-common" }
+cider-core = { path = "../cider-core" }
+cider-http = { path = "../cider-http" }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+jiff = { workspace = true }
+encoding_rs = { workspace = true }
+quick-xml = { workspace = true, features = ["escape-html"] }
+regex = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tl = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+# `test_util` for the open egress guard and the unrefilled bucket of the adapter tests.
+cider-http = { path = "../cider-http", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

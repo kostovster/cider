@@ -1,0 +1,11 @@
+{
+  "release-count": 5,
+  "release-offset": 0,
+  "releases": [
+    {"id": "d0a0ade7-14fb-4ff9-9ebb-44be77c5f579", "title": "Minimal Nation", "status": "Official", "date": "1994", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 4}, {"position": 2, "format": "12\" Vinyl", "track-count": 4}], "release-group": {"id": "b2deac73-f988-4a06-b7d1-427ce8935def", "title": "Minimal Nation"}},
+    {"id": "a7f42f17-f361-48d8-a769-7026d39a8ea2", "title": "Minimal Nation", "status": "Official", "date": "1999", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 4}, {"position": 2, "format": "12\" Vinyl", "track-count": 4}], "release-group": {"id": "b2deac73-f988-4a06-b7d1-427ce8935def", "title": "Minimal Nation"}},
+    {"id": "a5d86c3b-3f40-469c-be2a-bfee835c3fb4", "title": "Minimal Nation", "status": "Official", "date": "2009-06-15", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 10}, {"position": 2, "format": "CD", "track-count": 13}], "release-group": {"id": "b2deac73-f988-4a06-b7d1-427ce8935def", "title": "Minimal Nation"}},
+    {"id": "6f511e7e-4a5b-4e15-aaf6-9785601ebadb", "title": "Minimal Nation", "status": "Official", "date": "2009-06", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 10}], "release-group": {"id": "b2deac73-f988-4a06-b7d1-427ce8935def", "title": "Minimal Nation"}},
+    {"id": "5e86b49a-f779-4a8f-8111-264b7b126a52", "title": "Minimal Nation", "status": "Official", "date": "2009", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 10}, {"position": 2, "format": "CD", "track-count": 13}], "release-group": {"id": "b2deac73-f988-4a06-b7d1-427ce8935def", "title": "Minimal Nation"}}
+  ]
+}

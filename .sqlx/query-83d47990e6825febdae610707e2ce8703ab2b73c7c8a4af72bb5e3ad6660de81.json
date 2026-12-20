@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO quality_profiles\n                   (name, media_type, allowed, preferred_order, upgrade_allowed,\n                    cutoff, language, created_at)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   media_type,\n                   allowed,\n                   preferred_order,\n                   upgrade_allowed AS \"upgrade_allowed!: bool\",\n                   cutoff,\n                   language,\n                   created_at AS \"created_at!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "media_type",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "media_type"
+          }
+        }
+      },
+      {
+        "name": "allowed",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "allowed"
+          }
+        }
+      },
+      {
+        "name": "preferred_order",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "preferred_order"
+          }
+        }
+      },
+      {
+        "name": "upgrade_allowed!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "upgrade_allowed"
+          }
+        }
+      },
+      {
+        "name": "cutoff",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "cutoff"
+          }
+        }
+      },
+      {
+        "name": "language",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "83d47990e6825febdae610707e2ce8703ab2b73c7c8a4af72bb5e3ad6660de81"
+}

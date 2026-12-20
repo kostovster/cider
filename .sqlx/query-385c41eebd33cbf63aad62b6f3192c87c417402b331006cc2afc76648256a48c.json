@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n               k.id     AS \"key_id!: i64\",\n               k.prefix AS \"prefix!\",\n               u.id     AS \"owner_id!: i64\",\n               u.role   AS \"role!\"\n           FROM api_keys k\n           JOIN users u ON u.id = k.user_id\n           WHERE u.role <> ?1\n           ORDER BY k.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "key_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "prefix!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "prefix"
+          }
+        }
+      },
+      {
+        "name": "owner_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "role!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "385c41eebd33cbf63aad62b6f3192c87c417402b331006cc2afc76648256a48c"
+}

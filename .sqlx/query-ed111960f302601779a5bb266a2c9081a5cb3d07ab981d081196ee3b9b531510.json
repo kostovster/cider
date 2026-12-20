@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO soulseek_match_expectations (release_id, expected_audio_count, matched_at)\n               VALUES (?1, ?2, ?3)\n               ON CONFLICT(release_id) DO UPDATE SET\n                   expected_audio_count = excluded.expected_audio_count,\n                   matched_at = excluded.matched_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ed111960f302601779a5bb266a2c9081a5cb3d07ab981d081196ee3b9b531510"
+}

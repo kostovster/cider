@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Boozoo Bajou - Juke Joint II - 05 - Heartache
+input_file: crates/cider-parser/tests/corpus/music/boozoo-bajou-juke-joint-ii-05-heartache-97876b20.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

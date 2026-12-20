@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_library_music.rs
+description: Artist/Album (2020)/Cassette_2/01 - Track.flac
+input_file: crates/cider-parser/tests/corpus/library/music/track-part-unspaced-cassette.txt
+---
+Some(
+    Track {
+        artist: "Artist",
+        album: "Album",
+        album_year: Some(
+            2020,
+        ),
+        track_number: Some(
+            1,
+        ),
+    },
+)

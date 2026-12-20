@@ -1,0 +1,29 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Avatar.The.Last.Airbender.2024.S01E01.Aang.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-NoTrollsNoOffTopic
+input_file: crates/cider-parser/tests/corpus/tv/avatar-the-last-airbender-2024-s01e01-aang-1080p-nf-web-dl-ddp5-1-atmo-77fef6de.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NoTrollsNoOffTopic",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

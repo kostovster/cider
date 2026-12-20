@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Charlie Chaplin The Kid 1921 Restored 720p Silent Film
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/charlie-chaplin-the-kid-1921-restored-720p-silent-film-cf94335c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1921,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

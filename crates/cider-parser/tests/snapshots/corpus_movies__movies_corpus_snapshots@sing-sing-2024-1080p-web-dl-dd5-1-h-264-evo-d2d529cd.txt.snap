@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Sing.Sing.2024.1080p.WEB-DL.DD5.1.H.264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/sing-sing-2024-1080p-web-dl-dd5-1-h-264-evo-d2d529cd.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

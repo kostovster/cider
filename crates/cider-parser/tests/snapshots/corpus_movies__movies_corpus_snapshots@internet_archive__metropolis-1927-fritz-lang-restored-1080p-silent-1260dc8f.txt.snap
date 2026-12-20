@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Metropolis 1927 Fritz Lang Restored 1080p Silent
+input_file: crates/cider-parser/tests/corpus/movies/internet_archive/metropolis-1927-fritz-lang-restored-1080p-silent-1260dc8f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1927,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

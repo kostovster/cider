@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Shogun S01E07 1080p WEB-DL DDP5 1 H 264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/shogun-s01e07-1080p-web-dl-ddp5-1-h-264-ntb-91781f7a.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

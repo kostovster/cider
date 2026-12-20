@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Столичани в Повече S01E12 720p WEB-DL BG
+input_file: crates/cider-parser/tests/corpus/tv/zamunda/s01e12-720p-web-dl-bg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        12,
+    ],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Bulgarian,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

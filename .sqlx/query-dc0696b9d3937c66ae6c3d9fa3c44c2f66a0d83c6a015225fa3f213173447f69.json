@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT f.path AS \"path!: String\"\n               FROM track_files f\n               JOIN tracks t ON t.id = f.track_id\n               WHERE t.album_id = ?1\n                 AND f.id = (SELECT min(o.id) FROM track_files o WHERE o.track_id = f.track_id)\n               ORDER BY t.disc_number, t.track_number",
+  "describe": {
+    "columns": [
+      {
+        "name": "path!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dc0696b9d3937c66ae6c3d9fa3c44c2f66a0d83c6a015225fa3f213173447f69"
+}

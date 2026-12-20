@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO track_history (track_id, kind, release_title, created_at)\n               VALUES (?1, ?2, ?3, ?4)\n               RETURNING\n                   id AS \"id!: i64\",\n                   track_id AS \"track_id!: i64\",\n                   kind,\n                   release_title AS \"release_title?: String\",\n                   created_at AS \"created_at!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "track_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "release_title?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "release_title"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_history",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "ad73a8d3212937c5dd31af64cbca218a7f14e835a0f7323795f0210db9fab36e"
+}

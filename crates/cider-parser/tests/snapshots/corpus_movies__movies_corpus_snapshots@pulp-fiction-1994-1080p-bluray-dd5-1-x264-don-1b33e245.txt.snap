@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Pulp.Fiction.1994.1080p.BluRay.DD5.1.x264-DON
+input_file: crates/cider-parser/tests/corpus/movies/pulp-fiction-1994-1080p-bluray-dd5-1-x264-don-1b33e245.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "DON",
+    ),
+    year: Some(
+        1994,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

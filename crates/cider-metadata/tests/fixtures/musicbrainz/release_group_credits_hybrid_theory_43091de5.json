@@ -1,0 +1,29 @@
+{
+  "primary-type": "Album",
+  "first-release-date": "2023-07-21",
+  "disambiguation": "\"Redone and Fanmade\" remix/reedit",
+  "secondary-types": [
+    "Remix"
+  ],
+  "title": "Hybrid Theory",
+  "primary-type-id": "f529b476-6e62-324f-b0aa-1f3e33d313fc",
+  "secondary-type-ids": [
+    "0c60f497-ff81-3818-befd-abfc84a4858b"
+  ],
+  "id": "43091de5-04b6-46e6-b181-b457694f4ce0",
+  "artist-credit": [
+    {
+      "artist": {
+        "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+        "id": "f59c5520-5f46-4d2c-b2c4-822eabf53419",
+        "country": "US",
+        "disambiguation": "American rock band",
+        "sort-name": "Linkin Park",
+        "type": "Group",
+        "name": "Linkin Park"
+      },
+      "name": "Linkin Park",
+      "joinphrase": ""
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Samurai.Jack.S03E06.XXXII.Jack.and.the.Travelling.Creatures.1080p.BluRay.Remux.DD2.0.x264.-BTN
+input_file: crates/cider-parser/tests/corpus/tv/samurai-jack-s03e06-xxxii-jack-and-the-travelling-creatures-1080p-blur-cb59e24b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "BTN",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "Сириана / Syriana [2005, США, ОАЭ, триллер, драма, WEB-DL 1080p] [Open Matte] Dub + AVO + Dub + ) + Original Eng"
+input_file: crates/cider-parser/tests/corpus/movies/syriana-2005-web-dl-1080p-open-matte-dub-avo-dub-original-eng-19040da2.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2005,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

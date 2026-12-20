@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <head><meta type="title">Cider Test Band - Cider Album (2001) [FLAC]</meta></head>
+ <file poster="test@example.invalid" date="1700000000" subject="Cider Test Band - Cider Album (2001) [FLAC] [1/5] - &quot;01 - First Song.flac&quot; yEnc (1/1) 4096">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="4400" number="1">album-1@news.test</segment></segments>
+ </file>
+ <file poster="test@example.invalid" date="1700000000" subject="Cider Test Band - Cider Album (2001) [FLAC] [2/5] - &quot;02 - Second Song.flac&quot; yEnc (1/1) 4096">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="4400" number="1">album-2@news.test</segment></segments>
+ </file>
+ <file poster="test@example.invalid" date="1700000000" subject="Cider Test Band - Cider Album (2001) [FLAC] [3/5] - &quot;Cider Album.nfo&quot; yEnc (1/1) 512">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="600" number="1">album-3@news.test</segment></segments>
+ </file>
+ <file poster="test@example.invalid" date="1700000000" subject="Cider Test Band - Cider Album (2001) [FLAC] [4/5] - &quot;Cider Album.par2&quot; yEnc (1/1) 512">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="600" number="1">album-4@news.test</segment></segments>
+ </file>
+ <file poster="test@example.invalid" date="1700000000" subject="Cider Test Band - Cider Album (2001) [FLAC] [5/5] - &quot;Cider Album.vol00+01.par2&quot; yEnc (1/1) 4096">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="4400" number="1">album-5@news.test</segment></segments>
+ </file>
+</nzb>

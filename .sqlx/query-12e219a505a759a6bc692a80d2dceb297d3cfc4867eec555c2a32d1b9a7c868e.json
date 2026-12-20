@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT health_reprobe_secs FROM indexer_health_settings WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "health_reprobe_secs",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexer_health_settings",
+            "name": "health_reprobe_secs"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "12e219a505a759a6bc692a80d2dceb297d3cfc4867eec555c2a32d1b9a7c868e"
+}

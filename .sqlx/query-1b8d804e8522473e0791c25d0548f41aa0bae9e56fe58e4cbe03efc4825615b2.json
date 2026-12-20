@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM grab_refusal WHERE release_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1b8d804e8522473e0791c25d0548f41aa0bae9e56fe58e4cbe03efc4825615b2"
+}

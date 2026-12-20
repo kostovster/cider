@@ -1,0 +1,80 @@
+{
+  "version": "1.1",
+  "id": 1,
+  "result": [
+    {
+      "ID": 19,
+      "Name": "Cider.ScriptFail.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "RemainingFileCount": 0,
+      "RetryData": false,
+      "HistoryTime": 1792406495,
+      "Status": "WARNING/SCRIPT",
+      "Log": [],
+      "NZBID": 19,
+      "NZBName": "Cider.ScriptFail.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.ScriptFail.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.ScriptFail.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/completed/cider/Cider.ScriptFail.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "FinalDir": "",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "SUCCESS",
+      "ScriptStatus": "FAILURE",
+      "DeleteStatus": "NONE",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 17610,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 4,
+      "SuccessArticles": 4,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": false,
+      "DownloadedSizeLo": 17472,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 0,
+      "PostTotalTimeSec": 2,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 21,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "CiderFail:",
+          "Value": "yes"
+        },
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [
+        {
+          "Name": "CiderFail",
+          "Status": "FAILURE"
+        }
+      ],
+      "ServerStats": [
+        {
+          "ServerID": 1,
+          "SuccessArticles": 4,
+          "FailedArticles": 0
+        }
+      ]
+    }
+  ]
+}

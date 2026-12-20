@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Top.Gun.Maverick.2022.PROPER.2160p.UHD.BluRay.x265-PiRaTeS
+input_file: crates/cider-parser/tests/corpus/movies/top-gun-maverick-2022-proper-2160p-uhd-bluray-x265-pirates-b5402d1b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "PiRaTeS",
+    ),
+    year: Some(
+        2022,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

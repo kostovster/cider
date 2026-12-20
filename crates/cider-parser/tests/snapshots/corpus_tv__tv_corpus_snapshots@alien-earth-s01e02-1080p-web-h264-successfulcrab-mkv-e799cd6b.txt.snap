@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Alien.Earth.S01E02.1080p.WEB.H264-SuccessfulCrab.mkv
+input_file: crates/cider-parser/tests/corpus/tv/alien-earth-s01e02-1080p-web-h264-successfulcrab-mkv-e799cd6b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "SuccessfulCrab",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

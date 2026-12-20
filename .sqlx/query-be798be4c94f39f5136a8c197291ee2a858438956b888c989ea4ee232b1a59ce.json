@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE seasons SET empty_search_cycles = 0\n              WHERE empty_search_cycles <> 0\n                AND id IN (SELECT season_id FROM episodes\n                            WHERE id IN (SELECT value FROM json_each(?1)))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "be798be4c94f39f5136a8c197291ee2a858438956b888c989ea4ee232b1a59ce"
+}

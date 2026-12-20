@@ -1,0 +1,12 @@
+{
+  "release-count": 6,
+  "release-offset": 0,
+  "releases": [
+    {"id": "0f34c5c5-d445-4988-9ac6-5c4d9a3ca807", "title": "Home", "status": "Official", "date": "2013-09-30", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 12}], "release-group": {"id": "44935620-1ebc-4988-8825-158f7cacb73e", "title": "Home"}},
+    {"id": "24036e7c-ef22-40db-a688-d30f2b9f4b44", "title": "Home", "status": "Official", "date": "2014-09-15", "disambiguation": "Edition Collector", "media": [{"position": 1, "format": "CD", "track-count": 12}, {"position": 2, "format": "CD", "track-count": 6}], "release-group": {"id": "44935620-1ebc-4988-8825-158f7cacb73e", "title": "Home"}},
+    {"id": "35b74978-7991-45f4-945f-8c94c2114f05", "title": "Home", "status": "Official", "date": "2013-12-02", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 7}, {"position": 2, "format": "12\" Vinyl", "track-count": 6}], "release-group": {"id": "44935620-1ebc-4988-8825-158f7cacb73e", "title": "Home"}},
+    {"id": "82f07beb-9e17-43b7-95a1-c29c8ffeb92e", "title": "Home", "status": "Official", "date": "2013-09-30", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 12}], "release-group": {"id": "44935620-1ebc-4988-8825-158f7cacb73e", "title": "Home"}},
+    {"id": "90196b13-a32c-4d7c-b487-af413a668e91", "title": "Home", "status": "Official", "date": "2013-09-30", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 12}], "release-group": {"id": "44935620-1ebc-4988-8825-158f7cacb73e", "title": "Home"}},
+    {"id": "a0ac90bb-28ba-40d5-a5c1-cbb7876f1819", "title": "Home", "status": "Official", "date": "2014-09-15", "disambiguation": "Deluxe Version", "media": [{"position": 1, "format": "Digital Media", "track-count": 18}], "release-group": {"id": "44935620-1ebc-4988-8825-158f7cacb73e", "title": "Home"}}
+  ]
+}

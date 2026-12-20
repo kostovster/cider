@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Family.Guy.S24E09.1080p.WEB.h264-EDITH
+input_file: crates/cider-parser/tests/corpus/tv/family-guy-s24e09-1080p-web-h264-edith-3e2de841.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "EDITH",
+    ),
+    year: None,
+    season: Some(
+        24,
+    ),
+    episodes: [
+        9,
+    ],
+    language: None,
+}

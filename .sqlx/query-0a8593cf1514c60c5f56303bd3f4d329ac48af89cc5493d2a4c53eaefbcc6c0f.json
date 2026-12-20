@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE artists SET discography_checked_at = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0a8593cf1514c60c5f56303bd3f4d329ac48af89cc5493d2a4c53eaefbcc6c0f"
+}

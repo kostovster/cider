@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_movies.rs
+description: Fight.Club.1999.1080p.BluRay.x264-GRP/Fight.Club.1999.1080p.BluRay.x264-GRP.mkv
+input_file: crates/cider-parser/tests/corpus/library/movies/movie-scene-year.txt
+---
+Some(
+    Movie {
+        title: "Fight Club",
+        year: Some(
+            1999,
+        ),
+    },
+)

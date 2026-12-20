@@ -1,0 +1,89 @@
+[package]
+name = "cider-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Embed the prebuilt web/dist/ SPA into the binary at compile time.
+# The web/dist/ directory must exist before this feature compiles;
+# pnpm build is run as part of the production build pipeline.
+web-embedded = ["dep:rust-embed", "dep:mime_guess"]
+
+# Test-only seams: `RouterDeps::for_tests` and its no-op ports build a router
+# over a test database, the seedable movie, series and artist library fakes
+# (`<media>_routes::test_fake`) stand in for their ports in route tests,
+# `test_util` builds an admin-keyed router over a fresh test database (hence
+# cider-storage's `test-util`) with the seed and request helpers, and
+# `ArtworkCache::admitting_any_upstream` admits any URL
+# and address, so an integration test can drive `GET /api/artwork` against a
+# loopback wiremock upstream. Never enable in a production build — it bypasses
+# the artwork SSRF guard.
+test-util = ["cider-storage/test-util"]
+
+[dependencies]
+cider-core = { path = "../cider-core", features = ["serde"] }
+cider-common = { path = "../cider-common", features = ["auth"] }
+cider-events = { path = "../cider-events" }
+cider-http = { path = "../cider-http" }
+cider-import = { path = "../cider-import" }
+cider-requests = { path = "../cider-requests" }
+cider-search = { path = "../cider-search" }
+cider-storage = { path = "../cider-storage", features = ["auth", "crypto"] }
+async-trait = { workspace = true }
+axum = { workspace = true, features = ["query", "ws"] }
+# The artwork proxy holds a proxied image body as the refcounted `bytes::Bytes`
+# `reqwest::Response::bytes` yields, so serving/cloning it is an O(1) refcount
+# bump rather than a deep copy of the (up to 25 MiB) body.
+bytes = { workspace = true }
+jiff = { workspace = true }
+# Trusted-proxy prefix parsing / matching for the cookie-scheme + login-throttle
+# trust surface; the same crate cider-common's proxy extractor uses.
+ipnet = { workspace = true }
+mime_guess = { workspace = true, optional = true }
+rust-embed = { workspace = true, optional = true }
+# Disk-free for the root folders and Home's library caption: statvfs over each
+# root folder. Already in the tree transitively; the `fs` feature exposes
+# `rustix::fs::statvfs`. `default-features = false` per the no-default-features rule.
+rustix = { version = "1", default-features = false, features = ["fs"] }
+# The artwork proxy names `reqwest::Client` to hold the shared client
+# built via `cider_http::client::Builder` (never a raw reqwest client) and reads
+# response headers/bytes. cider-api is not an adapter crate, so this is only the
+# type surface, not a bypass of the cider-http construction seam.
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+# `fs` adds the async filesystem ops the artwork on-disk cache uses; `net` adds
+# the `lookup_host` resolver the artwork SSRF IP-guard resolves each hop with.
+tokio = { workspace = true, features = ["fs", "net", "rt"] }
+tower = { workspace = true }
+tower-http = { workspace = true, features = ["limit", "trace"] }
+tracing = { workspace = true }
+url = { workspace = true }
+utoipa = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+cider-api = { path = ".", features = ["test-util"] }
+cider-common = { path = "../cider-common", features = ["auth", "test-util"] }
+cider-events = { path = "../cider-events", features = ["test-util"] }
+cider-http = { path = "../cider-http", features = ["test-util"] }
+cider-search = { path = "../cider-search", features = ["test-util"] }
+cider-storage = { path = "../cider-storage", features = ["test-util"] }
+# Storage fault injection for the file-delete atomicity tests; keeps
+# raw SQL out of this crate (a dev-dependency only, as cider-test-support always is).
+cider-test-support = { path = "../cider-test-support" }
+futures-util = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+tokio-tungstenite = { workspace = true }
+tower = { workspace = true }
+wiremock = { workspace = true }
+
+[lints]
+workspace = true

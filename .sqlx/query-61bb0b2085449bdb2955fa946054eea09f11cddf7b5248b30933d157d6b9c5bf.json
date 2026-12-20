@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE movie_files SET path = ?1, size_bytes = ?2, quality = ?3\n             WHERE id = ?4 AND path = ?5 AND movie_id = ?6 AND grab_id IS ?7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "61bb0b2085449bdb2955fa946054eea09f11cddf7b5248b30933d157d6b9c5bf"
+}

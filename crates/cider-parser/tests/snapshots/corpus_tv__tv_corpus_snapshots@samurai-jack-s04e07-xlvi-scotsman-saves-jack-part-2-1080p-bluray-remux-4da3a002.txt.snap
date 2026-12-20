@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Samurai.Jack.S04E07.XLVI.Scotsman.Saves.Jack.Part.2.1080p.BluRay.Remux.DD2.0.x264.-BTN
+input_file: crates/cider-parser/tests/corpus/tv/samurai-jack-s04e07-xlvi-scotsman-saves-jack-part-2-1080p-bluray-remux-4da3a002.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "BTN",
+    ),
+    year: None,
+    season: Some(
+        4,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

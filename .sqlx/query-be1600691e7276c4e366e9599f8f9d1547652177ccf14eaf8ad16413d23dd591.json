@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE artists\n                   SET image_url = ?2, bio = ?3, bio_source_url = ?4,\n                       metadata_checked_at = ?5\n                 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "be1600691e7276c4e366e9599f8f9d1547652177ccf14eaf8ad16413d23dd591"
+}

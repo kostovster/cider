@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums SET tracks_refreshed_at = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6fb24ec73eb377cbfd1392919fadd3a62c06fab33f60d9a5265ee9a4c8d8584f"
+}

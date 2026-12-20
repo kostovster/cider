@@ -1,0 +1,13 @@
+---
+source: crates/cider-parser/tests/corpus_library_tv.rs
+description: 1883 (2021)/Season 01/1883 - S01E01 - 1883.mkv
+input_file: crates/cider-parser/tests/corpus/library/tv/series-titled-as-a-year.txt
+---
+Some(
+    Episode {
+        series_title: "1883",
+        season: 1,
+        episode: 1,
+        episode_title: None,
+    },
+)

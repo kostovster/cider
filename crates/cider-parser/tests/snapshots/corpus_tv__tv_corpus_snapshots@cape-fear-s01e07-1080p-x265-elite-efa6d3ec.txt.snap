@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Cape.Fear.S01E07.1080p.x265-ELiTE
+input_file: crates/cider-parser/tests/corpus/tv/cape-fear-s01e07-1080p-x265-elite-efa6d3ec.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "ELiTE",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        7,
+    ],
+    language: None,
+}

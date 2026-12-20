@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   indexer_id AS \"indexer_id!: i64\",\n                   session_enc AS \"session_enc!: Vec<u8>\",\n                   expires_at AS \"expires_at?: i64\"\n               FROM tracker_sessions WHERE indexer_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "indexer_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracker_sessions",
+            "name": "indexer_id"
+          }
+        }
+      },
+      {
+        "name": "session_enc!: Vec<u8>",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tracker_sessions",
+            "name": "session_enc"
+          }
+        }
+      },
+      {
+        "name": "expires_at?: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracker_sessions",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "c7c651a0569fb89cbd43c27762c5a7889e6d72e2bbc5c7fd4c05ef58366e45c6"
+}

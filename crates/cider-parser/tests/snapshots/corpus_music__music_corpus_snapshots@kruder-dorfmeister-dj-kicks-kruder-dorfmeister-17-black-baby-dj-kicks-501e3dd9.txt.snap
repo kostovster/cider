@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Kruder & Dorfmeister - DJ‐Kicks - Kruder & Dorfmeister - 17 - Black Baby (DJ‐Kicks)
+input_file: crates/cider-parser/tests/corpus/music/kruder-dorfmeister-dj-kicks-kruder-dorfmeister-17-black-baby-dj-kicks-501e3dd9.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

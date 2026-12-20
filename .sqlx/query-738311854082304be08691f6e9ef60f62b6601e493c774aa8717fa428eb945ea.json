@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tracks SET disc_number = -id WHERE album_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "738311854082304be08691f6e9ef60f62b6601e493c774aa8717fa428eb945ea"
+}

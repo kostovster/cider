@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE seasons SET monitored = 1\n                 WHERE id = ?1 AND monitored = 0\n                   AND (SELECT kind FROM activity_event\n                        WHERE subject_kind = 'season' AND subject_id = ?1\n                          AND kind IN ('auto_unmonitored', 'remonitored')\n                        ORDER BY id DESC LIMIT 1) = 'auto_unmonitored'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4b04965b41658fa3f745e36b0a2f9fdb5bb451cf04c7b9d14e557ce35ae6ca31"
+}

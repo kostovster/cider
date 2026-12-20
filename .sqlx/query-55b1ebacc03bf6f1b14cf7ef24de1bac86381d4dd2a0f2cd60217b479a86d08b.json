@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history\n               SET status = ?2, failure_reason = ?3, finished_at = ?5\n               WHERE id = ?1 AND status = ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "55b1ebacc03bf6f1b14cf7ef24de1bac86381d4dd2a0f2cd60217b479a86d08b"
+}

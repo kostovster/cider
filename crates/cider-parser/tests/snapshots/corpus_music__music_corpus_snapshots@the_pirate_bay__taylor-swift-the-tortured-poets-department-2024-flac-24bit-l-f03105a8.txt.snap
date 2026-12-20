@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Taylor Swift The Tortured Poets Department 2024 FLAC 24bit Lossless
+input_file: crates/cider-parser/tests/corpus/music/the_pirate_bay/taylor-swift-the-tortured-poets-department-2024-flac-24bit-l-f03105a8.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

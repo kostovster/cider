@@ -1,0 +1,15 @@
+{
+  "id": "9c3a4ee4-21c0-4018-a237-2a71f62e983f",
+  "title": "Art & Cash Remixes",
+  "media": [
+    {
+      "position": 1, "format": "Digital Media", "track-count": 4,
+      "tracks": [
+        {"number": "1", "position": 1, "title": "Art & Cash (Bok Bok remix)", "length": 308000, "recording": {"id": "b96ef7a4-32f1-4be4-b40d-aa7395366e71"}, "artist-credit": [{"name": "Modeselektor", "joinphrase": ""}]},
+        {"number": "2", "position": 2, "title": "Art & Cash (Roska remix)", "length": 320000, "recording": {"id": "7638c66e-b4ef-4ce1-80ba-8ebd423b6f87"}, "artist-credit": [{"name": "Modeselektor", "joinphrase": ""}]},
+        {"number": "3", "position": 3, "title": "Art & Cash (SBTRKT remix)", "length": 249000, "recording": {"id": "560a76ba-7173-4837-813e-cd4532a97cb9"}, "artist-credit": [{"name": "Modeselektor", "joinphrase": ""}]},
+        {"number": "4", "position": 4, "title": "Art & Cash (Phon.o remix)", "length": 273000, "recording": {"id": "de9f5450-d266-4fd9-b9a8-8d1d02e00980"}, "artist-credit": [{"name": "Modeselektor", "joinphrase": ""}]}
+      ]
+    }
+  ]
+}

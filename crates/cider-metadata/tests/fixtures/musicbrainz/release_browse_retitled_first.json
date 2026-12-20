@@ -1,0 +1,8 @@
+{
+  "release-count": 2,
+  "release-offset": 0,
+  "releases": [
+    {"id": "60d5560d-e6f9-4ce0-b044-16c3b9a818dc", "title": "The Shadow of Their Suns (extended with instrumentals)", "status": "Official", "date": "2021-01-08", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 27}], "release-group": {"id": "7d9b3918-2d0c-47bd-8d52-cbf6174f3e61", "title": "The Shadow of Their Suns"}},
+    {"id": "e2349c7f-83cb-4ebc-9d41-e67acbe81aa3", "title": "The Shadow of Their Suns", "status": "Official", "date": "2021-01-08", "disambiguation": "", "media": [{"position": 1, "format": "Digital Media", "track-count": 13}], "release-group": {"id": "7d9b3918-2d0c-47bd-8d52-cbf6174f3e61", "title": "The Shadow of Their Suns"}}
+  ]
+}

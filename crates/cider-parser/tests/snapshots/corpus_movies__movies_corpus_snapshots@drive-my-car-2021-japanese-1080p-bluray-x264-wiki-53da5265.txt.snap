@@ -1,0 +1,32 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Drive.My.Car.2021.JAPANESE.1080p.BluRay.x264-WiKi
+input_file: crates/cider-parser/tests/corpus/movies/drive-my-car-2021-japanese-1080p-bluray-x264-wiki-53da5265.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "WiKi",
+    ),
+    year: Some(
+        2021,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Japanese,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

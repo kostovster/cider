@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "12 Bradley Strider - [untitled]"
+input_file: crates/cider-parser/tests/corpus/music/12-bradley-strider-untitled-9829a2ae.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "untitled",
+    ),
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

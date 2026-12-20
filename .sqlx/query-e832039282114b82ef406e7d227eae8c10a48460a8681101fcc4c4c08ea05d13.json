@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   movie_id AS \"movie_id!: i64\",\n                   path,\n                   size_bytes AS \"size_bytes!: i64\",\n                   quality,\n                   added_at AS \"added_at!: i64\",\n                   grab_id AS \"grab_id?: i64\"\n               FROM movie_files WHERE movie_id = ?1 ORDER BY added_at, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "movie_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "quality",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "added_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "added_at"
+          }
+        }
+      },
+      {
+        "name": "grab_id?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "grab_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "e832039282114b82ef406e7d227eae8c10a48460a8681101fcc4c4c08ea05d13"
+}

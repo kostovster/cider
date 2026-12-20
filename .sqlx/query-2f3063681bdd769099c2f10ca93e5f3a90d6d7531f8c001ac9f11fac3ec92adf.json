@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mb_id FROM deleted_release_groups WHERE artist_id = ?1 ORDER BY mb_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "mb_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deleted_release_groups",
+            "name": "mb_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2f3063681bdd769099c2f10ca93e5f3a90d6d7531f8c001ac9f11fac3ec92adf"
+}

@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT removed.monitored AS \"monitored!: bool\",\n                      EXISTS (SELECT 1 FROM track_files f JOIN tracks t ON t.id = f.track_id\n                               WHERE t.album_id = removed.id) AS \"holds_files!: bool\"\n                 FROM albums removed\n                 JOIN albums kept\n                   ON kept.id = ?2 AND kept.artist_id = removed.artist_id\n                WHERE removed.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "monitored!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "name": "holds_files!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "b10d24cb952daff7b2b56bed2365c09f3982e50d6baa65562c59a36791e90c41"
+}

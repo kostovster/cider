@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE indexers\n            SET sit_out_cause = ?2, sit_out_since = ?3, sit_out_until = ?4,\n                sit_out_strikes = ?5, sit_out_detail = ?6, sit_out_judge = ?7\n          WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "ca152b0f39b845bf6ab932b35f9f7f25c1ba8d8a6f8f66b32be386cb2b59296d"
+}

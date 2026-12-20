@@ -1,0 +1,10 @@
+{
+  "release-count": 4,
+  "release-offset": 0,
+  "releases": [
+    {"id": "2e6203fe-3143-43a8-bd82-a48c235092ca", "title": "Mushroom Jazz", "status": "Official", "date": "1996-10-22", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 11}], "release-group": {"id": "9fd99ada-766e-3b8d-8b39-68748ed5acd6", "title": "Mushroom Jazz"}},
+    {"id": "40373154-2aa9-40ff-bc65-88589cfbf1d1", "title": "Mushroom Jazz", "status": "Official", "date": "2013-10-01", "disambiguation": "alternate track list reissue", "media": [{"position": 1, "format": "Digital Media", "track-count": 12}], "release-group": {"id": "9fd99ada-766e-3b8d-8b39-68748ed5acd6", "title": "Mushroom Jazz"}},
+    {"id": "b38dfd33-a78b-43b4-a311-5ac57a98143d", "title": "Mushroom Jazz", "status": "Official", "date": "1997", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 6}, {"position": 2, "format": "12\" Vinyl", "track-count": 5}], "release-group": {"id": "9fd99ada-766e-3b8d-8b39-68748ed5acd6", "title": "Mushroom Jazz"}},
+    {"id": "fa87e3c9-fb29-4eeb-a0e9-e680ce9e176f", "title": "Mushroom Jazz", "status": "Official", "date": "1996-10-22", "disambiguation": "Re-release of the 11-track original release (different track order + one new track)", "media": [{"position": 1, "format": "CD", "track-count": 12}], "release-group": {"id": "9fd99ada-766e-3b8d-8b39-68748ed5acd6", "title": "Mushroom Jazz"}}
+  ]
+}

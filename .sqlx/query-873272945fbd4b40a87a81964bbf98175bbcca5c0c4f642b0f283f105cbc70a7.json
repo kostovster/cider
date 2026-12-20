@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tracks\n                SET mb_id = ?2, disc_number = ?3, track_number = ?4, title = ?5,\n                    duration_ms = ?6,\n                    edition_extra = CASE WHEN NOT ?7 THEN NULL\n                                         WHEN edition_extra = ?8 THEN ?8\n                                         ELSE ?9 END\n              WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "873272945fbd4b40a87a81964bbf98175bbcca5c0c4f642b0f283f105cbc70a7"
+}

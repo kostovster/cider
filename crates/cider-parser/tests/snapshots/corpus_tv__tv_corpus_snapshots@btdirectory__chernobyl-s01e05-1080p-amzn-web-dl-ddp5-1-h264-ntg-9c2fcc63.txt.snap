@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Chernobyl S01E05 1080p AMZN WEB-DL DDP5 1 H264-NTG
+input_file: crates/cider-parser/tests/corpus/tv/btdirectory/chernobyl-s01e05-1080p-amzn-web-dl-ddp5-1-h264-ntg-9c2fcc63.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTG",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

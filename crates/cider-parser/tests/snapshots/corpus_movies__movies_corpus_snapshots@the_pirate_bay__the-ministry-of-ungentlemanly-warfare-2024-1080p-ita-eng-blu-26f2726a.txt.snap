@@ -1,0 +1,35 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The.Ministry.of.Ungentlemanly.Warfare.2024.1080p.ITA-ENG.BluRay.x265.AAC-V3SP4EV3R.mkv
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/the-ministry-of-ungentlemanly-warfare-2024-1080p-ita-eng-blu-26f2726a.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "V3SP4EV3R",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+                Italian,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

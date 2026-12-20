@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <head><meta type="title">Cider.Slow.Show.S01E01.1080p.WEB-DL.x264-GRP</meta></head>
+ <file poster="t@example.invalid" date="1700000000" subject="Slow [1/1] - &quot;Cider.Slow.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv&quot; yEnc (1/6) 26400">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="4400" number="1">ok-seg1.mkv@news.test</segment><segment bytes="4400" number="2">ok-seg2.mkv@news.test</segment><segment bytes="4400" number="3">ok-seg3.mkv@news.test</segment><segment bytes="4400" number="4">ok-seg4.mkv@news.test</segment><segment bytes="4400" number="5">ok-seg5.mkv@news.test</segment><segment bytes="4400" number="6">ok-seg6.mkv@news.test</segment></segments>
+ </file>
+</nzb>

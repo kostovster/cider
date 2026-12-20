@@ -1,0 +1,111 @@
+{
+  "release-count": 3,
+  "release-offset": 0,
+  "releases": [
+    {
+      "id": "126431e1-5b37-415f-822e-3db9d2afba79",
+      "title": "Simple Things",
+      "status": "Official",
+      "media": [
+        {
+          "position": 1,
+          "format": "CD",
+          "track-count": 14,
+          "track-offset": 9,
+          "tracks": [
+            {
+              "id": "93de9c40-afc0-3b72-b622-df19367400a6",
+              "position": 10,
+              "number": "10",
+              "title": "This World",
+              "length": 335800,
+              "recording": {
+                "id": "94e300a6-f257-4a4e-84c0-fc8b79fce028",
+                "title": "This World",
+                "length": 336000
+              }
+            },
+            {
+              "id": "48bcbf95-89a9-37fd-9d9e-078706779a36",
+              "position": 11,
+              "number": "11",
+              "title": "Likufanele",
+              "length": 371400,
+              "recording": {
+                "id": "99e13cf6-d9ab-4d8c-a9d8-28494931ae1e",
+                "title": "Likufanele",
+                "length": 365800
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "78e19d7b-b8a3-4dfe-a0da-39cf77b5f2b9",
+      "title": "Simple Things",
+      "status": "Official",
+      "media": [
+        {
+          "position": 1,
+          "format": "12\" Vinyl",
+          "track-count": 6,
+          "track-offset": 0,
+          "tracks": [
+            {
+              "id": "84829796-6ff4-3987-8aad-ec8ae7646300",
+              "position": 1,
+              "number": "A1",
+              "title": "I Have Seen",
+              "length": 307000,
+              "recording": {
+                "id": "7f65d430-6636-4a6a-902d-3c84a7248407",
+                "title": "I Have Seen",
+                "length": 306760
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ec46c5f3-e0d4-4553-af67-7ed03ce44a04",
+      "title": "Simple Things (bonus disc)",
+      "status": "Official",
+      "media": [
+        {
+          "position": 1,
+          "format": null,
+          "track-count": 10,
+          "track-offset": 0,
+          "tracks": [
+            {
+              "id": "38949403-928c-3d1d-b9db-641116dcb5d6",
+              "position": 1,
+              "number": "1",
+              "title": "Destiny (Photek remix)",
+              "length": null,
+              "recording": {
+                "id": "f7b80a48-c631-4450-b9c7-e5c6eeea738c",
+                "title": "Destiny (Photek remix)",
+                "length": 432467
+              }
+            },
+            {
+              "id": "aa6407f3-84b2-3732-abe1-f9674f7659cf",
+              "position": 2,
+              "number": "2",
+              "title": "Destiny (Hefner's Destiny Chill)",
+              "length": null,
+              "recording": {
+                "id": "0f67f1d3-1a15-4f04-af78-4c2930c96aee",
+                "title": "Destiny (Hefners Destinys Chill)",
+                "length": 361000
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Skyfall.2012.2160p.UHD.BluRay.HEVC.HDR.TrueHD.7.1.Atmos-COASTER
+input_file: crates/cider-parser/tests/corpus/movies/skyfall-2012-2160p-uhd-bluray-hevc-hdr-truehd-7-1-atmos-coaster-05cd7ac7.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        TrueHd,
+    ),
+    release_group: Some(
+        "COASTER",
+    ),
+    year: Some(
+        2012,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

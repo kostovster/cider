@@ -1,0 +1,48 @@
+-- Every stored `announced` movie availability gate becomes `released`.
+--
+-- `announced` searches as soon as TMDB knows a film. For anything still in
+-- cinemas that is months before a legitimate copy exists, so each search turns
+-- up fakes or a different film sharing the title: The Odyssey, in cinemas with
+-- its digital release months out, was auto-grabbed seven times as another 2026
+-- film of the same name, and the operator deleted every copy by hand.
+--
+-- Where the rows come from: the request portal hard-coded `announced` for every
+-- approved movie and library-scan adoption did the same; both now add with
+-- `released`, the admin add dialog's default. The rest were picked in the add
+-- or edit dialog or carried over from Radarr by the cutover import, but until
+-- this change cider's `released` opened only on a reached TMDB digital date,
+-- which older films rarely carry. A film listed with just a cinema date was
+-- never searched under `released`, so `announced` was the only gate that
+-- searched it at all.
+--
+-- `released` now opens on the digital or the physical date, or 90 days after
+-- the cinema release when neither is known, matching Radarr's `released`. Every
+-- flipped film that is actually out stays searchable; what stops is searching
+-- before a release exists. The flip only matters while a movie has no file: one
+-- with a file is never searched.
+--
+-- Undated rows flip too. A movie stored with no date at all (unreleased, often
+-- untitled) is exactly the kind `announced` searched months early; `released`
+-- keeps it gated until TMDB lists a date. It is not stranded: the metadata
+-- refresh loop re-dates every monitored, file-less movie daily, whatever its
+-- gate, so a date TMDB adds later (or the primary release date cider now fills
+-- in as the cinema date) reaches the gate. A newly requested undated film is
+-- added `released` anyway; this aligns the stored rows with the add path.
+--
+-- NUMBERING: 0075 is reserved for the tracks-identity migration in flight on
+-- another branch. The gap is deliberate; sqlx applies whichever lands later.
+--
+-- ACCEPTED LIMITATION: the flip is lossy, the previous value is not kept. A
+-- title that really should search before any known release needs "Announced"
+-- re-selected in its edit dialog after upgrading. docs/cutover.md § Upgrade
+-- notes carries the query that captures the affected rows beforehand.
+--
+-- ROLLBACK: an image-only swap back does not work. `Storage::open` runs the
+-- migrator, which refuses a database that recorded a migration the binary does
+-- not embed, so the previous image fails to start with `VersionMissing(76)`.
+-- Either restore the pre-deploy DB snapshot alongside the old image (as for
+-- 0073 / 0074), or stay on the new image and put the gates back with
+-- `UPDATE movies SET availability_min = 'announced' WHERE id IN (<ids>)`, using
+-- the ids captured by the docs/cutover.md query before upgrading.
+
+UPDATE movies SET availability_min = 'released' WHERE availability_min = 'announced';

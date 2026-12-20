@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Mozart Requiem K626 Public Domain Performance FLAC
+input_file: crates/cider-parser/tests/corpus/music/internet_archive/mozart-requiem-k626-public-domain-performance-flac-183ccb66.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

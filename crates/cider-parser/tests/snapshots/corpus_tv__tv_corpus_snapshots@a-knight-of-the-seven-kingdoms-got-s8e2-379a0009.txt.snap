@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "\"A Knight of the Seven Kingdoms\" (Game of Thrones S8E2)"
+input_file: crates/cider-parser/tests/corpus/tv/a-knight-of-the-seven-kingdoms-got-s8e2-379a0009.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Family Guy S24E11 Tall Stewie 1080p DSNP WEB-DL DD 5 1 H 264-playWEB
+input_file: crates/cider-parser/tests/corpus/tv/family-guy-s24e11-tall-stewie-1080p-dsnp-web-dl-dd-5-1-h-264-playweb-4af8bb9b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "playWEB",
+    ),
+    year: None,
+    season: Some(
+        24,
+    ),
+    episodes: [
+        11,
+    ],
+    language: None,
+}

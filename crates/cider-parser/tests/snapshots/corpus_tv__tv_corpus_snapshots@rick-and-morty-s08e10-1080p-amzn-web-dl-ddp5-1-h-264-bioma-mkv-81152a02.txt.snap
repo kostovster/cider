@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Rick and Morty S08E10 1080p AMZN WEB-DL DDP5 1 H 264-BiOMA.mkv
+input_file: crates/cider-parser/tests/corpus/tv/rick-and-morty-s08e10-1080p-amzn-web-dl-ddp5-1-h-264-bioma-mkv-81152a02.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "BiOMA",
+    ),
+    year: None,
+    season: Some(
+        8,
+    ),
+    episodes: [
+        10,
+    ],
+    language: None,
+}

@@ -1,0 +1,275 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Toaster } from "sonner";
+
+import type { MovieView } from "@/lib/api";
+import { formatDayMonth } from "@/lib/format";
+import { server, serveList } from "@/test/server";
+import { renderWithProviders } from "@/test/render";
+import {
+  apiError,
+  makeMovie,
+  makeMoviesMockup,
+  makeSearchMissingView as tally,
+} from "@/test/fixtures";
+import { cellTexts, chipNames, htmlElement, stubDesktop, stubWidth } from "@/test/music";
+import { Where } from "@/test/where";
+import { Movies } from "@/routes/admin/Movies";
+
+const NOW = new Date();
+const MOCKUP = makeMoviesMockup(NOW);
+
+function movieNamed(title: string): MovieView {
+  const movie = MOCKUP.find((m) => m.title === title);
+  if (movie === undefined) {
+    throw new Error(`no mockup movie ${title}`);
+  }
+  return movie;
+}
+
+function opensOn(title: string): string {
+  return formatDayMonth(movieNamed(title).release_gate?.opens_at ?? "");
+}
+
+function serveMovies(movies: MovieView[] = MOCKUP): string[] {
+  return serveList("/api/movies", movies);
+}
+
+function renderMovies(entry = "/admin/movies") {
+  return renderWithProviders(
+    <>
+      <Movies />
+      <Where />
+      <Toaster />
+    </>,
+    [entry],
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Movies list", () => {
+  it("counts every lens from one load, as the mockup draws", async () => {
+    const loads = serveMovies();
+    renderMovies();
+
+    await screen.findByText("Wild Horse Nine");
+    expect(chipNames()).toEqual([
+      "All 23",
+      "Missing 12",
+      "Downloading 0",
+      "Monitored 22",
+      "Unmonitored 1",
+    ]);
+    expect(loads).toEqual([""]);
+  });
+
+  it("says how many monitored movies have no file and how many are not out yet", async () => {
+    stubDesktop();
+    serveMovies();
+    renderMovies();
+
+    expect(
+      await screen.findByText("12 monitored movies have no file · 8 of them are not out yet"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Movies" })).toBeInTheDocument();
+  });
+
+  it("lists the desktop movies as a table with Movie, Status, File, Size and Added", async () => {
+    stubDesktop();
+    serveMovies();
+    renderMovies();
+
+    const table = await screen.findByRole("table");
+    const head = within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent);
+    expect(head).toEqual(["Movie", "Status", "File", "Size", "Added"]);
+    const rows = within(table).getAllByRole("row").slice(1);
+    const added = (title: string) => formatDayMonth(movieNamed(title).added_at);
+    expect(rows.slice(0, 3).map(cellTexts)).toEqual([
+      [
+        "Wild Horse Nine2026",
+        "Upcoming",
+        `Digital release ${opensOn("Wild Horse Nine")}`,
+        "None",
+        added("Wild Horse Nine"),
+      ],
+      [
+        "Ali G: Who Iz I?2026 · Not monitored",
+        "Available",
+        "WEB-DL 1080p",
+        "2.4 GB",
+        added("Ali G: Who Iz I?"),
+      ],
+      [
+        "Harry Potter and the Deathly Hallows: Part 22011",
+        "Available",
+        "Blu-ray 1080p",
+        "9.8 GB",
+        added("Harry Potter and the Deathly Hallows: Part 2"),
+      ],
+    ]);
+    const wildwood = within(table).getByRole("link", { name: "Wildwood" }).closest("tr");
+    expect(cellTexts(htmlElement(wildwood)).slice(1, 4)).toEqual([
+      "Missing",
+      "Nothing found 10:12",
+      "None",
+    ]);
+  });
+
+  it("drops Added below xl, every Missing lens row spanning the four columns left", async () => {
+    stubWidth(1024);
+    serveMovies();
+    renderMovies("/admin/movies?lens=missing");
+
+    const table = await screen.findByRole("table");
+    const head = within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent);
+    expect(head).toEqual(["Movie", "Status", "File", "Size"]);
+    const group = within(table).getByRole("cell", { name: /^Nothing found ?\d+$/ });
+    expect(group.getAttribute("colspan")).toBe("4");
+    const spans = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole("cell")
+          .reduce((sum, cell) => sum + Number(cell.getAttribute("colspan") ?? 1), 0),
+      );
+    expect(new Set(spans)).toEqual(new Set([4]));
+  });
+
+  it("never dates a missing movie's last outcome before that outcome was recorded", async () => {
+    stubDesktop();
+    // The loop last searched three days ago; the row's Search (search-missing, which
+    // stamps nothing) found every release blocklisted an hour ago.
+    const loopSearched = new Date(NOW.getTime() - 3 * 86_400_000).toISOString();
+    const movie = makeMovie({
+      id: 5,
+      title: "Klara and the Sun",
+      state: "missing",
+      monitored: true,
+      last_search_at: loopSearched,
+      last_outcome: {
+        since: new Date(NOW.getTime() - 3_600_000).toISOString(),
+        season_pack: false,
+        result: { reason: "all_blocklisted", candidates: 2 },
+      },
+    });
+    server.use(http.get("/api/movies", () => HttpResponse.json([movie])));
+    renderWithProviders(<Movies />, ["/admin/movies"]);
+
+    const table = await screen.findByRole("table");
+    const row = within(table).getByRole("link", { name: "Klara and the Sun" }).closest("tr");
+    const file = cellTexts(htmlElement(row))[2] ?? "";
+    expect(file).not.toContain(formatDayMonth(loopSearched));
+  });
+
+  it("groups the phone Missing lens as Nothing found and Not out yet, as drawn", async () => {
+    serveMovies();
+    renderMovies("/admin/movies?lens=missing");
+
+    const found = await screen.findByRole("region", { name: "Nothing found" });
+    const notOut = screen.getByRole("region", { name: "Not out yet" });
+    expect(within(found).getByRole("heading").textContent).toBe("Nothing found4");
+    expect(within(notOut).getByRole("heading").textContent).toBe("Not out yet8");
+
+    const wildwood = within(found).getByRole("link", { name: /Wildwood/ });
+    expect(wildwood).toHaveTextContent("2026 · Missing · Next search 14:12");
+    expect(within(wildwood).getByText("Missing")).toHaveClass("text-status-missing");
+    const supergirl = within(found).getByRole("link", { name: /Supergirl/ });
+    expect(supergirl).toHaveTextContent("2026 · Missing · Searched daily · next tomorrow 06:00");
+    expect(within(found).getByRole("button", { name: "Search: Wildwood" })).toHaveClass("size-11");
+
+    const horse = within(notOut).getByRole("link", { name: /Wild Horse Nine/ });
+    expect(horse).toHaveTextContent("2026 · Digital release");
+    expect(within(horse).getByText(opensOn("Wild Horse Nine"))).toHaveClass("text-status-upcoming");
+    const primetime = within(notOut).getByRole("link", { name: /Primetime/ });
+    expect(primetime).toHaveTextContent(`2026 · In cinemas${opensOn("Primetime")}`);
+    const backrooms = within(notOut).getByRole("link", { name: /Backrooms/ });
+    expect(within(backrooms).getByText("No date")).toHaveClass("text-muted-foreground");
+  });
+
+  it("searches with no new request and no history entry per keystroke", async () => {
+    const loads = serveMovies();
+    renderMovies();
+    await waitFor(() => expect(loads).toEqual([""]));
+
+    await userEvent.type(await screen.findByPlaceholderText(/movies/i), "wild");
+
+    expect(loads).toEqual([""]);
+    expect(screen.getByTestId("where")).toHaveTextContent("?q=wild REPLACE");
+    expect(screen.queryByText("Klara and the Sun")).toBeNull();
+    expect(screen.getByText("Wildwood")).toBeInTheDocument();
+  });
+
+  it("filters by lens on the client, replacing the URL", async () => {
+    const loads = serveMovies();
+    renderMovies();
+    await screen.findByText("Wild Horse Nine");
+
+    await userEvent.click(screen.getByRole("radio", { name: /^Unmonitored/ }));
+
+    expect(screen.getByTestId("where")).toHaveTextContent("?lens=unmonitored REPLACE");
+    expect(screen.getByText("Ali G: Who Iz I?")).toBeInTheDocument();
+    expect(screen.queryByText("Wildwood")).toBeNull();
+    expect(loads).toEqual([""]);
+  });
+
+  it("runs a missing movie's search from its row and confirms it in a toast", async () => {
+    const id = movieNamed("Klara and the Sun").id;
+    serveMovies();
+    server.use(
+      http.post(`/api/movies/${id}/search-missing`, () => HttpResponse.json(tally({ grabbed: 1 }))),
+    );
+    renderMovies("/admin/movies?lens=missing");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search: Klara and the Sun" }));
+
+    expect(await screen.findByText("Grabbed a release")).toBeInTheDocument();
+  });
+
+  it("shows a failed row search under its row, not in a toast", async () => {
+    const id = movieNamed("Klara and the Sun").id;
+    serveMovies();
+    server.use(
+      http.post(`/api/movies/${id}/search-missing`, () =>
+        apiError(503, "unavailable", "No indexer is enabled."),
+      ),
+    );
+    renderMovies("/admin/movies?lens=missing");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search: Klara and the Sun" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No indexer is enabled.");
+    expect(alert.closest("li")).toHaveTextContent("Klara and the Sun");
+  });
+
+  it("changes the sort from its menu, replacing the URL", async () => {
+    stubDesktop();
+    serveMovies();
+    renderMovies();
+    await screen.findByRole("table");
+
+    await userEvent.click(screen.getByRole("button", { name: "Sort: Added" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Title" }));
+
+    expect(screen.getByTestId("where")).toHaveTextContent("?sort=title REPLACE");
+    const first = within(screen.getByRole("table")).getAllByRole("row")[1];
+    expect(first).toHaveTextContent("Ali G: Who Iz I?");
+  });
+
+  it("reads a downloading movie with its Downloading chip", async () => {
+    serveMovies([makeMovie({ id: 7, title: "Dune", state: "downloading" })]);
+    renderMovies();
+
+    expect(await screen.findByText("Downloading")).toBeInTheDocument();
+  });
+});

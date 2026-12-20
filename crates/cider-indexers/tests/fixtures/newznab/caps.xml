@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<caps>
+  <server title="Cider Fixture Tracker" version="1.0"/>
+  <limits max="100" default="50"/>
+  <searching>
+    <search available="yes" supportedParams="q"/>
+    <tv-search available="yes" supportedParams="q,season,ep"/>
+    <movie-search available="yes" supportedParams="q,imdbid"/>
+  </searching>
+  <categories>
+    <category id="2000" name="Movies">
+      <subcat id="2040" name="HD"/>
+      <subcat id="2045" name="UHD"/>
+    </category>
+    <category id="5000" name="TV">
+      <subcat id="5040" name="HD"/>
+    </category>
+  </categories>
+</caps>

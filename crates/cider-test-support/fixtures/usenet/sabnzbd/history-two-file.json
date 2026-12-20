@@ -1,0 +1,74 @@
+{
+  "history": {
+    "total_size": "137 K",
+    "month_size": "137 K",
+    "week_size": "137 K",
+    "day_size": "137 K",
+    "slots": [
+      {
+        "completed": 1792406018,
+        "name": "Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "None",
+        "report": "",
+        "url": null,
+        "status": "Completed",
+        "nzo_id": "979103e1-9d17-4126-8b44-743df2d49cf7",
+        "storage": "/config/Downloads/complete/cider/Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP",
+        "path": "/config/Downloads/incomplete/Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              ""
+            ]
+          },
+          {
+            "name": "Servers",
+            "actions": [
+              "stub=9 KB"
+            ]
+          },
+          {
+            "name": "Repair",
+            "actions": [
+              "Trying RAR renamer",
+              "[Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP] No par2 sets"
+            ]
+          }
+        ],
+        "downloaded": 8800,
+        "completeness": null,
+        "fail_message": "",
+        "url_info": "",
+        "bytes": 8800,
+        "meta": null,
+        "series": null,
+        "md5sum": "0f080f2589d909cb76f9dd57a46c71f1",
+        "password": null,
+        "duplicate_key": "cider pack show/1/",
+        "archive": false,
+        "time_added": 1792406018,
+        "size": "9 KB",
+        "action_line": "",
+        "loaded": false,
+        "retry": false
+      }
+    ],
+    "ppslots": 0,
+    "noofslots": 1,
+    "last_history_update": 68,
+    "version": "5.1.3"
+  }
+}

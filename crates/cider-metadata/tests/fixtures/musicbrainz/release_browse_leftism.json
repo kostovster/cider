@@ -1,0 +1,9 @@
+{
+  "release-count": 3,
+  "release-offset": 0,
+  "releases": [
+    {"id": "59b3cf63-88ec-34c2-b736-a596a0ba4610", "title": "Leftism", "status": "Official", "date": "1995-01-30", "disambiguation": "", "media": [{"position": 1, "format": "12\" Vinyl", "track-count": 11}], "release-group": {"id": "9345480c-e2d2-3cb9-9205-88c8a70e911d", "title": "Leftism"}},
+    {"id": "b1d94363-3005-4728-a409-990ae362bb32", "title": "Leftism", "status": "Official", "date": "1995-01-30", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 11}], "release-group": {"id": "9345480c-e2d2-3cb9-9205-88c8a70e911d", "title": "Leftism"}},
+    {"id": "cabcb5a9-4379-3ee6-99c9-7b9de165b7be", "title": "Leftism", "status": "Official", "date": "2000-05-29", "disambiguation": "", "media": [{"position": 1, "format": "CD", "track-count": 11}, {"position": 2, "format": "CD", "track-count": 7}], "release-group": {"id": "9345480c-e2d2-3cb9-9205-88c8a70e911d", "title": "Leftism"}}
+  ]
+}

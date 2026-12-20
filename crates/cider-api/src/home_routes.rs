@@ -1,0 +1,748 @@
+//! `GET /api/home` and `GET /api/downloads`: the conditions Home's attention
+//! list shows, the library totals beside it, and the stuck grabs and 30-day
+//! totals of the Downloads screen.
+//!
+//! The server decides which conditions hold and their counts; the client owns
+//! each row's copy, route and order. A condition that does not hold is `null`
+//! (or an empty list), and a present row's headline count is at least one.
+
+use std::collections::HashSet;
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::path::Path;
+
+use axum::Json;
+use axum::extract::State;
+use cider_common::error::CiderError;
+use cider_core::{GrabTargetKind, Health, LibraryState};
+use cider_search::{AdapterCache, SourceCauseView};
+use cider_storage::repo::{ScanPhase, ScanReviewItem};
+use cider_storage::{IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab};
+use jiff::{SignedDuration, Timestamp};
+use rustix::fs::Dev;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use crate::activity_routes::ActivityMediaView;
+use crate::config_routes::root_folders;
+use crate::library_state::{self, LibraryStateView};
+use crate::ws::{EventHub, HardlinkVerdict, MissingSetting, RootWalk, ScanRootView};
+
+const STUCK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 3);
+const OUTCOME_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
+// A shorter run is cider waiting by itself; only a longer one is worth the operator's look on Home.
+const SITTING_OUT_ATTENTION_AFTER: SignedDuration = SignedDuration::from_hours(6);
+const REVIEW_LABELS: i64 = 5;
+
+/// Everything Home shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct HomeView {
+    /// The conditions that need the operator.
+    pub attention: AttentionView,
+    /// The library's size.
+    pub library: LibraryTotalsView,
+    /// What the Settings item's health dot shows.
+    pub settings_health: SettingsHealthView,
+}
+
+/// One field per attention condition; `null` or empty when it does not hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AttentionView {
+    /// Enabled indexers whose run of failures began six hours ago or more, while
+    /// it holds, by indexer id; a source a rate limit slows down or a bot
+    /// challenge parks is never listed.
+    pub source_sitting_out: Vec<SittingOutSourceView>,
+    /// Library scan folders waiting for a decision.
+    #[schema(required = true)]
+    pub review_pending: Option<ReviewPendingView>,
+    /// A running scan with a root waiting on a missing setting.
+    #[schema(required = true)]
+    pub scan_waiting: Option<ScanWaitingView>,
+    /// Open grabs whose bytes have not moved for over three days.
+    #[schema(required = true)]
+    pub grabs_stuck: Option<GrabsStuckView>,
+    /// Album grabs that failed in the last 30 days.
+    #[schema(required = true)]
+    pub grabs_failed: Option<GrabsFailedView>,
+    /// Root folders imports copy into from at least one download client, but
+    /// those whose copies the operator accepted.
+    pub hardlinks_unavailable: Vec<HardlinkUnavailableView>,
+    /// Monitored movies with no file and no download in flight.
+    #[schema(required = true)]
+    pub movies_missing: Option<MoviesMissingView>,
+    /// Monitored albums missing a wanted track, with no download in flight.
+    #[schema(required = true)]
+    pub albums_missing: Option<AlbumsMissingView>,
+}
+
+/// An enabled indexer that has sat out the default searches for six hours or
+/// more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SittingOutSourceView {
+    /// The indexer.
+    pub indexer_id: i64,
+    /// Its name.
+    pub name: String,
+    /// Why it sits out; never a rate limit or a bot challenge.
+    pub cause: SourceCauseView,
+    /// When its run began, Unix seconds.
+    pub since: i64,
+    /// Unix seconds: when a run of timeouts lets it back into the searches, or
+    /// when cider checks it again.
+    pub until: i64,
+    /// Its newest searches that timed out, counted back to the newest that
+    /// neither timed out nor was cut.
+    pub timeouts_in_a_row: u32,
+}
+
+impl SittingOutSourceView {
+    fn listed(streak: &IndexerStreak, run: &SitOut, now: Timestamp) -> Option<Self> {
+        (is_a_failure(run.cause())
+            && run.since() <= (now - SITTING_OUT_ATTENTION_AFTER).as_second())
+        .then(|| Self {
+            indexer_id: streak.indexer_id,
+            name: streak.name.clone(),
+            cause: run.cause().into(),
+            since: run.since(),
+            until: run.until(),
+            timeouts_in_a_row: streak.timeouts_in_a_row,
+        })
+    }
+}
+
+/// Pending library scan review rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ReviewPendingView {
+    /// How many rows are pending.
+    #[schema(value_type = u64, minimum = 1)]
+    pub count: NonZeroU64,
+    /// The first five in queue order, each named by the title its parse found,
+    /// else by its folder.
+    pub labels: Vec<String>,
+    /// Of them, the rows the running scan enqueued; 0 when no scan runs.
+    pub this_scan: u64,
+    /// The rows decided (adopted or skipped) since the last scan started, by the
+    /// operator or by the scan itself; 0 before any scan.
+    pub decided_since_scan: u64,
+}
+
+/// A running scan that waits on the operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ScanWaitingView {
+    /// The missing settings, in root-folder order.
+    pub waiting_for: Vec<MissingSetting>,
+    /// Each root folder's progress.
+    pub roots: Vec<ScanRootView>,
+    /// Units this run sent to review so far.
+    pub sent_to_review: i64,
+}
+
+/// Stuck grabs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct GrabsStuckView {
+    /// How many.
+    #[schema(value_type = usize, minimum = 1)]
+    pub count: NonZeroUsize,
+    /// The download clients holding them, in grab order.
+    pub clients: Vec<String>,
+    /// The libraries they were grabbed for, in grab order; a grab made for no
+    /// library title adds none.
+    pub kinds: Vec<ActivityMediaView>,
+    /// Whether none of them moved a byte since it was grabbed.
+    pub never_moved: bool,
+}
+
+/// Album grabs that ended in the last 30 days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct GrabsFailedView {
+    /// Failed.
+    #[schema(value_type = u32, minimum = 1)]
+    pub albums_failed: NonZeroU32,
+    /// Imported.
+    pub albums_imported: u32,
+}
+
+/// A root folder imports copy into.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct HardlinkUnavailableView {
+    /// The root folder.
+    pub root_folder_id: i64,
+    /// Its path.
+    pub path: String,
+    /// The download clients whose imports into it copy.
+    pub clients: Vec<String>,
+}
+
+/// Missing movies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct MoviesMissingView {
+    /// Monitored movies whose state is missing or upcoming.
+    #[schema(value_type = usize, minimum = 1)]
+    pub count: NonZeroUsize,
+    /// Of them, the upcoming ones: their release gate is still shut.
+    pub waiting_for_release: usize,
+}
+
+/// Missing albums.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AlbumsMissingView {
+    /// Monitored albums whose state is missing.
+    #[schema(value_type = usize, minimum = 1)]
+    pub count: NonZeroUsize,
+}
+
+/// The library's size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LibraryTotalsView {
+    /// Movies.
+    pub movies: usize,
+    /// Series.
+    #[schema(value_type = usize)]
+    pub series: u64,
+    /// Artists.
+    pub artists: u64,
+    /// Albums.
+    pub albums: u64,
+    /// Free bytes, counted once per store: root folders on one device, or whose
+    /// filesystems report the same free bytes, share one; a root that cannot be
+    /// read adds nothing.
+    pub free_bytes: u64,
+}
+
+/// The Settings item's health.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SettingsHealthView {
+    /// Enabled indexers whose run holds for a cause other than a rate limit or
+    /// a bot challenge, however young the run.
+    pub failing_sources: usize,
+    /// Enabled download clients whose stored health is unhealthy.
+    pub failing_clients: usize,
+}
+
+/// The Downloads screen's server half.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct DownloadsView {
+    /// Open grabs whose bytes have not moved for over three days, oldest first.
+    pub stuck: Vec<StuckGrabView>,
+    /// Grabs made for a library title that ended in the last 30 days.
+    pub last_30_days: GrabTotalsView,
+}
+
+/// A stuck grab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StuckGrabView {
+    /// The grab.
+    pub grab_id: i64,
+    /// The release title at grab time.
+    pub title: String,
+    /// The library title it was grabbed for, or `null`.
+    #[schema(required = true)]
+    pub target: Option<GrabTargetView>,
+    /// The download client's name, or `null` once it is gone.
+    #[schema(required = true)]
+    pub client: Option<String>,
+    /// Its queue item's `id`, which `DELETE /api/queue/{id}` removes, or `null`
+    /// when the download client returned no handle for it.
+    #[schema(required = true)]
+    pub queue_id: Option<String>,
+    /// Grab time, Unix seconds.
+    pub grabbed_at: i64,
+    /// When its bytes last moved, Unix seconds, or `null`.
+    #[schema(required = true)]
+    pub last_progress_at: Option<i64>,
+}
+
+impl From<StuckGrab> for StuckGrabView {
+    fn from(grab: StuckGrab) -> Self {
+        Self {
+            grab_id: grab.grab_id,
+            title: grab.title,
+            target: grab.target.map(|target| GrabTargetView {
+                kind: target.kind.into(),
+                id: target.id,
+            }),
+            client: grab.client,
+            queue_id: grab.external_id,
+            grabbed_at: grab.grabbed_at,
+            last_progress_at: grab.last_progress_at,
+        }
+    }
+}
+
+/// The library title a grab was made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct GrabTargetView {
+    /// Its library.
+    pub kind: ActivityMediaView,
+    /// Its row.
+    pub id: i64,
+}
+
+/// Imported and failed grab totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct GrabTotalsView {
+    /// Imported.
+    pub imported: u64,
+    /// Failed.
+    pub failed: u64,
+}
+
+/// `GET /api/home`: Home's attention conditions and library totals.
+#[utoipa::path(
+    get,
+    path = "/api/home",
+    tag = "home",
+    operation_id = "getHome",
+    responses(
+        (status = 200, description = "What Home shows", body = HomeView),
+        (status = 401, description = "The request is unauthenticated")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn home(
+    State(storage): State<Storage>,
+    State(clients): State<AdapterCache>,
+    State(hub): State<EventHub>,
+) -> Result<Json<HomeView>, CiderError> {
+    let now = Timestamp::now();
+    let handles = library_state::in_flight_handles(&storage, &clients, &hub).await;
+    let downloading = library_state::downloading_targets(&storage, &handles).await?;
+    let sources = sources(&storage, now).await?;
+    let settings_health = SettingsHealthView {
+        failing_sources: sources.failing,
+        failing_clients: failing_clients(&storage).await?,
+    };
+    let movies = storage.movies().list(&MovieFilter::default()).await?;
+    let attention = AttentionView {
+        source_sitting_out: sources.listed,
+        review_pending: review_pending(&storage).await?,
+        scan_waiting: scan_waiting(&storage, &hub).await?,
+        grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
+        grabs_failed: grabs_failed(&storage, now).await?,
+        hardlinks_unavailable: hardlinks_unavailable(&storage, &hub).await?,
+        movies_missing: movies_missing(&movies, &downloading, now),
+        albums_missing: albums_missing(&storage, &downloading, now).await?,
+    };
+    Ok(Json(HomeView {
+        attention,
+        library: library_totals(&storage, movies.len()).await?,
+        settings_health,
+    }))
+}
+
+/// `GET /api/downloads`: the stuck grabs and the last 30 days' grab totals.
+#[utoipa::path(
+    get,
+    path = "/api/downloads",
+    tag = "home",
+    operation_id = "getDownloads",
+    responses(
+        (status = 200, description = "The Downloads screen's server half", body = DownloadsView),
+        (status = 401, description = "The request is unauthenticated")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn downloads(State(storage): State<Storage>) -> Result<Json<DownloadsView>, CiderError> {
+    let now = Timestamp::now();
+    let stuck = storage
+        .grab_history()
+        .stuck(stuck_before(now))
+        .await?
+        .into_iter()
+        .map(StuckGrabView::from)
+        .collect();
+    let typed = storage
+        .grab_history()
+        .outcomes_since((now - OUTCOME_WINDOW).as_second())
+        .await?
+        .typed();
+    Ok(Json(DownloadsView {
+        stuck,
+        last_30_days: GrabTotalsView {
+            imported: typed.imported,
+            failed: typed.failed,
+        },
+    }))
+}
+
+fn stuck_before(now: Timestamp) -> i64 {
+    (now - STUCK_AFTER).as_second()
+}
+
+// Each distinct item of `items`, in the order it first appears.
+fn first_seen<T, I>(items: I) -> Vec<T>
+where
+    I: IntoIterator<Item = T>,
+    T: PartialEq,
+{
+    let mut seen = Vec::new();
+    for item in items {
+        if !seen.contains(&item) {
+            seen.push(item);
+        }
+    }
+    seen
+}
+
+struct SittingOut {
+    listed: Vec<SittingOutSourceView>,
+    failing: usize,
+}
+
+// A rate limit is cider waiting the site out, and a bot challenge parks the source:
+// neither is anything the operator fixes.
+const fn is_a_failure(cause: SourceCause) -> bool {
+    !cause.is_parked() && !matches!(cause, SourceCause::RateLimited)
+}
+
+async fn sources(storage: &Storage, now: Timestamp) -> Result<SittingOut, CiderError> {
+    let streaks = storage.indexer_search_outcomes().streaks().await?;
+    let holding = || {
+        streaks.iter().filter_map(|streak| {
+            streak
+                .sit_out
+                .as_ref()
+                .filter(|run| run.holds(now.as_second()))
+                .map(|run| (streak, run))
+        })
+    };
+    let failing = holding()
+        .filter(|(_streak, run)| is_a_failure(run.cause()))
+        .count();
+    let listed = holding()
+        .filter_map(|(streak, run)| SittingOutSourceView::listed(streak, run, now))
+        .collect();
+    Ok(SittingOut { listed, failing })
+}
+
+async fn failing_clients(storage: &Storage) -> Result<usize, CiderError> {
+    Ok(storage
+        .download_clients()
+        .list()
+        .await?
+        .iter()
+        .filter(|client| client.enabled && client.health == Some(Health::Unhealthy))
+        .count())
+}
+
+async fn review_pending(storage: &Storage) -> Result<Option<ReviewPendingView>, CiderError> {
+    let reviews = storage.scan_review_items();
+    let pending = reviews.count_pending().await?;
+    let Some(count) = NonZeroU64::new(pending) else {
+        return Ok(None);
+    };
+    let labels = reviews
+        .list_pending(REVIEW_LABELS, 0)
+        .await?
+        .iter()
+        .map(review_label)
+        .collect();
+    let run = storage.scan_run().get().await?;
+    let this_scan = match run.started_at {
+        Some(started_at) if run.state == ScanPhase::Running => {
+            reviews.count_pending_since(started_at).await?
+        }
+        _ => 0,
+    };
+    let decided_since_scan = match run.started_at {
+        Some(started_at) => reviews.count_resolved_since(started_at).await?,
+        None => 0,
+    };
+    Ok(Some(ReviewPendingView {
+        count,
+        labels,
+        this_scan,
+        decided_since_scan,
+    }))
+}
+
+// The title the row's parse found (a movie's title, a series', an album's),
+// else its folder or file name.
+fn review_label(row: &ScanReviewItem) -> String {
+    row.parsed_guess.as_ref().map_or_else(
+        || {
+            Path::new(&row.path).file_name().map_or_else(
+                || row.path.clone(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+        |guess| guess.title().to_owned(),
+    )
+}
+
+async fn scan_waiting(
+    storage: &Storage,
+    hub: &EventHub,
+) -> Result<Option<ScanWaitingView>, CiderError> {
+    let run = storage.scan_run().get().await?;
+    if run.state != ScanPhase::Running {
+        return Ok(None);
+    }
+    let roots = hub.scan_roots();
+    let waiting_for = first_seen(roots.iter().filter_map(|root| {
+        if let RootWalk::Waiting {
+            waiting_for: Some(setting),
+        } = root.walk
+        {
+            Some(setting)
+        } else {
+            None
+        }
+    }));
+    if waiting_for.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ScanWaitingView {
+        waiting_for,
+        roots,
+        sent_to_review: run.needs_review,
+    }))
+}
+
+fn grabs_stuck(stuck: &[StuckGrab]) -> Option<GrabsStuckView> {
+    let count = NonZeroUsize::new(stuck.len())?;
+    Some(GrabsStuckView {
+        count,
+        clients: first_seen(stuck.iter().filter_map(|grab| grab.client.clone())),
+        kinds: first_seen(
+            stuck
+                .iter()
+                .filter_map(|grab| grab.target.map(|target| target.kind.into())),
+        ),
+        never_moved: stuck.iter().all(|grab| grab.last_progress_at.is_none()),
+    })
+}
+
+async fn grabs_failed(
+    storage: &Storage,
+    now: Timestamp,
+) -> Result<Option<GrabsFailedView>, CiderError> {
+    let album = storage
+        .grab_history()
+        .outcomes_since((now - OUTCOME_WINDOW).as_second())
+        .await?
+        .album;
+    Ok(
+        NonZeroU32::new(album.failed).map(|albums_failed| GrabsFailedView {
+            albums_failed,
+            albums_imported: album.imported,
+        }),
+    )
+}
+
+async fn hardlinks_unavailable(
+    storage: &Storage,
+    hub: &EventHub,
+) -> Result<Vec<HardlinkUnavailableView>, CiderError> {
+    let accepted: HashSet<i64> = storage
+        .root_folders()
+        .list()
+        .await?
+        .into_iter()
+        .filter(|folder| folder.copies_accepted_at.is_some())
+        .map(|folder| folder.id)
+        .collect();
+    let mut roots: Vec<HardlinkUnavailableView> = Vec::new();
+    for check in hub.hardlinks().into_iter().filter(|check| {
+        check.verdict == HardlinkVerdict::Copies && !accepted.contains(&check.root_folder_id)
+    }) {
+        match roots
+            .iter_mut()
+            .find(|root| root.root_folder_id == check.root_folder_id)
+        {
+            Some(root) => root.clients.push(check.client),
+            None => roots.push(HardlinkUnavailableView {
+                root_folder_id: check.root_folder_id,
+                path: check.root,
+                clients: vec![check.client],
+            }),
+        }
+    }
+    roots.sort_by_key(|root| root.root_folder_id);
+    Ok(roots)
+}
+
+fn movies_missing(
+    movies: &[cider_storage::TrackedMovie],
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    now: Timestamp,
+) -> Option<MoviesMissingView> {
+    let mut count = 0;
+    let mut waiting_for_release = 0;
+    for tracked in movies.iter().filter(|tracked| tracked.movie.monitored) {
+        match crate::movie_routes::handlers::movie_library_state(tracked, downloading, now) {
+            LibraryStateView::Missing => count += 1,
+            LibraryStateView::Upcoming => {
+                count += 1;
+                waiting_for_release += 1;
+            }
+            LibraryStateView::Available | LibraryStateView::Downloading => {}
+        }
+    }
+    NonZeroUsize::new(count).map(|count| MoviesMissingView {
+        count,
+        waiting_for_release,
+    })
+}
+
+async fn albums_missing(
+    storage: &Storage,
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    now: Timestamp,
+) -> Result<Option<AlbumsMissingView>, CiderError> {
+    let albums: Vec<cider_core::Album> = storage
+        .albums()
+        .list_all_with_artist()
+        .await?
+        .into_iter()
+        .map(|listed| listed.album)
+        .filter(|album| album.monitored)
+        .collect();
+    let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
+    let facets = storage.albums().list_track_facets_for_albums(&ids).await?;
+    let count = albums
+        .iter()
+        .filter(|album| {
+            let album_facets = facets.get(&album.id).copied().unwrap_or_default();
+            let is_downloading = downloading.contains(&(GrabTargetKind::Album, album.id));
+            crate::music_routes::view::album_library_state(album, album_facets, is_downloading, now)
+                == LibraryState::Missing
+        })
+        .count();
+    Ok(NonZeroUsize::new(count).map(|count| AlbumsMissingView { count }))
+}
+
+struct MusicCounts {
+    artists: u64,
+    albums: u64,
+}
+
+async fn music_counts(storage: &Storage) -> Result<MusicCounts, CiderError> {
+    Ok(MusicCounts {
+        artists: storage.artists().count().await?,
+        albums: storage.albums().count().await?,
+    })
+}
+
+async fn library_totals(storage: &Storage, movies: usize) -> Result<LibraryTotalsView, CiderError> {
+    let series = storage.series().count().await?;
+    let music = music_counts(storage).await?;
+    let roots = storage
+        .root_folders()
+        .list()
+        .await?
+        .into_iter()
+        .map(|root| root.path)
+        .collect();
+    Ok(LibraryTotalsView {
+        movies,
+        series,
+        artists: music.artists,
+        albums: music.albums,
+        free_bytes: free_bytes(roots).await?,
+    })
+}
+
+// Read on the blocking pool: a hung network mount must not hold a runtime worker.
+async fn free_bytes(roots: Vec<String>) -> Result<u64, CiderError> {
+    let summed = tokio::task::spawn_blocking(move || {
+        free_once_per_store(roots.iter().filter_map(|root| {
+            rustix::fs::stat(root.as_str())
+                .inspect_err(|err| {
+                    tracing::warn!(error = %err, root = root.as_str(), "home: could not stat a root folder");
+                })
+                .ok()
+                .and_then(|stat| {
+                    root_folders::available_bytes(root).map(|available| RootStore {
+                        device: stat.st_dev,
+                        available,
+                    })
+                })
+        }))
+    })
+    .await;
+    match summed {
+        Ok(Some(free)) => Ok(free),
+        Ok(None) => Err(CiderError::Internal(
+            "the root folders' free bytes overflow u64".to_owned(),
+        )),
+        Err(err) => {
+            tracing::error!(error = %err, "home: the free-space read did not complete");
+            Err(CiderError::Internal(
+                "the free-space read did not complete".to_owned(),
+            ))
+        }
+    }
+}
+
+struct RootStore {
+    device: Dev,
+    available: u64,
+}
+
+// Datasets of one ZFS pool and subvolumes of one btrfs volume each report their
+// shared free space under their own device, so equal free bytes mark one store
+// too; two separate filesystems with byte-identical free space count once.
+fn free_once_per_store<T>(stores: T) -> Option<u64>
+where
+    T: IntoIterator<Item = RootStore>,
+{
+    let mut devices = HashSet::new();
+    let mut available = HashSet::new();
+    stores
+        .into_iter()
+        .filter(|store| {
+            let new_device = devices.insert(store.device);
+            let new_available = available.insert(store.available);
+            new_device && new_available
+        })
+        .map(|store| store.available)
+        .try_fold(0_u64, u64::checked_add)
+}
+
+#[cfg(test)]
+mod test {
+    use super::{RootStore, free_once_per_store};
+
+    #[test]
+    fn roots_reporting_the_same_free_bytes_count_them_once() {
+        assert_eq!(
+            Some(14_682_577_436_672),
+            free_once_per_store([store(46, 14_682_577_436_672), store(47, 14_682_577_436_672),]),
+            "two datasets of one pool, each with its own device, share the pool's free space",
+        );
+    }
+
+    #[test]
+    fn roots_on_separate_stores_add_up() {
+        assert_eq!(
+            Some(150),
+            free_once_per_store([store(1, 100), store(2, 50)])
+        );
+    }
+
+    #[test]
+    fn roots_on_one_device_count_it_once() {
+        assert_eq!(
+            Some(100),
+            free_once_per_store([store(1, 100), store(1, 100)])
+        );
+    }
+
+    #[test]
+    fn roots_on_one_device_count_its_first_reading_once() {
+        assert_eq!(
+            Some(100),
+            free_once_per_store([store(1, 100), store(1, 99)]),
+            "two roots on one filesystem read moments apart while something writes",
+        );
+    }
+
+    #[test]
+    fn free_bytes_past_u64_are_none() {
+        assert_eq!(None, free_once_per_store([store(1, u64::MAX), store(2, 1)]));
+    }
+
+    fn store(device: u64, available: u64) -> RootStore {
+        RootStore { device, available }
+    }
+}

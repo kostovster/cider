@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Jeff Mills - The Override Switch (2021) [DSD64]"
+input_file: crates/cider-parser/tests/corpus/music/format-dsd-refused.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Dsd,
+    ),
+    release_group: Some(
+        "DSD64",
+    ),
+    year: Some(
+        2021,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

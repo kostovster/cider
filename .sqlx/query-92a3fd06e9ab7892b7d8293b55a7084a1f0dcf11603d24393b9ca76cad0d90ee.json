@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT release_mb_id AS \"release_mb_id?: String\" FROM albums WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "release_mb_id?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "release_mb_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "92a3fd06e9ab7892b7d8293b55a7084a1f0dcf11603d24393b9ca76cad0d90ee"
+}

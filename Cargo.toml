@@ -1,0 +1,177 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/ciderd",
+    "crates/cider-api",
+    "crates/cider-common",
+    "crates/cider-core",
+    "crates/cider-download",
+    "crates/cider-events",
+    "crates/cider-http",
+    "crates/cider-import",
+    "crates/cider-indexers",
+    "crates/cider-mediaserver",
+    "crates/cider-metadata",
+    "crates/cider-parser",
+    "crates/cider-requests",
+    "crates/cider-search",
+    "crates/cider-storage",
+    "crates/cider-test-support",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.69.0"
+edition = "2024"
+rust-version = "1.95"
+repository = "https://github.com/kostovster/cider"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+# Shared external dependency versions land here as later milestones require them.
+# Every external dependency is pulled with default-features = false
+# and the required features named explicitly.
+
+anyhow = { version = "1", default-features = false, features = ["std"] }
+# Lock-free atomic `Arc` swap holding cider-events' webhook-bus registrations,
+# which a webhook write refreshes while deliveries read them.
+arc-swap = { version = "1", default-features = false }
+async-trait = { version = "0.1", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "macros", "tokio"] }
+bytes = { version = "1.10", default-features = false }
+clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
+# windows-1251 (cp1251) decoding for the RuTracker private tracker, whose result
+# pages are not UTF-8. Pure-Rust; no default features are needed —
+# only the static `WINDOWS_1251` decoder is used.
+encoding_rs = { version = "0.8", default-features = false, features = ["alloc"] }
+insta = { version = "1.43", default-features = false, features = ["glob"] }
+jiff = { version = "0.2.43", default-features = false, features = ["std"] }
+# Audio-tag reader for the music import pipeline. Pulls disc / track
+# numbers and the MusicBrainz release-group id from ID3v2 (MP3) and Vorbis
+# comments (FLAC / Ogg) so a music file's slot is resolved from its tags, not
+# just its name. Every format reader (ID3v2, Vorbis, FLAC, MP4) is compiled
+# unconditionally in lofty 0.24; the only `default` feature is ID3v2 zlib
+# decompression, which cider's tags do not use — so default-features = false
+# keeps the graph minimal while still reading every container cider imports.
+lofty = { version = "0.24", default-features = false }
+# The `log` facade, consumed only from ciderd's [dev-dependencies]: a test
+# emits records through the tracing-log bridge the production subscriber
+# installs. Already in the graph via lofty and tracing-log.
+log = { version = "0.4", default-features = false }
+mime_guess = { version = "2", default-features = false }
+proptest = { version = "1", default-features = false, features = ["std"] }
+quick-xml = { version = "0.41", default-features = false }
+# Used only by the RuTracker adapter to port Jackett's Cyrillic
+# season/episode → SxxEyy title normalisation. rust-lang crate, clean under
+# cargo-deny. Unicode features are required for the `\p{Cyrillic}` / `\b` classes.
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls", "cookies", "multipart"] }
+rust-embed = { version = "8", default-features = false, features = ["interpolate-folder-path"] }
+# The FFT of cider-import's audio fingerprint; scalar only.
+rustfft = { version = "6.4", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite-bundled", "macros", "migrate", "runtime-tokio"] }
+serde = { version = "1", default-features = false, features = ["derive"] }
+serde_json = { version = "1", default-features = false }
+strsim = { version = "0.11", default-features = false }
+# Pure-Rust audio decoding for cider-import's audio fingerprint: the containers
+# and codecs cider imports (FLAC, MP3, AAC and ALAC in MP4, WAV, Ogg Vorbis),
+# plus the ID3v2 reader so an MP3's frames are found behind its tag. No Opus
+# decoder exists, so an Opus file has no fingerprint.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "alac", "flac", "id3v2", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+tempfile = { version = "3", default-features = false }
+thiserror = { version = "2", default-features = false }
+# Pure-Rust, fxhash-free HTML parser for private-tracker scraping adapters.
+# Chosen over `scraper` because scraper pulls
+# `selectors` → `fxhash`, which trips RUSTSEC-2025-0057 and fails `cargo deny`.
+# SIMD acceleration is an opt-in nightly-only feature we do not enable.
+tl = { version = "0.7", default-features = false }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+# WebSocket client used only by cider-api's `/ws` handshake tests — consumed
+# solely from `[dev-dependencies]`, never a normal dep of any crate. Pinned to
+# the same major axum's `ws` feature already pulls transitively, so it adds no
+# new crate to the shipped (non-dev) graph.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std", "async-await"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.6", default-features = false, features = ["trace"] }
+tracing = { version = "0.1", default-features = false }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "smallvec", "std", "tracing-log"] }
+# NFKD decomposition for the accent fold the music import's title match and the
+# album search share: an accent on one side only, or one side decomposed, must
+# not split a word. Already in the graph
+# through sqlx's stringprep; the `std` default feature is unused.
+unicode-normalization = { version = "0.1", default-features = false }
+url = { version = "2", default-features = false }
+utoipa = { version = "5", default-features = false, features = ["macros"] }
+# The CloudEvents envelope `id` and the tag a qBittorrent add carries. Only the v4
+# generator is used; no default features (std/serde pulled per-crate if needed).
+uuid = { version = "1", default-features = false, features = ["v4"] }
+wiremock = { version = "0.6", default-features = false }
+# Wipes secrets on drop. A normal dependency of cider-common, whose
+# `SecretString` compiles with every feature off; it has no dependency itself.
+zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+
+# Admin-auth dependencies. All optional, gated behind cider-common's
+# `auth` feature; a plain build of any crate pulls none of them.
+# `argon2` brings `password-hash` (PHC parsing + SaltString) transitively.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash", "std"] }
+hmac = { version = "0.12", default-features = false }
+# `sha2` 0.10 (digest 0.10 trait family) is the pair `hmac` 0.12 type-checks
+# against; the existing `sha2 = "0.11"` above (digest 0.11) is incompatible with
+# `hmac` 0.12, so the HMAC-SHA256 api-key path takes a renamed 0.10 key.
+sha2-hmac = { package = "sha2", version = "0.10", default-features = false }
+subtle = { version = "2.6", default-features = false }
+# At-rest secret encryption. Gated behind cider-common's
+# `crypto` feature; `getrandom` supplies the OS CSPRNG for nonce + key material.
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "getrandom"] }
+ipnet = { version = "2.12", default-features = false, features = ["std"] }
+parking_lot = { version = "0.12", default-features = false }
+base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+opt-level = 3
+
+[profile.release-dbg]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+
+# ---- Workspace-wide lint policy ----
+#
+# Every member crate opts in via `[lints]\nworkspace = true`.
+# Allow-list entries below carry a one-line rationale; revisit on a quarterly
+# basis or when an allow becomes structurally wrong.
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused = { level = "deny", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+
+# Restriction-tier lints we want everywhere — these are stricter than pedantic.
+unwrap_used = "deny"
+expect_used = "deny"
+as_conversions = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+# Allow-list (with rationale per entry).
+module_name_repetitions = "allow"  # public re-exports often legitimately repeat the module name
+missing_errors_doc = "allow"       # `# Errors` only where the caller needs it (contract-only doc comments)
+missing_panics_doc = "allow"       # `# Panics` only where the caller needs it (contract-only doc comments)
+must_use_candidate = "allow"       # too noisy on builders + small constructors; revisit
+multiple_crate_versions = "allow"  # transitively pulled crates often duplicate; out of our control
+doc_markdown = "allow"             # high false-positive rate on product names (OpenAPI, SQLite, ...); revisit if a real-bug example surfaces
+missing_const_for_fn = "allow"     # nursery lint, false-positives on str helpers (eq_ignore_ascii_case is not yet const-stable in 1.95)

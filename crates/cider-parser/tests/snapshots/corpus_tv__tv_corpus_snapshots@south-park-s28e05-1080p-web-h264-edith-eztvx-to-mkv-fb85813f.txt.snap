@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "South.Park.S28E05.1080p.WEB.h264-EDITH[EZTVx.to].mkv"
+input_file: crates/cider-parser/tests/corpus/tv/south-park-s28e05-1080p-web-h264-edith-eztvx-to-mkv-fb85813f.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        28,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

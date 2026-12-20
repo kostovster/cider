@@ -1,0 +1,34 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Past.Lives.2023.KOREAN.1080p.WEB-DL.DDP5.1.x264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/past-lives-2023-korean-1080p-web-dl-ddp5-1-x264-evo-529f6801.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2023,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                Korean,
+            },
+            multi: false,
+            original: false,
+            dubbed: false,
+        },
+    ),
+}

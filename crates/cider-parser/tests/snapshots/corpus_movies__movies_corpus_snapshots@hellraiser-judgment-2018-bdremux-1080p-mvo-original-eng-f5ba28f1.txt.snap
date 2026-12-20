@@ -1,0 +1,30 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "Восставший из ада: Приговор / Hellraiser: Judgment [2018, США, ужасы, BDRemux 1080p] MVO + ) + Original Eng"
+input_file: crates/cider-parser/tests/corpus/movies/hellraiser-judgment-2018-bdremux-1080p-mvo-original-eng-f5ba28f1.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2018,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {
+                English,
+            },
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

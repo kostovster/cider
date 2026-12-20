@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Nosferatu.2024.IMAX.1080p.WEB-DL.DDP5.1.Atmos.H.264-FLUX
+input_file: crates/cider-parser/tests/corpus/movies/nosferatu-2024-imax-1080p-web-dl-ddp5-1-atmos-h-264-flux-a99967eb.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

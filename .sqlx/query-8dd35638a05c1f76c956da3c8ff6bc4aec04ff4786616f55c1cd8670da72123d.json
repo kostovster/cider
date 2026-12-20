@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO episode_file_episodes (episode_file_id, episode_id)\n             VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "8dd35638a05c1f76c956da3c8ff6bc4aec04ff4786616f55c1cd8670da72123d"
+}

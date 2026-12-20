@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Billie Eilish Hit Me Hard and Soft 2024 MP3 320
+input_file: crates/cider-parser/tests/corpus/music/the_pirate_bay/billie-eilish-hit-me-hard-and-soft-2024-mp3-320-74f7fee0.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    release_group: None,
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

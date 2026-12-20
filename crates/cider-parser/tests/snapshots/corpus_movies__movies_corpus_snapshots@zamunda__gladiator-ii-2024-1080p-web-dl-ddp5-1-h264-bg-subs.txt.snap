@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Gladiator II 2024 1080p WEB-DL DDP5.1 H264 BG-SUBS
+input_file: crates/cider-parser/tests/corpus/movies/zamunda/gladiator-ii-2024-1080p-web-dl-ddp5-1-h264-bg-subs.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "SUBS",
+    ),
+    year: Some(
+        2024,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

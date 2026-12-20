@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: "Bluey (Season 3, Episode 5) - Stickbird 1080p WEB-DL AAC2.0 H.264"
+input_file: crates/cider-parser/tests/corpus/tv/bluey-season-3-episode-5-stickbird-1080p-web-dl-9a24da33.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: None,
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        5,
+    ],
+    language: None,
+}

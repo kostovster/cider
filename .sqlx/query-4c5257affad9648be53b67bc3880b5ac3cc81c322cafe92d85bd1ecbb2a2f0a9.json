@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(*) AS \"count!: u32\" FROM scan_review_item\n               WHERE state <> 'pending' AND resolved_at >= ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4c5257affad9648be53b67bc3880b5ac3cc81c322cafe92d85bd1ecbb2a2f0a9"
+}

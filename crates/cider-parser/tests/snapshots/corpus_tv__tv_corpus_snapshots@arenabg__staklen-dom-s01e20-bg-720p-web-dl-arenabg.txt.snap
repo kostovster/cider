@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Стъклен дом S01E20 BG 720p WEB-DL x264-BNT
+input_file: crates/cider-parser/tests/corpus/tv/arenabg/staklen-dom-s01e20-bg-720p-web-dl-arenabg.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "BNT",
+    ),
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        20,
+    ],
+    language: None,
+}

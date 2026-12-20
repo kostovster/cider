@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO grab_tracks (grab_id, track_id, file)\n             SELECT g.id, t.id, ?3\n               FROM grab_history g JOIN tracks t ON t.album_id = g.album_id\n              WHERE g.id = ?1 AND t.id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "a5a60f0d093a4f66a8fad84ffed14b89ac2811190575c116f9175e91dfc4c1a2"
+}

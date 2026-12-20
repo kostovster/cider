@@ -1,0 +1,29 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Thundercats.2011.S01E06.Journey.to.the.Tower.of.Omens.1080p.WEB-DL.AAC2.0.H.264-iT00NZ
+input_file: crates/cider-parser/tests/corpus/tv/thundercats-2011-s01e06-journey-to-the-tower-of-omens-1080p-web-dl-aac-b219bac5.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "iT00NZ",
+    ),
+    year: Some(
+        2011,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        6,
+    ],
+    language: None,
+}

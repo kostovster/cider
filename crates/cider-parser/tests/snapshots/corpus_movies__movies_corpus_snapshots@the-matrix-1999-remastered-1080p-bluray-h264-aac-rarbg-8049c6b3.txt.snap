@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: The.Matrix.1999.REMASTERED.1080p.BluRay.H264.AAC-RARBG
+input_file: crates/cider-parser/tests/corpus/movies/the-matrix-1999-remastered-1080p-bluray-h264-aac-rarbg-8049c6b3.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: Some(
+        Aac,
+    ),
+    release_group: Some(
+        "RARBG",
+    ),
+    year: Some(
+        1999,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

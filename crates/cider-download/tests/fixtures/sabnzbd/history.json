@@ -1,0 +1,188 @@
+{
+  "history": {
+    "total_size": "137 K",
+    "month_size": "137 K",
+    "week_size": "137 K",
+    "day_size": "137 K",
+    "slots": [
+      {
+        "completed": 1792406030,
+        "name": "Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "None",
+        "report": "",
+        "url": null,
+        "status": "Failed",
+        "nzo_id": "01ddceb5-8866-4b6a-8ea5-fbb2d796aaae",
+        "storage": "/config/Downloads/incomplete/Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "path": "/config/Downloads/incomplete/Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Missing.Movie.2024.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              "1 articles were missing",
+              "Download failed - Not on your server(s) - https://sabnzbd.org/not-complete"
+            ]
+          }
+        ],
+        "downloaded": 0,
+        "completeness": null,
+        "fail_message": "Download failed - Not on your server(s) - https://sabnzbd.org/not-complete",
+        "url_info": "",
+        "bytes": 0,
+        "meta": null,
+        "series": null,
+        "md5sum": "086d85fe673f354b4f5bcdb71480d2e7",
+        "password": null,
+        "duplicate_key": "cider missing movie",
+        "archive": false,
+        "time_added": 1792406030,
+        "size": "0 B",
+        "action_line": "",
+        "loaded": false,
+        "retry": true
+      },
+      {
+        "completed": 1792406024,
+        "name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "None",
+        "report": "",
+        "url": null,
+        "status": "Completed",
+        "nzo_id": "c56be3b3-99a4-4e63-8c5d-fe6737978b06",
+        "storage": "/config/Downloads/complete/cider/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.mkv",
+        "path": "/config/Downloads/incomplete/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              ""
+            ]
+          },
+          {
+            "name": "Servers",
+            "actions": [
+              "stub=4 KB"
+            ]
+          },
+          {
+            "name": "Repair",
+            "actions": [
+              "Trying RAR renamer",
+              "[Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP] No par2 sets"
+            ]
+          },
+          {
+            "name": "Deobfuscate",
+            "actions": [
+              "Deobfuscate renamed 1 file(s)"
+            ]
+          }
+        ],
+        "downloaded": 4400,
+        "completeness": null,
+        "fail_message": "",
+        "url_info": "",
+        "bytes": 4400,
+        "meta": null,
+        "series": null,
+        "md5sum": "56b3dd835683780055731ab9728eceed",
+        "password": null,
+        "duplicate_key": "cider good movie",
+        "archive": false,
+        "time_added": 1792406024,
+        "size": "4 KB",
+        "action_line": "",
+        "loaded": false,
+        "retry": false
+      },
+      {
+        "completed": 1792406018,
+        "name": "Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "None",
+        "report": "",
+        "url": null,
+        "status": "Completed",
+        "nzo_id": "979103e1-9d17-4126-8b44-743df2d49cf7",
+        "storage": "/config/Downloads/complete/cider/Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP",
+        "path": "/config/Downloads/incomplete/Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              ""
+            ]
+          },
+          {
+            "name": "Servers",
+            "actions": [
+              "stub=9 KB"
+            ]
+          },
+          {
+            "name": "Repair",
+            "actions": [
+              "Trying RAR renamer",
+              "[Cider.Pack.Show.S01.1080p.WEB-DL.x264-GRP] No par2 sets"
+            ]
+          }
+        ],
+        "downloaded": 8800,
+        "completeness": null,
+        "fail_message": "",
+        "url_info": "",
+        "bytes": 8800,
+        "meta": null,
+        "series": null,
+        "md5sum": "0f080f2589d909cb76f9dd57a46c71f1",
+        "password": null,
+        "duplicate_key": "cider pack show/1/",
+        "archive": false,
+        "time_added": 1792406018,
+        "size": "9 KB",
+        "action_line": "",
+        "loaded": false,
+        "retry": false
+      }
+    ],
+    "ppslots": 0,
+    "noofslots": 3,
+    "last_history_update": 68,
+    "version": "5.1.3"
+  }
+}

@@ -1,0 +1,41 @@
+[package]
+name = "cider-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Derive serde on the credential model, the movie-library records, and the
+# metadata DTOs so the storage/API layers can (de)serialize them. A plain
+# build derives no serde on cider-core types. `serde/std` brings the `String`
+# impls (the workspace serde is default-features = false); `jiff/serde` and
+# `url/serde` turn on the dated and URL field impls those records need.
+serde = ["dep:serde", "serde/std", "jiff/serde", "url/serde"]
+
+[dependencies]
+# `Timestamp` and `SignedDuration` for the movie records and the availability
+# gate. `serde` is enabled only via this crate's `serde` feature passthrough.
+jiff = { workspace = true }
+serde = { workspace = true, optional = true }
+# Pure string-similarity primitive backing `similarity::jaro_winkler`, promoted
+# here so the album-match gate and the library-scan matcher share
+# one copy. Pure, no I/O — fits cider-core's zero-workspace-dep discipline.
+strsim = { workspace = true }
+thiserror = { workspace = true }
+# NFKD folding for the accent fold the music title agreement and the album
+# search share.
+unicode-normalization = { workspace = true }
+# Poster / backdrop / artwork URLs are typed (`url::Url`).
+url = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# Serde JSON round-trip tests pin the exact stored discriminant strings the
+# storage seeds and JSON columns rely on (run under the `serde` feature).
+serde_json = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

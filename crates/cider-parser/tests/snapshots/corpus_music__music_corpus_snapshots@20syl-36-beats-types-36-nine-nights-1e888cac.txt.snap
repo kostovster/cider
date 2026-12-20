@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: 20syl - 36 (Beats & Types) - 36 - Nine Nights
+input_file: crates/cider-parser/tests/corpus/music/20syl-36-beats-types-36-nine-nights-1e888cac.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

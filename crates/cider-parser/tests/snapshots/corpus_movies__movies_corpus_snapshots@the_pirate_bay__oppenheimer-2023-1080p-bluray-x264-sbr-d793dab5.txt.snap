@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Oppenheimer 2023 1080p BluRay x264-SbR
+input_file: crates/cider-parser/tests/corpus/movies/the_pirate_bay/oppenheimer-2023-1080p-bluray-x264-sbr-d793dab5.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "SbR",
+    ),
+    year: Some(
+        2023,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

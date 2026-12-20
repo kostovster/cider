@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Severance S02E03 2160p ATVP WEB-DL DDP5 1 Atmos DV HDR H 265-FLUX
+input_file: crates/cider-parser/tests/corpus/tv/the_pirate_bay/severance-s02e03-2160p-atvp-web-dl-ddp5-1-atmos-dv-hdr-h-265-681c9557.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R2160p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "FLUX",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        3,
+    ],
+    language: None,
+}

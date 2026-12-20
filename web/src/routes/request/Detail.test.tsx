@@ -1,0 +1,490 @@
+import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router";
+import { http, HttpResponse } from "msw";
+
+import { server } from "@/test/server";
+import { renderWithProviders } from "@/test/render";
+import {
+  apiError,
+  makeMovieBrowseDetail,
+  makeRookieDetail,
+  makeSeriesBrowseDetail,
+} from "@/test/fixtures";
+import { MovieDetail, SeriesDetail } from "@/routes/request/Detail";
+import type { SeriesBrowseDetailView } from "@/lib/requestApi";
+import { classesOf, expectText, surfaceOf } from "@/test/contrast";
+
+function renderAt(path: string | { pathname: string; state: unknown }) {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/request/browse" element={<div>Browse page</div>} />
+      <Route path="/request/browse/movies/:tmdbId" element={<MovieDetail />} />
+      <Route path="/request/browse/series/:tvdbId" element={<SeriesDetail />} />
+      <Route path="/request/me" element={<div>My requests</div>} />
+    </Routes>,
+    [path],
+  );
+}
+
+type Season = SeriesBrowseDetailView["season_states"][number];
+
+function season(number: number, overrides: Partial<Season> = {}): Season {
+  const taken = [overrides.downloaded, overrides.requested, overrides.wanted].some(
+    (flag) => flag === true,
+  );
+  return {
+    number,
+    episode_count: 10,
+    downloaded: false,
+    requested: false,
+    wanted: false,
+    requestable: !taken,
+    ...overrides,
+  };
+}
+
+function serveSeries(detail: SeriesBrowseDetailView) {
+  const posted: unknown[] = [];
+  server.use(
+    http.get(`/api/request/browse/series/${detail.tvdb_id}`, () => HttpResponse.json(detail)),
+    http.post("/api/request/series", async ({ request }) => {
+      posted.push(await request.json());
+      return HttpResponse.json(
+        { id: 1, kind: "series", status: "pending", title: detail.title, season_partial: [] },
+        { status: 201 },
+      );
+    }),
+  );
+  return posted;
+}
+
+const seasonRows = () =>
+  within(screen.getByRole("region", { name: "Seasons" }))
+    .getAllByRole("listitem")
+    .map((row) => row.textContent);
+
+describe("MovieDetail", () => {
+  it("shows the facts, requests the movie, then opens My requests", async () => {
+    const user = userEvent.setup();
+    let posted: unknown = null;
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(makeMovieBrowseDetail()),
+      ),
+      http.post("/api/request/movies", async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json(
+          { id: 1, kind: "movie", status: "pending", title: "Dune: Part Two", season_partial: [] },
+          { status: 201 },
+        );
+      }),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    expect(await screen.findByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
+    expect(screen.getByText(/^Movie · 2024/)).toHaveTextContent(
+      "Movie · 2024 · 166 min · Science Fiction",
+    );
+    await user.click(screen.getByRole("button", { name: "Request movie" }));
+
+    expect(await screen.findByText("My requests")).toBeInTheDocument();
+    expect(posted).toEqual({ tmdb_id: 693134 });
+  });
+
+  it("shows a refused request under its button, with no toast", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(makeMovieBrowseDetail()),
+      ),
+      http.post("/api/request/movies", () =>
+        apiError(409, "conflict", "Someone already requested this."),
+      ),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    await user.click(await screen.findByRole("button", { name: "Request movie" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Someone already requested this.");
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
+
+  it("shows the state of a movie that cannot be requested, in place of the button", async () => {
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(
+          makeMovieBrowseDetail({ state: "requested", requested_by_me: true, requestable: false }),
+        ),
+      ),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    expect(await screen.findByText("You requested")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
+  });
+
+  it("follows a download with its percent and bar", async () => {
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(
+          makeMovieBrowseDetail({
+            state: "downloading",
+            download_progress: 0.62,
+            requestable: false,
+          }),
+        ),
+      ),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    expect(await screen.findByText("Downloading 62%")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Download progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "62",
+    );
+  });
+
+  it("returns to the Browse view the title was opened from", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(makeMovieBrowseDetail()),
+      ),
+    );
+    renderAt({
+      pathname: "/request/browse/movies/693134",
+      state: { from: "/request/browse?kind=movies" },
+    });
+
+    const back = await screen.findByRole("link", { name: "Browse" });
+    expect(back).toHaveAttribute("href", "/request/browse?kind=movies");
+    await user.click(back);
+    expect(await screen.findByText("Browse page")).toBeInTheDocument();
+  });
+
+  it("offers Retry when the title does not load", async () => {
+    server.use(
+      http.get("/api/request/browse/movies/693134", () => apiError(502, "upstream", "down")),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load this title");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("loads the poster through the artwork proxy", async () => {
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(
+          makeMovieBrowseDetail({ poster_url: "https://image.tmdb.org/t/p/original/p.jpg" }),
+        ),
+      ),
+    );
+    const { container } = renderAt("/request/browse/movies/693134");
+
+    await screen.findByRole("heading", { name: "Dune: Part Two" });
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      `/api/artwork?url=${encodeURIComponent("https://image.tmdb.org/t/p/w342/p.jpg")}`,
+    );
+  });
+});
+
+describe("SeriesDetail", () => {
+  it("draws the title page: facts, the whole-series request and the season list", async () => {
+    serveSeries(makeRookieDetail());
+    renderAt("/request/browse/series/204");
+
+    expect(await screen.findByRole("heading", { name: "The Rookie" })).toBeInTheDocument();
+    expect(screen.getByText(/^Series · 2018/)).toHaveTextContent(
+      "Series · 2018 · ABC · 8 seasons · Drama, Crime",
+    );
+    expect(screen.getByRole("button", { name: "Request series" })).toBeInTheDocument();
+    expect(screen.getByText("Seasons 1 to 8, plus new seasons")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose seasons instead" })).toBeInTheDocument();
+    expect(seasonRows()).toEqual([
+      "Seasons135 episodes",
+      "Season 120 episodes",
+      "Season 220 episodes",
+      "Season 314 episodes",
+      "Season 422 episodes",
+      "Season 522 episodes",
+      "Season 610 episodes",
+      "Season 718 episodes",
+      "Season 89 episodes",
+    ]);
+  });
+
+  it("requests the whole series with no season list", async () => {
+    const user = userEvent.setup();
+    const posted = serveSeries(makeRookieDetail());
+    renderAt("/request/browse/series/204");
+
+    await user.click(await screen.findByRole("button", { name: "Request series" }));
+
+    expect(await screen.findByText("My requests")).toBeInTheDocument();
+    expect(posted).toEqual([{ tvdb_id: 204, season_partial: [] }]);
+  });
+
+  it("chooses seasons instead, every regular one ticked and the specials not", async () => {
+    const user = userEvent.setup();
+    const posted = serveSeries(makeRookieDetail());
+    renderAt("/request/browse/series/204");
+
+    await user.click(await screen.findByRole("button", { name: "Choose seasons instead" }));
+    expect(screen.getByRole("checkbox", { name: "Season 1" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Specials" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Request 8 seasons" })).toBeInTheDocument();
+
+    for (const n of [3, 4, 5, 6, 7, 8]) {
+      await user.click(screen.getByRole("checkbox", { name: `Season ${n}` }));
+    }
+    await user.click(screen.getByRole("button", { name: "Request 2 seasons" }));
+
+    await waitFor(() => expect(posted).toEqual([{ tvdb_id: 204, season_partial: [1, 2] }]));
+  });
+
+  it("goes back from choosing to the whole series", async () => {
+    const user = userEvent.setup();
+    serveSeries(makeRookieDetail());
+    renderAt("/request/browse/series/204");
+
+    await user.click(await screen.findByRole("button", { name: "Choose seasons instead" }));
+    await user.click(screen.getByRole("button", { name: "Request the whole series instead" }));
+
+    expect(screen.getByRole("button", { name: "Request series" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("asks by season only once a season is taken, its taken seasons locked and named", async () => {
+    const user = userEvent.setup();
+    const posted = serveSeries(
+      makeSeriesBrowseDetail({
+        state: "partial",
+        season_count: 4,
+        season_states: [
+          season(1, { downloaded: true }),
+          season(2, { requested: true }),
+          season(3, { wanted: true }),
+          season(4),
+        ],
+      }),
+    );
+    renderAt("/request/browse/series/371980");
+
+    expect(await screen.findByRole("button", { name: "Request season 4" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request series" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Request the whole series instead" }),
+    ).not.toBeInTheDocument();
+    for (const [n, note] of [
+      [1, "Downloaded"],
+      [2, "Requested"],
+      [3, "Coming"],
+    ] as const) {
+      const box = screen.getByRole("checkbox", { name: `Season ${n}` });
+      expect(box).toBeDisabled();
+      expect(box.closest("label")).toHaveTextContent(note);
+    }
+    expect(screen.getByText("Coming")).toHaveClass("text-status-upcoming");
+
+    await user.click(screen.getByRole("button", { name: "Request season 4" }));
+    await waitFor(() => expect(posted).toEqual([{ tvdb_id: 371980, season_partial: [4] }]));
+  });
+
+  it("locks a season served as not requestable and withholds the whole series", async () => {
+    serveSeries(
+      makeRookieDetail({
+        season_count: 3,
+        season_states: [season(1), season(2, { requestable: false }), season(3)],
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    expect(await screen.findByRole("button", { name: "Request 2 seasons" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request series" })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Season 2" })).toBeDisabled();
+  });
+
+  it("shows the series state in place of a choice when no season is open", async () => {
+    serveSeries(
+      makeSeriesBrowseDetail({
+        state: "partial",
+        requestable: true,
+        season_states: [season(1, { downloaded: true }), season(2, { wanted: true })],
+      }),
+    );
+    renderAt("/request/browse/series/371980");
+
+    expect(await screen.findByText("In library")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("asks for a season to be ticked once every season is unticked", async () => {
+    const user = userEvent.setup();
+    serveSeries(makeRookieDetail({ season_states: [season(0), season(1), season(2)] }));
+    renderAt("/request/browse/series/204");
+
+    await user.click(await screen.findByRole("button", { name: "Choose seasons instead" }));
+    await user.click(screen.getByRole("checkbox", { name: "Season 1" }));
+    await user.click(screen.getByRole("checkbox", { name: "Season 2" }));
+
+    expect(screen.getByRole("button", { name: "Choose a season" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "Specials" }));
+    expect(screen.getByRole("button", { name: "Request the specials" })).toBeEnabled();
+  });
+
+  it("shows the state of a series that cannot be requested, with no choice", async () => {
+    serveSeries(makeRookieDetail({ state: "have", requestable: false }));
+    renderAt("/request/browse/series/204");
+
+    expect(await screen.findByText("In library")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("shows a refused request under its button", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/request/browse/series/204", () => HttpResponse.json(makeRookieDetail())),
+      http.post("/api/request/series", () => apiError(409, "conflict", "Already requested.")),
+    );
+    renderAt("/request/browse/series/204");
+
+    await user.click(await screen.findByRole("button", { name: "Request series" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Already requested.");
+  });
+
+  it("words a one-season series and one with no season yet", async () => {
+    serveSeries(makeRookieDetail({ tvdb_id: 1, season_states: [season(1)], season_count: 1 }));
+    const view = renderAt("/request/browse/series/1");
+    expect(await screen.findByText("Season 1, plus new seasons")).toBeInTheDocument();
+    view.unmount();
+
+    serveSeries(makeRookieDetail({ tvdb_id: 2, season_states: [], season_count: 0 }));
+    renderAt("/request/browse/series/2");
+    expect(await screen.findByText("Every season as it airs")).toBeInTheDocument();
+  });
+});
+
+describe("SeriesDetail with no season left open", () => {
+  const expectStateOnly = (word: string) => {
+    const seasons = screen.getByRole("region", { name: "Seasons" });
+    const state = screen.getAllByText(word).filter((el) => !seasons.contains(el));
+    expect(state).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Request|Choose/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  };
+
+  it("shows a state or an action for a library series every season of which wants an episode", async () => {
+    // A monitored library series with no file, no download and no request is served this way.
+    const detail = makeSeriesBrowseDetail({
+      state: "missing",
+      monitored: true,
+      requestable: true,
+      season_states: [season(1, { wanted: true }), season(2, { wanted: true })],
+    });
+    serveSeries(detail);
+    renderAt(`/request/browse/series/${detail.tvdb_id}`);
+
+    await screen.findByRole("heading", { name: "Severance" });
+    const seasons = screen.getByRole("region", { name: "Seasons" });
+    const outsideSeasons = [...document.querySelectorAll('[data-visual-part="status"]')].filter(
+      (el) => !seasons.contains(el),
+    );
+    const seasonButtons = within(seasons).queryAllByRole("button");
+    const actions = screen.queryAllByRole("button").filter((b) => !seasonButtons.includes(b));
+    expect(outsideSeasons.length + actions.length).toBeGreaterThan(0);
+  });
+
+  it("reads Coming for a series served missing whose every season wants an episode", async () => {
+    serveSeries(
+      makeRookieDetail({
+        state: "missing",
+        monitored: true,
+        requestable: true,
+        season_states: [0, 1, 2].map((n) => season(n, { wanted: true })),
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    await screen.findByRole("heading", { name: "The Rookie" });
+    expectStateOnly("Coming");
+  });
+
+  it("reads Coming for a series served missing with its specials filed, the rest wanted", async () => {
+    serveSeries(
+      makeRookieDetail({
+        state: "missing",
+        monitored: true,
+        requestable: true,
+        season_states: [
+          season(0, { downloaded: true }),
+          season(1, { wanted: true }),
+          season(2, { wanted: true }),
+        ],
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    await screen.findByRole("heading", { name: "The Rookie" });
+    expectStateOnly("Coming");
+  });
+
+  it.each([
+    ["Requested", { state: "requested", requested_by_me: false }],
+    ["You requested", { state: "requested", requested_by_me: true }],
+  ] as const)("reads %s for a requested series", async (word, served) => {
+    serveSeries(
+      makeRookieDetail({
+        ...served,
+        requestable: false,
+        season_states: [season(1, { requested: true }), season(2, { requested: true })],
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    await screen.findByRole("heading", { name: "The Rookie" });
+    expectStateOnly(word);
+  });
+
+  it("follows a downloading series with its percent and bar", async () => {
+    serveSeries(
+      makeRookieDetail({
+        state: "downloading",
+        download_progress: 0.4,
+        requestable: false,
+        season_states: [season(1, { wanted: true }), season(2, { requested: true })],
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    await screen.findByRole("heading", { name: "The Rookie" });
+    expectStateOnly("Downloading 40%");
+    expect(screen.getByRole("progressbar", { name: "Download progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "40",
+    );
+  });
+});
+
+describe("Portal detail palette A contrast", () => {
+  it("keeps the facts, the whole-series line and each season note at AA", async () => {
+    serveSeries(
+      makeRookieDetail({
+        season_states: [season(1), season(2, { downloaded: true }), season(3, { wanted: true })],
+        state: "partial",
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    const facts = await screen.findByText(/^Series · 2018/);
+    expectText("facts", classesOf(facts), surfaceOf(facts));
+    for (const word of ["Downloaded", "Coming"]) {
+      const note = screen.getByText(word);
+      expectText(`${word} season note`, classesOf(note), surfaceOf(note));
+    }
+  });
+});

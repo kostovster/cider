@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Black.Panther.Wakanda.Forever.2022.1080p.WEB-DL.DDP5.1.x264-EVO
+input_file: crates/cider-parser/tests/corpus/movies/black-panther-wakanda-forever-2022-1080p-web-dl-ddp5-1-x264-evo-15eb071b.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "EVO",
+    ),
+    year: Some(
+        2022,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

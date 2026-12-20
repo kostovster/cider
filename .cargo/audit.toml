@@ -1,0 +1,22 @@
+# cargo-audit scans Cargo.lock, which records optional dependencies that no
+# build activates. cargo-deny (the gate in `cargo xtask deny`) walks the real
+# resolve graph instead, which is why it passes on both advisories below while
+# this scanner flags them. Neither crate is compiled into any cider artifact:
+# `cargo tree --workspace --all-features -e normal,build,dev` contains zero
+# occurrences of either.
+#
+# Re-verify with that command before extending this list. An entry here must
+# name why the crate is unreachable, not merely that it is inconvenient.
+
+[advisories]
+ignore = [
+  # quinn-proto: reachable only through `quinn`, which reqwest pulls in for its
+  # QUIC/HTTP3 path. The workspace pins reqwest with `default-features = false`
+  # and names only json/gzip/rustls-tls/cookies/multipart, so no QUIC transport
+  # is built. Drop this if HTTP3 is ever enabled.
+  "RUSTSEC-2026-0185",
+
+  # rsa: reachable only through `sqlx-mysql`. cider is SQLite-only;
+  # the MySQL driver is never activated. Drop this if a MySQL backend is added.
+  "RUSTSEC-2023-0071",
+]

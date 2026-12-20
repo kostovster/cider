@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Floating Points - Shadows EP - 04 - ARP3
+input_file: crates/cider-parser/tests/corpus/music/floating-points-shadows-ep-04-arp3-3f7a3945.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

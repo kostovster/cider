@@ -1,0 +1,54 @@
+//! The [`RequestOps`] composite port — the object-safe seam the request /
+//! admin handlers build a `cider_requests::RequestService` from.
+//!
+//! Handlers extract `Option<Arc<dyn RequestOps>>` from `ApiState`. `None` means
+//! no metadata provider is configured, and the request endpoints answer `503`.
+
+use std::sync::Arc;
+
+use cider_common::error::CiderError;
+use cider_events::{EventBus, LibraryPublisher};
+use cider_requests::{RequestLibrary, RequestMetadata, RequestService};
+use cider_storage::Storage;
+
+/// The reason the request portal refuses while no metadata provider is
+/// configured, naming the setting that enables it.
+pub(crate) const PORTAL_DISABLED: &str =
+    "request portal disabled: set a TMDB API key in Settings → Media servers";
+
+/// The request-orchestration collaborators the request / admin handlers need,
+/// bundled behind one object-safe port.
+pub trait RequestOps: Send + Sync {
+    /// The metadata-existence port (TMDB title lookup).
+    fn metadata(&self) -> &dyn RequestMetadata;
+    /// The library-add port (add an approved target, monitored).
+    fn library(&self) -> &dyn RequestLibrary;
+    /// The library-change publish port a successful approval add pushes a
+    /// `library.update` frame through.
+    fn library_publisher(&self) -> &dyn LibraryPublisher;
+}
+
+/// Extract the wired [`RequestOps`], or a fail-closed `503` when no metadata
+/// provider is configured.
+///
+/// # Errors
+/// Returns [`CiderError::Unavailable`] when `ops` is `None`.
+pub fn require_request_ops(
+    ops: Option<&Arc<dyn RequestOps>>,
+) -> Result<&Arc<dyn RequestOps>, CiderError> {
+    ops.ok_or(CiderError::Unavailable(PORTAL_DISABLED))
+}
+
+pub(crate) fn request_service<'a>(
+    storage: &'a Storage,
+    bus: &'a EventBus,
+    ops: &'a Arc<dyn RequestOps>,
+) -> RequestService<'a> {
+    RequestService::new(
+        storage,
+        bus,
+        ops.metadata(),
+        ops.library(),
+        ops.library_publisher(),
+    )
+}

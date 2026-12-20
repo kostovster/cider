@@ -1,0 +1,73 @@
+# Rust
+/target
+/**/target
+**/*.rs.bk
+*.pdb
+Cargo.lock.bak
+
+# Frontend
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vite/
+**/.vite/
+*.tsbuildinfo
+.pnpm-store/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# OS
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Local config / secrets
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+
+# Local runtime / data
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+/snapshots/
+/tmp/
+
+# Claude Code session state
+/.claude
+
+# Private files: they lie in the maintainer's checkout and are not part of the source
+/CLAUDE.md
+/RUNBOOK.md
+/docs/*
+!/docs/openapi.snapshot.json
+/ops
+/web/visual
+/web/src/components/README.md
+/crates/**/README.md
+/.ignore
+
+# Test artifacts
+coverage/
+*.profraw
+*.profdata
+tarpaulin-report.html
+
+# Build artifacts that should never land in git
+*.so
+*.dylib
+*.dll

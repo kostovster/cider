@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "[iPhone] / The Departed (Martin Scorsese) [2006, HDRip, 480x200]"
+input_file: crates/cider-parser/tests/corpus/movies/the-departed-2006-hdrip-480x200-iphone-379a0036.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        2006,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

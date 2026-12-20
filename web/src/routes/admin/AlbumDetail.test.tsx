@@ -1,0 +1,603 @@
+import { describe, expect, it, vi } from "vitest";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Link, Route, Routes } from "react-router";
+import { http, HttpResponse } from "msw";
+import type { PathParams } from "msw";
+import { Toaster } from "sonner";
+
+import type {
+  AcquisitionGate,
+  AcquisitionStatusView,
+  AlbumDetailView,
+  SetAlbumMonitoredRequest,
+} from "@/lib/api";
+import { server } from "@/test/server";
+import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
+import {
+  apiError,
+  makeAcquisitionStatus,
+  makeAlbumPageMockup,
+  makeQueueItem,
+  makeReleaseSearch,
+  makeSearchMissingView as tally,
+} from "@/test/fixtures";
+import { cellTexts, renderMusicInShell, stubDesktop } from "@/test/music";
+import { Where } from "@/test/where";
+import { AlbumDetail } from "@/routes/admin/AlbumDetail";
+
+const NOW = new Date();
+const MOCKUP = makeAlbumPageMockup(NOW);
+const ALBUM = MOCKUP.detail.album;
+const TITLE = ALBUM.title;
+
+function serveAlbum({
+  detail = MOCKUP.detail,
+  acquisition = MOCKUP.acquisition,
+}: { detail?: AlbumDetailView; acquisition?: AcquisitionStatusView } = {}) {
+  const reads = { album: 0, files: 0, acquisition: 0 };
+  const id = detail.album.id;
+  server.use(
+    http.get(`/api/albums/${id}`, () => {
+      reads.album += 1;
+      return HttpResponse.json(detail);
+    }),
+    http.get(`/api/albums/${id}/files`, () => {
+      reads.files += 1;
+      return HttpResponse.json(MOCKUP.files);
+    }),
+    http.get(`/api/albums/${id}/acquisition`, () => {
+      reads.acquisition += 1;
+      return HttpResponse.json(acquisition);
+    }),
+  );
+  return reads;
+}
+
+function renderAlbum(queryClient?: QueryClient) {
+  return renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/admin/albums/:id" element={<AlbumDetail />} />
+        <Route path="/admin/artists/:id" element={<p>Artist page</p>} />
+      </Routes>
+      <Where />
+      <Toaster />
+    </>,
+    [`/admin/albums/${ALBUM.id}`],
+    queryClient === undefined ? {} : { queryClient },
+  );
+}
+
+async function loaded() {
+  return screen.findByRole("heading", { level: 1, name: TITLE });
+}
+
+describe("AlbumDetail header", () => {
+  it("names the album, its type, year, artist and monitoring", async () => {
+    stubDesktop();
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    const crumbs = screen.getAllByRole("link", { name: "The 2 Bears" });
+    expect(crumbs.map((link) => link.getAttribute("href"))).toEqual([
+      "/admin/artists/1",
+      "/admin/artists/1",
+    ]);
+    expect(screen.getByRole("banner")).toHaveTextContent("Single · 2012 · The 2 Bears · Monitored");
+  });
+
+  it.each([
+    ["desktop", stubDesktop],
+    ["phone", () => undefined],
+  ])("reads the album's state as one word on the %s", async (_layout, stubLayout) => {
+    stubLayout();
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByText("Missing")).toBeInTheDocument();
+    expect(
+      within(banner).queryByText(/track 1 is missing|track 1 missing/),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ state: "available" as const, have_track_count: 5 }, "Complete"],
+    [{ state: "missing" as const }, "Missing"],
+    [{ state: "upcoming" as const, released_at: "2099-11-27T12:00:00Z" }, "Upcoming"],
+    [{ state: "upcoming" as const, track_count: 0, have_track_count: 0 }, "Upcoming"],
+  ])("reads the served state %o as %s", async (album, word) => {
+    stubDesktop();
+    serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, ...album } } });
+    renderAlbum();
+
+    await loaded();
+    expect(within(screen.getByRole("banner")).getByText(word)).toBeInTheDocument();
+  });
+
+  it("adds a running download's percent to its word", async () => {
+    serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, state: "downloading" } } });
+    const sockets: { send: (data: string) => void }[] = [];
+    renderMusicInShell(`/admin/albums/${ALBUM.id}`, (client) => sockets.push(client));
+
+    await loaded();
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    const item = makeQueueItem({
+      progress: 0.45,
+      state: { kind: "downloading" },
+      album_id: ALBUM.id,
+    });
+    act(() => sockets[0]?.send(JSON.stringify({ type: "queue.update", payload: [item] })));
+
+    expect(
+      await within(screen.getByRole("banner")).findByText("Downloading 45%"),
+    ).toBeInTheDocument();
+  });
+
+  const HELD: readonly (readonly [string, AcquisitionGate[], RegExp])[] = [
+    [
+      "a backoff",
+      [
+        {
+          kind: "failure_backoff",
+          consecutive_failures: 3,
+          last_failed_at: NOW.toISOString(),
+          until: "2099-11-27T12:00:00Z",
+        },
+      ],
+      /grabs failed in a row/,
+    ],
+    ["an open grab", [{ kind: "open_grab" }], /A grab is waiting/],
+    ["a scheduled next search", [], /^Next search /],
+  ];
+
+  it.each(HELD)("shows no line under the state word for %s", async (_hold, gates, gone) => {
+    stubDesktop();
+    serveAlbum({ acquisition: { ...MOCKUP.acquisition, verdict: "waiting", gates } });
+    renderAlbum();
+
+    await loaded();
+    await screen.findByText(/^Searched · /);
+    const banner = screen.getByRole("banner");
+    expect(within(banner).queryByText(gone)).not.toBeInTheDocument();
+  });
+
+  it("keeps the note that cider stopped watching the album, under its state word", async () => {
+    serveAlbum({
+      detail: {
+        ...MOCKUP.detail,
+        album: { ...ALBUM, monitored: false, auto_unmonitored_at: "2099-10-01T12:00:00Z" },
+      },
+    });
+    renderAlbum();
+
+    await loaded();
+    const banner = screen.getByRole("banner");
+    expect(
+      await within(banner).findByText("Stopped watching on 1 Oct 2099: best quality reached"),
+    ).toBeInTheDocument();
+    expect(within(banner).getByText("Missing")).toBeInTheDocument();
+  });
+
+  it("reads an unmonitored album's served state, with nothing about searching", async () => {
+    stubDesktop();
+    serveAlbum({
+      detail: { ...MOCKUP.detail, album: { ...ALBUM, monitored: false } },
+      acquisition: { ...MOCKUP.acquisition, verdict: "not_monitored" },
+    });
+    renderAlbum();
+
+    await loaded();
+    await screen.findByText(/^Searched · /);
+    const banner = screen.getByRole("banner");
+    expect(banner).toHaveTextContent("Unmonitored");
+    expect(within(banner).getByText("Missing")).toBeInTheDocument();
+    expect(within(banner).queryByText(/Next search/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed read of the search status as an alert under the state word", async () => {
+    serveAlbum();
+    server.use(
+      http.get(`/api/albums/${ALBUM.id}/acquisition`, () =>
+        apiError(500, "internal", "database is locked"),
+      ),
+    );
+    renderAlbum();
+
+    await loaded();
+    expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
+    expect(within(screen.getByRole("banner")).getByText("Missing")).toBeInTheDocument();
+  });
+});
+
+describe("AlbumDetail tracks", () => {
+  it("lists every track with its file state, time, format and size from lg", async () => {
+    stubDesktop();
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    const table = await screen.findByRole("table");
+    const [head, ...rows] = within(table).getAllByRole("row");
+    expect(
+      within(head ?? table)
+        .getAllByRole("columnheader")
+        .map((cell) => cell.textContent),
+    ).toEqual(["#", "Title", "File", "Time", "Format", "Size", "Actions"]);
+    expect(rows.map((row) => cellTexts(row))).toEqual([
+      ["1", "Take a Look Around", "Missing", "5:16", "None", "None", ""],
+      [
+        "2",
+        "Take a Look Around (The 2 Bears vs. House of House remix)",
+        "Available",
+        "6:55",
+        "MP3-320",
+        "16.8 MB",
+        "",
+      ],
+      [
+        "3",
+        "Take a Look Around (The Wild Geese Swedger dub)",
+        "Available",
+        "7:10",
+        "MP3-320",
+        "17.5 MB",
+        "",
+      ],
+      [
+        "4",
+        "Take a Look Around (The Wild Geese Totally Swedged Out)",
+        "Available",
+        "6:50",
+        "MP3-320",
+        "16.6 MB",
+        "",
+      ],
+      ["5", "Take a Look Around (Caze Nove mix)", "Available", "6:40", "MP3-320", "16.2 MB", ""],
+    ]);
+    expect(screen.getByText("/music/The 2 Bears/Take a Look Around (Remixes) (2012)")).toHaveClass(
+      "font-mono",
+    );
+  });
+
+  it("searches the album's releases from the missing track's row", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.post(`/api/artists/1/albums/${ALBUM.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([])),
+      ),
+      http.get("/api/artists/1", () =>
+        HttpResponse.json({ ...MOCKUP.detail, artist: { quality_profile_id: 1 } }),
+      ),
+      http.get("/api/quality-profiles", () => HttpResponse.json([])),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderAlbum();
+
+    await loaded();
+    expect(await screen.findAllByRole("button", { name: /^Find releases: / })).toHaveLength(1);
+    await user.click(
+      await screen.findByRole("button", { name: "Find releases: Take a Look Around" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
+  });
+
+  it("Find releases opens a dialog named Releases over '<album> · <artist>'", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.post(`/api/artists/1/albums/${ALBUM.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([])),
+      ),
+      http.get("/api/artists/1", () =>
+        HttpResponse.json({ ...MOCKUP.detail, artist: { quality_profile_id: 1 } }),
+      ),
+      http.get("/api/quality-profiles", () => HttpResponse.json([])),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "More album actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Find releases" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
+  });
+
+  it("deletes one track's file from its row's menu", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Track actions: Take a Look Around (Caze Nove mix)",
+      }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete file" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Delete this file?" });
+    expect(
+      within(dialog).getByText("05 - Take a Look Around (Caze Nove mix).mp3"),
+    ).toBeInTheDocument();
+  });
+
+  it("marks Home and the calendar stale once a track's file delete went through", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.delete(`/api/albums/${ALBUM.id}/files/:fileId`, () =>
+        HttpResponse.json({ blocklisted: false, blocklist_unresolved: false }),
+      ),
+    );
+    const queryClient = clientHoldingHome();
+    renderAlbum(queryClient);
+
+    await loaded();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Track actions: Take a Look Around (Caze Nove mix)",
+      }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete file" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this file?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete file" }));
+
+    await waitFor(() =>
+      expect(staleHomeReads(queryClient)).toEqual({ home: true, calendar: true }),
+    );
+  });
+
+  it("puts each track's state word in its colour on line 2 on the phone", async () => {
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    const rows = within(await screen.findByRole("list", { name: "Tracks" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "1Take a Look AroundMissing · 5:16",
+      "2Take a Look Around (The 2 Bears vs. House of House remix)Available · 6:55 · MP3-320 · 16.8 MB",
+      "3Take a Look Around (The Wild Geese Swedger dub)Available · 7:10 · MP3-320 · 17.5 MB",
+      "4Take a Look Around (The Wild Geese Totally Swedged Out)Available · 6:50 · MP3-320 · 16.6 MB",
+      "5Take a Look Around (Caze Nove mix)Available · 6:40 · MP3-320 · 16.2 MB",
+    ]);
+    expect(within(rows[0] ?? document.body).getByText("Missing")).toHaveClass(
+      "text-status-missing",
+    );
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Find releases: / })).not.toBeInTheDocument();
+  });
+
+  it("shows a failed read of the files in the tracks band, with Retry", async () => {
+    serveAlbum();
+    server.use(
+      http.get(`/api/albums/${ALBUM.id}/files`, () => apiError(500, "internal", "disk is gone")),
+    );
+    renderAlbum();
+
+    await loaded();
+    expect(await screen.findByText("disk is gone")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+});
+
+describe("AlbumDetail history", () => {
+  it("says so when nothing has been searched, grabbed or imported yet", async () => {
+    serveAlbum({
+      detail: { ...MOCKUP.detail, history: [] },
+      acquisition: makeAcquisitionStatus({ last_search_at: null, last_outcome: null }),
+    });
+    renderAlbum();
+
+    await loaded();
+    expect(
+      await screen.findByText("Nothing has been searched, grabbed or imported for this album yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("lists the last search, then the album's served History lines", async () => {
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    const history = await screen.findByText("Searched · nothing found");
+    const lines = within(history.closest("ul") ?? document.body).getAllByRole("listitem");
+    expect(lines.map((line) => line.firstChild?.textContent)).toEqual([
+      "Searched · nothing found",
+      "Imported 4 tracks",
+    ]);
+  });
+});
+
+describe("AlbumDetail actions", () => {
+  it("runs Search missing for the album and confirms it in a toast", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.post(`/api/albums/${ALBUM.id}/search-missing`, () =>
+        HttpResponse.json(tally({ grabbed: 1 })),
+      ),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Search missing" }));
+
+    expect(await screen.findByText(`Grabbed ${TITLE}`)).toBeInTheDocument();
+  });
+
+  it("shows a failed search under the header, not in a toast", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.post(`/api/albums/${ALBUM.id}/search-missing`, () =>
+        HttpResponse.json(tally({ errored: 1 })),
+      ),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Search missing" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
+    expect(screen.queryByText(new RegExp(`for ${TITLE}`))).not.toBeInTheDocument();
+  });
+
+  it("does not show one album's failed search under another album's header", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const other: AlbumDetailView = {
+      ...MOCKUP.detail,
+      album: { ...ALBUM, id: ALBUM.id + 100, title: "Another Album" },
+    };
+    serveAlbum();
+    serveAlbum({ detail: other });
+    server.use(
+      http.post(`/api/albums/${ALBUM.id}/search-missing`, () =>
+        HttpResponse.json(tally({ errored: 1 })),
+      ),
+    );
+    renderWithProviders(
+      <>
+        <Routes>
+          <Route path="/admin/albums/:id" element={<AlbumDetail />} />
+        </Routes>
+        <Link to={`/admin/albums/${ALBUM.id}`}>go A</Link>
+        <Link to={`/admin/albums/${other.album.id}`}>go B</Link>
+      </>,
+      [`/admin/albums/${other.album.id}`],
+    );
+    await screen.findByRole("heading", { level: 1, name: "Another Album" });
+    await user.click(screen.getByRole("link", { name: "go A" }));
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Search missing" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
+
+    await user.click(screen.getByRole("link", { name: "go B" }));
+
+    await screen.findByRole("heading", { level: 1, name: "Another Album" });
+    expect(screen.queryByText("The search failed.")).not.toBeInTheDocument();
+  });
+
+  it("switches monitoring off from the Monitored button", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    const sent: SetAlbumMonitoredRequest[] = [];
+    server.use(
+      http.patch<PathParams, SetAlbumMonitoredRequest>(
+        `/api/artists/1/albums/${ALBUM.id}`,
+        async ({ request }) => {
+          sent.push(await request.json());
+          return HttpResponse.json({ ...ALBUM, monitored: false });
+        },
+      ),
+    );
+    renderAlbum();
+
+    await loaded();
+    const monitored = screen.getByRole("button", { name: "Monitored" });
+    expect(monitored).toHaveAttribute("aria-pressed", "true");
+    await user.click(monitored);
+
+    await waitFor(() => expect(sent).toEqual([{ monitored: false }]));
+  });
+
+  it("opens the manual import at the album's downloads", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(http.get(`/api/albums/${ALBUM.id}/manual-import`, () => HttpResponse.json([])));
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Manual import" }));
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("deletes the album from its menu and returns to the artist", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.delete(`/api/albums/${ALBUM.id}`, () => new HttpResponse(null, { status: 204 })),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "More album actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete album" }));
+    const dialog = await screen.findByRole("dialog", { name: `Delete ${TITLE}?` });
+    await user.click(within(dialog).getByRole("button", { name: "Delete album" }));
+
+    expect(await screen.findByText("Artist page")).toBeInTheDocument();
+  });
+
+  it("holds Monitored in the menu on the phone, beside Search missing and Manual import", async () => {
+    const user = userEvent.setup();
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    expect(screen.getByRole("button", { name: "Manual import" })).toHaveClass("size-11");
+    await user.click(screen.getByRole("button", { name: "More album actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Stop monitoring" })).toBeInTheDocument();
+  });
+});
+
+describe("AlbumDetail live refresh", () => {
+  it("makes no request on a timer, and re-reads when a music frame says the library changed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let socket: { send: (data: string) => void } | null = null;
+    const reads = serveAlbum();
+    renderMusicInShell(`/admin/albums/${ALBUM.id}`, (client) => {
+      socket = client;
+    });
+
+    await loaded();
+    await waitFor(() => expect(reads).toEqual({ album: 1, files: 1, acquisition: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(reads).toEqual({ album: 1, files: 1, acquisition: 1 });
+
+    await waitFor(() => expect(socket).not.toBeNull());
+    act(() =>
+      socket?.send(
+        JSON.stringify({
+          type: "library.update",
+          payload: { media_type: "music", action: "changed", id: 1 },
+        }),
+      ),
+    );
+    await waitFor(() => expect(reads).toEqual({ album: 2, files: 2, acquisition: 2 }));
+  });
+});
+
+describe("old album links", () => {
+  it.each([[`/admin/artists/1?album=${ALBUM.id}`], [`/admin/albums/${ALBUM.id}`]])(
+    "open the album page from %s",
+    async (entry) => {
+      serveAlbum();
+      renderMusicInShell(entry);
+
+      expect(await loaded()).toBeInTheDocument();
+    },
+  );
+});

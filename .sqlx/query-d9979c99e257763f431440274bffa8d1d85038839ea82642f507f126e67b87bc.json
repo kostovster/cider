@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT track_id AS \"track_id?: i64\", file\n                 FROM grab_tracks WHERE grab_id = ?1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "track_id?: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_tracks",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "name": "file",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_tracks",
+            "name": "file"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "d9979c99e257763f431440274bffa8d1d85038839ea82642f507f126e67b87bc"
+}

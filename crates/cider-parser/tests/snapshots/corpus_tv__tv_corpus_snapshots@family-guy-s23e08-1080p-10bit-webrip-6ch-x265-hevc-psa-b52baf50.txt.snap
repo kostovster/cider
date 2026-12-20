@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Family.Guy.S23E08.1080p.10bit.WEBRip.6CH.x265.HEVC-PSA
+input_file: crates/cider-parser/tests/corpus/tv/family-guy-s23e08-1080p-10bit-webrip-6ch-x265-hevc-psa-b52baf50.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebRip,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "PSA",
+    ),
+    year: None,
+    season: Some(
+        23,
+    ),
+    episodes: [
+        8,
+    ],
+    language: None,
+}

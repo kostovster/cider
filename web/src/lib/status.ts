@@ -1,0 +1,685 @@
+/**
+ * The status vocabulary: every status the UI shows is a `ChipStatus`, a tone and
+ * its word, built here from what the server serves and rendered by `StatusChip`.
+ */
+
+import type {
+  AdminRequestView,
+  AlbumListItemView,
+  ArtistView,
+  EpisodeView,
+  HardlinkStateView,
+  LibraryState,
+  MovieView,
+  RootFolderView,
+  SearchResultView,
+  SeriesView,
+  SourceCauseView,
+  TrackView,
+} from "@/lib/api";
+import {
+  formatAgo,
+  formatCount,
+  formatCountOf,
+  formatDayMonth,
+  formatUnixDayMonth,
+  MS_PER_SECOND,
+  upperFirst,
+  wholePercent,
+} from "@/lib/format";
+import { searchResultWord } from "@/lib/musicMeta";
+import type { ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
+import type { MovieCardView, RequestView, SeriesBrowseDetailView } from "@/lib/requestApi";
+import { unreachable } from "@/lib/utils";
+
+/** The six status tones. `off` (not monitored, disabled, not checked) draws a hollow dot. */
+export type StatusTone = "available" | "missing" | "failed" | "downloading" | "upcoming" | "off";
+
+/** How a settings row's reason line reads: a failure in red, or no failure (`off`) muted. */
+export type ReasonTone = Extract<StatusTone, "failed" | "off">;
+
+/** The text colour class of each status tone. */
+export const TONE_TEXT: Readonly<Record<StatusTone, string>> = {
+  available: "text-status-available",
+  missing: "text-status-missing",
+  failed: "text-status-failed",
+  downloading: "text-status-downloading",
+  upcoming: "text-status-upcoming",
+  off: "text-muted-foreground",
+};
+
+declare const minted: unique symbol;
+
+/** A status as its tone and its word. Only this module's mappers build one. */
+export type ChipStatus = {
+  readonly tone: StatusTone;
+  readonly word: string;
+  readonly [minted]: true;
+};
+
+function chip(tone: StatusTone, word: string): ChipStatus {
+  return { tone, word } as ChipStatus;
+}
+
+type Entry = { readonly tone: StatusTone; readonly word: string };
+
+type ServedState = LibraryState | TrackView["state"];
+
+function percentSuffix(progress: number | null | undefined): string {
+  return progress == null ? "" : ` ${wholePercent(progress)}%`;
+}
+
+const SERVED_STATE = {
+  available: { tone: "available", word: "Available" },
+  missing: { tone: "missing", word: "Missing" },
+  downloading: { tone: "downloading", word: "Downloading" },
+  upcoming: { tone: "upcoming", word: "Upcoming" },
+  optional: { tone: "off", word: "Optional" },
+} as const satisfies Record<ServedState, Entry>;
+
+/**
+ * The chip of a served library `state`. `word` replaces the state's own word; `progress`
+ * (0–1) adds the percent to a downloading state's word.
+ */
+export function libraryChip(
+  state: ServedState,
+  { word, progress }: { word?: string; progress?: number | null } = {},
+): ChipStatus {
+  const entry = SERVED_STATE[state];
+  const percent = state === "downloading" ? percentSuffix(progress) : "";
+  return chip(entry.tone, word ?? `${entry.word}${percent}`);
+}
+
+const UNMONITORED: Entry = { tone: "off", word: "Unmonitored" };
+
+// Upcoming ignores `progress`, as libraryChip adds a percent to Downloading alone.
+function listChip(
+  item: { state: LibraryState; monitored: boolean },
+  {
+    available,
+    missing,
+    progress,
+  }: { available?: string; missing: string; progress: number | null },
+): ChipStatus {
+  if (!item.monitored) {
+    return chip(UNMONITORED.tone, UNMONITORED.word);
+  }
+  switch (item.state) {
+    case "available":
+      return libraryChip("available", available === undefined ? {} : { word: available });
+    case "missing":
+      return libraryChip("missing", { word: missing });
+    case "downloading":
+    case "upcoming":
+      return libraryChip(item.state, { progress });
+    default:
+      return unreachable(item.state, `Unhandled library state: ${String(item.state)}`);
+  }
+}
+
+/**
+ * The chip of an artist in the music list: Unmonitored while no album is monitored,
+ * else its served state, Complete for available and "N incomplete" for missing, where
+ * `incomplete` counts its missing albums; `progress` (0–1) adds its percent to Downloading.
+ */
+export function artistChip(
+  artist: Pick<ArtistView, "state" | "monitored">,
+  { incomplete, progress }: { incomplete: number; progress: number | null },
+): ChipStatus {
+  return listChip(artist, {
+    available: "Complete",
+    missing: `${formatCount(incomplete)} incomplete`,
+    progress,
+  });
+}
+
+/**
+ * The chip of an album in the music list: Unmonitored for an unmonitored album, else
+ * its served state, Complete for available and "N of M tracks" for missing.
+ */
+export function albumChip(
+  album: Pick<AlbumListItemView, "state" | "monitored" | "have_track_count" | "track_count">,
+): ChipStatus {
+  return listChip(album, {
+    available: "Complete",
+    missing: `${formatCount(album.have_track_count)} of ${formatCount(album.track_count)} tracks`,
+    progress: null,
+  });
+}
+
+/**
+ * The chip of a series in the series list: Unmonitored for an unmonitored series, else
+ * its served state, "N missing" for missing; `progress` (0–1) adds its percent to Downloading.
+ */
+export function seriesChip(
+  series: Pick<SeriesView, "state" | "monitored" | "missing_episodes">,
+  { progress }: { progress: number | null },
+): ChipStatus {
+  return listChip(series, { missing: `${formatCount(series.missing_episodes)} missing`, progress });
+}
+
+/** The chip of an episode's file: Not monitored for an unmonitored episode with no file, else its served state. */
+export function episodeChip(
+  episode: Pick<EpisodeView, "state" | "monitored" | "has_file">,
+): ChipStatus {
+  return !episode.has_file && !episode.monitored
+    ? chip("off", "Not monitored")
+    : libraryChip(episode.state);
+}
+
+/**
+ * The chip of a movie held for its release: the day searching starts on the
+ * upcoming tone, or "No date" while no date is known.
+ */
+export function releaseDayChip(
+  gate: NonNullable<MovieView["release_gate"]>,
+  nowMs: number = Date.now(),
+): ChipStatus {
+  return gate.opens_at === null
+    ? chip("off", "No date")
+    : chip("upcoming", formatDayMonth(gate.opens_at, nowMs));
+}
+
+const PORTAL_STATE = {
+  have: { tone: "available", word: "In library" },
+  partial: { tone: "available", word: "In library" },
+  downloading: { tone: "downloading", word: "Downloading" },
+  requested: { tone: "upcoming", word: "Requested" },
+  in_library: { tone: "upcoming", word: "Coming" },
+  missing: null,
+} as const satisfies Record<MovieCardView["state"], Entry | null>;
+
+/**
+ * The chip of a portal title's served state, or `null` for a requestable title. The
+ * caller's own request reads You requested; `download_progress` adds the percent to
+ * Downloading.
+ */
+export function portalChip(
+  title: Pick<MovieCardView, "state" | "requested_by_me" | "download_progress">,
+): ChipStatus | null {
+  const entry = PORTAL_STATE[title.state];
+  if (entry === null) {
+    return null;
+  }
+  if (title.state === "requested" && title.requested_by_me) {
+    return chip(entry.tone, "You requested");
+  }
+  const percent = title.state === "downloading" ? percentSuffix(title.download_progress) : "";
+  return chip(entry.tone, `${entry.word}${percent}`);
+}
+
+/**
+ * The state of a portal series with no season left open: its title's chip, or Coming for
+ * one served `missing`, every season of which then still wants an episode.
+ */
+export function closedSeriesChip(
+  series: Pick<SeriesBrowseDetailView, "state" | "requested_by_me" | "download_progress">,
+): ChipStatus {
+  return portalChip(series) ?? chip(PORTAL_STATE.in_library.tone, PORTAL_STATE.in_library.word);
+}
+
+/**
+ * The note of a season in the portal series detail's season list, or `null` for a season
+ * still open to request: Downloaded, Requested, or Coming for a season that still wants an
+ * episode, on the tone of the matching title state.
+ */
+export function portalSeasonChip(
+  season: Pick<
+    SeriesBrowseDetailView["season_states"][number],
+    "downloaded" | "requested" | "wanted"
+  >,
+): ChipStatus | null {
+  if (season.downloaded) {
+    return chip(PORTAL_STATE.have.tone, "Downloaded");
+  }
+  if (season.requested) {
+    return chip(PORTAL_STATE.requested.tone, PORTAL_STATE.requested.word);
+  }
+  if (season.wanted) {
+    return chip(PORTAL_STATE.in_library.tone, PORTAL_STATE.in_library.word);
+  }
+  return null;
+}
+
+const HEALTH = {
+  healthy: { tone: "available", word: "Healthy" },
+  unhealthy: { tone: "failed", word: "Unhealthy" },
+} as const satisfies Record<string, Entry>;
+
+function isServedHealth(health: string): health is keyof typeof HEALTH {
+  return Object.hasOwn(HEALTH, health);
+}
+
+/**
+ * The chip of an indexer's or download client's served health; `null` (never probed)
+ * reads Unknown, and an unrecognised string keeps its own word on the missing tone.
+ */
+export function healthChip(health: string | null | undefined): ChipStatus {
+  if (!health) {
+    return chip("off", "Unknown");
+  }
+  if (isServedHealth(health)) {
+    return chip(HEALTH[health].tone, HEALTH[health].word);
+  }
+  return chip("missing", upperFirst(health));
+}
+
+/** The chip of a `/test` probe: its message on the probe's tone. */
+export function probeChip(result: NormalizedProbe): ChipStatus {
+  const tone = result.ok ? "available" : result.tone === undefined ? "failed" : "missing";
+  return chip(tone, result.message);
+}
+
+/** Where a connection check stands: nothing set up to check, running, or its probe's verdict. */
+export type ConnectionCheck =
+  | { readonly state: "unset" }
+  | { readonly state: "checking" }
+  | { readonly state: "probed"; readonly result: NormalizedProbe };
+
+const CONNECTION_WORDS = {
+  server: { unset: "Not connected", ok: "Connected", failed: "Can't connect" },
+  source: { unset: "Not set up", ok: "Healthy", failed: "Failing" },
+} as const;
+
+/**
+ * The chip of a media server (`server`) or metadata source (`source`) on Settings ›
+ * Media servers: a server not set up reads Not connected, a source Not set up.
+ */
+export function connectionChip(
+  check: ConnectionCheck,
+  kind: keyof typeof CONNECTION_WORDS,
+): ChipStatus {
+  const words = CONNECTION_WORDS[kind];
+  switch (check.state) {
+    case "unset":
+      return chip(kind === "server" ? "off" : "missing", words.unset);
+    case "checking":
+      return chip("off", "Checking");
+    case "probed":
+      return check.result.ok ? chip("available", words.ok) : chip("failed", words.failed);
+    default:
+      return unreachable(check, `Unknown connection check: ${JSON.stringify(check)}`);
+  }
+}
+
+/** A settings fact the page computes from its own reads (a count, a configured part). */
+export function factChip(tone: "available" | "missing" | "failed", word: string): ChipStatus {
+  return chip(tone, word);
+}
+
+/** A resource the operator switched off. */
+export const DISABLED: ChipStatus = chip("off", "Disabled");
+
+const SIT_OUT = {
+  rate_limited: { tone: "missing", word: "Slowed down" },
+  timed_out: { tone: "failed", word: "Benched" },
+  challenged: { tone: "missing", word: "Parked" },
+  auth_refused: { tone: "failed", word: "Login refused" },
+  unreachable: { tone: "failed", word: "Unreachable" },
+  malformed: { tone: "failed", word: "Unreadable" },
+  failed: { tone: "failed", word: "Unhealthy" },
+  blocked: { tone: "failed", word: "Not allowed" },
+} as const satisfies Record<SourceCauseView, Entry>;
+
+/** The chip of an indexer sitting out the searches, by why it sits out. */
+export function sitOutChip(cause: SourceCauseView): ChipStatus {
+  return chip(SIT_OUT[cause].tone, SIT_OUT[cause].word);
+}
+
+/** A release on the download blocklist. */
+export const BLOCKLISTED: ChipStatus = chip("failed", "Blocklisted");
+
+/** A profile this client cannot edit (a kind or release type it does not know). */
+export const CANT_EDIT: ChipStatus = chip("failed", "Can't edit");
+
+/** A track that already holds a file, which a manual import leaves in place. */
+export const KEEPS_ITS_FILE: ChipStatus = chip("available", "Keeps its file");
+
+/** A scan review candidate an Adopt was refused for. */
+export const REFUSED: ChipStatus = chip("failed", "Refused");
+
+/** The session the operator is using now. */
+export const THIS_DEVICE: ChipStatus = chip("available", "This device");
+
+const HARDLINK = {
+  linked: { tone: "available", word: "Hardlinks", short: "Hardlinks" },
+  copies: { tone: "missing", word: "Imports copy", short: "Copies" },
+  copies_accepted: { tone: "off", word: "Copies accepted", short: "Accepted" },
+  untested: { tone: "off", word: "Not tested", short: "Not tested" },
+} as const satisfies Record<HardlinkStateView, Entry & { readonly short: string }>;
+
+/** How imports from one download client land in a root folder; `short` is the phone's word. */
+export function hardlinkChip(
+  state: HardlinkStateView,
+  { short = false }: { short?: boolean } = {},
+): ChipStatus {
+  const entry = HARDLINK[state];
+  return chip(entry.tone, short ? entry.short : entry.word);
+}
+
+// The worst check names the root: a copy nobody accepted, then a pair not tested.
+const HARDLINK_RANK = [
+  "copies",
+  "untested",
+  "copies_accepted",
+  "linked",
+] as const satisfies readonly HardlinkStateView[];
+
+/**
+ * How imports land in a root folder, from its worst check; accepted copies carry the
+ * day they were accepted unless `dated` is false. `null` before any check covers it.
+ */
+export function rootFolderChip(
+  folder: RootFolderView,
+  { dated = true, nowMs = Date.now() }: { dated?: boolean; nowMs?: number } = {},
+): ChipStatus | null {
+  const states = new Set(folder.hardlink.map((check) => check.state));
+  const worst = HARDLINK_RANK.find((state) => states.has(state));
+  if (worst === undefined) {
+    return null;
+  }
+  const accepted = folder.copies_accepted_at;
+  return worst === "copies_accepted" && accepted !== null && dated
+    ? chip("off", `Copies, accepted ${formatUnixDayMonth(accepted, nowMs)}`)
+    : hardlinkChip(worst);
+}
+
+const SCAN_STATE = {
+  idle: { tone: "off", word: "Not run yet" },
+  running: { tone: "downloading", word: "Running" },
+  paused: { tone: "missing", word: "Paused" },
+  completed: { tone: "available", word: "Completed" },
+  cancelled: { tone: "off", word: "Cancelled" },
+  failed: { tone: "failed", word: "Failed" },
+} as const satisfies Record<string, Entry>;
+
+function isServedScanState(state: string): state is keyof typeof SCAN_STATE {
+  return Object.hasOwn(SCAN_STATE, state);
+}
+
+/** The chip of a library scan's served lifecycle `state`. */
+export function scanChip(state: string): ChipStatus {
+  if (!isServedScanState(state)) {
+    throw new Error(`unknown scan state: ${state}`);
+  }
+  return chip(SCAN_STATE[state].tone, SCAN_STATE[state].word);
+}
+
+type RequestProgress =
+  NonNullable<AdminRequestView["progress"]> | NonNullable<RequestView["progress"]>;
+type AwaitedRelease = NonNullable<
+  Extract<RequestProgress, { kind: "waiting_for_release" }>["release"]
+>;
+
+const SEARCH_END = {
+  grabbed: { tone: "downloading", word: "Grabbed" },
+  no_results: { tone: "missing", word: "Nothing found" },
+  all_identity_rejected: { tone: "missing", word: "Nothing found" },
+  unconfirmed: { tone: "missing", word: "Nothing found" },
+  all_refused: { tone: "missing", word: "Nothing found" },
+  all_blocklisted: { tone: "missing", word: "Nothing found" },
+  all_judged: { tone: "missing", word: "Nothing found" },
+  no_capable_client: { tone: "missing", word: "Nothing found" },
+  availability_blocked: { tone: "missing", word: "Nothing found" },
+  sources_unavailable: { tone: "missing", word: "Not searched" },
+  search_error: { tone: "failed", word: "Failed" },
+  grab_error: { tone: "failed", word: "Failed" },
+  unwanted_mid_search: { tone: "missing", word: "Nothing found" },
+  unreached: { tone: "missing", word: "Nothing found" },
+} as const satisfies Record<SearchResultView["reason"], Entry>;
+
+/** An awaited release in a sentence: "digital release". */
+export const AWAITED_RELEASE = {
+  cinema: "cinema release",
+  digital: "digital release",
+  physical: "physical release",
+  digital_and_physical: "digital and physical release",
+} as const satisfies Record<AwaitedRelease, string>;
+
+/**
+ * What a request's status line reports, for the order the queue lists it in:
+ * `search_failed` is a movie whose last search found nothing it could grab.
+ */
+export type RequestCondition =
+  | "pending"
+  | "declined"
+  | "approved"
+  | "search_failed"
+  | "not_in_library"
+  | "searching"
+  | "downloading"
+  | "seasons"
+  | "waiting_to_air"
+  | "waiting_for_release"
+  | "release_undated"
+  | "not_released"
+  | "available";
+
+/** A request's status line and the condition it reports. */
+export interface RequestLine {
+  readonly status: ChipStatus;
+  readonly condition: RequestCondition;
+}
+
+function line({
+  tone,
+  word,
+  condition,
+}: {
+  tone: StatusTone;
+  word: string;
+  condition: RequestCondition;
+}): RequestLine {
+  return { status: chip(tone, word), condition };
+}
+
+const SEASONS = { one: "season", many: "seasons" } as const;
+
+type Reading = Entry & { readonly sentence: string; readonly condition: RequestCondition };
+
+function searchingReading(
+  progress: Extract<RequestProgress, { kind: "searching" }>,
+  nowMs: number,
+): Reading {
+  const searched =
+    progress.last_search_at === null
+      ? null
+      : formatAgo(
+          Math.floor(Date.parse(progress.last_search_at) / MS_PER_SECOND),
+          nowMs,
+        ).toLowerCase();
+  if (progress.outcome === null) {
+    const sentence = searched === null ? "Not searched yet" : `Searched ${searched}`;
+    return { tone: "off", word: "Searching", sentence, condition: "searching" };
+  }
+  // The requester's answer names only how the search ended, without its releases.
+  const reason = typeof progress.outcome === "string" ? progress.outcome : progress.outcome.reason;
+  const ended = searchResultWord(reason);
+  if (reason === "grabbed") {
+    return {
+      ...SEARCH_END[reason],
+      sentence: searched === null ? ended : `${ended} ${searched}`,
+      condition: "searching",
+    };
+  }
+  return {
+    ...SEARCH_END[reason],
+    sentence: searched === null ? ended : `${ended}, searched ${searched}`,
+    condition: "search_failed",
+  };
+}
+
+function waitingReading({
+  progress,
+  year,
+  nowMs,
+}: {
+  progress: Extract<RequestProgress, { kind: "waiting_for_release" }>;
+  year: number | null | undefined;
+  nowMs: number;
+}): Reading {
+  const release = progress.release === null ? "release" : AWAITED_RELEASE[progress.release];
+  if (progress.on !== null) {
+    return {
+      tone: "upcoming",
+      word: "Waiting",
+      sentence: `Waiting for ${release} on ${formatDayMonth(progress.on, nowMs)}`,
+      condition: "waiting_for_release",
+    };
+  }
+  if (year != null && year > new Date(nowMs).getFullYear()) {
+    return {
+      tone: "off",
+      word: "Not released",
+      sentence: `Not released, expected ${year}`,
+      condition: "not_released",
+    };
+  }
+  return {
+    tone: "upcoming",
+    word: "Waiting",
+    sentence: `Waiting for ${release}, no date yet`,
+    condition: "release_undated",
+  };
+}
+
+function toAirReading(
+  progress: Extract<RequestProgress, { kind: "waiting_to_air" }>,
+  nowMs: number,
+): Reading {
+  const sentence =
+    progress.on === null
+      ? "Waiting to air, no date yet"
+      : `Waiting to air on ${formatDayMonth(progress.on, nowMs)}`;
+  return { tone: "upcoming", word: "Waiting", sentence, condition: "waiting_to_air" };
+}
+
+function reading({
+  progress,
+  year,
+  nowMs,
+}: {
+  progress: Exclude<RequestProgress, { kind: "available" }>;
+  year: number | null | undefined;
+  nowMs: number;
+}): Reading {
+  switch (progress.kind) {
+    case "downloading":
+      return {
+        tone: "downloading",
+        word: "Downloading",
+        sentence: `Downloading, ${wholePercent(progress.progress)}%`,
+        condition: "downloading",
+      };
+    case "waiting_for_release":
+      return waitingReading({ progress, year, nowMs });
+    case "waiting_to_air":
+      return toAirReading(progress, nowMs);
+    case "searching":
+      return searchingReading(progress, nowMs);
+    case "seasons": {
+      const sentence = `${progress.complete} of ${formatCountOf(progress.requested, SEASONS)} complete`;
+      return progress.complete === 0
+        ? { tone: "off", word: "Searching", sentence, condition: "searching" }
+        : { tone: "downloading", word: "Partly downloaded", sentence, condition: "seasons" };
+    }
+    default:
+      return unreachable(progress, `Unhandled request progress: ${JSON.stringify(progress)}`);
+  }
+}
+
+type RequestAudience = "operator" | "requester";
+
+const AVAILABLE_WORD = {
+  operator: "Available since",
+  requester: "In library since",
+} as const satisfies Record<RequestAudience, string>;
+
+function availableLine({
+  progress,
+  nowMs,
+  audience,
+}: {
+  progress: Extract<RequestProgress, { kind: "available" }>;
+  nowMs: number;
+  audience: RequestAudience;
+}): RequestLine {
+  const seasons =
+    progress.seasons === null || progress.seasons === 0
+      ? ""
+      : ` · ${formatCountOf(progress.seasons, SEASONS)}`;
+  return line({
+    tone: "available",
+    word: `${AVAILABLE_WORD[audience]} ${formatDayMonth(progress.since, nowMs)}${seasons}`,
+    condition: "available",
+  });
+}
+
+function progressLine({
+  progress,
+  year,
+  nowMs,
+  audience,
+}: {
+  progress: RequestProgress;
+  year: number | null | undefined;
+  nowMs: number;
+  audience: RequestAudience;
+}): RequestLine {
+  if (progress.kind === "available") {
+    return availableLine({ progress, nowMs, audience });
+  }
+  const { tone, word, sentence, condition } = reading({ progress, year, nowMs });
+  return line({ tone, word: audience === "operator" ? word : sentence, condition });
+}
+
+type RequestLineSubject =
+  | {
+      readonly audience: "operator";
+      readonly request: Pick<AdminRequestView, "status" | "year" | "progress" | "library_id">;
+    }
+  | {
+      readonly audience: "requester";
+      readonly request: Pick<RequestView, "status" | "year" | "progress">;
+    };
+
+function unservedLine(subject: RequestLineSubject): RequestLine | null {
+  if (subject.audience === "requester") {
+    return line({ tone: "upcoming", word: "Approved", condition: "approved" });
+  }
+  return subject.request.library_id == null
+    ? line({ tone: "missing", word: "Not in library", condition: "not_in_library" })
+    : null;
+}
+
+/**
+ * A request's status line: by its `status` while pending or declined, else from its served
+ * `progress`, a sentence for the requester and one word for the operator (Available keeps its
+ * day); with none served, Approved for the requester, Not in library or `null` for the operator.
+ */
+export function requestLine(
+  subject: RequestLineSubject,
+  nowMs: number = Date.now(),
+): RequestLine | null {
+  const { request, audience } = subject;
+  if (request.status === "pending") {
+    return line({ tone: "upcoming", word: "Waiting for approval", condition: "pending" });
+  }
+  if (request.status === "declined") {
+    return line({ tone: "failed", word: "Declined", condition: "declined" });
+  }
+  if (request.progress == null) {
+    return unservedLine(subject);
+  }
+  return progressLine({ progress: request.progress, year: request.year, nowMs, audience });
+}
+
+/**
+ * The note for an item cider stopped watching on its own — a grab's import
+ * brought it to its quality profile's cutoff, so it was unmonitored —
+ * from its served `auto_unmonitored_at`: "Stopped watching on
+ * 1 Oct: best quality reached".
+ */
+export function stoppedWatchingText(at: string, nowMs: number = Date.now()): string {
+  return `Stopped watching on ${formatDayMonth(at, nowMs)}: best quality reached`;
+}

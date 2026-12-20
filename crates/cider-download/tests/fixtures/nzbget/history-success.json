@@ -1,0 +1,145 @@
+{
+  "version": "1.1",
+  "id": 1,
+  "result": [
+    {
+      "ID": 20,
+      "Name": "Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "RemainingFileCount": 0,
+      "RetryData": false,
+      "HistoryTime": 1792406496,
+      "Status": "SUCCESS/HEALTH",
+      "Log": [],
+      "NZBID": 20,
+      "NZBName": "Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/completed/cider/Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "FinalDir": "/downloads/completed/cider-moved/Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "SUCCESS",
+      "ScriptStatus": "SUCCESS",
+      "DeleteStatus": "NONE",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 22015,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 5,
+      "SuccessArticles": 5,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": false,
+      "DownloadedSizeLo": 21675,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 0,
+      "PostTotalTimeSec": 1,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 20,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "CiderMove:",
+          "Value": "yes"
+        },
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [
+        {
+          "Name": "CiderMove",
+          "Status": "SUCCESS"
+        }
+      ],
+      "ServerStats": [
+        {
+          "ServerID": 1,
+          "SuccessArticles": 5,
+          "FailedArticles": 0
+        }
+      ]
+    },
+    {
+      "ID": 3,
+      "Name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "RemainingFileCount": 0,
+      "RetryData": false,
+      "HistoryTime": 1792406136,
+      "Status": "SUCCESS/HEALTH",
+      "Log": [],
+      "NZBID": 3,
+      "NZBName": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "NZBNicename": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "Kind": "NZB",
+      "URL": "",
+      "NZBFilename": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+      "DestDir": "/downloads/completed/cider/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+      "FinalDir": "",
+      "Category": "cider",
+      "ParStatus": "NONE",
+      "ExParStatus": "NONE",
+      "UnpackStatus": "NONE",
+      "MoveStatus": "SUCCESS",
+      "ScriptStatus": "NONE",
+      "DeleteStatus": "NONE",
+      "MarkStatus": "NONE",
+      "UrlStatus": "NONE",
+      "FileSizeLo": 4400,
+      "FileSizeHi": 0,
+      "FileSizeMB": 0,
+      "FileCount": 1,
+      "MinPostTime": 1700000000,
+      "MaxPostTime": 1700000000,
+      "TotalArticles": 1,
+      "SuccessArticles": 1,
+      "FailedArticles": 0,
+      "Health": 1000,
+      "CriticalHealth": 1000,
+      "DupeKey": "",
+      "DupeScore": 0,
+      "DupeMode": "SCORE",
+      "Deleted": false,
+      "DownloadedSizeLo": 4374,
+      "DownloadedSizeHi": 0,
+      "DownloadedSizeMB": 0,
+      "DownloadTimeSec": 0,
+      "PostTotalTimeSec": 2,
+      "ParTimeSec": 0,
+      "RepairTimeSec": 0,
+      "UnpackTimeSec": 0,
+      "MessageCount": 18,
+      "ExtraParBlocks": 0,
+      "Parameters": [
+        {
+          "Name": "*Unpack:",
+          "Value": "yes"
+        }
+      ],
+      "ScriptStatuses": [],
+      "ServerStats": [
+        {
+          "ServerID": 1,
+          "SuccessArticles": 1,
+          "FailedArticles": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums SET monitored = 1\n                 WHERE id = ?1 AND monitored = 0 AND left_out_of_discography = 0\n                   AND (SELECT kind FROM activity_event\n                        WHERE subject_kind = 'album' AND subject_id = ?1\n                          AND kind IN ('auto_unmonitored', 'remonitored')\n                        ORDER BY id DESC LIMIT 1) = 'auto_unmonitored'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "029d1d2e676d22825726135860e62726f9a482957f4134c6d49f5f28e6295bb9"
+}

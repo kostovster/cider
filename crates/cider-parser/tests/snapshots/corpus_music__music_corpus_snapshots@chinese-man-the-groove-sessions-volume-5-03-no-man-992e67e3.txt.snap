@@ -1,0 +1,15 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Chinese Man - The Groove Sessions, Volume 5 - 03 - No Man"
+input_file: crates/cider-parser/tests/corpus/music/chinese-man-the-groove-sessions-volume-5-03-no-man-992e67e3.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

@@ -1,0 +1,17 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Mark Farina - Mushroom Jazz 2 - 15 - [untitled]"
+input_file: crates/cider-parser/tests/corpus/music/mark-farina-mushroom-jazz-2-15-untitled-a412cb53.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    release_group: Some(
+        "untitled",
+    ),
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

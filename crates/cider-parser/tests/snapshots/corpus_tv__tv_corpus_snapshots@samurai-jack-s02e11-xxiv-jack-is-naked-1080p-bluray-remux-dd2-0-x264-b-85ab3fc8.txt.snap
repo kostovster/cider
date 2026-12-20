@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Samurai.Jack.S02E11.XXIV.Jack.Is.Naked.1080p.BluRay.Remux.DD2.0.x264.-BTN
+input_file: crates/cider-parser/tests/corpus/tv/samurai-jack-s02e11-xxiv-jack-is-naked-1080p-bluray-remux-dd2-0-x264-b-85ab3fc8.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRayRemux,
+    ),
+    audio_codec: Some(
+        Ac3,
+    ),
+    release_group: Some(
+        "BTN",
+    ),
+    year: None,
+    season: Some(
+        2,
+    ),
+    episodes: [
+        11,
+    ],
+    language: None,
+}

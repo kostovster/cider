@@ -1,0 +1,21 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Classic TV Public Domain S01E01 The Beverly Hillbillies 480p
+input_file: crates/cider-parser/tests/corpus/tv/internet_archive/classic-tv-public-domain-s01e01-the-beverly-hillbillies-480p-c038004c.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R480p,
+    ),
+    source: None,
+    audio_codec: None,
+    release_group: None,
+    year: None,
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO deleted_release_groups (artist_id, mb_id, merged_into) SELECT artist_id, mb_id, ?2 FROM albums WHERE id = ?1 AND mb_id IS NOT NULL ON CONFLICT (artist_id, mb_id) DO UPDATE SET merged_into = excluded.merged_into",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ec544460c10535e6562e844cf1d911bc0984dd5b6b3811d5dcda76d8e50a55d5"
+}

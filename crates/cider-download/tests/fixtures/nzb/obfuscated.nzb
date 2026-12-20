@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd">
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <head>
+  <meta type="title">Example.Show.S01.1080p.WEB-DL.H264-GRP</meta>
+  <meta type="password">example-password</meta>
+ </head>
+ <file poster="7f3c9a1e@example.invalid" date="1700000200" subject="[1/5] - &quot;5d41402abc4b2a76b9719d911017c592&quot; yEnc (1/2) 1048576">
+  <groups><group>alt.binaries.boneless</group></groups>
+  <segments><segment bytes="739625" number="1">ob1a.c4ca4238a0b9@news.example.invalid</segment><segment bytes="380226" number="2">ob1b.c81e728d9d4c@news.example.invalid</segment></segments>
+ </file>
+ <file poster="7f3c9a1e@example.invalid" date="1700000200" subject="[2/5] - &quot;7d793037a0760186574b0282f2f435e7&quot; yEnc (1/2) 1048576">
+  <groups><group>alt.binaries.boneless</group></groups>
+  <segments><segment bytes="739625" number="1">ob2a.eccbc87e4b5c@news.example.invalid</segment><segment bytes="380226" number="2">ob2b.a87ff679a2f3@news.example.invalid</segment></segments>
+ </file>
+ <file poster="7f3c9a1e@example.invalid" date="1700000200" subject="[3/5] - &quot;9e107d9d372bb6826bd81d3542a419d6&quot; yEnc (1/1) 524288">
+  <groups><group>alt.binaries.boneless</group></groups>
+  <segments><segment bytes="569110" number="1">ob3a.e4da3b7fbbce@news.example.invalid</segment></segments>
+ </file>
+ <file poster="7f3c9a1e@example.invalid" date="1700000200" subject="[4/5] - &quot;e4d909c290d0fb1ca068ffaddf22cbd0.par2&quot; yEnc (1/1) 20480">
+  <groups><group>alt.binaries.boneless</group></groups>
+  <segments><segment bytes="21540" number="1">ob4a.1679091c5a88@news.example.invalid</segment></segments>
+ </file>
+ <file poster="7f3c9a1e@example.invalid" date="1700000200" subject="[5/5] - &quot;e4d909c290d0fb1ca068ffaddf22cbd0.vol0+1.par2&quot; yEnc (1/1) 1048576">
+  <groups><group>alt.binaries.boneless</group></groups>
+  <segments><segment bytes="739625" number="1">ob5a.8f14e45fceea@news.example.invalid</segment></segments>
+ </file>
+</nzb>

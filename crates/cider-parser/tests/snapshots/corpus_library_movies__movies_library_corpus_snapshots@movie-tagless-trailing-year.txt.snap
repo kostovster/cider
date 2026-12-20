@@ -1,0 +1,11 @@
+---
+source: crates/cider-parser/tests/corpus_library_movies.rs
+description: Avatar The Way of Water 2022/Avatar The Way of Water 2022.mkv
+input_file: crates/cider-parser/tests/corpus/library/movies/movie-tagless-trailing-year.txt
+---
+Some(
+    Movie {
+        title: "Avatar The Way of Water 2022",
+        year: None,
+    },
+)

@@ -1,0 +1,80 @@
+{
+  "history": {
+    "total_size": "137 K",
+    "month_size": "137 K",
+    "week_size": "137 K",
+    "day_size": "137 K",
+    "slots": [
+      {
+        "completed": 1792406024,
+        "name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "nzb_name": "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb",
+        "category": "cider",
+        "pp": "D",
+        "script": "None",
+        "report": "",
+        "url": null,
+        "status": "Completed",
+        "nzo_id": "c56be3b3-99a4-4e63-8c5d-fe6737978b06",
+        "storage": "/config/Downloads/complete/cider/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.mkv",
+        "path": "/config/Downloads/incomplete/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP",
+        "script_line": "",
+        "download_time": 0,
+        "postproc_time": 0,
+        "stage_log": [
+          {
+            "name": "Source",
+            "actions": [
+              "Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.nzb"
+            ]
+          },
+          {
+            "name": "Download",
+            "actions": [
+              ""
+            ]
+          },
+          {
+            "name": "Servers",
+            "actions": [
+              "stub=4 KB"
+            ]
+          },
+          {
+            "name": "Repair",
+            "actions": [
+              "Trying RAR renamer",
+              "[Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP] No par2 sets"
+            ]
+          },
+          {
+            "name": "Deobfuscate",
+            "actions": [
+              "Deobfuscate renamed 1 file(s)"
+            ]
+          }
+        ],
+        "downloaded": 4400,
+        "completeness": null,
+        "fail_message": "",
+        "url_info": "",
+        "bytes": 4400,
+        "meta": null,
+        "series": null,
+        "md5sum": "56b3dd835683780055731ab9728eceed",
+        "password": null,
+        "duplicate_key": "cider good movie",
+        "archive": false,
+        "time_added": 1792406024,
+        "size": "4 KB",
+        "action_line": "",
+        "loaded": false,
+        "retry": false
+      }
+    ],
+    "ppslots": 0,
+    "noofslots": 1,
+    "last_history_update": 68,
+    "version": "5.1.3"
+  }
+}

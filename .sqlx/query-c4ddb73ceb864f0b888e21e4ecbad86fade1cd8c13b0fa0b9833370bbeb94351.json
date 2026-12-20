@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT auth_kind,\n                  sit_out_cause AS \"sit_out_cause?: String\",\n                  sit_out_since AS \"sit_out_since?: i64\",\n                  sit_out_until AS \"sit_out_until?: i64\",\n                  sit_out_strikes AS \"sit_out_strikes?: i64\",\n                  sit_out_detail AS \"sit_out_detail?: String\",\n                  sit_out_judge AS \"sit_out_judge?: String\"\n             FROM indexers WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "auth_kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "auth_kind"
+          }
+        }
+      },
+      {
+        "name": "sit_out_cause?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_cause"
+          }
+        }
+      },
+      {
+        "name": "sit_out_since?: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_since"
+          }
+        }
+      },
+      {
+        "name": "sit_out_until?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_until"
+          }
+        }
+      },
+      {
+        "name": "sit_out_strikes?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_strikes"
+          }
+        }
+      },
+      {
+        "name": "sit_out_detail?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_detail"
+          }
+        }
+      },
+      {
+        "name": "sit_out_judge?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "sit_out_judge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c4ddb73ceb864f0b888e21e4ecbad86fade1cd8c13b0fa0b9833370bbeb94351"
+}

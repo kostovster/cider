@@ -1,0 +1,243 @@
+name: ci
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # A hosted machine starts empty and has little disk: incremental state is never
+  # reused there, and debug info is most of the build tree's size.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  # Compile + lint + test the workspace. A PR runs the plain build; a push to
+  # main adds `--all-features` (web-embedded, which needs the SPA bundle, and
+  # the crates' test seams). The release workflow publishes a tag only once
+  # main's push run passed this job on the tagged commit. The check that a plain
+  # build leaves the crypto graph out lives in the `checks` job below.
+  rust:
+    name: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # FEATURES is driven off `github.event_name` (a trusted enum, no injectable
+    # input).
+    env:
+      FEATURES: ${{ github.event_name == 'push' && '--all-features' || '' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # With no name it installs the one rust-toolchain.toml pins.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      # The web-embedded feature (pulled by --all-features) embeds web/dist via
+      # rust-embed, so the SPA bundle must exist before the all-features compile.
+      - name: Install pnpm
+        if: ${{ github.event_name == 'push' }}
+        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+        with:
+          version: 11
+      - name: Install Node.js
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build web bundle (for rust-embed)
+        if: ${{ github.event_name == 'push' }}
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build
+        run: cargo build --workspace --all-targets $FEATURES --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets $FEATURES --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --all-targets $FEATURES --locked
+      # Rustdoc's link and HTML lints run only under `cargo doc`; build and clippy
+      # never see them.
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps $FEATURES --locked
+      - name: Disk left
+        if: ${{ always() }}
+        run: df -h / && du -sh target
+
+  # The `#[ignore]`d tests, which need a machine of their own and one test at a
+  # time: they measure real thread time (how long blocking work denied a 5 ms
+  # ticker its executor) or install a thread-local tracing subscriber. Both are
+  # broken by a parallel neighbour, not by the code under test. The `rust` job's
+  # `--all-targets` run never schedules them, so this is the only thing that does.
+  serial-tests:
+    name: serial-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      # The cross-device test copies 4 GiB to /dev/shm, which Linux sizes at half
+      # the memory; on a smaller one the test skips itself.
+      - name: Make room in /dev/shm
+        run: sudo mount -o remount,size=6G /dev/shm && df -h /dev/shm
+      - name: Serialized tests (starvation + subscriber capture)
+        run: cargo xtask test:serial
+
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # An ignored file lives only in someone's checkout, where git replaces it without a
+      # word once a commit brings a file of that name.
+      - name: No ignored file is tracked
+        run: |
+          git ls-files --cached --ignored --exclude-standard | tee /tmp/ignored
+          test ! -s /tmp/ignored
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny and sqlx-cli
+        uses: taiki-e/install-action@d9be7d8cda89035c9c843f78bd44d4f72d8403d4 # v2
+        with:
+          tool: cargo-deny@0.19,sqlx-cli@0.9
+
+      # openapi:check regenerates web/src/types/api.gen.ts (openapi-typescript)
+      # and diffs it, so the job needs pnpm + node available.
+      - name: Install pnpm
+        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+        with:
+          version: 11
+      - name: Install Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: pnpm install
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      # Prove the `auth` feature divides the dependency graph: a plain
+      # build of either crate must compile WITHOUT pulling argon2 or the rest of
+      # the crypto graph.
+      - name: Auth-off compile check (gate divides the graph)
+        run: |
+          cargo build -p cider-common --locked
+          cargo build -p cider-storage --locked
+
+      # The committed `.sqlx/` cache backs sqlx's compile-time-checked queries
+      # offline. Verify it is in sync with the migrations + query macros.
+      - name: sqlx offline-cache freshness
+        env:
+          DATABASE_URL: sqlite:///tmp/cider-ci.db?mode=rwc
+        run: |
+          sqlx database create
+          sqlx migrate run --source crates/cider-storage/migrations
+          cargo sqlx prepare --workspace --check
+
+      # Two guards: unjustified `#[allow(...)]` in production code, and
+      # cider-import's blocking-pool discipline.
+      - name: Grep guards (allow-attributes + blocking discipline)
+        run: cargo xtask lint:grep
+      - name: Dep-direction check
+        run: cargo xtask deps:check
+      - name: cargo-deny (bans, licenses, sources)
+        run: cargo deny check bans licenses sources
+      - name: OpenAPI freshness
+        run: cargo xtask openapi:check
+
+  # cargo-deny's advisory check alone, so an advisory with no fix yet reds this
+  # job and nothing else; `checks` runs the other three cargo-deny checks.
+  advisories:
+    name: advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@d9be7d8cda89035c9c843f78bd44d4f72d8403d4 # v2
+        with:
+          tool: cargo-deny@0.19
+      - name: cargo-deny (advisories)
+        run: cargo deny check advisories
+
+  web:
+    name: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+        with:
+          version: 11
+
+      - name: Install Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        run: pnpm build
+
+      # The config's share of the cores suits a machine that does other work too;
+      # this one runs nothing else.
+      - name: Test
+        run: pnpm test --maxWorkers=100%
+
+      - name: pnpm audit
+        # High and above only — moderate-severity advisories are too noisy and
+        # often have no fix in the transitive tree; track via the security review.
+        run: pnpm audit --audit-level=high
+
+      - name: brace-expansion stays dev-only
+        # The package's DoS advisory history makes the build toolchain its only
+        # sanctioned consumer; this reds the build the day it reaches the
+        # production tree.
+        working-directory: .
+        run: ./scripts/check-dev-only.sh brace-expansion
+
+      - name: picomatch stays dev-only
+        # GHSA-fc5q-39xc-vjpf has no fixed picomatch yet, so the audit above
+        # ignores it; that is safe only while the build toolchain is its sole
+        # consumer. This reds the build the day it reaches the production tree.
+        working-directory: .
+        run: ./scripts/check-dev-only.sh picomatch

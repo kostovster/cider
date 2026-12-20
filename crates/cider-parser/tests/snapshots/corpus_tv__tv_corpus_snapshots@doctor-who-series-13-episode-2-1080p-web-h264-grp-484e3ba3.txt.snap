@@ -1,0 +1,25 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Doctor.Who.Series.13.Episode.2.1080p.WEB.h264-GRP
+input_file: crates/cider-parser/tests/corpus/tv/doctor-who-series-13-episode-2-1080p-web-h264-grp-484e3ba3.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "GRP",
+    ),
+    year: None,
+    season: Some(
+        13,
+    ),
+    episodes: [
+        2,
+    ],
+    language: None,
+}

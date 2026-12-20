@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Blade.Runner.2099.2026.S01E01.The.Replicant.Question.1080p.WEB.H264-CAKES
+input_file: crates/cider-parser/tests/corpus/tv/blade-runner-2099-2026-s01e01-the-replicant-question-1080p-web-h264-ca-3bc90597.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "CAKES",
+    ),
+    year: Some(
+        2099,
+    ),
+    season: Some(
+        1,
+    ),
+    episodes: [
+        1,
+    ],
+    language: None,
+}

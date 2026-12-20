@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO indexer_search_outcome\n             (indexer_id, searched_at, outcome, duration_ms, via, cache)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "3d68befbd443ce90162680e5790d185f0521374a7fb714d89b83766a48f6ac21"
+}

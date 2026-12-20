@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM track_files\n             WHERE id = ?1 AND path = ?2 AND track_id = ?3 AND grab_id IS ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "533c1bf45f4ad0bf80f2bb3b1f016b2b0c56d3bf22ca6156af2c08f2ec7b3659"
+}

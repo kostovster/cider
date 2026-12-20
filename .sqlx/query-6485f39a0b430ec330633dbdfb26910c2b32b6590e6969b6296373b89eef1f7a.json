@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO calendar_tokens (prefix, token_hash, name, created_at, expires_at)\n               VALUES (?1, ?2, ?3, ?4, ?5)\n               RETURNING\n                   id AS \"id!: i64\",\n                   prefix,\n                   token_hash,\n                   name AS \"name?: String\",\n                   created_at AS \"created_at!: i64\",\n                   last_used_at AS \"last_used_at?: i64\",\n                   expires_at AS \"expires_at?: i64\",\n                   revoked AS \"revoked!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "prefix",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "prefix"
+          }
+        }
+      },
+      {
+        "name": "token_hash",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "token_hash"
+          }
+        }
+      },
+      {
+        "name": "name?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "last_used_at?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "revoked!: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "calendar_tokens",
+            "name": "revoked"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "6485f39a0b430ec330633dbdfb26910c2b32b6590e6969b6296373b89eef1f7a"
+}

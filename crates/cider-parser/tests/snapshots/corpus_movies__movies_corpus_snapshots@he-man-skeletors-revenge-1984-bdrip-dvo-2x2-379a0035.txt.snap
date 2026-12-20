@@ -1,0 +1,26 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: "He-Man and the Masters of the Universe 1983: Skeletor's Revenge [1984, BDRip] DVO (2x2) + Original"
+input_file: crates/cider-parser/tests/corpus/movies/he-man-skeletors-revenge-1984-bdrip-dvo-2x2-379a0035.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: Some(
+        BdRip,
+    ),
+    audio_codec: None,
+    release_group: None,
+    year: Some(
+        1984,
+    ),
+    season: None,
+    episodes: [],
+    language: Some(
+        ReleaseLanguages {
+            audio: {},
+            multi: false,
+            original: true,
+            dubbed: true,
+        },
+    ),
+}

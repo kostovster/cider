@@ -1,0 +1,27 @@
+---
+source: crates/cider-parser/tests/corpus_tv.rs
+description: Star Trek Strange New Worlds S03E09 Terrarium 720p AMZN WEB-DL DDP5 1 H 264-NTb
+input_file: crates/cider-parser/tests/corpus/tv/star-trek-strange-new-worlds-s03e09-terrarium-720p-amzn-web-dl-ddp5-1-f727cbc0.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R720p,
+    ),
+    source: Some(
+        WebDl,
+    ),
+    audio_codec: Some(
+        Eac3,
+    ),
+    release_group: Some(
+        "NTb",
+    ),
+    year: None,
+    season: Some(
+        3,
+    ),
+    episodes: [
+        9,
+    ],
+    language: None,
+}

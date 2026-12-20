@@ -1,0 +1,74 @@
+[package]
+name = "cider-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Admin-auth surface. Off by default; the storage layer and api
+# layer turn it on. A plain `cargo build -p cider-common` pulls none of the
+# crypto crates below — the feature divides the dependency graph.
+auth = [
+    "dep:argon2",
+    "dep:hmac",
+    "dep:sha2-hmac",
+    "dep:subtle",
+    "dep:ipnet",
+    "dep:parking_lot",
+    "dep:async-trait",
+    "dep:base64ct",
+]
+
+# At-rest secret encryption. Off by default; the storage layer turns
+# it on. A plain `cargo build -p cider-common` pulls no chacha20poly1305 — the
+# feature divides the dependency graph.
+crypto = ["dep:chacha20poly1305"]
+
+# `clap::ValueEnum` derive on the shared config enums (e.g. `CookieSecureMode`),
+# so a binary can accept them as CLI flag values. Off by default — only the
+# `ciderd` binary turns it on; a plain build pulls no clap.
+clap = ["dep:clap"]
+
+# Test-only log capture (`log_capture`) for crates whose tests assert on what
+# reaches the log. Off by default; enabled only from [dev-dependencies], so no
+# production build carries it. Adds no dependency: tracing-subscriber is already
+# a normal one.
+test-util = []
+
+[dependencies]
+cider-core = { path = "../cider-core" }
+axum = { workspace = true, features = ["matched-path", "query"] }
+jiff = { workspace = true }
+clap = { workspace = true, optional = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+url = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
+
+argon2 = { workspace = true, optional = true, default-features = false, features = ["alloc", "password-hash", "std"] }
+hmac = { workspace = true, optional = true, default-features = false }
+sha2-hmac = { workspace = true, optional = true, default-features = false }
+subtle = { workspace = true, optional = true, default-features = false }
+ipnet = { workspace = true, optional = true, default-features = false, features = ["std"] }
+parking_lot = { workspace = true, optional = true, default-features = false }
+async-trait = { workspace = true, optional = true, default-features = false }
+base64ct = { workspace = true, optional = true, default-features = false, features = ["alloc"] }
+chacha20poly1305 = { workspace = true, optional = true, default-features = false, features = ["alloc", "getrandom"] }
+
+[dev-dependencies]
+cider-common = { path = ".", features = ["test-util"] }
+proptest = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

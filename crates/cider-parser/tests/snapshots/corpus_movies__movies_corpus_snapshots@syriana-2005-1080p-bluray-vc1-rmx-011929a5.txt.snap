@@ -1,0 +1,23 @@
+---
+source: crates/cider-parser/tests/corpus_movies.rs
+description: Syriana.2005.1080p.BluRay.VC1-RMX
+input_file: crates/cider-parser/tests/corpus/movies/syriana-2005-1080p-bluray-vc1-rmx-011929a5.txt
+---
+ParsedRelease {
+    resolution: Some(
+        R1080p,
+    ),
+    source: Some(
+        BluRay,
+    ),
+    audio_codec: None,
+    release_group: Some(
+        "RMX",
+    ),
+    year: Some(
+        2005,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

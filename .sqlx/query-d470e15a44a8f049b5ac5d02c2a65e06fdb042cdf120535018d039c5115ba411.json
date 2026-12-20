@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums SET monitored = ?2 WHERE id = ?1 AND monitored <> ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d470e15a44a8f049b5ac5d02c2a65e06fdb042cdf120535018d039c5115ba411"
+}
