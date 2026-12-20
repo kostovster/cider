@@ -28,7 +28,7 @@ port = 8080
 # peer not in this list is throttled by its TCP address. Set this to your
 # reverse proxy's peer address to keep `Secure` cookies and per-client
 # throttling. CLI equivalent: `--trusted-proxy <cidr-or-ip>` (repeatable; a
-# non-empty CLI list replaces this one). See README "Deploy and run".
+# non-empty CLI list replaces this one). See README "Get started".
 # trusted_proxies = []
 # Proxied example — nginx/Caddy terminating TLS on the same host:
 # trusted_proxies = ["127.0.0.1/32", "::1/128"]

@@ -34,7 +34,7 @@ Group=cider
 # 127.0.0.1/32 --trusted-proxy ::1/128) — otherwise the forwarded https scheme is
 # ignored, the auth cookies lose `Secure`, and login throttling coarsens to
 # per-proxy. Add --host 0.0.0.0 only if no reverse proxy is colocated. See README
-# "Deployment". (--cookie-secure auto|always|never is the scheme override.)
+# "Get started". (--cookie-secure auto|always|never is the scheme override.)
 ExecStart=/usr/local/bin/ciderd --data-dir /var/lib/cider
 # panic=abort means a hard config error exits non-zero; restart with a backoff
 # rather than hammering on a misconfiguration.
