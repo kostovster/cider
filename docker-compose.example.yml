@@ -10,6 +10,10 @@
 #   sudo chown -R 65532:65532 ./data
 #   docker compose up -d
 #
+# cider must also be able to write to your media folder. The simplest way is to run
+# it as that folder's owner: add `user: "1000:1000"` (your `id -u` and `id -g`) to the
+# service, and give ./data to the same user instead.
+#
 # A config file holds only boot keys: the bind host and port, the shutdown
 # timeout, the trusted proxies, the cookie `Secure` mode and the database path
 # (examples/config.example.toml, which also names test-only overrides). Every

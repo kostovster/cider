@@ -1,91 +1,164 @@
-# cider
+<h1 align="center">cider</h1>
 
-Single-binary, self-hosted replacement for the Sonarr / Radarr / Lidarr / Prowlarr / Seerr (*arr) stack.
+<p align="center"><b>Your music, movies and TV shows in one self-hosted program.</b><br>
+It finds them on torrent sites, Usenet and Soulseek, checks what arrives, and keeps the library in order.</p>
 
-Cider is one Rust process (`ciderd`) that serves an embedded React SPA and stores everything in a single SQLite database. It aggregates indexers, hands grabs to an external qBittorrent, SABnzbd or NZBGet (and optionally slskd for Soulseek), imports completed downloads via hardlink, tracks movie / TV / music libraries with TMDB / MusicBrainz metadata, and serves a request portal. It can ask Plex, Jellyfin or both to refresh their libraries after an import. One process, one web UI, one auth boundary — no config file required.
+<p align="center">
+<a href="https://github.com/kostovster/cider/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kostovster/cider/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+<a href="https://github.com/kostovster/cider/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kostovster/cider"></a>
+<a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
+</p>
 
-## Features
+<p align="center"><img src=".github/media/music.webp" alt="The music library: a list of artists with covers and status" width="900"></p>
 
-- Movie, series, and music library management with TMDB / MusicBrainz metadata
-- Indexer aggregation with category-routed search and grab (Usenet newznab, torrent torznab and built-in tracker modules)
-- qBittorrent integration over its Web API; Usenet acquisition for movies, TV and music via an external SABnzbd or NZBGet; optional Soulseek acquisition via an external slskd daemon
-- Each grab goes to the download client that can take it: torrents to qBittorrent, NZBs to SABnzbd or NZBGet, Soulseek folders to slskd
-- Hardlink imports of completed downloads (falls back to copy only when a hardlink is impossible)
-- Request portal with auto-approval and partial-season requests
-- Release calendar, CloudEvents 1.0 webhook notifications, and optional Plex or Jellyfin library refresh
+cider looks after large music libraries first, and movies and TV shows with the same care. Point it at the folders you already have and it works out what is in them. Tell it what is missing and it searches your sources, sends the download to your download program, checks the files that come back, and files them under the right name. Your household gets its own page to ask for a movie or a show.
 
-## Requirements
+It is one program with one web address and one database, in a 60 MB Docker image.
 
-- Docker
-- At least one download client — an external qBittorrent for torrents, or SABnzbd or NZBGet (with a Usenet provider) for Usenet — and at least one indexer that client can take releases from (torznab or a built-in tracker module for torrents, newznab for Usenet)
-- A TMDB API key for movie and TV metadata (added during first-run setup)
-- Optional: slskd for Soulseek, and Plex or Jellyfin (tested with Jellyfin 12.2.0) for post-import library refreshes
+## See it work
 
-Keep the completed-downloads directory and the media library under **one** mount so imports can hardlink; splitting them across separate bind mounts forces a full byte copy (EXDEV).
+**An untidy music folder becomes a library.** cider reads the folders where they lie, matches them to albums by name, tags and track list, and asks you only about the ones it cannot place.
 
-## Deploy and run
+<p align="center"><img src=".github/media/adopt.webp" alt="A library scan: progress runs, artists fill the list, a few folders wait for review" width="900"></p>
 
-Cider is published as a distroless image at `ghcr.io/kostovster/cider:latest`. Create a `docker-compose.yml`:
+**A missing album arrives.** One search asks all your available music sources, ranks the results together, and the album page shows when it is complete.
+
+<p align="center"><img src=".github/media/find.webp" alt="Searching a missing album, picking a result, the download running, the album complete" width="900"></p>
+
+**Someone at home asks for a movie.** They use their own page on their phone; you approve it, or let it through automatically.
+
+<p align="center"><img src=".github/media/request.webp" alt="A household member requests a movie on the phone and sees it on its way" width="320"></p>
+
+<sub>Recorded with a demo library of freely licensed music and public-domain and open movies. Waiting times are shortened.</sub>
+
+## What makes it different
+
+### Built for big music libraries
+
+- **It takes over what you have.** Folders are matched to albums and recorded where they are. Files are moved, renamed or retagged only where cider cleans up duplicate copies. When a folder's name is unclear, cider compares the files with the track lists of the candidate albums, and files the folder on its own only if every readable file has its place.
+- **It finishes albums song by song.** If you hold part of an album and the whole one cannot be found, cider searches for each missing song and downloads just that file, even out of a compilation or another edition, then tags and names it as part of your album.
+- **It measures what it downloads.** A file that arrives as track 4 but is more than 10 seconds off every length known for track 4 is refused.
+- **It recognizes duplicates by their content.** Recording ids, lengths, the audio data and, where doubt remains, an acoustic fingerprint made on your own machine decide whether two files are the same recording. The better one stays. When cider cannot tell, it keeps both.
+- **It works out which edition you own.** The scan compares your files with up to three editions, so a deluxe edition can be listed as one, and its bonus tracks do not make the album look incomplete.
+
+### Torrents, Usenet and Soulseek in one search
+
+- Any torrent indexer (a search service for torrent sites) that offers a torznab address, any Usenet indexer that offers a newznab address, Soulseek through [slskd](https://github.com/slskd/slskd), and a few built-in sources, the [Internet Archive](https://archive.org) among them.
+- Each result goes to the program that can take it: torrents to qBittorrent, Usenet posts to SABnzbd or NZBGet, Soulseek folders to slskd.
+- From Soulseek, cider takes a folder only if it holds every track it wants, in a quality you allow. If the other side delivers only part of it, the songs that arrived are kept and the rest is looked for elsewhere.
+- When an album is only in an artist's discography torrent, or an episode only in a season pack, just the files you need are downloaded, as long as the torrent or post lists them.
+
+### Movies and TV without babysitting
+
+- A download that fails, disappears or makes no progress for an hour is given up, and cider looks for another copy. A release that failed or got stuck is blocked for 14 days.
+- cider checks a release's name before taking it: trailers, films with another name, releases carrying another film's IMDb id, disc images and 3D copies are refused. Until a movie is out digitally or on disc, cinema recordings are passed over.
+- Seasons are searched as packs or as single episodes, whichever fits what you already have.
+- When a movie is not downloading, its page says why in plain words and when the next search runs.
+
+### Made for a household
+
+- Family and friends get their own request page with their own login. They see what is trending, ask for a movie, a show or single seasons, and follow the request until it can be watched.
+- After an import it asks Plex, Jellyfin or both to refresh the matching library.
+- With Plex, it can clear out what has been watched, and only what enough of the people you choose have watched: with two people both must have seen it, with more at least half and never fewer than two. It is off until you switch it on, and starts by only showing what it would delete.
+
+### Simple to run, careful by default
+
+- Set up in the browser in six guided steps, with no configuration file.
+- Made for the phone as much as for the desktop, light and dark.
+- Always behind a login. Keys and passwords are stored encrypted and never shown again. Every server address is checked when cider connects to it, and your home network is out of reach until you allow it.
+- For programmers: an API with a [machine-readable description](docs/openapi.snapshot.json), and [CloudEvents](https://cloudevents.io) webhooks, which are set up through the API.
+
+<table>
+<tr>
+<td width="50%"><img src=".github/media/movie.webp" alt="A movie's page saying why it is not downloading yet"></td>
+<td width="50%"><img src=".github/media/home.webp" alt="The home page: what is coming and what needs you"></td>
+</tr>
+</table>
+
+## cider or the *arr stack?
+
+Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do one job. cider does their work in one program, and it was built around music first.
+
+| | cider | The *arr stack |
+|---|---|---|
+| **To run and set up** | One program, one database, one place for settings | Five programs, each with its own database and settings |
+| **Soulseek** | Searched beside torrents and Usenet, through slskd | Not in Lidarr itself: through [community plugins](https://wiki.servarr.com/lidarr/plugins) or a separate script |
+| **A few songs missing from an album** | Searched one by one | Lidarr [works by whole albums](https://wiki.servarr.com/lidarr/concepts) |
+| **An untidy music library** | Matched by names, tags and track lists; the rest waits for your decision | Lidarr asks you to [sort and tag it first](https://wiki.servarr.com/lidarr/importing-existing-library) |
+| **Duplicate music files** | Recognized by content, the better copy stays | No automatic clean-up described in Lidarr's documentation |
+| **A stalled torrent** | Replaced on its own | Usually an extra program, such as [Cleanuparr](https://github.com/Cleanuparr/Cleanuparr) |
+| **Clearing out what was watched** | Built in, with Plex | An extra program, such as [Maintainerr](https://github.com/Maintainerr/Maintainerr) |
+
+**The *arr stack is the better choice** if you need hundreds of ready-made trackers (Prowlarr has over 500, cider needs a torznab address for all but a few), your own scoring rules for releases, separate 4K and 1080p libraries, import lists, ready-made chat notifications, or a large community that has met your problem before. You can also combine them: cider takes the trackers in your Prowlarr as torznab indexers.
+
+<sub>Compared with the documentation of those projects in December 2026. If something has changed, please open an issue.</sub>
+
+## Good to know before you start
+
+- **cider does not keep seeding.** Once everything it fetched a torrent for is in your library, it removes the torrent and its files from qBittorrent. If your tracker has ratio rules, cider is not for that tracker.
+- **The library scan deletes duplicates for good.** Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other, with no trash folder. Make a backup or a snapshot before you add your folders.
+- It downloads and plays nothing itself: you need at least one of the download programs above, and Plex, Jellyfin or another player to enjoy the result.
+- It does not look for better copies of what you already have.
+- Music can be FLAC, ALAC, WAV, MP3, AAC, Ogg Vorbis or Opus. Album and track information comes from [MusicBrainz](https://musicbrainz.org). The first scan of a large library takes its time, since MusicBrainz answers one question a second.
+- Household requests are for movies and TV shows, not for music.
+
+You decide what you search for and download. Please respect the law where you live and the people who make what you love.
+
+## Get started
+
+You need Docker on a 64-bit Intel or AMD machine, one download program (qBittorrent 5.0 or later, SABnzbd, NZBGet, or slskd 0.26 or later), at least one site or indexer to search, and a free [TMDB API key](https://www.themoviedb.org/settings/api) for movies and TV.
+
+Create a `docker-compose.yml`:
 
 ```yaml
 services:
   cider:
     image: ghcr.io/kostovster/cider:latest
+    user: "1000:1000" # the owner of your media folder (see `id -u` and `id -g`)
     command: ["--host", "0.0.0.0", "--data-dir", "/data"]
     ports:
       - "8080:8080"
     volumes:
       - ./data:/data
+      - /path/to/media:/media # holds your downloads AND your library
     restart: on-failure:5
+    stop_grace_period: 75s
 ```
-
-Then start it:
 
 ```bash
 mkdir -p ./data
-# The image runs as UID 65532; ./data must be writable by it before the first start.
-sudo chown -R 65532:65532 ./data
+sudo chown -R 1000:1000 ./data # the same user as in the file
 docker compose up -d
+docker compose logs cider 2>&1 | grep bootstrap_token
 ```
 
-No config file is needed: `--host 0.0.0.0` makes cider reachable outside the container (the default `127.0.0.1` is not), and `--data-dir /data` puts `cider.db` and its secret files on the mounted volume. The web UI is available on port `8080`.
+Open `http://<your server>:8080`, create your account with the token from the log, and follow the guided setup. Four things to get right:
 
-> Behind a reverse proxy? Cider only honours forwarded `https` from proxies you declare, so set `--trusted-proxy <cidr|ip>` (repeatable) or the auth cookies drop their `Secure` attribute and login breaks. See the notes in [`docker-compose.example.yml`](docker-compose.example.yml).
+1. If your download program or media server runs at home, switch on **Settings › Network › Allow local-network addresses** first. cider blocks them until you do. For a program on the same server, enter the server's network address, not `localhost`.
+2. Under **Settings › Media servers › Metadata**, enter your TMDB key for movies and TV, and a contact email under MusicBrainz for music. Each library stays off until its entry is there.
+3. Keep the finished downloads and the library under **one** mount, as above, and on one disk. Then most imports are instant and take no extra space. When cider asks for a folder, type the path as cider sees it, for example `/media/music`.
+4. If your download program sees its downloads under another path than cider, enter both under **Path mappings** in its settings.
 
-To mount your media, add the completed-downloads and library directories under a single parent volume — [`docker-compose.example.yml`](docker-compose.example.yml) shows the layout.
+[`docker-compose.example.yml`](docker-compose.example.yml) explains every line, including what to set behind a reverse proxy. Without that setting, the login cookie is not marked https-only, and a few wrong passwords from one person can briefly lock everyone out.
 
-The image is built for `linux/amd64`. On another architecture, build from source.
+### Back up and upgrade
 
-### Upgrading
-
-Read [`CHANGELOG.md`](CHANGELOG.md) from your version up, take a snapshot of the database as it describes, then:
+Stop cider and back up the whole data folder: beside the database it holds the keys that unlock your stored passwords. To upgrade, read [`CHANGELOG.md`](CHANGELOG.md) from your version up, then:
 
 ```bash
 docker compose pull cider
 docker compose up -d cider
 ```
 
-The first start of a new version migrates the database by itself.
+## For developers
 
-## First-run setup
-
-On its first start cider mints a one-time admin bootstrap token and prints it to the startup log:
-
-```bash
-docker compose logs cider 2>&1 | grep bootstrap_token
-```
-
-Open the web UI, create the admin account with that token, then follow the built-in setup wizard — it walks you through adding a root folder, a download client, an indexer, metadata providers (TMDB, and optionally Plex or Jellyfin), your first title, and an optional scan of your library that adopts the movies, series and music already in your root folders. Once the admin exists the token is inert and the startup log leaves it out.
-
-## Build from source
-
-You need [Rust](https://rustup.rs) (`rust-toolchain.toml` names the version, and rustup installs it on first use), a C compiler, and Node.js 22.13 or later with corepack, which provides the pnpm version `web/package.json` names.
+One Rust program (`ciderd`) with a React interface compiled into it and a SQLite database. To build it you need [Rust](https://rustup.rs) (`rust-toolchain.toml` names the version), a C compiler, and Node.js 22.13 or later with corepack.
 
 ```bash
 git clone https://github.com/kostovster/cider.git
 cd cider
 
-# The web UI first: the binary embeds web/dist.
+# The web interface first: the program embeds web/dist.
 corepack enable
 (cd web && pnpm install --frozen-lockfile && pnpm build)
 
@@ -94,28 +167,25 @@ mkdir -p ./data
 ./target/release/ciderd --data-dir ./data
 ```
 
-cider then listens on `http://127.0.0.1:8080`. `docker build -t cider .` builds the image instead, with nothing but Docker installed. [`examples/`](examples) holds a config file, a systemd unit, and nginx and Cloudflare Tunnel configurations.
+It then listens on `http://127.0.0.1:8080`. `docker build -t cider .` builds the image with nothing but Docker installed. [`examples/`](examples) holds a config file, a systemd unit, and nginx and Cloudflare Tunnel configurations.
 
-## How cider is built
-
-`ciderd` is a Rust workspace of small crates with a React frontend compiled into the binary:
+<details>
+<summary>How the code is organized, and how to check a change</summary>
 
 | Part | What it holds |
 |---|---|
 | `crates/cider-core`, `cider-parser` | The domain types and the release-name parser: no I/O |
 | `crates/cider-storage` | The SQLite database, its migrations and every query |
-| `crates/cider-indexers`, `cider-download`, `cider-metadata`, `cider-mediaserver` | One adapter per outside service: trackers and Usenet indexers, download clients, TMDB and MusicBrainz, Plex and Jellyfin |
-| `crates/cider-search`, `cider-import`, `cider-requests` | The work itself: search and scoring, importing and the library, the request portal |
-| `crates/cider-api` | The REST API, the WebSocket and the embedded web UI |
+| `crates/cider-indexers`, `cider-download`, `cider-metadata`, `cider-mediaserver` | One adapter per outside service |
+| `crates/cider-search`, `cider-import`, `cider-requests` | The work itself: search and scoring, importing and the library, the request page |
+| `crates/cider-api` | The REST API, the WebSocket and the embedded web interface |
 | `apps/ciderd` | The program: configuration, wiring and the background loops |
-| `web/` | The web UI: React, TypeScript, Tailwind CSS |
+| `web/` | The web interface: React, TypeScript, Tailwind CSS |
 | `xtask/` | Developer commands, run as `cargo xtask <command>` |
 
-Background loops do the recurring work. They look for wanted titles, send each release they pick to a download client, watch its queue, then hardlink what it finished into the library and ask the media server to refresh. A grab that fails is retired and its title is searched again later.
+Dependencies point inward: an adapter never knows who calls it, and only `ciderd` sees everything. `cargo xtask deps:check` enforces that. The web interface's types are generated from [`docs/openapi.snapshot.json`](docs/openapi.snapshot.json).
 
-Dependencies point inward: an adapter never knows who calls it, and only `ciderd` sees everything. `cargo xtask deps:check` enforces that. The REST API is described by [`docs/openapi.snapshot.json`](docs/openapi.snapshot.json), from which the web UI's types are generated.
-
-To check a change the way CI does:
+To run the main checks CI runs:
 
 ```bash
 cargo fmt --all -- --check
@@ -125,8 +195,12 @@ cargo xtask openapi:check
 (cd web && pnpm typecheck && pnpm format:check && pnpm lint && pnpm test)
 ```
 
+</details>
+
 ## License
 
 Copyright (C) 2026 Ivan Kostov
 
 cider is free software under the [GNU General Public License, version 3](LICENSE). It comes with no warranty.
+
+Film and TV information comes from [TMDB](https://www.themoviedb.org), music information from [MusicBrainz](https://musicbrainz.org), covers from the [Cover Art Archive](https://coverartarchive.org), and artist pictures and biographies from Wikidata, Wikimedia Commons and Wikipedia. This product uses the TMDB API but is not endorsed or certified by TMDB.

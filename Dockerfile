@@ -1,4 +1,4 @@
-# cider — single-binary *arr-stack replacement.
+# cider: music, movie and TV library manager, one binary.
 #
 # Multi-stage, amd64-only: build the SPA, compile the shipped binary
 # against the committed sqlx offline cache, then assemble a distroless runtime
