@@ -29,7 +29,7 @@ It is one program with one web address and one database, in a 60 MB Docker image
 
 <p align="center"><img src=".github/media/request.webp" alt="A household member asks for a movie on the phone, the admin approves it, and the download shows on the same phone" width="300">&nbsp;&nbsp;&nbsp;&nbsp;<img src=".github/media/phone-album.webp" alt="An album's page on the phone, every track available" width="300"></p>
 
-<sub>Recorded with a demo library of freely licensed music and public-domain and open movies. Waiting times are shortened.</sub>
+<sub>Recorded with a demo library: artists who publish under Creative Commons licenses or as free downloads, open movies and public-domain films. Waiting times are cut.</sub>
 
 ## What makes it different
 
@@ -204,3 +204,5 @@ Copyright (C) 2026 Ivan Kostov
 cider is free software under the [GNU General Public License, version 3](LICENSE). It comes with no warranty.
 
 Film and TV information comes from [TMDB](https://www.themoviedb.org), music information from [MusicBrainz](https://musicbrainz.org), covers from the [Cover Art Archive](https://coverartarchive.org), and artist pictures and biographies from Wikidata, Wikimedia Commons and Wikipedia. This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+In the pictures: the [portrait of Jonathan Coulton](https://commons.wikimedia.org/wiki/File:Jonathan_Coulton_13_November_2009.jpg) is by Vivan Jayant ([CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)), and his biography is from [Wikipedia](https://en.wikipedia.org/wiki/Jonathan_Coulton) ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
