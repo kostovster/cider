@@ -21,11 +21,11 @@ use tracing::field::{Field, Visit};
 use tracing::span::Id;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use cider_core::{
     Album, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier,
-    ReleaseType, TrackHistoryKind, VARIOUS_ARTISTS_MBID,
+    ReleaseType, SoulseekMatch, TrackHistoryKind, VARIOUS_ARTISTS_MBID,
 };
 use cider_download::{
     DownloadClient, DownloadClientAuthKind, DownloadClientConfig, DownloadClientKind,
@@ -4686,20 +4686,56 @@ async fn soulseek_reconstruction_crosses_the_path_mapping() {
     storage.close().await;
 }
 
+// slskd 0.26.2 answers the album folder with both discs' files flattened into
+// one entry of bare names, and each disc folder with its own.
 async fn mount_disc_split_enqueue(server: &MockServer) {
-    Mock::given(wiremock::matchers::method("POST"))
-        .and(wiremock::matchers::path("/api/v0/users/peer/directory"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!([
-                {"name": r"Music\The Beatles", "files": [{"filename": "cover.jpg", "size": 5}]},
-                {"name": r"Music\The Beatles\CD1", "files": [{"filename": "01 Back in the USSR.flac", "size": 10}]},
-                {"name": r"Music\The Beatles\CD2", "files": [{"filename": "01 Birthday.flac", "size": 10}]}
-            ])),
-        )
-        .mount(server)
-        .await;
+    for (directory, files, times) in [
+        (
+            r"Music\The Beatles",
+            serde_json::json!([
+                {"filename": "cover.jpg", "size": 5},
+                {"filename": "01 Back in the USSR.flac", "size": 10},
+                {"filename": "01 Birthday.flac", "size": 10}
+            ]),
+            0,
+        ),
+        (
+            r"Music\The Beatles\CD1",
+            serde_json::json!([{"filename": "01 Back in the USSR.flac", "size": 10}]),
+            1,
+        ),
+        (
+            r"Music\The Beatles\CD2",
+            serde_json::json!([{"filename": "01 Birthday.flac", "size": 10}]),
+            1,
+        ),
+    ] {
+        Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/api/v0/users/peer/directory"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"directory": directory}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([{"name": directory, "files": files}])),
+            )
+            .expect(times)
+            .mount(server)
+            .await;
+    }
     Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/api/v0/transfers/downloads/batches"))
+        .and(|request: &Request| {
+            serde_json::from_slice::<Value>(&request.body).is_ok_and(|batch| {
+                batch["username"].is_string()
+                    && batch["options"]["destination"].is_string()
+                    && batch["files"].as_array().is_some_and(|files| {
+                        files
+                            .iter()
+                            .all(|file| file["filename"].is_string() && file["size"].is_u64())
+                    })
+            })
+        })
         .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
             "batch": {"id": "6f0d3c8e-5a43-4c1e-9d9b-2f1c0a7b8e11", "username": "peer", "transfers": []},
             "failures": []
@@ -4790,10 +4826,16 @@ async fn a_soulseek_album_split_into_disc_folders_imports_each_disc_on_its_disc(
             title: "The Beatles - The Beatles".to_owned(),
             save_path: None,
             files: FileSelection::Whole,
-            expected_audio_count: Some(2),
+            soulseek_match: SoulseekMatch::of_folders(
+                2,
+                [r"Music\The Beatles\CD1", r"Music\The Beatles\CD2"]
+                    .map(str::to_owned)
+                    .into(),
+            ),
         })
         .await
         .expect("both discs are queued");
+    server.verify().await;
 
     land_enqueued_files(&server, downloads.path()).await;
     mount_disc_split_completed(&server).await;

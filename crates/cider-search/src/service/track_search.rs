@@ -175,7 +175,7 @@ fn track_view(
             size_bytes: candidate.size_bytes,
             source_signals: candidate.source_signals,
             tier: candidate.tier,
-            audio_files: 1,
+            matched: &candidate.matched,
             barred: Barred::ForATrack {
                 folder: Some(&candidate.folder_url),
             },
