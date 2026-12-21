@@ -20,16 +20,18 @@ import {
 } from "@/lib/requestApi";
 import { requestKeys } from "@/lib/requestQueryKeys";
 
-// The portal has no `/ws` socket, so a download's progress moves by polling, and
-// only while something on the screen is downloading.
-const DOWNLOAD_POLL_MS = 5_000;
+// No `/ws` frame tells a page that a request or a download moved, so what can
+// still move is asked again by polling: a request list while a request is open,
+// a browse list or title page only while a title on it downloads.
+/** How often, in milliseconds, a read that can still move is asked again. */
+export const REQUESTS_POLL_MS = 5_000;
 
 const isDownloading = (title: { state: MovieCardView["state"] }): boolean =>
   title.state === "downloading";
 
-function pollWhile<T>(downloading: (data: T) => boolean) {
+function pollWhile<T>(canMove: (data: T) => boolean) {
   return ({ state }: { state: { data: T | undefined } }): number | false =>
-    state.data !== undefined && downloading(state.data) ? DOWNLOAD_POLL_MS : false;
+    state.data !== undefined && canMove(state.data) ? REQUESTS_POLL_MS : false;
 }
 
 // A 401 is the unauthenticated signal; never retry it.
@@ -113,9 +115,7 @@ export function useMyRequests(): UseQueryResult<RequestView[], unknown> {
     queryKey: requestKeys.myRequests(),
     queryFn: ({ signal }) => requestApi.myRequests(signal),
     retry: retryUnlessAuth,
-    refetchInterval: pollWhile((requests: RequestView[]) =>
-      requests.some((request) => request.progress?.kind === "downloading"),
-    ),
+    refetchInterval: pollWhile((requests: RequestView[]) => requests.some(isOpenRequest)),
   });
 }
 

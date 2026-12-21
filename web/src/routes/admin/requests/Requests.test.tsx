@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
@@ -221,6 +221,59 @@ describe("Requests (R2-16)", () => {
       "aria-valuenow",
       "33",
     );
+  });
+
+  it("follows an approved request from searching to downloading to completed without a click", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    stubDesktop();
+    const wildwood = (overrides: Partial<AdminRequestView>) =>
+      makeAdminRequestView({
+        id: 9,
+        status: "approved",
+        title: "Wildwood",
+        tmdb_id: 1009,
+        library_id: 109,
+        decided_at: Math.floor(NOW.getTime() / 1000) - 60,
+        ...overrides,
+      });
+    const served: { approved: AdminRequestView[]; completed: AdminRequestView[] } = {
+      approved: [
+        wildwood({ progress: { kind: "searching", last_search_at: null, outcome: null } }),
+      ],
+      completed: [],
+    };
+    serveRequests({
+      pending: [],
+      declined: [],
+      approved: () => HttpResponse.json(served.approved),
+      completed: () => HttpResponse.json(served.completed),
+    });
+    renderRequests();
+
+    expect(await screen.findByText("Searching")).toBeInTheDocument();
+
+    served.approved = [wildwood({ progress: { kind: "downloading", progress: 0.62 } })];
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() =>
+      expect(within(rowOf("Wildwood")).getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "62",
+      ),
+    );
+    expect(within(rowOf("Wildwood")).getByText("Downloading")).toBeInTheDocument();
+
+    served.approved = [];
+    served.completed = [
+      wildwood({
+        status: "completed",
+        progress: { kind: "available", since: NOW.toISOString(), seasons: null },
+      }),
+    ];
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() =>
+      expect(within(section("Completed")).getByText("Wildwood")).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("region", { name: "Approved" })).not.toBeInTheDocument();
   });
 
   it("shows the day a completed request became available", async () => {
