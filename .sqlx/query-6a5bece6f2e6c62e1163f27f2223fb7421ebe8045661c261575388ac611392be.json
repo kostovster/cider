@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(\n                   SELECT 1 FROM grab_history\n                   WHERE (movie_id = ?1 OR series_id = ?2 OR album_id = ?3)\n                     AND release_id = ?4 AND status = ?5\n               ) AS \"present!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "present!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6a5bece6f2e6c62e1163f27f2223fb7421ebe8045661c261575388ac611392be"
+}
