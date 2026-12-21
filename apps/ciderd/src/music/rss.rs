@@ -34,6 +34,7 @@ use cider_storage::{
     ActivitySubject, AlbumEntry, AlbumTracks, ConsecutiveFailures, EntryGrab, GrabTarget,
     MatcherVersion, RetryScope, SearchCycle, SearchEnd, Storage, WebhooksSettings,
 };
+use tokio::sync::Notify;
 
 use super::fill::{NameHolders, TrackFillAcquisition};
 use super::{MusicCollaborators, album_query};
@@ -552,15 +553,17 @@ impl MediaAcquisition for MusicAcquisition<'_> {
     }
 }
 
-/// Run the music search/grab loop forever. Each cycle re-reads its cadence and
+/// Run the music search/grab loop forever, a cycle at once whenever `wake` is
+/// notified. Each cycle re-reads its cadence and
 /// per-artist re-search floor from the `webhooks_settings` row (`rss_sync_secs` /
 /// `rss_min_recheck_secs`), so a change applies without a
 /// restart; spawned only when a music-metadata provider is configured.
-pub async fn run_music_search_loop(collaborators: Arc<MusicCollaborators>) {
+pub async fn run_music_search_loop(collaborators: Arc<MusicCollaborators>, wake: Arc<Notify>) {
     let collaborators = &collaborators;
-    crate::reload::every(
+    crate::reload::every_or_woken(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
+        &wake,
         (),
         move |settings: WebhooksSettings, ()| async move {
             let min_recheck = crate::reload::window(settings.rss_min_recheck_secs);

@@ -11,6 +11,8 @@ use jiff::Timestamp;
 use serde_json::json;
 use wiremock::MockServer;
 
+use crate::acquire::SearchWakes;
+
 use super::{MissingSince, ReconcileConfig, reconcile_tick};
 
 const JOBS: usize = 5;
@@ -19,6 +21,7 @@ const JOBS: usize = 5;
 /// incomplete on the provider.
 pub struct DeadPosts {
     client: i64,
+    wakes: SearchWakes,
     _server: MockServer,
 }
 
@@ -46,8 +49,13 @@ impl DeadPosts {
             .id;
         Self {
             client,
+            wakes: SearchWakes::default(),
             _server: server,
         }
+    }
+
+    pub const fn wakes(&self) -> &SearchWakes {
+        &self.wakes
     }
 
     /// Grab job number `job` for `target`, covering `episodes`, then run one
@@ -103,6 +111,7 @@ impl DeadPosts {
             },
             now.as_second(),
             &mut MissingSince::default(),
+            &self.wakes,
         )
         .await;
         let status = storage

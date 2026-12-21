@@ -23,6 +23,7 @@ use cider_storage::{
     ActivitySubject, ConsecutiveFailures, EpisodeWithFile, GrabRecord, GrabTarget, IndexerRecord,
     NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage, StorageError, WebhooksSettings,
 };
+use tokio::sync::Notify;
 
 use super::TvCollaborators;
 use super::acquisition::{self, TvMatch, TvQueryForm, episode_query, matches, season_pack_query};
@@ -74,7 +75,8 @@ pub async fn search_series_missing_now(
     }
 }
 
-/// Run the TV RSS sync loop forever. Each cycle re-reads its cadence and
+/// Run the TV RSS sync loop forever, a cycle at once whenever `wake` is
+/// notified. Each cycle re-reads its cadence and
 /// per-series re-search floor from the `webhooks_settings` row (`rss_sync_secs` /
 /// `rss_min_recheck_secs`), so a change applies without a
 /// restart.
@@ -82,11 +84,12 @@ pub async fn search_series_missing_now(
 /// Each tick routes its grabs over the download-client rows stored at that
 /// tick, so a runtime client change applies from the next tick. Per-series /
 /// per-indexer failures are counted inside the tick and never abort it.
-pub async fn run_rss_sync_loop(collaborators: Arc<TvCollaborators>) {
+pub async fn run_rss_sync_loop(collaborators: Arc<TvCollaborators>, wake: Arc<Notify>) {
     let collaborators = &collaborators;
-    crate::reload::every(
+    crate::reload::every_or_woken(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
+        &wake,
         (),
         move |settings: WebhooksSettings, ()| async move {
             let min_recheck = crate::reload::window(settings.rss_min_recheck_secs);

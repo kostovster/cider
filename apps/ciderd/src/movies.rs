@@ -41,6 +41,7 @@ use cider_storage::{
     ActivitySubject, ConsecutiveFailures, GrabTarget, MovieFilter, NewMovieHistory, RetryScope,
     SearchEnd, Storage, TrackedMovie, WebhooksSettings,
 };
+use tokio::sync::Notify;
 
 use crate::acquire;
 use crate::acquire::query::{self, SearchCategories};
@@ -694,16 +695,18 @@ const JELLYFIN_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZe
 };
 const JELLYFIN_RATE_LIMIT_REFILL_SECS: u64 = 60;
 
-/// Run the movie search/grab loop forever.
+/// Run the movie search/grab loop forever, a cycle at once whenever `wake` is
+/// notified.
 ///
 /// Each cycle re-reads its cadence and per-series re-search floor from the
 /// `webhooks_settings` row (`rss_sync_secs` / `rss_min_recheck_secs`), so a
 /// change applies without a restart.
-pub async fn run_search_loop(collaborators: Arc<MovieCollaborators>) {
+pub async fn run_search_loop(collaborators: Arc<MovieCollaborators>, wake: Arc<Notify>) {
     let collaborators = &collaborators;
-    crate::reload::every(
+    crate::reload::every_or_woken(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
+        &wake,
         (),
         move |settings: WebhooksSettings, ()| async move {
             let min_recheck = crate::reload::window(settings.rss_min_recheck_secs);
