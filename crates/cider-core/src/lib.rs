@@ -102,10 +102,10 @@ pub use series_metadata::{
 };
 pub use similarity::{
     SeriesAlias, SeriesAliasError, SeriesTitleKey, TargetTitles, TitledAlbum, TitledSeries,
-    TitledWork, clean_title, is_disc_image_or_3d_for_target, is_disc_image_or_3d_past_title,
-    is_promo_content_for_target, is_promo_content_past_title, jaro_winkler, normalize,
-    normalize_file_name, release_names_the_album, release_names_the_series, series_years_agree,
-    title_carries_extra_tokens, title_tokens,
+    TitledWork, clean_title, is_apostrophe, is_disc_image_or_3d_for_target,
+    is_disc_image_or_3d_past_title, is_promo_content_for_target, is_promo_content_past_title,
+    jaro_winkler, normalize, normalize_file_name, release_names_the_album,
+    release_names_the_series, series_years_agree, title_carries_extra_tokens, title_tokens,
 };
 pub use source::Source;
 pub use source_signals::SourceSignals;

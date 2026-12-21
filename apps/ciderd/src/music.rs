@@ -1149,7 +1149,7 @@ fn artist_target(artist: &str) -> SearchTarget {
     SearchTarget::for_library([artist.to_owned()])
 }
 
-// Each folded to its scene form so a library artist/album carrying scene-hostile punctuation becomes the form the indexers key on.
+// Each folded to its scene form so a library artist/album carrying scene-hostile punctuation becomes the form the torrent and Usenet indexers key on; Soulseek is asked in its own spelling.
 fn album_query(artist_name: &str, album_title: &str) -> String {
     format!(
         "{} {}",

@@ -76,7 +76,10 @@ pub fn clean_title(title: &str) -> String {
 }
 
 // Both folds elide one with no separator, because a scene name writes `Marvels` and `dont` for `Marvel's` and `Don't`.
-const fn is_apostrophe(ch: char) -> bool {
+/// Whether `ch` is an apostrophe the title folds read: straight, curly,
+/// backtick or the modifier letter.
+#[must_use]
+pub const fn is_apostrophe(ch: char) -> bool {
     matches!(ch, '\'' | '\u{2019}' | '\u{2018}' | '`' | '\u{02BC}')
 }
 

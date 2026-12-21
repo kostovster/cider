@@ -11,9 +11,11 @@ mod similarity;
 mod tier;
 mod track;
 mod version;
+mod wording;
 
 pub(crate) use track::writes_tags;
 pub use track::{TrackCandidate, WantedTrack, match_track_files};
+pub use wording::SoulseekQuery;
 
 use std::collections::BTreeSet;
 
