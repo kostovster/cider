@@ -403,11 +403,11 @@ impl<'a> ImportPipeline<'a> {
         let stem = landing::file_stem_lossy(source);
         let parsed = parse(&stem);
         let movie = self.match_movie(&stem, &parsed, hint).await?;
-        let named = settle::named_tier(source);
-        let quality = match named.tier {
-            QualityTier::Unknown => self.grabbed_tier(hint).await?,
+        let named = match settle::named_tier(source) {
+            unnamed if unnamed.tier == QualityTier::Unknown => self.grabbed_tier(hint).await?,
             named => named,
         };
+        let quality = named.tier;
         if let Err(bitrate) = runtime_plausibility(
             landing::file_size(source).await?,
             movie.runtime_minutes,
@@ -826,19 +826,20 @@ impl<'a> ImportPipeline<'a> {
         }
     }
 
-    // The tier the search judged the grab's release by, for a file whose name
-    // and folder name none, so the import weighs the copy the search took.
-    async fn grabbed_tier(&self, hint: &MatchHint) -> Result<QualityTier, ImportError> {
+    // The tier the search judged the grab's release by, with the resolution
+    // the runtime floor holds it to, for a file whose name and folder name
+    // none, so the import weighs the copy the search took.
+    async fn grabbed_tier(&self, hint: &MatchHint) -> Result<settle::NamedTier, ImportError> {
         match hint.grab_id {
             Some(id) => Ok(self
                 .storage
                 .grab_history()
                 .by_id(id)
                 .await?
-                .map_or(QualityTier::Unknown, |grab| {
-                    parse(&grab.title).quality_tier()
+                .map_or(settle::NamedTier::UNKNOWN, |grab| {
+                    settle::titled_tier(&grab.title)
                 })),
-            None => Ok(QualityTier::Unknown),
+            None => Ok(settle::NamedTier::UNKNOWN),
         }
     }
 

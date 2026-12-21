@@ -5460,6 +5460,72 @@ mod search_loop_test {
         storage.close().await;
     }
 
+    // A 700 MiB file holds two hours of 1080p but not of 2160p.
+    #[tokio::test]
+    async fn a_claimed_file_naming_no_tier_is_held_to_its_grab_title_s_runtime_floor() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let placement = Placement::seed(
+            &storage,
+            &lib.path().to_string_lossy(),
+            test_util::quality_profile(
+                "4K",
+                MediaType::Movies,
+                &FOUR_K_ORDER,
+                QualityTier::WebDl2160p,
+            ),
+        )
+        .await;
+        let movie_id = storage
+            .movies()
+            .create(&NewMovie {
+                year: Some(2024),
+                runtime_minutes: Some(120),
+                digital_release_at: Some(at(1_000)),
+                added_at: at(2_000),
+                ..test_util::new_movie(603, "Test Movie", placement)
+            })
+            .await
+            .expect("create movie")
+            .id;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some("hash-small".to_owned()),
+                media_target: Some(movie_target(movie_id)),
+                ..test_util::new_grab("rid-hash-small", UHD_COPY, 100)
+            })
+            .await
+            .expect("grab");
+        let dl = TempDir::new().expect("download dir");
+        let release = dl.path().join("a1b2c3d4");
+        std::fs::create_dir_all(&release).expect("mkdir release");
+        stage_feature_sized_media(&release.join("a1b2c3d4.mkv"));
+        let client = FakeDownloadClient::new();
+        client.add_completed("hash-small", "a1b2c3d4", release);
+
+        super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+            .await
+            .expect("import tick");
+
+        assert_eq!(
+            (
+                (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+                vec![QualityTier::BluRay1080p],
+                true,
+            ),
+            (
+                grab_verdict(&storage, "hash-small").await,
+                held_tiers(&storage, movie_id).await,
+                held.exists(),
+            ),
+            "a file too small for two hours of the 2160p its grab's title names is no copy of the \
+             movie: its grab retires as unusable and the held Blu-ray stays",
+        );
+        storage.close().await;
+    }
+
     #[tokio::test]
     async fn an_untargeted_movie_download_holding_only_an_archive_is_left_alone() {
         let lib = TempDir::new().expect("library dir");
