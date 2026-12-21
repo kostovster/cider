@@ -14,7 +14,12 @@ describe("airDay", () => {
 });
 
 describe("episodeNote", () => {
-  const base = { removed_after_watching: null, auto_unmonitored_at: null, quality: null };
+  const base = {
+    removed_after_watching: null,
+    auto_unmonitored_at: null,
+    quality: null,
+    seeks_better_copy: false,
+  };
 
   it("says cleanup removed the file after watching, with its quality when known", () => {
     expect(
@@ -38,6 +43,12 @@ describe("episodeNote", () => {
     );
     expect(episodeNote({ ...base, auto_unmonitored_at: at })).toBe(
       "Cutoff reached, no longer monitored",
+    );
+  });
+
+  it("says cider is looking for a better copy of the file", () => {
+    expect(episodeNote({ ...base, quality: "WebDl1080p", seeks_better_copy: true })).toBe(
+      "Looking for a better copy",
     );
   });
 

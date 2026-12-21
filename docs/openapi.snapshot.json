@@ -3265,6 +3265,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "seeks_better_copy": {
+            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and its best file is below its profile's cutoff, under a\nprofile with upgrades on. `false` on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+            "type": "boolean"
+          },
           "series_id": {
             "description": "Owning series.",
             "format": "int64",
@@ -3300,7 +3304,8 @@
           "has_file",
           "quality",
           "state",
-          "removed_after_watching"
+          "removed_after_watching",
+          "seeks_better_copy"
         ],
         "type": "object"
       },

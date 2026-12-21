@@ -325,6 +325,11 @@ pub struct EpisodeView {
     /// calendar entries, which do not read it.
     #[schema(required = true)]
     pub removed_after_watching: Option<RemovedAfterWatchingView>,
+    /// Whether cider searches for a copy better than the episode's files: it is
+    /// monitored and its best file is below its profile's cutoff, under a
+    /// profile with upgrades on. `false` on the monitor-toggle response and in
+    /// calendar entries, which do not read it.
+    pub seeks_better_copy: bool,
 }
 
 /// A file cleanup removed after its episode was watched.
@@ -374,21 +379,24 @@ impl EpisodeView {
             quality: None,
             state,
             removed_after_watching: None,
+            seeks_better_copy: false,
         }
     }
 
     /// Project an [`EpisodeWithFile`] with its computed [`LibraryStateView`],
-    /// the time cider unmonitored it on its own, and cleanup's removal of its
-    /// file after it was watched.
+    /// the time cider unmonitored it on its own, cleanup's removal of its file
+    /// after it was watched, and whether cider searches for a better copy.
     pub(crate) fn from_with_file(
         row: EpisodeWithFile,
         state: LibraryStateView,
         auto_unmonitored_at: Option<Timestamp>,
         removed_after_watching: Option<RemovedAfterWatching>,
+        seeks_better_copy: bool,
     ) -> Self {
         Self {
             quality: row.quality.map(|tier| tier.as_str().to_owned()),
             removed_after_watching: removed_after_watching.map(RemovedAfterWatchingView::from),
+            seeks_better_copy,
             ..Self::new(
                 row.episode,
                 row.has_file,
@@ -786,6 +794,7 @@ mod test {
             LibraryStateView::Available,
             Timestamp::from_second(3_000).ok(),
             None,
+            false,
         );
         assert_eq!(LibraryStateView::Available, view.state);
         assert_eq!(

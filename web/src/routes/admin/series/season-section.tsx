@@ -243,6 +243,7 @@ function phoneLineParts(episode: EpisodeView, now: Date): ReactNode[] {
   const words = [
     airDay(episode, now),
     episode.removed_after_watching ? "removed after watching" : null,
+    episode.seeks_better_copy ? "looking for a better copy" : null,
   ].filter((part): part is string => part !== null);
   return [
     // An unmonitored episode's line starts at its day, as drawn.

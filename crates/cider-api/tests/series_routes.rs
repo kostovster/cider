@@ -13,8 +13,8 @@ use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{EventHub, RouterDeps, build_router};
 use cider_common::rfc3339;
 use cider_core::{
-    Episode, EpisodeHistory, EpisodeHistoryKind, GrabStatus, ImdbId, QualityTier, ReleaseProtocol,
-    Season, Series, SeriesAlias, SeriesCandidate, SeriesStatus, TmdbId, TvdbId,
+    Episode, EpisodeHistory, EpisodeHistoryKind, GrabStatus, ImdbId, MediaType, QualityTier,
+    ReleaseProtocol, Season, Series, SeriesAlias, SeriesCandidate, SeriesStatus, TmdbId, TvdbId,
 };
 use cider_search::{
     IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseView,
@@ -22,8 +22,8 @@ use cider_search::{
 };
 use cider_storage::AliasRefusal;
 use cider_storage::EpisodeWithFile;
-use cider_storage::Storage;
-use cider_storage::test_util::{TestStorage, at, storage};
+use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
+use cider_storage::{NewEpisode, NewSeason, Storage};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -41,7 +41,11 @@ struct Harness {
 }
 
 async fn harness(library: Arc<FakeSeriesLibrary>) -> Harness {
-    let TestStorage { storage, dir } = storage().await;
+    harness_on(storage().await, library).await
+}
+
+async fn harness_on(seeded: TestStorage, library: Arc<FakeSeriesLibrary>) -> Harness {
+    let TestStorage { storage, dir } = seeded;
     let key = seed_admin_key(&storage).await;
     let (event_bus, dispatcher) = cider_events::EventBus::start(
         cider_events::BusConfig {
@@ -714,6 +718,99 @@ async fn list_episodes_returns_rows_with_has_file_in_season_episode_order() {
     assert_eq!(
         "available",
         rows[0]["state"].as_str().expect("filed episode")
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn a_monitored_episode_below_its_cutoff_says_cider_looks_for_a_better_copy() {
+    let seeded = storage().await;
+    let store = &seeded.storage;
+    let placement = Placement::seed(
+        store,
+        "/data/tv",
+        test_util::quality_profile(
+            "4K",
+            MediaType::Tv,
+            &[QualityTier::WebDl2160p, QualityTier::WebDl1080p],
+            QualityTier::WebDl2160p,
+        ),
+    )
+    .await;
+    let series = store
+        .series()
+        .create(&test_util::new_series(81_189, "Show", placement))
+        .await
+        .expect("series");
+    let season = store
+        .seasons()
+        .create(&NewSeason {
+            series_id: series.id,
+            number: 1,
+            monitored: true,
+        })
+        .await
+        .expect("season");
+    let mut rows = Vec::new();
+    for (number, monitored, tier) in [
+        (1, true, QualityTier::WebDl1080p),
+        (2, true, QualityTier::WebDl2160p),
+        (3, false, QualityTier::WebDl1080p),
+    ] {
+        let episode = store
+            .episodes()
+            .create(&NewEpisode {
+                series_id: series.id,
+                season_id: season.id,
+                number,
+                absolute_number: None,
+                title: None,
+                aired_at: Some(at(1_000)),
+                monitored,
+            })
+            .await
+            .expect("episode");
+        let file = store
+            .episode_files()
+            .create(&test_util::episode_file(
+                format!("/data/tv/Show/Season 01/Show - S01E0{number}.mkv"),
+                900_000_000,
+                Some(tier),
+                None,
+                at(5_000),
+            ))
+            .await
+            .expect("episode file");
+        store
+            .episode_files()
+            .attach(file.id, &[episode.id])
+            .await
+            .expect("the file backs its episode");
+        rows.push(EpisodeWithFile {
+            episode,
+            has_file: true,
+            size_bytes: Some(900_000_000),
+            quality: Some(tier),
+        });
+    }
+    let library = Arc::new(FakeSeriesLibrary::default().seed_episode_list(series.id, rows));
+    let h = harness_on(seeded, library).await;
+
+    let (status, body) = h
+        .send("GET", &format!("/api/series/{}/episodes", series.id), None)
+        .await;
+
+    let seeks: Vec<Option<bool>> = body
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|row| row["seeks_better_copy"].as_bool())
+        .collect();
+    assert_eq!(
+        (StatusCode::OK, vec![Some(true), Some(false), Some(false)]),
+        (status, seeks),
+        "the monitored episode below its 4K cutoff is sought for a better copy; the one at its \
+         cutoff and the unmonitored one are not",
     );
     h.close().await;
 }
