@@ -144,6 +144,7 @@ export type TrackFileView = Schemas["TrackFileView"];
 export type HistoryLineView = Schemas["HistoryLineView"];
 export type FileNote = Schemas["FileNote"];
 export type AddArtistRequest = Schemas["AddArtistRequest"];
+export type AddArtistAlbumRequest = Schemas["AddArtistAlbumRequest"];
 export type UpdateArtistRequest = Schemas["UpdateArtistRequest"];
 export type MetadataProfileView = Schemas["MetadataProfileView"];
 export type MetadataProfileRequest = Schemas["MetadataProfileRequest"];
@@ -689,6 +690,9 @@ export const api = {
   },
   addArtist(body: AddArtistRequest): Promise<ArtistView> {
     return post<ArtistView>("/api/artists", body);
+  },
+  addArtistAlbum(id: number, body: AddArtistAlbumRequest): Promise<AlbumView> {
+    return post<AlbumView>(`/api/artists/${id}/albums`, body);
   },
   getArtist(id: number, signal?: AbortSignal): Promise<ArtistDetailView> {
     return get<ArtistDetailView>(`/api/artists/${id}`, signal);
