@@ -48,6 +48,8 @@ use crate::path_mapping::PathMappings;
 
 // slskd holds the listing open while it dials the peer and answers an offline one only after about 11s, past the shared 10s default, which would read a dead peer as a dead slskd.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(15);
+// Bounds all of one grab's folder listings, whose count the peer's search answer sets; twice one listing's, so a two-disc copy gets each disc the time one folder had.
+const GRAB_LISTINGS_TIMEOUT: Duration = LISTING_TIMEOUT.saturating_mul(2);
 // slskd's error body is not echoed: it describes the peer, and no peer-derived text reaches a caller.
 const PEER_SILENT: &str = "the soulseek peer did not answer the folder listing";
 const NOT_A_BATCH_HANDLE: &str = "not a Soulseek batch handle";
@@ -244,8 +246,9 @@ pub struct SoulseekClient {
     path_mappings: PathMappings,
     // One album batch is pushed at a time, belt-and-suspenders on top of slskd's own server-side serialisation.
     enqueue_gate: Semaphore,
-    // Held per client so a test can shorten it.
+    // Held per client so a test can shorten them.
     listing_timeout: Duration,
+    grab_listings_timeout: Duration,
 }
 
 impl SoulseekClient {
@@ -275,6 +278,7 @@ impl SoulseekClient {
             path_mappings,
             enqueue_gate: Semaphore::new(1),
             listing_timeout: LISTING_TIMEOUT,
+            grab_listings_timeout: GRAB_LISTINGS_TIMEOUT,
         })
     }
 
@@ -459,20 +463,31 @@ impl SoulseekClient {
     where
         I: IntoIterator<Item = &'folders str>,
     {
-        let mut listings = Vec::new();
-        for folder in folders {
-            let own = self
-                .list_directory(peer, folder)
-                .await?
-                .into_iter()
-                .find(|listing| dir_names_match(folder, &listing.name))
-                .ok_or_else(|| DownloadError::CopyRefused {
-                    reason: FOLDER_NOT_LISTED.to_owned(),
+        let listed = async move {
+            let mut listings = Vec::new();
+            for folder in folders {
+                let own = self
+                    .list_directory(peer, folder)
+                    .await?
+                    .into_iter()
+                    .find(|listing| dir_names_match(folder, &listing.name))
+                    .ok_or_else(|| DownloadError::CopyRefused {
+                        reason: FOLDER_NOT_LISTED.to_owned(),
+                        fault: CopyFault::Peer,
+                    })?;
+                listings.push(own);
+            }
+            Ok(listings)
+        };
+        tokio::time::timeout(self.grab_listings_timeout, listed)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                tracing::debug!("slskd's folder listings for one grab outlasted their bound");
+                Err(DownloadError::CopyRefused {
+                    reason: PEER_SILENT.to_owned(),
                     fault: CopyFault::Peer,
-                })?;
-            listings.push(own);
-        }
-        Ok(listings)
+                })
+            })
     }
 
     // Never sends a batch id: slskd keeps every batch record and refuses a
@@ -2000,7 +2015,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use cider_common::base_url::BaseUrl;
     use cider_common::path::sanitise_component;
@@ -2867,6 +2882,76 @@ mod test {
                     if reason == FOLDER_NOT_LISTED
             ),
             "the copy is refused in cider's own words before any batch: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_refuses_a_copy_whose_folder_listings_together_outlast_the_grab_s_bound() {
+        let server = MockServer::start().await;
+        mount_slow_listings(&server, Duration::from_millis(150)).await;
+        Mock::given(method("POST"))
+            .and(path(BATCHES))
+            .respond_with(batch_created(&["t1"]))
+            .expect(0)
+            .mount(&server)
+            .await;
+        forbid_peer_enqueue(&server).await;
+        let mut client = client_for(&server);
+        client.listing_timeout = Duration::from_millis(200);
+        client.grab_listings_timeout = Duration::from_millis(400);
+        let folders: Vec<String> = (1..=20).map(|n| format!(r"Music\Album\CD{n}")).collect();
+        let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+
+        let started = Instant::now();
+        let result = client
+            .enqueue(disc_split(r"Music\Album", 20, &folders))
+            .await;
+        let held = started.elapsed();
+
+        server.verify().await;
+        assert!(
+            matches!(
+                &result,
+                Err(DownloadError::CopyRefused { reason, fault: CopyFault::Peer })
+                    if reason == PEER_SILENT
+            ),
+            "listings each inside their own timeout but together past the grab's bound are the \
+             peer staying silent: {result:?}"
+        );
+        assert!(
+            held < Duration::from_millis(1_500),
+            "the grab gives up at its bound, far short of the 3 s its 20 listings take: {held:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_queues_both_discs_when_their_listings_together_stay_inside_the_grab_s_bound()
+    {
+        let server = MockServer::start().await;
+        mount_slow_listings(&server, Duration::from_millis(300)).await;
+        mount_slskd_batches(&server).await;
+        forbid_peer_enqueue(&server).await;
+        let mut client = client_for(&server);
+        client.listing_timeout = Duration::from_millis(500);
+        client.grab_listings_timeout = Duration::from_millis(1_000);
+
+        client
+            .enqueue(disc_split(
+                r"Music\Album",
+                2,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
+            .await
+            .expect("two listings inside the grab's bound queue the copy");
+
+        assert_eq!(
+            vec!["Album/Disc 1", "Album/Disc 2"],
+            batch_bodies(&server)
+                .await
+                .iter()
+                .map(|body| body["options"]["destination"].as_str().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>(),
+            "each disc is queued",
         );
     }
 
@@ -6254,6 +6339,25 @@ mod test {
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(entries))
             .expect(times)
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_slow_listings(server: &MockServer, delay: Duration) {
+        Mock::given(method("POST"))
+            .and(path("/api/v0/users/peer/directory"))
+            .respond_with(move |request: &Request| {
+                let directory = serde_json::from_slice::<Value>(&request.body)
+                    .ok()
+                    .and_then(|body| body["directory"].as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([{
+                        "name": directory,
+                        "files": [{"filename": "01.flac", "size": 1}]
+                    }]))
+                    .set_delay(delay)
+            })
             .mount(server)
             .await;
     }
