@@ -90,10 +90,9 @@ pub struct MusicTags {
     /// The file's MusicBrainz recording id, when tagged and valid. It places a
     /// file whose own slot is not on the album.
     pub recording_mbid: Option<MbId>,
-    /// The audio's length to the whole millisecond, when the file is tagged
-    /// and its stream properties declare one of at least a millisecond. It
-    /// backs a title agreement that the words alone leave open (an
-    /// `[untitled]` slot, a one-letter typo).
+    /// The audio's length to the whole millisecond, when its stream properties
+    /// declare one of at least a millisecond. It backs a title agreement that
+    /// the words alone leave open (an `[untitled]` slot, a one-letter typo).
     pub duration: Option<Duration>,
     /// The quality tier the file's audio format classifies to, read from the
     /// stream whether or not the file is tagged; `None` when `lofty` cannot
@@ -128,11 +127,11 @@ impl MusicTags {
 
 /// Read the music tags from the file at `path` via `lofty`, on the blocking pool.
 ///
-/// Returns an empty [`MusicTags`] (all `None`) when the file carries no readable
-/// tag or `lofty` cannot determine its format — a missing tag is not an error
-/// here, it is the file-name-only case the caller backfills. A malformed
-/// release-group id in the tag is dropped (treated as absent) rather than
-/// failing the read.
+/// A file that carries no tag reads only its stream's length, tier and
+/// attributes, and one `lofty` cannot read an empty [`MusicTags`] (all `None`):
+/// neither is an error here, the file name backfilling what the tags omit. A
+/// malformed id in the tag is dropped (treated as absent) rather than failing
+/// the read.
 ///
 /// # Errors
 /// [`FileOpError::Task`] when the blocking task did not complete. A tag that
@@ -204,8 +203,10 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
     };
     let quality = Some(stream_tier(&tagged));
     let audio = Some(stream_audio(&tagged));
+    let duration = stream_length(tagged.properties().duration());
     let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
         return MusicTags {
+            duration,
             quality,
             audio,
             ..MusicTags::default()
@@ -227,7 +228,7 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
         recording_mbid: tag
             .get_string(ItemKey::MusicBrainzRecordingId)
             .and_then(|raw| MbId::try_from(raw).ok()),
-        duration: stream_length(tagged.properties().duration()),
+        duration,
         quality,
         audio,
     };
@@ -582,6 +583,22 @@ mod test {
             },
             tags,
             "the stream format classifies a file that carries no tag",
+        );
+    }
+
+    #[tokio::test]
+    async fn an_untagged_file_keeps_its_stream_length() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("10 - Jazz Potato.flac");
+        let flac = media_files::flac(Duration::from_secs(365), 16, 44_100).expect("a FLAC stream");
+        std::fs::write(&path, flac).expect("write the flac");
+
+        let tags = read_tags(&path).await.expect("read");
+
+        assert_eq!(
+            (Some(Duration::from_secs(365)), Some(QualityTier::Flac)),
+            (tags.duration, tags.quality),
+            "the length the stream states is read though the file carries no tag",
         );
     }
 
