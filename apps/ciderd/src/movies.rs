@@ -16,13 +16,14 @@ use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
     GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
-    MovieHistoryKind, SearchTurn, SearchedItem, Sought, TargetSummary, TitledWork, TmdbId,
+    MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought, TargetSummary, TitledWork,
+    TmdbId,
 };
 use cider_download::{DownloadClient, FileSelection, QueueState, ReleaseUrlKind};
 use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
 use cider_import::{
     AddMovie, AdoptionLock, GrabRequest, ImportError, ImportOutcome, ImportPipeline, MatchHint,
-    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult,
+    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, settle,
 };
 use cider_mediaserver::{
     JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
@@ -1233,6 +1234,8 @@ async fn import_completed_with_client(
             Err(err) => {
                 handle_failed_import(
                     &collaborators.storage,
+                    download_client,
+                    download_client_id,
                     claimed.as_deref(),
                     &external_id,
                     err,
@@ -1271,16 +1274,78 @@ fn landed_movie_ids(outcomes: &[ImportOutcome]) -> std::collections::BTreeSet<i6
         .collect()
 }
 
+// A claimed download no better than the movie's file brings the movie nothing,
+// so its grab ends as imported and the download leaves its client, as TV's
+// import does with a file its episode already holds.
+async fn end_no_better_grab(
+    storage: &Storage,
+    client: &dyn DownloadClient,
+    client_id: i64,
+    claimed: &ClaimedGrab,
+    candidate: QualityTier,
+    external_id: &str,
+    now: Timestamp,
+) {
+    match storage.movie_files().by_movie(claimed.target_id).await {
+        Ok(files) => tracing::info!(
+            external_id = %external_id,
+            grab_id = claimed.record.id,
+            movie_id = claimed.target_id,
+            release = %claimed.record.title,
+            candidate = candidate.as_str(),
+            held = ?settle::held_tiers(&files).map(QualityTier::as_str).collect::<Vec<_>>(),
+            "movie import loop ended a grab whose download is no better than the movie's file; the download leaves its client",
+        ),
+        Err(err) => tracing::warn!(
+            external_id = %external_id,
+            grab_id = claimed.record.id,
+            movie_id = claimed.target_id,
+            release = %claimed.record.title,
+            candidate = candidate.as_str(),
+            error = %err,
+            "movie import loop ended a grab whose download is no better than the movie's file, but could not read the files it holds",
+        ),
+    }
+    acquire::shared::finalize_imported(
+        storage,
+        LOOP_KIND,
+        client,
+        client_id,
+        external_id,
+        now,
+        std::future::ready(true),
+    )
+    .await;
+}
+
 // An untargeted download answering `NoMediaFile` or `NoMovieMatch` may be
 // another loop's, so only a claimed one retires.
 async fn handle_failed_import(
     storage: &Storage,
+    client: &dyn DownloadClient,
+    client_id: i64,
     claimed: Option<&ClaimedGrab>,
     external_id: &str,
     err: ImportError,
     now: Timestamp,
 ) {
     match (err, claimed) {
+        (
+            ImportError::NotAnUpgrade { candidate, .. }
+            | ImportError::CutoffSatisfied { candidate, .. },
+            Some(claimed),
+        ) => {
+            end_no_better_grab(
+                storage,
+                client,
+                client_id,
+                claimed,
+                candidate,
+                external_id,
+                now,
+            )
+            .await;
+        }
         (err @ ImportError::NoMediaFile { .. }, Some(claimed)) => {
             let content = UnusableContent::NoVideoFile;
             retire_unusable_movie_grab(storage, claimed, content, &err, external_id, now).await;
@@ -3650,6 +3715,174 @@ mod search_loop_test {
         storage.close().await;
     }
 
+    const FOUR_K_ORDER: [QualityTier; 4] = [
+        QualityTier::WebDl2160p,
+        QualityTier::BluRay1080p,
+        QualityTier::WebDl1080p,
+        QualityTier::WebDl720p,
+    ];
+
+    // Production's movie profile: upgrades on, up to its 4K cutoff.
+    async fn seed_four_k_movie(storage: &Storage, root_path: &str) -> i64 {
+        let placement = Placement::seed(
+            storage,
+            root_path,
+            test_util::quality_profile(
+                "4K",
+                MediaType::Movies,
+                &FOUR_K_ORDER,
+                QualityTier::WebDl2160p,
+            ),
+        )
+        .await;
+        storage
+            .movies()
+            .create(&NewMovie {
+                year: Some(2024),
+                digital_release_at: Some(at(1_000)),
+                added_at: at(2_000),
+                ..test_util::new_movie(603, "Test Movie", placement)
+            })
+            .await
+            .expect("create movie")
+            .id
+    }
+
+    // A file of `tier` the movie holds on disk, named as the import names it.
+    async fn hold_file(storage: &Storage, lib: &Path, movie_id: i64, tier: QualityTier) -> PathBuf {
+        let held = lib.join(format!("Test Movie (2024)/Test Movie (2024) {tier:?}.mkv"));
+        std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
+        std::fs::write(&held, b"the held copy").expect("write the held file");
+        storage
+            .movie_files()
+            .insert(&NewMovieFile {
+                movie_id,
+                path: held.display().to_string(),
+                size_bytes: 13,
+                quality: tier,
+                added_at: at(3_000),
+                grab_id: None,
+            })
+            .await
+            .expect("the held row");
+        held
+    }
+
+    async fn held_tiers(storage: &Storage, movie_id: i64) -> Vec<QualityTier> {
+        storage
+            .movie_files()
+            .by_movie(movie_id)
+            .await
+            .expect("files")
+            .into_iter()
+            .map(|file| file.quality)
+            .collect()
+    }
+
+    fn removed_handles(client: &FakeDownloadClient) -> Vec<(String, bool)> {
+        client
+            .removed()
+            .into_iter()
+            .map(|(handle, delete_files)| (handle.external_id, delete_files))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_claimed_movie_download_no_better_than_its_file_ends_imported_and_leaves_its_client()
+    {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        record_movie_grab(&storage, Some(movie_id), "hash-hd").await;
+        let (client, _dl) = stage_completed_download("hash-hd");
+
+        super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+            .await
+            .expect("the import tick");
+
+        assert_eq!(
+            (
+                GrabStatus::Imported,
+                vec![("hash-hd".to_owned(), true)],
+                vec![QualityTier::BluRay1080p],
+                true,
+            ),
+            (
+                removal_grab_status(&storage, "hash-hd").await,
+                removed_handles(&client),
+                held_tiers(&storage, movie_id).await,
+                held.exists(),
+            ),
+            "a WEB-DL 1080p download over a held Blu-ray 1080p ends its grab as imported and \
+             leaves its client, the held file and row as they were",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_hand_picked_copy_no_better_than_a_file_at_the_cutoff_ends_imported() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl2160p).await;
+        let client_id = storage
+            .download_clients()
+            .create(&test_util::new_download_client(
+                "qbit",
+                DownloadClientKind::Qbittorrent,
+                "http://192.168.1.10:8080",
+            ))
+            .await
+            .expect("seed the enabled download client")
+            .id;
+        // The fake hands its first enqueue the handle `hash-1`.
+        let (client, _dl) = stage_completed_download("hash-1");
+        let adapter_cache = dialling_cache();
+        let router = ClientList::qbittorrent(client_id, client.clone());
+        let port = super::SearchPortAdapter::new(&storage, &adapter_cache, &router);
+        let metadata =
+            TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+                .expect("provider");
+        let release = SearchResult {
+            release_id: "rid-picked".to_owned(),
+            title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
+            download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
+            size_bytes: 700 * 1024 * 1024,
+            seeders: Some(10),
+            score_total: 100,
+            quality: "WEBDL-1080p".to_owned(),
+            published_at: 1,
+            tracker: None,
+        };
+
+        cider_import::MovieService::new(&metadata, &storage, &port)
+            .grab(movie_id, &release, Timestamp::now())
+            .await
+            .expect("the operator's pick is grabbed");
+        super::import_completed_with_client(&removal_collaborators(&storage), client_id, &client)
+            .await
+            .expect("the import tick");
+
+        assert_eq!(
+            (
+                GrabStatus::Imported,
+                vec![("hash-1".to_owned(), true)],
+                vec![QualityTier::WebDl2160p],
+                true,
+            ),
+            (
+                removal_grab_status(&storage, "hash-1").await,
+                removed_handles(&client),
+                held_tiers(&storage, movie_id).await,
+                held.exists(),
+            ),
+            "a hand-picked 1080p copy of a movie holding a file at its cutoff ends its grab as \
+             imported and leaves its client, the held file as it was",
+        );
+        storage.close().await;
+    }
+
     fn stage_completed_download(handle: &str) -> (cider_test_support::FakeDownloadClient, TempDir) {
         let dl = TempDir::new().expect("download dir");
         let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
@@ -3684,6 +3917,8 @@ mod search_loop_test {
 
         super::handle_failed_import(
             &storage,
+            &FakeDownloadClient::new(),
+            1,
             Some(&claimed),
             "hash-gone",
             cider_import::ImportError::MovieNotFound { id: movie_id },
@@ -3759,6 +3994,8 @@ mod search_loop_test {
 
         super::handle_failed_import(
             &storage,
+            &FakeDownloadClient::new(),
+            1,
             Some(&claimed),
             "hash-stale",
             cider_import::ImportError::MovieNotFound { id: movie_id },

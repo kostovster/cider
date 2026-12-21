@@ -21,6 +21,8 @@ pub mod fingerprint;
 mod matroska;
 pub(crate) mod video;
 
+pub use video::{VideoRow, held_tiers};
+
 pub(crate) const AUDIO_LENGTH_BAR: Duration = Duration::from_secs(3);
 const VIDEO_LENGTH_BAR_DIVISOR: NonZeroU32 = match NonZeroU32::new(100) {
     Some(divisor) => divisor,

@@ -69,6 +69,7 @@ pub enum RejectImport {
     // The best existing file already meets the profile's cutoff, so upgrading
     // stops even when the candidate ranks strictly higher.
     CutoffSatisfied {
+        candidate: QualityTier,
         existing: QualityTier,
         cutoff: QualityTier,
     },
@@ -85,8 +86,13 @@ impl RejectImport {
                 candidate,
                 existing,
             },
-            Self::CutoffSatisfied { existing, cutoff } => ImportError::CutoffSatisfied {
+            Self::CutoffSatisfied {
+                candidate,
+                existing,
+                cutoff,
+            } => ImportError::CutoffSatisfied {
                 release: file_stem_lossy(source),
+                candidate,
                 existing,
                 cutoff,
             },
@@ -158,6 +164,7 @@ where
             })
         }
         Err(HeldStays::CutoffMet { cutoff }) => Some(RejectImport::CutoffSatisfied {
+            candidate,
             existing: best,
             cutoff,
         }),
@@ -867,6 +874,7 @@ mod test {
         }
         if profile.cutoff_met(best) {
             return Some(RejectImport::CutoffSatisfied {
+                candidate,
                 existing: best,
                 cutoff: profile.cutoff,
             });
@@ -881,15 +889,17 @@ mod test {
         }
     }
 
-    fn verdict(refusal: &RejectImport) -> (&'static str, QualityTier, QualityTier) {
+    fn verdict(refusal: &RejectImport) -> (&'static str, QualityTier, QualityTier, QualityTier) {
         match *refusal {
             RejectImport::NotAnUpgrade {
                 candidate,
                 existing,
-            } => ("not an upgrade", candidate, existing),
-            RejectImport::CutoffSatisfied { existing, cutoff } => {
-                ("cutoff satisfied", existing, cutoff)
-            }
+            } => ("not an upgrade", candidate, existing, existing),
+            RejectImport::CutoffSatisfied {
+                candidate,
+                existing,
+                cutoff,
+            } => ("cutoff satisfied", candidate, existing, cutoff),
         }
     }
 }

@@ -404,7 +404,10 @@ impl<'a> ImportPipeline<'a> {
         let parsed = parse(&stem);
         let movie = self.match_movie(&stem, &parsed, hint).await?;
         let named = settle::named_tier(source);
-        let quality = named.tier;
+        let quality = match named.tier {
+            QualityTier::Unknown => self.grabbed_tier(hint).await?,
+            named => named,
+        };
         if let Err(bitrate) = runtime_plausibility(
             landing::file_size(source).await?,
             movie.runtime_minutes,
@@ -820,6 +823,22 @@ impl<'a> ImportPipeline<'a> {
                 .await?
                 .map(|tracked| tracked.movie.title)),
             None => Ok(None),
+        }
+    }
+
+    // The tier the search judged the grab's release by, for a file whose name
+    // and folder name none, so the import weighs the copy the search took.
+    async fn grabbed_tier(&self, hint: &MatchHint) -> Result<QualityTier, ImportError> {
+        match hint.grab_id {
+            Some(id) => Ok(self
+                .storage
+                .grab_history()
+                .by_id(id)
+                .await?
+                .map_or(QualityTier::Unknown, |grab| {
+                    parse(&grab.title).quality_tier()
+                })),
+            None => Ok(QualityTier::Unknown),
         }
     }
 

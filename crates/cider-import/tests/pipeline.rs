@@ -924,6 +924,77 @@ async fn a_file_naming_no_tier_takes_its_download_folders_tier() {
 }
 
 #[tokio::test]
+async fn a_claimed_file_naming_no_tier_takes_its_grabs_release_title_tier() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let lib = TempDir::new().expect("library dir");
+    let root_path = lib.path().to_string_lossy().into_owned();
+    let movie_id = seed_movie(&storage, &root_path, 949, "Heat").await;
+    let held = format!("{root_path}/Heat (1999)/Heat (1999) WEBDL-720p.mkv");
+    mkv(&held, "held 720p");
+    storage
+        .movie_files()
+        .insert(&movie_file(
+            movie_id,
+            held,
+            10,
+            QualityTier::WebDl720p,
+            at(1),
+        ))
+        .await
+        .expect("seed held file");
+    let grab_id = storage
+        .grab_history()
+        .insert(&NewGrab {
+            release_id: "rid-heat".to_owned(),
+            title: "Heat.1999.1080p.BluRay.x264-GRP".to_owned(),
+            indexer: None,
+            download_client: 1,
+            external_id: Some("heat".to_owned()),
+            target: None,
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie_id,
+            }),
+            status: GrabStatus::Grabbed,
+            grabbed_at: 1,
+        })
+        .await
+        .expect("grab")
+        .id;
+    let dl = TempDir::new().expect("download dir");
+    let release_dir = dl.path().join("a1b2c3d4");
+    mkv(release_dir.join("a1b2c3d4.mkv"), "the bluray");
+    let client = FakeDownloadClient::completed("heat", "a1b2c3d4", release_dir);
+    let (bus, _disp) = common::quiet_bus();
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+
+    pipeline
+        .on_download_complete(
+            &client,
+            "heat",
+            &MatchHint {
+                movie_id: Some(movie_id),
+                grab_id: Some(grab_id),
+            },
+            at(100),
+        )
+        .await
+        .expect("the grab's release title is an upgrade over the held 720p");
+
+    let files = storage
+        .movie_files()
+        .by_movie(movie_id)
+        .await
+        .expect("files");
+    assert_eq!(
+        vec![QualityTier::BluRay1080p],
+        files.iter().map(|row| row.quality).collect::<Vec<_>>(),
+        "a file whose name and folder name no tier lands at the tier its grab's release title names",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
 async fn a_folder_tiered_file_too_small_for_the_runtime_is_refused() {
     let TestStorage { storage, dir: _db } = storage().await;
     let lib = TempDir::new().expect("library dir");
