@@ -5,6 +5,9 @@
 
 const FEAT_KEYWORDS: [&str; 3] = ["feat", "ft", "featuring"];
 
+// Spanish and Italian for "with": a guest credit when its group holds no version word, while `(con orchestra)` names a version.
+const GUEST_CREDIT_WORD: &str = "con";
+
 // `symphony` is left out on purpose: a classical title carries it as part of the work's name, and the edition sense is covered by `symphonic` and `orchestra`.
 const VERSION_WORDS: [&str; 98] = [
     "acapella",
@@ -154,7 +157,8 @@ impl<'title> TrailingGroup<'title> {
     /// Whether the group names, or may name, a different recording: it holds a
     /// `VERSION_WORDS` word or a word with a non-ASCII letter (text the English
     /// list cannot judge), is not one of the `PRIMARY_RECORDING_GROUPS`, and
-    /// does not open with a feat keyword (a feat credit's words are names).
+    /// is no guest credit (`feat`, or `con` with no version word), whose words
+    /// are names.
     #[must_use]
     pub fn names_a_version(&self) -> bool {
         !self.version_evidence().is_empty()
@@ -175,7 +179,7 @@ impl<'title> TrailingGroup<'title> {
     }
 
     /// The `VERSION_WORDS` words the group holds, lowercase and in order —
-    /// none for a feat credit or one of the `PRIMARY_RECORDING_GROUPS`. Words
+    /// none for a guest credit or one of the `PRIMARY_RECORDING_GROUPS`. Words
     /// only their non-ASCII letters mark as a version are not among them.
     #[must_use]
     pub fn version_words(&self) -> Vec<String> {
@@ -192,12 +196,8 @@ impl<'title> TrailingGroup<'title> {
             .filter(|word| !word.is_empty())
             .map(str::to_owned)
             .collect();
-        let feat_credit = self
-            .inner
-            .split_whitespace()
-            .next()
-            .is_some_and(is_feat_keyword);
-        if feat_credit || PRIMARY_RECORDING_GROUPS.contains(&words.join(" ").as_str()) {
+        if opens_a_credit(self.inner) || PRIMARY_RECORDING_GROUPS.contains(&words.join(" ").as_str())
+        {
             Vec::new()
         } else {
             words
@@ -223,6 +223,20 @@ pub fn is_feat_keyword(token: &str) -> bool {
     FEAT_KEYWORDS
         .iter()
         .any(|keyword| token.eq_ignore_ascii_case(keyword))
+}
+
+/// Whether the bracketed group whose text is `inner` is a guest credit: it
+/// opens with a feat keyword, or with `con` and holds no `VERSION_WORDS` word.
+#[must_use]
+pub fn opens_a_credit(inner: &str) -> bool {
+    inner.split_whitespace().next().is_some_and(|first| {
+        is_feat_keyword(first)
+            || (first.eq_ignore_ascii_case(GUEST_CREDIT_WORD)
+                && !inner
+                    .to_lowercase()
+                    .split(|ch: char| !ch.is_alphanumeric())
+                    .any(is_version_word))
+    })
 }
 
 const fn opening_bracket(close: char) -> Option<char> {
@@ -289,6 +303,25 @@ mod tests {
             ("Song (Original Mix)", false),
             ("Song (feat. Live Crew)", false),
             ("Song (feat. Bj\u{f6}rk)", false),
+        ];
+        for &(title, names) in cases {
+            let group = TrailingGroup::split(title).expect("the title ends in a group");
+            assert_eq!(
+                names,
+                group.names_a_version(),
+                "whether the group in {title:?} names a version",
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_opening_with_con_names_a_version_only_with_a_version_word() {
+        let cases: &[(&str, bool)] = &[
+            ("X (con Eli y \u{d1}ame)", false),
+            ("X (Con Eli y \u{d1}ame)", false),
+            ("X (con orchestra)", true),
+            ("X (Versi\u{f3}n Ac\u{fa}stica)", true),
+            ("X (Cono \u{d1}ame)", true),
         ];
         for &(title, names) in cases {
             let group = TrailingGroup::split(title).expect("the title ends in a group");

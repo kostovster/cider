@@ -98,7 +98,7 @@ const MIN_RESPACED_WORD_LETTERS: usize = 2;
 
 /// A file's title, prepared for agreement with track titles.
 ///
-/// Two titles agree as written once case, punctuation, accents, a feat credit
+/// Two titles agree as written once case, punctuation, accents, a guest credit
 /// and spelling variants are neutralised, or once up to three trailing groups
 /// that name no version, or a leading copy of the file's own track number, are
 /// set aside on one side. Only the first 512 bytes of a title are read.
@@ -226,13 +226,14 @@ impl TitleReading {
     }
 }
 
-// `spaced` and `scene` are free of credits, and neither subsumes the other — `Rice'n'Beans` / `Rice 'n' Beans` agree only under the first, `Dont` / `Don't` and `&` / `and` only under the second — so two keys agree when either form does. `whole` keeps the credits: `ft` is never taken for one after other words, so `(X remix ft. Y)` / `(X remix feat. Y)` agree only under it.
+// `spaced` and `scene` are free of credits, and neither subsumes the other — `Rice'n'Beans` / `Rice 'n' Beans` agree only under the first, `Dont` / `Don't` and `&` / `and` only under the second — so two keys agree when either form does. `whole` keeps the credits: `ft` is never taken for one after other words, so `(X remix ft. Y)` / `(X remix feat. Y)` agree only under it. `remix` and `elided_remix` read a named remix under the same two folds, each compared only with its own.
 #[derive(Debug, PartialEq, Eq)]
 struct TitleKey {
     whole: String,
     spaced: String,
     scene: String,
     remix: Option<NamedRemix>,
+    elided_remix: Option<NamedRemix>,
 }
 
 impl TitleKey {
@@ -242,8 +243,9 @@ impl TitleKey {
         Self {
             whole: canonical_words(&normalise_for_match(title)),
             spaced,
-            scene: canonical_words(&normalise_for_match(&crate::clean_title(&credit_free))),
-            remix: named_remix(&credit_free),
+            scene: canonical_words(&elided(&credit_free)),
+            remix: named_remix(&credit_free, normalise_for_match),
+            elided_remix: named_remix(&credit_free, elided),
         }
     }
 
@@ -260,10 +262,8 @@ impl TitleKey {
     fn reads_alike(&self, other: &Self) -> bool {
         self.agrees_with(other)
             || respaced(&self.spaced, &other.spaced)
-            || self
-                .remix
-                .as_ref()
-                .is_some_and(|remix| other.remix.as_ref() == Some(remix))
+            || same_remix(self.remix.as_ref(), other.remix.as_ref())
+            || same_remix(self.elided_remix.as_ref(), other.elided_remix.as_ref())
     }
 }
 
@@ -324,7 +324,7 @@ pub fn fold_to_base_letters(value: &str) -> String {
 }
 
 fn strip_feat_credit(title: &str) -> String {
-    strip_bare_feat(&strip_parenthesised_feat(title))
+    strip_bare_feat(&strip_parenthesised_credit(title))
 }
 
 // Bare `ft` is EXCLUDED: unparenthesised, it collides with the "Ft." (Fort) place abbreviation, so treating it as a credit would wrongly truncate real titles.
@@ -336,7 +336,7 @@ fn is_bare_feat_keyword(token: &str) -> bool {
         .any(|keyword| token.eq_ignore_ascii_case(keyword))
 }
 
-fn strip_parenthesised_feat(title: &str) -> String {
+fn strip_parenthesised_credit(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     let mut rest = title;
     while let Some(open) = rest.find('(') {
@@ -346,11 +346,7 @@ fn strip_parenthesised_feat(title: &str) -> String {
             out.push_str(from_open);
             return out;
         };
-        let opens_with_feat = from_open[1..close]
-            .split_whitespace()
-            .next()
-            .is_some_and(crate::is_feat_keyword);
-        if !opens_with_feat {
+        if !crate::title_decoration::opens_a_credit(&from_open[1..close]) {
             out.push_str(&from_open[..=close]);
         }
         rest = &from_open[close + 1..];
@@ -541,9 +537,14 @@ fn levels_to_agree(file: &[TitleKey], slot: &[TitleKey]) -> Option<usize> {
     file_side.into_iter().chain(slot_side).min()
 }
 
-fn named_remix(title: &str) -> Option<NamedRemix> {
+// The scene fold, which elides an apostrophe where `normalise_for_match` breaks the word at it.
+fn elided(text: &str) -> String {
+    normalise_for_match(&crate::clean_title(text))
+}
+
+fn named_remix(title: &str, fold: fn(&str) -> String) -> Option<NamedRemix> {
     trailing_qualifier(title).and_then(|qualified| {
-        let qualifier = normalise_for_match(qualified.qualifier);
+        let qualifier = fold(qualified.qualifier);
         qualifier
             .rsplit_once(WORD_SEPARATOR)
             .filter(|&(name, last)| {
@@ -553,10 +554,14 @@ fn named_remix(title: &str) -> Option<NamedRemix> {
                         .any(|word| !describes_the_mix(word))
             })
             .map(|(name, _last)| NamedRemix {
-                head: canonical_words(&normalise_for_match(qualified.head)),
+                head: canonical_words(&fold(qualified.head)),
                 name: name.to_owned(),
             })
     })
+}
+
+fn same_remix(own: Option<&NamedRemix>, other: Option<&NamedRemix>) -> bool {
+    own.is_some_and(|remix| other == Some(remix))
 }
 
 fn describes_the_mix(word: &str) -> bool {
@@ -611,12 +616,27 @@ where
         .is_some_and(|pieces| {
             pieces.concat() == word
                 && (matches!(pieces.as_slice(), [_whole])
-                    || pieces.iter().all(|piece| may_be_respaced(piece)))
+                    || pieces.iter().all(|piece| may_be_respaced(piece))
+                    || pieces.windows(2).all(|pair| {
+                        matches!(pair, [first, second] if splits_letter_from_digit(first, second))
+                    }))
         })
 }
 
 fn may_be_respaced(word: &str) -> bool {
     MIN_RESPACED_WORD_LETTERS <= word.len() && !word.bytes().any(|byte| byte.is_ascii_digit())
+}
+
+// `Latin1/4` / `Latin 1/4`: a space between a letter and a digit, never one between two digits (`Part 12` / `Part 1 2`).
+fn splits_letter_from_digit(first: &str, second: &str) -> bool {
+    first
+        .bytes()
+        .next_back()
+        .zip(second.bytes().next())
+        .is_some_and(|(last, next)| {
+            (last.is_ascii_alphabetic() && next.is_ascii_digit())
+                || (last.is_ascii_digit() && next.is_ascii_alphabetic())
+        })
 }
 
 fn strip_track_number_prefix(title: &str, track_number: u16) -> Option<&str> {
@@ -1316,6 +1336,67 @@ mod tests {
     fn a_typo_behind_the_files_own_track_number_is_a_typo() {
         let file = FileTitle::new("02 Knows", Some(2)).expect("a comparable title");
         assert!(file.one_letter_from(&SlotTitle::new("Know")));
+    }
+
+    #[test]
+    fn a_named_remix_agrees_with_its_apostrophe_and_mix_word_both_changed() {
+        let reads_alike = |file: &str, slot: &str| {
+            FileTitle::new(file, None).is_some_and(|title| title.reads_alike(&SlotTitle::new(slot)))
+        };
+        assert!(reads_alike(
+            "Let It Go (Groove Armadas Country House Remix)",
+            "Let It Go (Groove Armada's Country House mix)",
+        ));
+        assert!(
+            !reads_alike("Let It Go (Groove Armadas Remix)", "Let It Go (Other Crew Mix)"),
+            "two remixers still read apart",
+        );
+    }
+
+    #[test]
+    fn a_space_between_a_letter_and_a_digit_does_not_matter() {
+        let reads_alike = |file: &str, slot: &str| {
+            FileTitle::new(file, None).is_some_and(|title| title.reads_alike(&SlotTitle::new(slot)))
+        };
+        assert_eq!(
+            [true, true, false, false, false, false],
+            [
+                reads_alike("Latin1/4", "Latin 1/4"),
+                reads_alike("Latin 1/4", "Latin1/4"),
+                reads_alike("Part 12", "Part 1 2"),
+                reads_alike("Part 1 2", "Part 12"),
+                reads_alike("Alive", "A Live"),
+                reads_alike("A Live", "Alive"),
+            ],
+            "a letter joins a digit across a space, never two digits or a one-letter word",
+        );
+    }
+
+    #[test]
+    fn a_con_credit_naming_no_version_is_set_aside_like_feat() {
+        let agree = |file: &str, number: Option<u16>, slot: &str| {
+            FileTitle::new(file, number)
+                .and_then(|title| title.decorations_to_agree(&SlotTitle::new(slot)))
+        };
+        assert_eq!(
+            Some(0),
+            agree(
+                "016 - radio-chomio (con eli wewentxu y nekul n\u{fa}\u{f1}ez)",
+                Some(16),
+                "016 - Radio-chomio",
+            ),
+            "a Spanish guest credit goes whole, so the titles agree as written",
+        );
+        assert_eq!(
+            None,
+            agree("Song (con orchestra)", Some(1), "Song"),
+            "a group opening with con that holds a version word names a version",
+        );
+        assert_eq!(
+            None,
+            agree("Chili Con Carne", Some(1), "Chili Carne"),
+            "con outside a bracket is a word of the title",
+        );
     }
 
     #[test]
