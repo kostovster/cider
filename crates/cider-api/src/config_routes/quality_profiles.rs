@@ -122,7 +122,9 @@ pub struct QualityProfileView {
     /// Preference order, best → worst.
     #[schema(value_type = Vec<String>)]
     pub preferred_order: Vec<QualityTier>,
-    /// Whether a better-tier release re-grabs an existing one.
+    /// Whether cider searches daily for a copy this profile ranks above a
+    /// movie's or episode's best file, until a file meets `cutoff`, and
+    /// replaces the held files with one; never on for a music profile.
     pub upgrade_allowed: bool,
     /// Stop upgrading once a release at this tier exists.
     #[schema(value_type = String)]
@@ -188,7 +190,9 @@ pub struct QualityProfileRequest {
     /// Preference order, best → worst.
     #[schema(value_type = Vec<String>)]
     pub preferred_order: Vec<QualityTier>,
-    /// Whether a better-tier release re-grabs an existing one.
+    /// Whether cider searches daily for a copy this profile ranks above a
+    /// movie's or episode's best file, until a file meets `cutoff`, and
+    /// replaces the held files with one; never on for a music profile.
     pub upgrade_allowed: bool,
     /// Stop upgrading once a release at this tier exists.
     #[schema(value_type = String)]

@@ -18,6 +18,57 @@ describe("an available movie", () => {
   });
 });
 
+describe("an available movie below its cutoff", () => {
+  const nowMs = new Date(2026, 10, 16, 11, 0).getTime();
+  const sought = makeMovie({
+    state: "available",
+    quality: "BluRay1080p",
+    seeks_better_copy: true,
+    last_search_at: new Date(2026, 10, 16, 6, 0).toISOString(),
+    next_search_at: new Date(2026, 10, 17, 6, 0).toISOString(),
+    search_tier: "daily",
+  });
+
+  it("says cider is looking for a better copy and when it searches next", () => {
+    const state = movieSentence({
+      movie: sought,
+      acquisition: makeAcquisitionStatus({ verdict: "upgrading" }),
+      progress: undefined,
+      nowMs,
+    });
+    expect(state).toEqual({
+      sentence: "Available in Blu-ray 1080p",
+      detail: "Looking for a better copy · next search tomorrow 06:00",
+    });
+  });
+
+  it("says a better copy is downloading while one does", () => {
+    const state = movieSentence({
+      movie: { ...sought, next_search_at: null, search_tier: null },
+      acquisition: makeAcquisitionStatus({
+        verdict: "waiting",
+        gates: [{ kind: "downloading" }],
+      }),
+      progress: 0.45,
+      nowMs,
+    });
+    expect(state).toEqual({
+      sentence: "Available in Blu-ray 1080p",
+      detail: "Downloading a better copy 45%",
+    });
+  });
+
+  it("reads available alone at its cutoff", () => {
+    const state = movieSentence({
+      movie: { ...sought, seeks_better_copy: false, next_search_at: null, search_tier: null },
+      acquisition: makeAcquisitionStatus({ verdict: "complete" }),
+      progress: undefined,
+      nowMs,
+    });
+    expect(state).toEqual({ sentence: "Available in Blu-ray 1080p", detail: null });
+  });
+});
+
 describe("a next try on the following day", () => {
   it("does not read as a time later today", () => {
     // Four failures in a row back the movie off 32 h: failed 08:00 today, next try 16:00 tomorrow.

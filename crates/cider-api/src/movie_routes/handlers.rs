@@ -18,7 +18,7 @@ use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubject, ActivitySubjectKind, Storage, TrackedMovie};
 use jiff::Timestamp;
 
-use crate::acquisition_routes::movie::next_searches;
+use crate::acquisition_routes::movie as acquisition;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
@@ -117,7 +117,7 @@ pub async fn list_movies(
     let handles = in_flight_handles(&storage, &clients, &hub).await;
     let downloading = downloading_targets(&storage, &handles).await?;
     let notes = auto_unmonitored_at(&storage, &movies).await?;
-    let schedules = next_searches(&storage, &movies, &downloading, now).await?;
+    let mut schedules = acquisition::schedules(&storage, &movies, &downloading, now).await?;
     let mut outcomes = storage
         .activity_events()
         .search_outcomes(ActivitySubjectKind::Movie)
@@ -130,7 +130,7 @@ pub async fn list_movies(
                 let id = tracked.movie.id;
                 let searches = Searches {
                     auto_unmonitored_at: notes.get(&id).copied(),
-                    next_search: schedules.get(&id).copied(),
+                    schedule: schedules.remove(&id).unwrap_or_default(),
                     last_outcome: outcomes.remove(&id),
                 };
                 MovieView::from_tracked(tracked, state, searches, now)
@@ -155,10 +155,10 @@ async fn tracked_view(
             .await?
             .get(&id)
             .copied(),
-        next_search: next_searches(storage, [&tracked], &downloading, now)
+        schedule: acquisition::schedules(storage, [&tracked], &downloading, now)
             .await?
-            .get(&id)
-            .copied(),
+            .remove(&id)
+            .unwrap_or_default(),
         last_outcome: storage
             .activity_events()
             .latest_search_outcome(&[ActivitySubject::Movie(id)])

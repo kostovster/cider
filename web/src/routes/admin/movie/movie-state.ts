@@ -68,6 +68,16 @@ function heldBy(gates: readonly AcquisitionGate[], nowMs: number): MovieSentence
   return null;
 }
 
+function betterCopyLine(movie: MovieView, progress: number | undefined, nowMs: number): string {
+  if (progress !== undefined) {
+    return `Downloading a better copy ${wholePercent(progress)}%`;
+  }
+  return dotJoin([
+    "Looking for a better copy",
+    movie.next_search_at ? `next search ${formatNearTime(movie.next_search_at, nowMs)}` : null,
+  ]);
+}
+
 function unmonitoredNote(movie: MovieView, nowMs: number): string {
   return movie.auto_unmonitored_at
     ? stoppedWatchingText(movie.auto_unmonitored_at, nowMs)
@@ -76,8 +86,8 @@ function unmonitoredNote(movie: MovieView, nowMs: number): string {
 
 /**
  * The movie's sentence from what is served: its state, the release it waits for, how its
- * last search ended and when the next runs, or what its acquisition read says holds it;
- * `progress` (0–1) is its running download's.
+ * last search ended and when the next runs, the better copy it is sought for, or what its
+ * acquisition read says holds it; `progress` (0–1) is its running download's.
  */
 export function movieSentence({
   movie,
@@ -98,7 +108,7 @@ export function movieSentence({
           movie.quality && movie.quality !== "Unknown"
             ? `Available in ${qualityTierLabel(movie.quality)}`
             : "Available",
-        detail: unwatched,
+        detail: movie.seeks_better_copy ? betterCopyLine(movie, progress, nowMs) : unwatched,
       };
     case "downloading":
       return {

@@ -5,9 +5,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use cider_core::{Movie, MovieCandidate, MovieDetail, MovieFile, MovieHistory, NextSearch};
+use cider_core::{Movie, MovieCandidate, MovieDetail, MovieFile, MovieHistory};
 use cider_storage::{StoredSearchOutcome, TrackedMovie};
 
+use crate::acquisition_routes::movie::MovieSchedule;
 use crate::acquisition_routes::view::{LastSearchOutcomeView, ReleaseGateView, SearchTierView};
 use crate::library_state::LibraryStateView;
 
@@ -60,13 +61,18 @@ pub struct MovieView {
     /// Last search-loop run (RFC3339), when ever.
     pub last_search_at: Option<String>,
     /// When the automatic search next tries the movie (RFC3339), as its
-    /// acquisition read gives it; `null` unless it is monitored and missing.
+    /// acquisition read gives it; `null` unless it is monitored and missing,
+    /// or sought for a better copy with no grab open.
     #[schema(required = true)]
     pub next_search_at: Option<String>,
     /// How often the automatic search tries the movie; `null` when
     /// `next_search_at` is.
     #[schema(required = true)]
     pub search_tier: Option<SearchTierView>,
+    /// Whether the automatic search seeks a copy the movie's quality profile
+    /// ranks above the file it holds, also while one downloads, as its
+    /// acquisition read says; `false` on the add response and in the calendar.
+    pub seeks_better_copy: bool,
     /// The release the automatic search waits for while the movie is not out
     /// yet; `null` once it is.
     #[schema(required = true)]
@@ -104,7 +110,11 @@ impl MovieView {
     ) -> Self {
         let Searches {
             auto_unmonitored_at,
-            next_search,
+            schedule:
+                MovieSchedule {
+                    next_search,
+                    seeks_better_copy,
+                },
             last_outcome,
         } = searches;
         let release_gate = ReleaseGateView::of(&movie, now);
@@ -131,6 +141,7 @@ impl MovieView {
             last_search_at: movie.last_search_at.map(rfc3339::print),
             next_search_at: next_search.map(|next| rfc3339::print(next.at)),
             search_tier: next_search.map(|next| next.tier.into()),
+            seeks_better_copy,
             release_gate,
             last_outcome: last_outcome.map(LastSearchOutcomeView::from),
             last_imported_at: last_imported_at.map(rfc3339::print),
@@ -306,8 +317,8 @@ impl From<MovieDetail> for MovieDetailView {
 pub(crate) struct Searches {
     /// When cider unmonitored it on its own, while that is why it is unmonitored.
     pub auto_unmonitored_at: Option<Timestamp>,
-    /// Its next automatic search.
-    pub next_search: Option<NextSearch>,
+    /// What its acquisition read says of its automatic search.
+    pub schedule: MovieSchedule,
     /// How its last search ended.
     pub last_outcome: Option<StoredSearchOutcome>,
 }
@@ -316,9 +327,10 @@ pub(crate) struct Searches {
 mod test {
     #![allow(clippy::expect_used, clippy::panic)]
     use super::{MovieView, Searches};
-    use crate::acquisition_routes::view::{AwaitedReleaseView, ReleaseGateView};
+    use crate::acquisition_routes::movie::MovieSchedule;
+    use crate::acquisition_routes::view::{AwaitedReleaseView, ReleaseGateView, SearchTierView};
     use crate::library_state::LibraryStateView;
-    use cider_core::{ImdbId, Movie, QualityTier, TmdbId};
+    use cider_core::{ImdbId, Movie, NextSearch, QualityTier, SearchTier, TmdbId};
     use cider_storage::TrackedMovie;
     use cider_storage::test_util::at;
     use jiff::Timestamp;
@@ -416,5 +428,41 @@ mod test {
         );
 
         assert_eq!(Some("WebDl1080p".to_owned()), view.quality);
+    }
+
+    #[test]
+    fn a_held_movie_sought_for_a_better_copy_says_so_with_its_next_search() {
+        let tracked = TrackedMovie {
+            movie: movie(),
+            last_imported_at: Some(at(1_500)),
+            total_size_bytes: Some(8_000_000_000),
+            quality: Some(QualityTier::BluRay1080p),
+        };
+        let searches = Searches {
+            schedule: MovieSchedule {
+                next_search: Some(NextSearch {
+                    at: at(90_000),
+                    tier: SearchTier::Daily,
+                }),
+                seeks_better_copy: true,
+            },
+            ..Searches::default()
+        };
+
+        let view =
+            MovieView::from_tracked(tracked, LibraryStateView::Available, searches, at(2_000));
+
+        assert_eq!(
+            (
+                true,
+                Some("1970-01-02T01:00:00+00:00".to_owned()),
+                Some(SearchTierView::Daily),
+            ),
+            (
+                view.seeks_better_copy,
+                view.next_search_at,
+                view.search_tier
+            ),
+        );
     }
 }

@@ -84,7 +84,9 @@ async fn episode_status(
         upcoming: AcquisitionGate::episode_airing(airing, now)
             .into_iter()
             .collect(),
+        open_grab: open,
         in_flight: open && episode_in_flight(storage, clients, hub, series_id, id).await?,
+        better_copy: None,
         optional_missing: 0,
         failures: storage.episode_history().consecutive_failures(id).await?,
         searched: SearchedItem {
