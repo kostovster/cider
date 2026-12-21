@@ -10,6 +10,7 @@ use std::time::Duration;
 use cider_storage::{
     IndexerHealthSettings, ReconcileSettings, Storage, StorageError, WebhooksSettings,
 };
+use tokio::sync::Notify;
 
 // Long enough that a transient DB error neither wedges a loop nor busy-spins it.
 const READ_FAIL_BACKOFF: Duration = Duration::from_mins(1);
@@ -17,15 +18,61 @@ const READ_FAIL_BACKOFF: Duration = Duration::from_mins(1);
 /// Run `tick` forever on the settings `read` returns, then sleep the `period`
 /// of that read; a failed read waits a minute and reads again.
 /// Each tick takes the state the one before it returned, the first `state`.
-pub async fn every<S, C, R, ReadFut, P, T, TickFut>(
+pub async fn every<S, C, R, ReadFut, P, T, TickFut>(read: R, period: P, state: C, tick: T)
+where
+    R: FnMut() -> ReadFut,
+    ReadFut: Future<Output = Option<S>>,
+    P: FnMut(&S) -> Duration,
+    T: FnMut(S, C) -> TickFut,
+    TickFut: Future<Output = C>,
+{
+    forever(read, period, tokio::time::sleep, state, tick).await;
+}
+
+/// Run `tick` forever on the settings `read` returns, then wait the `period`
+/// of that read or until `wake` is notified, whichever comes first; a
+/// notification while a tick runs gives one more tick right after it.
+/// A failed read waits a minute and reads again.
+/// Each tick takes the state the one before it returned, the first `state`.
+pub async fn every_or_woken<S, C, R, ReadFut, P, T, TickFut>(
+    read: R,
+    period: P,
+    wake: &Notify,
+    state: C,
+    tick: T,
+) where
+    R: FnMut() -> ReadFut,
+    ReadFut: Future<Output = Option<S>>,
+    P: FnMut(&S) -> Duration,
+    T: FnMut(S, C) -> TickFut,
+    TickFut: Future<Output = C>,
+{
+    forever(
+        read,
+        period,
+        |pause| async move {
+            tokio::time::timeout(pause, wake.notified())
+                .await
+                .unwrap_or_default();
+        },
+        state,
+        tick,
+    )
+    .await;
+}
+
+async fn forever<S, C, R, ReadFut, P, W, WaitFut, T, TickFut>(
     mut read: R,
     mut period: P,
+    mut wait: W,
     mut state: C,
     mut tick: T,
 ) where
     R: FnMut() -> ReadFut,
     ReadFut: Future<Output = Option<S>>,
     P: FnMut(&S) -> Duration,
+    W: FnMut(Duration) -> WaitFut,
+    WaitFut: Future<Output = ()>,
     T: FnMut(S, C) -> TickFut,
     TickFut: Future<Output = C>,
 {
@@ -34,7 +81,7 @@ pub async fn every<S, C, R, ReadFut, P, T, TickFut>(
             Some(settings) => {
                 let pause = period(&settings);
                 state = tick(settings, state).await;
-                tokio::time::sleep(pause).await;
+                wait(pause).await;
             }
             None => tokio::time::sleep(READ_FAIL_BACKOFF).await,
         }
@@ -89,6 +136,7 @@ async fn read<T>(
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+    use std::sync::Arc;
     use std::time::Duration;
 
     use cider_common::cadence::{self, Cadence};
@@ -96,9 +144,12 @@ mod test {
     use cider_storage::{
         IndexerHealthSettingsUpdate, ReconcileSettingsUpdate, WebhooksSettingsUpdate,
     };
+    use tokio::sync::Notify;
     use tokio::time::Instant;
 
-    use super::{READ_FAIL_BACKOFF, every, indexer_health, reconcile, webhooks};
+    use super::{READ_FAIL_BACKOFF, every, every_or_woken, indexer_health, reconcile, webhooks};
+
+    const WOKEN_PERIOD: Duration = Duration::from_mins(15);
 
     // One tick as `ticks` saw it.
     #[derive(Debug, PartialEq, Eq)]
@@ -154,6 +205,37 @@ mod test {
         assert_eq!(vec![0, 1, 2, 3], taken, "each tick counts on from the last");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_runs_the_next_tick_before_the_period_ends() {
+        let wake = Notify::new();
+        let at_secs = woken_tick_times(&wake, Duration::from_secs(1_000), |taken| {
+            if taken == 0 {
+                wake.notify_one();
+                wake.notify_one();
+            }
+        })
+        .await;
+        assert_eq!(
+            vec![0, 0, 900],
+            at_secs,
+            "wakes while a tick runs give one more tick right after it, then the period runs",
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_in_the_pause_ends_it_and_the_next_period_counts_from_that_tick() {
+        let wake = Arc::new(Notify::new());
+        let waker = Arc::clone(&wake);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(100)).await;
+            waker.notify_one();
+        });
+        assert_eq!(
+            vec![0, 100, 1_000],
+            woken_tick_times(&wake, Duration::from_mins(25), |_taken| ()).await,
+            "the wake at 100 s ticks then, and the next pause is a whole period from it",
+        );
+    }
     // The acceptance property: a loop that reads its cadence through these
     // helpers observes a PUT-changed cadence on the very next cycle, with no
     // restart — the write is visible to the next `webhooks()` read.
@@ -256,6 +338,31 @@ mod test {
                         period_secs: secs,
                         taken,
                     });
+                    async move { taken + 1 }
+                },
+            ),
+        )
+        .await;
+        assert!(cut.is_err(), "the loop never returns");
+        seen
+    }
+
+    async fn woken_tick_times<F>(wake: &Notify, until: Duration, mut on_tick: F) -> Vec<u64>
+    where
+        F: FnMut(u32),
+    {
+        let start = Instant::now();
+        let mut seen = Vec::new();
+        let cut = tokio::time::timeout(
+            until,
+            every_or_woken(
+                || async { Some(()) },
+                |&(): &()| WOKEN_PERIOD,
+                wake,
+                0_u32,
+                |(), taken: u32| {
+                    seen.push(start.elapsed().as_secs());
+                    on_tick(taken);
                     async move { taken + 1 }
                 },
             ),
