@@ -3,9 +3,8 @@
 //! Each firing cleans, or in report-only mode only reports, every item that
 //! **all** of these hold for:
 //!
-//! - as many of the *included* Plex accounts as the operator's quorum rule
-//!   asks for watched it: at least half of them, rounded up and never fewer
-//!   than two unless only one is included, or any two of them,
+//! - the *included* Plex accounts the operator's quorum rule asks for (at
+//!   least half of them, or any two) watched it,
 //! - those watches are of the item in its current form, and
 //! - the most recent watch is at least `margin_hours` in the past.
 //!
