@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 use crate::client::{
     CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
-    EnqueueRequest, FileSelection, QueueItem, QueueState, ReleaseUrl, WantedFiles,
+    EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl, WantedFiles,
 };
 use crate::finished_output::FinishedOutput;
 use crate::path_mapping::PathMappings;
@@ -766,6 +766,10 @@ impl DownloadClient for QbitClient {
             .path_mappings
             .translate(Path::new(raw.trim()))
             .into_owned())
+    }
+
+    fn network_session(&self) -> Option<&dyn NetworkSession> {
+        None
     }
 }
 

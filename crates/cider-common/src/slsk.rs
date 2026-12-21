@@ -25,8 +25,9 @@ const SERVER_STATE_FLAGS: [&str; 7] = [
     "LoggedIn",
     "Connecting",
     "LoggingIn",
-    "Disconnecting",
+    DISCONNECTING,
 ];
+const DISCONNECTING: &str = "Disconnecting";
 const SERVER_STATE_JOIN: &str = ", ";
 const NOT_A_SERVER_STATE: &str = "not a Soulseek server state";
 const NOT_LOGGED_IN: &str = "slskd is not logged in to the Soulseek network";
@@ -107,9 +108,27 @@ impl SlskdApplication {
     /// `None` while it is connected and logged in.
     #[must_use]
     pub fn offline_reason(&self) -> Option<String> {
-        let server = &self.server;
-        (!(server.is_connected && server.is_logged_in))
-            .then(|| format!("{NOT_LOGGED_IN} (its server state is {})", server.state))
+        (!self.is_logged_in()).then(|| {
+            format!(
+                "{NOT_LOGGED_IN} (its server state is {})",
+                self.server.state
+            )
+        })
+    }
+
+    /// Whether slskd is connected and logged in to the Soulseek network.
+    #[must_use]
+    pub const fn is_logged_in(&self) -> bool {
+        self.server.is_connected && self.server.is_logged_in
+    }
+
+    /// Whether slskd's server state holds the `Disconnecting` flag.
+    #[must_use]
+    pub fn is_disconnecting(&self) -> bool {
+        self.server
+            .state
+            .split(SERVER_STATE_JOIN)
+            .any(|flag| flag == DISCONNECTING)
     }
 }
 
@@ -272,6 +291,26 @@ mod test {
                 reason("Disconnecting", false, false),
                 reason("Connected, LoggingIn", true, false),
             ),
+        );
+    }
+
+    #[test]
+    fn a_server_state_reads_disconnecting_and_logged_in_only_from_whole_flags() {
+        let read = |state: &str, connected: bool, logged_in: bool| {
+            let application = serde_json::from_value::<SlskdApplication>(serde_json::json!({
+                "server": {"state": state, "isConnected": connected, "isLoggedIn": logged_in},
+            }))
+            .expect("the application state decodes");
+            (application.is_disconnecting(), application.is_logged_in())
+        };
+        assert_eq!(
+            vec![(true, false), (false, false), (false, true), (false, false)],
+            vec![
+                read("Disconnecting", false, false),
+                read("Disconnected", false, false),
+                read("Connected, LoggedIn", true, true),
+                read("Connected, LoggingIn", true, false),
+            ],
         );
     }
 
