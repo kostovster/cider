@@ -13,6 +13,7 @@ use cider_metadata::{Freshness, MovieMetadataProviderCore};
 use cider_storage::{MovieMetadataPatch, MovieUpdate, NewMovie, Storage};
 
 use crate::error::ImportError;
+use crate::place::{self, TitleLevel};
 use crate::ports::{GrabRequest, MovieSearchPort, SearchResult};
 use crate::reference;
 
@@ -150,7 +151,7 @@ impl<'a> MovieService<'a> {
             .into_iter()
             .map(|file| PathBuf::from(file.path))
             .collect();
-        crate::fs::delete_within_roots(roots, paths)
+        place::delete_from_library(TitleLevel::Movie, roots, paths)
             .await
             .map_err(ImportError::from)
     }
@@ -1087,6 +1088,28 @@ mod test {
                 fx.storage.movies().by_id(movie.id).await.expect("by_id"),
             ),
             "a file the library records for the movie under another configured movies root is removed with it",
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_with_disk_removes_the_movie_folder_it_emptied() {
+        let library = TempDir::new().expect("library root");
+        let fx = Fixture::new().await;
+        let (root, profile) =
+            movie_fixtures_at(&fx.storage, &library.path().to_string_lossy()).await;
+        let movie = seed_movie(&fx.storage, root, profile).await;
+        let folder = library.path().join("Movie (2024)");
+        std::fs::create_dir_all(&folder).expect("movie folder");
+        let file = folder.join("Movie.2024.1080p.WEB-DL.mkv");
+        std::fs::write(&file, b"bytes").expect("write file");
+        record_movie_file(&fx.storage, movie.id, &file).await;
+
+        fx.service().delete(movie.id, true).await.expect("delete");
+
+        assert_eq!(
+            (false, true),
+            (folder.exists(), library.path().is_dir()),
+            "the movie folder the delete emptied goes, and the movies root stays",
         );
     }
 }
