@@ -843,8 +843,7 @@ mod test {
             .collect()
     }
 
-    // The gate's formula before it read the profile's better-copy rule: the
-    // reference the generated cases are held to.
+    // The reference formula the generated cases are held to.
     fn reference_decision<I>(
         candidate: QualityTier,
         existing: I,

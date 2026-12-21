@@ -113,7 +113,7 @@ pub enum HeldStays {
     UpgradesOff,
     /// The held file meets the profile's cutoff.
     CutoffMet { cutoff: QualityTier },
-    /// The profile ranks no tier it allows above the held file.
+    /// The profile ranks no classified tier it allows above the held file.
     NothingRanksAbove,
 }
 
@@ -955,6 +955,24 @@ mod test {
             .map(|better| better.map(|_better| ())),
             "upgrades off, a held file at the cutoff and a held file the profile ranks first \
              each keep the held file",
+        );
+    }
+
+    #[test]
+    fn an_unknown_tier_ranked_above_the_held_file_is_no_better_copy() {
+        let unknown_first = QualityProfile {
+            name: "Unknown first".to_owned(),
+            media_type: MediaType::Movies,
+            allowed: BTreeSet::from([QualityTier::Unknown, QualityTier::WebDl720p]),
+            preferred_order: vec![QualityTier::Unknown, QualityTier::WebDl720p],
+            upgrade_allowed: true,
+            cutoff: QualityTier::Unknown,
+            language: ProfileLanguage::Any,
+        };
+        assert_eq!(
+            Err(HeldStays::NothingRanksAbove),
+            unknown_first.better_copy(QualityTier::WebDl720p),
+            "only a classified tier ranked above the held file is a better copy",
         );
     }
 
