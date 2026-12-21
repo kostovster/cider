@@ -953,6 +953,27 @@ mod tests {
         assert!(got.is_empty());
     }
 
+    #[test]
+    fn another_volume_of_a_one_song_album_is_no_candidate() {
+        let releases = vec![release(
+            "p",
+            "Music\\Nightmares on Wax - The EXP Tapes 86-97 Volume 7\\01 The EXP Tapes \
+             86\u{2013}97 Volume 7.flac",
+            None,
+            1,
+            None,
+        )];
+        assert_eq!(
+            Vec::<AlbumCandidate>::new(),
+            match_albums(
+                &releases,
+                &expected(&["The EXP Tapes 86\u{2013}97: Volume 8"]),
+                &[QualityTier::Flac],
+            ),
+            "volume 7's folder is not volume 8",
+        );
+    }
+
     fn decorated_folder(decoration: &str) -> Vec<Release> {
         vec![
             release("p", &format!(r"D\01 One {decoration}.flac"), None, 1, None),

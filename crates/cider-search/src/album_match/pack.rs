@@ -578,4 +578,17 @@ mod tests {
             "a performer credit in the file names is not another version",
         );
     }
+
+    #[test]
+    fn a_file_list_holding_only_another_volume_does_not_hold_the_album() {
+        let bytes = torrent(
+            "Nightmares on Wax - The EXP Tapes Volume 7",
+            &[(&["01 The EXP Tapes Volume 7.mp3"], 10)],
+        );
+        let meta = parse_torrent_meta(&bytes).unwrap();
+        assert!(
+            !meta.holds_album(&expected(&["The EXP Tapes: Volume 8"])),
+            "volume 7 is not volume 8",
+        );
+    }
 }
