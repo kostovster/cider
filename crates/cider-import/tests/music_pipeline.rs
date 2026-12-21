@@ -25,7 +25,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use cider_core::{
     Album, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier,
-    ReleaseType, TrackHistoryKind,
+    ReleaseType, TrackHistoryKind, VARIOUS_ARTISTS_MBID,
 };
 use cider_download::{
     DownloadClient, DownloadClientAuthKind, DownloadClientConfig, DownloadClientKind,
@@ -34,7 +34,6 @@ use cider_download::{
 use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
 use cider_import::music::{
     AlbumMatchHint, Listings, MusicImportOutcome, MusicImportPipeline, RefusalReason, TrackRefusal,
-    VARIOUS_ARTISTS_MBID,
 };
 use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError};
 use cider_storage::{

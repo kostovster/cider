@@ -1,71 +1,195 @@
+use cider_core::SlotTitle;
+
+use super::name;
+
 /// The similarity floor a title/filename pair must clear to count as a match.
 /// 0.85 is the ecosystem-converged Jaro-Winkler threshold prior art settled on
 /// for filename↔title matching; below it, wrong-edition false positives creep in.
 pub(super) const JARO_THRESHOLD: f64 = 0.85;
 
-/// The indexes into `filenames` of the distinct files `titles` match at
-/// similarity of at least [`JARO_THRESHOLD`], each title taking its best file
-/// left and, among equals, the one whose name holds the fewest words; `None`
-/// when a title matches none left. Independent of either slice's input order.
+const LEADING_ZERO: char = '0';
+
+/// The indexes into `filenames` of the distinct files `titles` take, `None`
+/// when a title takes none: by letters at [`JARO_THRESHOLD`] or more with its
+/// leading number set aside (the name holding the fewest words winning a tie),
+/// then as written, then by the import's title agreement. A name giving a title
+/// with another number never takes it. Independent of either slice's input order.
 pub(super) fn matching_files<S>(titles: &[String], filenames: &[S]) -> Option<Vec<usize>>
 where
     S: AsRef<str>,
 {
-    let mut norm_titles: Vec<String> = titles
-        .iter()
-        .map(|t| cider_core::normalize_file_name(t))
-        .collect();
-    let norm_files: Vec<String> = filenames
-        .iter()
-        .map(|f| cider_core::normalize_file_name(f.as_ref()))
-        .collect();
-    norm_titles.sort();
-    // Sorted by normalised name, then by the name as given, so a plain title's
-    // file is offered before a decorated one that scores alike.
-    let mut order: Vec<usize> = (0..filenames.len()).collect();
-    order.sort_by(|a, b| {
-        norm_files[*a]
-            .cmp(&norm_files[*b])
-            .then_with(|| filenames[*a].as_ref().cmp(filenames[*b].as_ref()))
+    let mut wanted: Vec<Wanted> = titles.iter().map(|title| Wanted::of(title)).collect();
+    wanted.sort_by(|a, b| {
+        a.cut
+            .cmp(&b.cut)
+            .then_with(|| a.written.cmp(&b.written))
+            .then_with(|| a.raw.cmp(&b.raw))
     });
-
-    let token_counts: Vec<usize> = norm_files
+    let mut taking = Taking::of(filenames);
+    // Every title is read with its number set aside before any is read again,
+    // so a folder whose titles all take a file that way takes the same files.
+    let left: Vec<&Wanted> = wanted
         .iter()
-        .map(|name| name.split(' ').filter(|t| !t.is_empty()).count())
+        .filter(|title| !taking.by_letters(&title.cut, title))
         .collect();
+    let left: Vec<&Wanted> = left
+        .into_iter()
+        .filter(|title| !taking.by_letters(&title.written, title))
+        .collect();
+    left.iter()
+        .all(|title| taking.by_title_rule(title))
+        .then_some(taking.taken)
+}
 
-    let mut used = vec![false; norm_files.len()];
-    let mut matched = Vec::with_capacity(norm_titles.len());
-    for title in &norm_titles {
-        let mut best_score = -1.0_f64;
-        let mut best_idx: Option<usize> = None;
-        for &idx in &order {
-            if used[idx] {
-                continue;
-            }
-            let score = best_window_score(title, &norm_files[idx]);
-            // On a tie the name with fewer words besides the title takes it, so
-            // `Away From Home` never takes `Home` from `Home`.
-            let closer = best_idx.is_none_or(|best| {
-                score
-                    .total_cmp(&best_score)
-                    .then_with(|| token_counts[best].cmp(&token_counts[idx]))
-                    .is_gt()
-            });
-            if closer {
-                best_score = score;
-                best_idx = Some(idx);
-            }
-        }
-        match best_idx {
-            Some(idx) if best_score >= JARO_THRESHOLD => {
-                used[idx] = true;
-                matched.push(idx);
-            }
-            _ => return None,
+struct Wanted {
+    raw: String,
+    // A leading number read as a track number and set aside.
+    cut: String,
+    written: String,
+    slot: SlotTitle,
+}
+
+impl Wanted {
+    fn of(title: &str) -> Self {
+        Self {
+            raw: title.to_owned(),
+            cut: cider_core::normalize_file_name(title),
+            written: cider_core::normalize(title),
+            slot: SlotTitle::new(title),
         }
     }
-    Some(matched)
+}
+
+struct Name<'name> {
+    raw: &'name str,
+    folded: String,
+    words: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Fit {
+    idx: usize,
+    score: f64,
+}
+
+struct Taking<'name> {
+    names: Vec<Name<'name>>,
+    // By folded name, then by the name as given, so a plain title's file is offered before a decorated one that scores alike.
+    order: Vec<usize>,
+    used: Vec<bool>,
+    taken: Vec<usize>,
+}
+
+impl<'name> Taking<'name> {
+    fn of<S>(filenames: &'name [S]) -> Self
+    where
+        S: AsRef<str>,
+    {
+        let names: Vec<Name<'name>> = filenames
+            .iter()
+            .map(|filename| {
+                let folded = cider_core::normalize_file_name(filename.as_ref());
+                Name {
+                    raw: filename.as_ref(),
+                    words: folded.split_whitespace().count(),
+                    folded,
+                }
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        order.sort_by(|a, b| {
+            names[*a]
+                .folded
+                .cmp(&names[*b].folded)
+                .then_with(|| names[*a].raw.cmp(names[*b].raw))
+        });
+        Self {
+            used: vec![false; names.len()],
+            names,
+            order,
+            taken: Vec::new(),
+        }
+    }
+
+    fn by_letters(&mut self, reading: &str, title: &Wanted) -> bool {
+        let best = self
+            .free_for(title)
+            .map(|idx| Fit {
+                idx,
+                score: best_window_score(reading, &self.names[idx].folded),
+            })
+            .fold(None, |best, fit| Some(self.closer(best, fit)));
+        best.filter(|fit| JARO_THRESHOLD <= fit.score)
+            .map(|fit| self.take(fit.idx))
+            .is_some()
+    }
+
+    // On a tie the name with fewer words besides the title takes it, so `Away From Home` never takes `Home` from `Home`.
+    fn closer(&self, best: Option<Fit>, fit: Fit) -> Fit {
+        match best {
+            Some(held)
+                if fit
+                    .score
+                    .total_cmp(&held.score)
+                    .then_with(|| self.names[held.idx].words.cmp(&self.names[fit.idx].words))
+                    .is_le() =>
+            {
+                held
+            }
+            _ => fit,
+        }
+    }
+
+    fn by_title_rule(&mut self, title: &Wanted) -> bool {
+        let agreed = self
+            .free_for(title)
+            .find(|idx| name::names_the_track(&title.slot, self.names[*idx].raw));
+        agreed.map(|idx| self.take(idx)).is_some()
+    }
+
+    fn free_for<'taking>(
+        &'taking self,
+        title: &'taking Wanted,
+    ) -> impl Iterator<Item = usize> + use<'taking, 'name> {
+        self.order.iter().copied().filter(|idx| {
+            !self.used[*idx] && !names_another_number(&title.written, &self.names[*idx].folded)
+        })
+    }
+
+    fn take(&mut self, idx: usize) {
+        self.used[idx] = true;
+        self.taken.push(idx);
+    }
+}
+
+// The name holds the title's words with another number in a number's place, and nowhere holds them with its numbers. A number missing from the name is no other number: the windows are the title's width, so `99 Problems.mp3`, cut to `problems`, has none.
+fn names_another_number(written_title: &str, folded_name: &str) -> bool {
+    let title: Vec<&str> = written_title.split_whitespace().collect();
+    let name: Vec<&str> = folded_name.split_whitespace().collect();
+    let windows = || name.windows(title.len());
+    title.iter().any(|word| is_number(word))
+        && !windows().any(|window| same_words(&title, window, same_word))
+        && windows().any(|window| same_words(&title, window, same_or_numbers))
+}
+
+fn same_words(title: &[&str], window: &[&str], same: fn(&str, &str) -> bool) -> bool {
+    title.iter().zip(window).all(|(a, b)| same(a, b))
+}
+
+// Numbers compare as text with their leading zeros set aside, so no number is too long to read.
+fn same_word(a: &str, b: &str) -> bool {
+    a == b
+        || (is_number(a)
+            && is_number(b)
+            && a.trim_start_matches(LEADING_ZERO) == b.trim_start_matches(LEADING_ZERO))
+}
+
+fn same_or_numbers(a: &str, b: &str) -> bool {
+    same_word(a, b) || (is_number(a) && is_number(b))
+}
+
+fn is_number(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 // An empty normalised title or filename is never a match — two empties score jaro_winkler 1.0, the exact wrong-edition false positive the gate exists to prevent.
@@ -244,6 +368,86 @@ mod tests {
             vec![1, 2],
             taken,
             "both files hold Home whole; the one with nothing else in its name takes it",
+        );
+    }
+
+    #[test]
+    fn a_title_opening_with_a_number_takes_its_file_behind_a_track_number() {
+        assert!(
+            matching_files(
+                &owned(&["Secretly", "4U", "555Hz"]),
+                &owned(&["02 - Secretly.flac", "12 - 4U.flac", "02 - 555Hz.flac"]),
+            )
+            .is_some(),
+            "`4U` and `555Hz` read as written take the files that keep their numbers",
+        );
+    }
+
+    #[test]
+    fn a_file_naming_the_title_with_another_number_takes_no_title() {
+        let volume_8 = owned(&["The EXP Tapes 86\u{2013}97: Volume 8"]);
+        assert_eq!(
+            [None, None, None],
+            [
+                matching_files(
+                    &volume_8,
+                    &owned(&["01 - The EXP Tapes 86\u{2013}97 Volume 7.mp3"])
+                ),
+                matching_files(
+                    &volume_8,
+                    &owned(&[
+                        "The EXP Tapes 86\u{2013}97 Volume 7-001-Nightmares on Wax-The EXP Tapes \
+                         86\u{2013}97 Volume 7.mp3"
+                    ]),
+                ),
+                matching_files(&owned(&["1999"]), &owned(&["05 - 1998.flac"])),
+            ],
+            "a name that is the title but for one of its numbers is another record",
+        );
+    }
+
+    #[test]
+    fn a_number_only_missing_from_a_name_is_no_other_number() {
+        assert_eq!(
+            [true, true],
+            [
+                matching_files(
+                    &owned(&["21 Guns", "99 Problems"]),
+                    &owned(&["21 Guns.mp3", "99 Problems.mp3"]),
+                )
+                .is_some(),
+                matching_files(&owned(&["Vol. 3"]), &owned(&["03 - Vol. 03.flac"])).is_some(),
+            ],
+            "a number read as a track number is missing, not another; `03` is `3`",
+        );
+    }
+
+    #[test]
+    fn a_title_left_without_a_file_takes_one_the_title_rule_agrees_with() {
+        assert_eq!(
+            [true, true],
+            [
+                matching_files(
+                    &owned(&["N\u{e6}rmest", "Sale"]),
+                    &owned(&["01 - Naermest.flac", "02 - Sale.flac"]),
+                )
+                .is_some(),
+                matching_files(
+                    &owned(&["Intro", "Outro (Let Them Eat Steak)"]),
+                    &owned(&["01 - Intro.flac", "15 - Outro.flac"]),
+                )
+                .is_some(),
+            ],
+            "the import's title agreement reads `ae` for `\u{e6}` and sets a subtitle aside",
+        );
+    }
+
+    #[test]
+    fn the_left_over_passes_take_only_files_no_title_took_by_its_letters() {
+        assert_eq!(
+            None,
+            matching_files(&owned(&["Home", "H\u{f3}me"]), &owned(&["Home.flac"])),
+            "the file `Home` took by its letters is never taken again by another title",
         );
     }
 }

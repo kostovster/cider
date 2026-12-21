@@ -11,14 +11,15 @@ use super::{
     Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SearchServiceError,
     SoulseekFind, UnmatchedRelease, VerifyFor,
 };
-use crate::album_match::{self, ExpectedAlbum, TrackCandidate, WantedTrack};
+use crate::album_match::{self, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack};
 use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 use crate::scoring::MarkerScope;
 
 /// What one item search asks for.
 pub struct TrackRequest<'request> {
-    /// The query every leg sends.
+    /// The query the indexer leg sends; the Soulseek leg asks for the wanted
+    /// track's artist and title.
     pub query: &'request str,
     /// The indexer leg's categories.
     pub categories: &'request BTreeSet<IndexerCategory>,
@@ -134,7 +135,7 @@ impl SearchService<'_> {
     ) -> Result<TrackSearch, SearchServiceError> {
         let leg = self
             .soulseek_leg(
-                request.query,
+                &SoulseekQuery::of(&request.wanted.artist, &request.wanted.title),
                 deadline,
                 |releases| {
                     album_match::match_track_files(

@@ -75,7 +75,7 @@ pub use metadata_profile::{MetadataProfile, MetadataProfileKind};
 pub use movie::{Movie, MovieFile, MovieHistory, MovieHistoryKind, RootFolder};
 pub use music::{
     Album, AlbumEdition, Artist, EditionExtra, ReleaseType, Track, TrackFile, TrackHistory,
-    TrackHistoryKind, release_group_cover_art_url,
+    TrackHistoryKind, VARIOUS_ARTISTS_MBID, release_group_cover_art_url,
 };
 pub use music_metadata::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
@@ -102,16 +102,16 @@ pub use series_metadata::{
 };
 pub use similarity::{
     SeriesAlias, SeriesAliasError, SeriesTitleKey, TargetTitles, TitledAlbum, TitledSeries,
-    TitledWork, clean_title, is_disc_image_or_3d_for_target, is_disc_image_or_3d_past_title,
-    is_promo_content_for_target, is_promo_content_past_title, jaro_winkler, normalize,
-    normalize_file_name, release_names_the_album, release_names_the_series, series_years_agree,
-    title_carries_extra_tokens, title_tokens,
+    TitledWork, clean_title, is_apostrophe, is_disc_image_or_3d_for_target,
+    is_disc_image_or_3d_past_title, is_promo_content_for_target, is_promo_content_past_title,
+    jaro_winkler, normalize, normalize_file_name, release_names_the_album,
+    release_names_the_series, series_years_agree, title_carries_extra_tokens, title_tokens,
 };
 pub use source::Source;
 pub use source_signals::SourceSignals;
 pub use title_agreement::{
-    FileTitle, QUALIFIER_DASHES, SlotTitle, album_titles_agree, names_a_version_beyond,
-    normalise_for_match,
+    FileTitle, QUALIFIER_DASHES, SlotTitle, album_titles_agree, fold_to_base_letters,
+    names_a_version_beyond, normalise_for_match,
 };
 pub use title_decoration::{TrailingGroup, is_feat_keyword, is_version_word};
 pub use tracker_kind::TrackerKind;
