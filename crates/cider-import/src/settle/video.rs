@@ -1271,6 +1271,17 @@ pub fn is_extra(path: &Path) -> bool {
         })
 }
 
+/// The tier a video file adopted where it lies is recorded at: its effective
+/// tier, or [`QualityTier::Unknown`] when it lies in a Plex extras folder.
+#[must_use]
+pub fn adopted_tier(path: &Path) -> QualityTier {
+    if is_extra(path) {
+        QualityTier::Unknown
+    } else {
+        settle::effective_tier(None, path)
+    }
+}
+
 async fn landed_size(at: &Path, staged: Option<&Staged>) -> Result<u64, ImportError> {
     match staged.and_then(|Staged { target, pending }| {
         target
