@@ -1,19 +1,5 @@
 //! Server-owned match-time Soulseek expectations: the audio-file count and the
-//! peer folders holding those files.
-//!
-//! A Soulseek album candidate is only safe to batch-grab against the audio-file
-//! count the matcher recorded when it verified the folder. That expectation is
-//! minted server-side at match time and echoed to the operator's picker, but a
-//! grab is an authenticated caller supplying both the release's `download_url`
-//! and the wire payload, so trusting a client-echoed count let the drift gate be
-//! satisfied by the caller. This repo is the server-owned record of that count
-//! and of the folders the grab lists, keyed by the release's stable
-//! content-derived `release_id`: the grab path looks it up here instead of
-//! reading the wire, and a missing row fails the count gate closed.
-//!
-//! Rows are pruned by age on each write — an expectation only has to outlive the
-//! gap between a search surfacing a candidate and the operator (or the automatic
-//! loop) grabbing it — so the table self-maintains without a background sweep.
+//! peer folders holding those files, keyed by a release's `release_id`.
 
 use std::collections::BTreeSet;
 
@@ -37,18 +23,9 @@ impl<'a> SoulseekExpectationRepo<'a> {
         Self { pool }
     }
 
-    /// Record (or refresh) the match-time expectation for `release_id`, its
-    /// folders replacing any recorded before. Idempotent on the `release_id`
-    /// primary key: a re-match overwrites the count, the folders and the
-    /// timestamp. Then prunes rows past the retention window, so the table needs
-    /// no background job.
-    ///
-    /// The prune is **best-effort**: the expectation write above is the one the
-    /// grab gate depends on, and pruning is pure housekeeping, so a transient
-    /// prune failure is logged and swallowed rather than propagated. Wrapping both
-    /// writes in a transaction would make the wanted expectation write roll back on
-    /// a housekeeping failure and fail the whole search — the opposite of what is
-    /// wanted; a lingering stale row is cleared by the next successful write.
+    /// Record (or refresh) the match-time expectation for `release_id`,
+    /// replacing its count, folders and timestamp, then prune the rows past the
+    /// retention window; a failed prune is logged, never returned.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] when the expectation write itself fails.
@@ -90,6 +67,8 @@ impl<'a> SoulseekExpectationRepo<'a> {
             .await?;
         }
         tx.commit().await?;
+        // Housekeeping outside the write unit: a failed prune must not roll back
+        // the expectation the grab reads, and the next write retries it.
         let cutoff = matched_at - EXPECTATION_TTL_SECS;
         if let Err(err) = sqlx::query!(
             r#"DELETE FROM soulseek_match_expectations WHERE matched_at < ?1"#,
