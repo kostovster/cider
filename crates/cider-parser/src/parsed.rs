@@ -2,7 +2,7 @@
 
 use cider_core::{AudioCodec, ReleaseLanguages, Resolution, Source};
 
-use crate::EpisodeNumbers;
+use crate::{EpisodeNumbers, StatedBitrate};
 
 /// Everything the parser was able to extract from a release filename.
 ///
@@ -17,6 +17,8 @@ pub struct ParsedRelease {
     pub source: Option<Source>,
     /// Audio codec carrier (e.g. `DDP` → `Eac3`).
     pub audio_codec: Option<AudioCodec>,
+    /// Audio bitrate the name states (`256kbps`, `MP3 V0`, `VBR`).
+    pub bitrate: Option<StatedBitrate>,
     /// Trailing release-group name, after the final dash and before any
     /// bracket suffix (`-FLUX` / `-NTb` / `[TGx]`).
     pub release_group: Option<String>,

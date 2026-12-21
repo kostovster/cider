@@ -9,6 +9,7 @@ ParsedRelease {
     audio_codec: Some(
         Alac,
     ),
+    bitrate: None,
     release_group: Some(
         "ALAC",
     ),

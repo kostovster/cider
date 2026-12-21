@@ -9,6 +9,7 @@ ParsedRelease {
         DvdRip,
     ),
     audio_codec: None,
+    bitrate: None,
     release_group: Some(
         "DUQA",
     ),

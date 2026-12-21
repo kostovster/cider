@@ -7,6 +7,7 @@ ParsedRelease {
     resolution: None,
     source: None,
     audio_codec: None,
+    bitrate: None,
     release_group: None,
     year: Some(
         2013,

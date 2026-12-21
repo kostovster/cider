@@ -9,6 +9,9 @@ ParsedRelease {
     audio_codec: Some(
         Mp3,
     ),
+    bitrate: Some(
+        Variable,
+    ),
     release_group: None,
     year: Some(
         2006,
