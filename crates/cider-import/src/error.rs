@@ -264,6 +264,13 @@ pub enum ImportError {
         /// The artist's metadata profile.
         profile: String,
     },
+
+    /// A grab named a release that already has an open grab for the same
+    /// title, so nothing was pushed.
+    #[error(
+        "this copy is already downloading for this title; search again once it has finished or failed"
+    )]
+    AlreadyDownloading,
 }
 
 /// One copy of a release refused at its grab.

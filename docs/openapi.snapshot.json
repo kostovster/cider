@@ -11690,6 +11690,9 @@
           "404": {
             "description": "No such artist or album"
           },
+          "409": {
+            "description": "The release is already downloading for this album"
+          },
           "502": {
             "description": "Download-client push failure"
           },
@@ -14891,6 +14894,9 @@
           "404": {
             "description": "No such movie"
           },
+          "409": {
+            "description": "The release is already downloading for this movie"
+          },
           "502": {
             "description": "Download-client push failure"
           }
@@ -17016,6 +17022,9 @@
           "404": {
             "description": "No such series"
           },
+          "409": {
+            "description": "The release is already downloading for this series"
+          },
           "502": {
             "description": "Download-client push failure"
           },
@@ -17129,6 +17138,9 @@
           },
           "404": {
             "description": "No such series"
+          },
+          "409": {
+            "description": "The release is already downloading for this series"
           },
           "502": {
             "description": "Download-client push failure"
@@ -17492,6 +17504,9 @@
           },
           "404": {
             "description": "No such series"
+          },
+          "409": {
+            "description": "The release is already downloading for this series"
           },
           "502": {
             "description": "Download-client push failure"

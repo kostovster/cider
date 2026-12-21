@@ -9148,6 +9148,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The release is already downloading for this album */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Download-client push failure */
             502: {
                 headers: {
@@ -11780,6 +11787,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The release is already downloading for this movie */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Download-client push failure */
             502: {
                 headers: {
@@ -13568,6 +13582,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The release is already downloading for this series */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Download-client push failure */
             502: {
                 headers: {
@@ -13657,6 +13678,13 @@ export interface operations {
             };
             /** @description No such series */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The release is already downloading for this series */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13949,6 +13977,13 @@ export interface operations {
             };
             /** @description No such series */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The release is already downloading for this series */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
