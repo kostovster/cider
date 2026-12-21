@@ -31,7 +31,7 @@ use url::Url;
 
 use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, QueueItem, QueueState,
+    DownloadHandle, EnqueueRequest, NetworkSession, QueueItem, QueueState,
 };
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
 use crate::http_client;
@@ -547,6 +547,10 @@ impl DownloadClient for NzbgetClient {
 
     async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {
         self.dest_dir().await
+    }
+
+    fn network_session(&self) -> Option<&dyn NetworkSession> {
+        None
     }
 }
 

@@ -17,7 +17,7 @@ use bytes::Bytes;
 
 use cider_download::{
     DownloadClient, DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection,
-    FinishedOutput, QueueItem, QueueState, TransferFailures,
+    FinishedOutput, NetworkSession, QueueItem, QueueState, TransferFailures,
 };
 
 const CLIENT_ID: i64 = 1;
@@ -440,6 +440,10 @@ impl DownloadClient for FakeDownloadClient {
             hook().await;
         }
         Ok(path.unwrap_or_else(|| PathBuf::from(DEFAULT_SAVE_PATH)))
+    }
+
+    fn network_session(&self) -> Option<&dyn NetworkSession> {
+        None
     }
 }
 

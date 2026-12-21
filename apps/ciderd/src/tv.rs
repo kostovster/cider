@@ -765,7 +765,7 @@ mod test {
     };
     use cider_download::{
         DownloadClient, DownloadClientId, DownloadClientKind, DownloadError, DownloadHandle,
-        EnqueueRequest, FinishedOutput, QueueItem, ReleaseUrl,
+        EnqueueRequest, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl,
     };
     use cider_events::{BusConfig, EventBus};
     use cider_import::tv::TvImportOutcome;
@@ -2931,6 +2931,9 @@ mod test {
         }
         async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {
             self.inner.default_save_path().await
+        }
+        fn network_session(&self) -> Option<&dyn NetworkSession> {
+            None
         }
     }
 

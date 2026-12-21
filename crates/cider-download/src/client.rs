@@ -744,6 +744,39 @@ pub trait DownloadClient: Send + Sync {
     /// Returns [`DownloadError`] when the client is unreachable or rejects
     /// authentication.
     async fn default_save_path(&self) -> Result<PathBuf, DownloadError>;
+
+    /// The session the client keeps with the network it downloads from, or
+    /// `None` for a client that keeps none.
+    fn network_session(&self) -> Option<&dyn NetworkSession>;
+}
+
+/// A download client's session with the network it downloads from.
+#[async_trait]
+pub trait NetworkSession: Send + Sync {
+    /// Read the session's state.
+    ///
+    /// # Errors
+    /// Returns [`DownloadError`] when the client is unreachable, rejects
+    /// authentication or answers what does not read.
+    async fn connection(&self) -> Result<Connection, DownloadError>;
+
+    /// Ask the client to connect the session again; queued downloads stay.
+    ///
+    /// # Errors
+    /// Returns [`DownloadError::AuthFailed`] when the client refuses the
+    /// credential, any other [`DownloadError`] when it fails otherwise.
+    async fn reconnect(&self) -> Result<(), DownloadError>;
+}
+
+/// The state of a [`NetworkSession`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    /// Connected and logged in.
+    LoggedIn,
+    /// Part way through a disconnect when read.
+    Disconnecting,
+    /// Any other state: disconnected, connecting or logging in.
+    NotLoggedIn,
 }
 
 fn is_job_name_character(character: char) -> bool {
