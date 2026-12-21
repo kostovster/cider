@@ -10,13 +10,16 @@
 -- 3. Read the newest migration it holds:
 --      sqlite3 data/cider.db "SELECT max(version) FROM _sqlx_migrations"
 --    Each -- NNNN line below heads the steps that undo migration NNNN. When the
---    newest one is below 129, delete every step above its line and keep BEGIN.
---    When it is above 129, this file does not cover it.
+--    newest one is below 130, delete every step above its line and keep BEGIN.
+--    When it is above 130, this file does not cover it.
 -- 4. Run it, all or nothing:
 --      sqlite3 -bail data/cider.db < examples/sql/soft-rollback-to-v0.50.0.sql
 -- 5. Start the v0.50.0 image.
 PRAGMA foreign_keys=OFF;
 BEGIN;
+-- 0130
+DELETE FROM _sqlx_migrations WHERE version = 130;
+DROP TABLE soulseek_match_folders;
 -- 0129
 DELETE FROM _sqlx_migrations WHERE version = 129;
 -- 0128

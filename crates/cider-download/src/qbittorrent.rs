@@ -1747,7 +1747,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect("enqueue ok");
@@ -1784,7 +1784,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect("enqueue ok after polling");
@@ -1813,7 +1813,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect_err("should reject after budget");
@@ -1846,7 +1846,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect_err("peer-folder must be rejected");
@@ -1867,7 +1867,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect_err("qBittorrent must refuse an NZB");
@@ -1907,7 +1907,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect("enqueue ok");
@@ -2566,7 +2566,7 @@ mod test {
                 WantedFiles::new(files.iter().map(|&file| file.to_owned()).collect())
                     .expect("a file is wanted"),
             ),
-            expected_audio_count: None,
+            soulseek_match: None,
         }
     }
 
@@ -2719,7 +2719,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect("duplicate re-grab recovers the existing handle");
@@ -2752,7 +2752,7 @@ mod test {
                 title: TEST_TITLE.to_owned(),
                 save_path: None,
                 files: FileSelection::Whole,
-                expected_audio_count: None,
+                soulseek_match: None,
             })
             .await
             .expect_err("a rejected add fails");

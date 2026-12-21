@@ -48,6 +48,8 @@ use crate::path_mapping::PathMappings;
 
 // slskd holds the listing open while it dials the peer and answers an offline one only after about 11s, past the shared 10s default, which would read a dead peer as a dead slskd.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(15);
+// Bounds all of one grab's folder listings, whose count the peer's search answer sets; twice one listing's, so a two-disc copy gets each disc the time one folder had.
+const GRAB_LISTINGS_TIMEOUT: Duration = LISTING_TIMEOUT.saturating_mul(2);
 // slskd's error body is not echoed: it describes the peer, and no peer-derived text reaches a caller.
 const PEER_SILENT: &str = "the soulseek peer did not answer the folder listing";
 const NOT_A_BATCH_HANDLE: &str = "not a Soulseek batch handle";
@@ -244,8 +246,9 @@ pub struct SoulseekClient {
     path_mappings: PathMappings,
     // One album batch is pushed at a time, belt-and-suspenders on top of slskd's own server-side serialisation.
     enqueue_gate: Semaphore,
-    // Held per client so a test can shorten it.
+    // Held per client so a test can shorten them.
     listing_timeout: Duration,
+    grab_listings_timeout: Duration,
 }
 
 impl SoulseekClient {
@@ -275,6 +278,7 @@ impl SoulseekClient {
             path_mappings,
             enqueue_gate: Semaphore::new(1),
             listing_timeout: LISTING_TIMEOUT,
+            grab_listings_timeout: GRAB_LISTINGS_TIMEOUT,
         })
     }
 
@@ -443,9 +447,47 @@ impl SoulseekClient {
         let body = error::read_body_capped(response)
             .await
             .map_err(DownloadError::of_http)?;
-        // slskd answers with an array: the requested folder, then each nested
-        // folder it listed.
+        // slskd answers with an array of folder entries; which folders it holds
+        // is the peer's program's choice.
         SlskdCall::Listing.decode(&body)
+    }
+
+    // A peer running slskd answers a folder with every file beneath it as bare
+    // names in one entry, so only a folder listed by itself names where its
+    // files lie.
+    async fn list_folders<'folders, I>(
+        &self,
+        peer: &str,
+        folders: I,
+    ) -> Result<Vec<SlskdDirectoryListing>, DownloadError>
+    where
+        I: IntoIterator<Item = &'folders str>,
+    {
+        let listed = async move {
+            let mut listings = Vec::new();
+            for folder in folders {
+                let own = self
+                    .list_directory(peer, folder)
+                    .await?
+                    .into_iter()
+                    .find(|listing| dir_names_match(folder, &listing.name))
+                    .ok_or_else(|| DownloadError::CopyRefused {
+                        reason: FOLDER_NOT_LISTED.to_owned(),
+                        fault: CopyFault::Peer,
+                    })?;
+                listings.push(own);
+            }
+            Ok(listings)
+        };
+        tokio::time::timeout(self.grab_listings_timeout, listed)
+            .await
+            .unwrap_or_else(|_elapsed| {
+                tracing::debug!("slskd's folder listings for one grab outlasted their bound");
+                Err(DownloadError::CopyRefused {
+                    reason: PEER_SILENT.to_owned(),
+                    fault: CopyFault::Peer,
+                })
+            })
     }
 
     // Never sends a batch id: slskd keeps every batch record and refuses a
@@ -761,14 +803,14 @@ impl DownloadClient for SoulseekClient {
         // folder. Without that expectation there is nothing to check the live
         // listing against, so refuse rather than grab a folder that may have been
         // re-shared since the match.
-        let Some(expected_audio_count) = request.expected_audio_count else {
+        let Some(matched) = &request.soulseek_match else {
             return Err(DownloadError::Rejected {
                 reason: "soulseek enqueue without a match-time audio-file count expectation"
                     .to_owned(),
             });
         };
         let _permit = self.enqueue_turn().await?;
-        let listings = self.list_directory(peer, remote_dir).await?;
+        let listings = self.list_folders(peer, matched.folders()).await?;
         let (batches, album_dir) = match &request.files {
             FileSelection::Whole => (
                 FolderBatch::of_album(remote_dir, &listings)?,
@@ -798,6 +840,7 @@ impl DownloadClient for SoulseekClient {
         // grab rather than import a partial or wrong-edition folder. The refusal
         // is the copy's: the automatic loops blocklist a copy refused twice.
         let audio_count = u32::try_from(file_count).unwrap_or(u32::MAX);
+        let expected_audio_count = matched.audio_files();
         if audio_count != expected_audio_count {
             // Keep both counts out of the returned reason: echoing the live count
             // (and the expectation) back to an authenticated caller turns the gate
@@ -1970,11 +2013,13 @@ struct SlskdCompletedTransfer {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     use cider_common::base_url::BaseUrl;
     use cider_common::path::sanitise_component;
+    use cider_core::SoulseekMatch;
     use cider_http::egress::EgressGuard;
     use cider_http::error::HttpError;
     use cider_http::test_util;
@@ -2086,7 +2131,15 @@ mod test {
         SlskAddress::parse(external_id).map(|address| (address.peer, address.path))
     }
 
-    fn peer_folder(peer: &str, dir: &str, expected_audio_count: Option<u32>) -> EnqueueRequest {
+    fn matching(audio_files: u32, folders: &[&str]) -> SoulseekMatch {
+        SoulseekMatch::of_folders(
+            audio_files,
+            folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        )
+        .expect("a match names a folder")
+    }
+
+    fn peer_folder(peer: &str, dir: &str, audio_files: Option<u32>) -> EnqueueRequest {
         EnqueueRequest {
             release_url: ReleaseUrl::PeerFolder {
                 peer: peer.to_owned(),
@@ -2095,7 +2148,14 @@ mod test {
             title: RELEASE_TITLE.to_owned(),
             save_path: None,
             files: FileSelection::Whole,
-            expected_audio_count,
+            soulseek_match: audio_files.map(|count| matching(count, &[dir])),
+        }
+    }
+
+    fn disc_split(dir: &str, audio_files: u32, folders: &[&str]) -> EnqueueRequest {
+        EnqueueRequest {
+            soulseek_match: Some(matching(audio_files, folders)),
+            ..peer_folder("peer", dir, None)
         }
     }
 
@@ -2620,7 +2680,7 @@ mod test {
             title: RELEASE_TITLE.to_owned(),
             save_path: None,
             files: FileSelection::Whole,
-            expected_audio_count: None,
+            soulseek_match: None,
         };
         assert!(matches!(
             client_for(&server).enqueue(req).await,
@@ -2641,7 +2701,11 @@ mod test {
         forbid_peer_enqueue(&server).await;
 
         let handle = client_for(&server)
-            .enqueue(peer_folder("peer", r"Music\Album", Some(3)))
+            .enqueue(disc_split(
+                r"Music\Album",
+                3,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
             .await
             .expect("both discs are queued");
 
@@ -2669,6 +2733,226 @@ mod test {
             batch_bodies(&server).await,
             "one batch per disc, in disc order, each into `Disc N` under the album's folder; \
              no batch id, since slskd keeps every batch record and refuses a reused id",
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_lists_each_disc_folder_by_itself_when_the_peer_flattens_the_album_folder() {
+        let server = MockServer::start().await;
+        mount_listing_of(
+            &server,
+            r"Music\Album",
+            serde_json::json!([{"name": r"Music\Album", "files": [
+                {"filename": "01.flac", "size": 100},
+                {"filename": "02.flac", "size": 100},
+                {"filename": "01.flac", "size": 100}
+            ]}]),
+            0,
+        )
+        .await;
+        mount_listing_of(
+            &server,
+            r"Music\Album\CD1",
+            serde_json::json!([{"name": r"Music\Album\CD1", "files": [
+                {"filename": "01.flac", "size": 100},
+                {"filename": "02.flac", "size": 100}
+            ]}]),
+            1,
+        )
+        .await;
+        mount_listing_of(
+            &server,
+            r"Music\Album\CD2",
+            serde_json::json!([{"name": r"Music\Album\CD2", "files": [
+                {"filename": "01.flac", "size": 100}
+            ]}]),
+            1,
+        )
+        .await;
+        mount_slskd_batches(&server).await;
+        forbid_peer_enqueue(&server).await;
+
+        client_for(&server)
+            .enqueue(disc_split(
+                r"Music\Album",
+                3,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
+            .await
+            .expect("each disc is queued from its own folder");
+
+        server.verify().await;
+        assert_eq!(
+            vec![
+                serde_json::json!({
+                    "username": "peer",
+                    "files": [
+                        {"filename": r"Music\Album\CD1\01.flac", "size": 100},
+                        {"filename": r"Music\Album\CD1\02.flac", "size": 100}
+                    ],
+                    "options": {"destination": "Album/Disc 1"}
+                }),
+                serde_json::json!({
+                    "username": "peer",
+                    "files": [{"filename": r"Music\Album\CD2\01.flac", "size": 100}],
+                    "options": {"destination": "Album/Disc 2"}
+                }),
+            ],
+            batch_bodies(&server).await,
+            "each disc folder listed by itself names where its files lie; the album folder, \
+             whose answer flattens both discs, is never listed",
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_queues_only_the_files_of_the_folders_its_match_saw() {
+        let server = MockServer::start().await;
+        mount_listing_of(
+            &server,
+            r"Music\Album",
+            serde_json::json!([
+                {"name": r"Music\Album", "files": [{"filename": "01.flac", "size": 100}]},
+                {"name": r"Music\Album\CD1", "files": [{"filename": "02.flac", "size": 100}]}
+            ]),
+            1,
+        )
+        .await;
+        mount_slskd_batches(&server).await;
+        forbid_peer_enqueue(&server).await;
+
+        client_for(&server)
+            .enqueue(peer_folder("peer", r"Music\Album", Some(1)))
+            .await
+            .expect("the folder the match saw is queued");
+
+        assert_eq!(
+            vec![serde_json::json!({
+                "username": "peer",
+                "files": [{"filename": r"Music\Album\01.flac", "size": 100}],
+                "options": {"destination": "Album"}
+            })],
+            batch_bodies(&server).await,
+            "a nested folder the match did not see is not taken from the answer",
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_refuses_a_matched_folder_the_peer_no_longer_lists_and_queues_nothing() {
+        let server = MockServer::start().await;
+        mount_listing_of(
+            &server,
+            r"Music\Album\CD1",
+            serde_json::json!([{"name": r"Music\Album\CD1", "files": [
+                {"filename": "01.flac", "size": 100}
+            ]}]),
+            1,
+        )
+        .await;
+        mount_listing_of(
+            &server,
+            r"Music\Album\CD2",
+            serde_json::json!([{"name": r"Music\Album\CD3", "files": [
+                {"filename": "01.flac", "size": 100}
+            ]}]),
+            1,
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path(BATCHES))
+            .respond_with(batch_created(&["t1"]))
+            .expect(0)
+            .mount(&server)
+            .await;
+        forbid_peer_enqueue(&server).await;
+
+        let err = client_for(&server)
+            .enqueue(disc_split(
+                r"Music\Album",
+                2,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
+            .await
+            .expect_err("a matched folder the peer no longer lists refuses the copy");
+
+        server.verify().await;
+        assert!(
+            matches!(
+                &err,
+                DownloadError::CopyRefused { reason, fault: CopyFault::Peer }
+                    if reason == FOLDER_NOT_LISTED
+            ),
+            "the copy is refused in cider's own words before any batch: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_refuses_a_copy_whose_folder_listings_together_outlast_the_grab_s_bound() {
+        let server = MockServer::start().await;
+        mount_slow_listings(&server, Duration::from_millis(150)).await;
+        Mock::given(method("POST"))
+            .and(path(BATCHES))
+            .respond_with(batch_created(&["t1"]))
+            .expect(0)
+            .mount(&server)
+            .await;
+        forbid_peer_enqueue(&server).await;
+        let mut client = client_for(&server);
+        client.listing_timeout = Duration::from_secs(10);
+        client.grab_listings_timeout = Duration::from_millis(400);
+        let folders: Vec<String> = (1..=20).map(|n| format!(r"Music\Album\CD{n}")).collect();
+        let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+
+        let result = client
+            .enqueue(disc_split(r"Music\Album", 20, &folders))
+            .await;
+
+        server.verify().await;
+        assert!(
+            matches!(
+                &result,
+                Err(DownloadError::CopyRefused { reason, fault: CopyFault::Peer })
+                    if reason == PEER_SILENT
+            ),
+            "listings each far inside their own timeout but together past the grab's bound are \
+             the peer staying silent, and nothing is queued: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_queues_both_discs_when_their_listings_together_stay_inside_the_grab_s_bound() {
+        let server = MockServer::start().await;
+        for disc in [r"Music\Album\CD1", r"Music\Album\CD2"] {
+            mount_listing_of(
+                &server,
+                disc,
+                serde_json::json!([{"name": disc, "files": [{"filename": "01.flac", "size": 1}]}]),
+                1,
+            )
+            .await;
+        }
+        mount_slskd_batches(&server).await;
+        forbid_peer_enqueue(&server).await;
+
+        client_for(&server)
+            .enqueue(disc_split(
+                r"Music\Album",
+                2,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
+            .await
+            .expect("two listings inside the grab's bound queue the copy");
+
+        assert_eq!(
+            vec!["Album/Disc 1", "Album/Disc 2"],
+            batch_bodies(&server)
+                .await
+                .iter()
+                .map(|body| body["options"]["destination"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned())
+                .collect::<Vec<_>>(),
+            "each disc is queued",
         );
     }
 
@@ -2799,7 +3083,11 @@ mod test {
         forbid_peer_enqueue(&server).await;
 
         let err = client_for(&server)
-            .enqueue(peer_folder("peer", r"Music\Album", Some(2)))
+            .enqueue(disc_split(
+                r"Music\Album",
+                2,
+                &[r"Music\Album\CD1", r"Music\Album\Disc 1"],
+            ))
             .await
             .expect_err("both would land in one local disc folder");
         assert!(
@@ -2834,7 +3122,7 @@ mod test {
         forbid_peer_enqueue(&server).await;
 
         let err = client_for(&server)
-            .enqueue(peer_folder("peer", r"Music\Album", Some(1)))
+            .enqueue(disc_split(r"Music\Album", 1, &[r"Music\Album\CD1"]))
             .await
             .expect_err("a disc folder's names are held to the bare-component rule");
         assert!(
@@ -2865,7 +3153,11 @@ mod test {
         expect_transfer_deletes(&server, &["t1", "t2"], "true", 1).await;
 
         let err = client_for(&server)
-            .enqueue(peer_folder("peer", r"Music\Album", Some(3)))
+            .enqueue(disc_split(
+                r"Music\Album",
+                3,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
             .await
             .expect_err("a refused file fails the whole album");
 
@@ -6040,6 +6332,72 @@ mod test {
             .await;
     }
 
+    async fn mount_listing_of(server: &MockServer, directory: &str, entries: Value, times: u64) {
+        Mock::given(method("POST"))
+            .and(path("/api/v0/users/peer/directory"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"directory": directory}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(entries))
+            .expect(times)
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_slow_listings(server: &MockServer, delay: Duration) {
+        Mock::given(method("POST"))
+            .and(path("/api/v0/users/peer/directory"))
+            .respond_with(move |request: &Request| {
+                let directory = serde_json::from_slice::<Value>(&request.body)
+                    .ok()
+                    .and_then(|body| body["directory"].as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([{
+                        "name": directory,
+                        "files": [{"filename": "01.flac", "size": 1}]
+                    }]))
+                    .set_delay(delay)
+            })
+            .mount(server)
+            .await;
+    }
+
+    // slskd 0.26.2's batch route: it takes the peer, each file's name and size
+    // and the destination, and answers 400 when one request names a file twice.
+    async fn mount_slskd_batches(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path(BATCHES))
+            .and(|request: &Request| batch_filenames(request).is_some())
+            .respond_with(|request: &Request| {
+                let filenames = batch_filenames(request).unwrap_or_default();
+                let distinct: BTreeSet<&String> = filenames.iter().collect();
+                if distinct.len() < filenames.len() {
+                    ResponseTemplate::new(400)
+                        .set_body_string("Two or more files in the request are repeated")
+                } else {
+                    let ids: Vec<String> = (0..filenames.len()).map(|n| format!("t{n}")).collect();
+                    batch_created(&ids.iter().map(String::as_str).collect::<Vec<_>>())
+                }
+            })
+            .mount(server)
+            .await;
+    }
+
+    fn batch_filenames(request: &Request) -> Option<Vec<String>> {
+        let body: Value = serde_json::from_slice(&request.body).ok()?;
+        body["username"].as_str()?;
+        body["options"]["destination"].as_str()?;
+        body["files"]
+            .as_array()?
+            .iter()
+            .map(|file| {
+                file["size"].as_u64()?;
+                file["filename"].as_str().map(str::to_owned)
+            })
+            .collect()
+    }
+
     fn batch_created(transfer_ids: &[&str]) -> ResponseTemplate {
         let transfers: Vec<Value> = transfer_ids
             .iter()
@@ -6126,7 +6484,11 @@ mod test {
         mount_two_disc_enqueue(&server, second).await;
         expect_transfer_deletes(&server, &["t1"], "true", 1).await;
         let err = client_for(&server)
-            .enqueue(peer_folder("peer", r"Music\Album", Some(3)))
+            .enqueue(disc_split(
+                r"Music\Album",
+                3,
+                &[r"Music\Album\CD1", r"Music\Album\CD2"],
+            ))
             .await
             .expect_err("a refused disc fails the whole album");
         server.verify().await;

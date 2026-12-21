@@ -2543,7 +2543,7 @@ mod test {
             title: title.to_owned(),
             save_path: None,
             files: FileSelection::Whole,
-            expected_audio_count: None,
+            soulseek_match: None,
         }
     }
 
