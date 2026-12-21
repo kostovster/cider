@@ -36,7 +36,9 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::DownloadRefused { .. }
         | ImportError::TooManyReleaseGroups { .. }
         | ImportError::ReleaseGroupNotListed { .. } => CiderError::Unprocessable(err.to_string()),
-        ImportError::ProfileAllowsNoRelease { .. } => CiderError::Conflict(err.to_string()),
+        ImportError::ProfileAllowsNoRelease { .. } | ImportError::AlreadyDownloading => {
+            CiderError::Conflict(err.to_string())
+        }
         ImportError::ProviderRateLimited => CiderError::RateLimited,
         ImportError::AlbumFolderMissing { album_id, path } => {
             tracing::warn!(album_id, path = %path, "album folder not found or unreadable");
@@ -118,6 +120,22 @@ mod test {
         assert!(
             matches!(&mapped, CiderError::BadRequest(message) if message == REASON),
             "a blocked egress target maps to a 400 carrying the guard's wording, got {mapped:?}",
+        );
+    }
+
+    #[test]
+    fn a_copy_already_downloading_answers_409() {
+        let mapped = map_import_error(ImportError::AlreadyDownloading);
+
+        assert_eq!(
+            (
+                409,
+                "this copy is already downloading for this title; search again once it has \
+                 finished or failed"
+                    .to_owned()
+            ),
+            (mapped.status().as_u16(), mapped.public_message()),
+            "a copy already downloading for its title answers 409 with the error's sentence",
         );
     }
 

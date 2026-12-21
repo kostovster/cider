@@ -1205,6 +1205,36 @@ async fn no_accepting_client_is_a_400_on_every_grab_route() {
     );
 }
 
+#[tokio::test]
+async fn a_copy_already_downloading_for_the_movie_is_a_409_naming_why() {
+    let library = Arc::new(
+        FakeMovieLibrary::default()
+            .seed_movie(movie(1))
+            .refuse_grabs_as_downloading(),
+    );
+    let h = harness(library, Vec::new()).await;
+    let (status, body) = h
+        .send(
+            "POST",
+            "/api/movies/1/grab",
+            Some(json!({
+                "release_id": "r1",
+                "title": "Fight.Club.1999.1080p",
+                "download_url": "magnet:?xt=urn:btih:rid"
+            })),
+        )
+        .await;
+    assert_eq!(
+        (
+            StatusCode::CONFLICT,
+            "this copy is already downloading for this title; search again once it has finished \
+             or failed"
+        ),
+        (status, body["message"].as_str().expect("message")),
+        "a copy already downloading for the movie answers 409 saying why",
+    );
+}
+
 fn no_accepting_client_detail() -> String {
     cider_search::unserviceable_release_message(
         &cider_search::parse_release_url("magnet:?xt=urn:btih:rid").expect("a magnet"),
