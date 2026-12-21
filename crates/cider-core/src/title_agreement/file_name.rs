@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use cider_core::{FileTitle, QUALIFIER_DASHES, SlotTitle};
+use super::{FileTitle, QUALIFIER_DASHES, SlotTitle};
 
 // A name is peer- or tracker-authored and may hold any number of dashes, so the work one name costs is bounded here.
 const MAX_TITLE_CANDIDATES: usize = 16;
@@ -21,19 +21,25 @@ const DISC_TRACK_SEPARATORS: [char; 2] = ['-', '.'];
 
 const NUMBER_SEPARATORS: [char; 5] = [' ', '.', '-', ')', '_'];
 
-pub(super) fn names_the_track(track_title: &SlotTitle, file_name: &str) -> bool {
-    let stem = file_name
-        .rsplit_once(EXTENSION_SEPARATOR)
-        .map_or(file_name, |(stem, _)| stem);
-    let scene = !stem.contains(WORD_SEPARATOR);
-    let text = if scene {
-        Cow::Owned(respaced(stem))
-    } else {
-        Cow::Borrowed(stem)
-    };
-    title_candidates(&text, scene)
-        .filter_map(|candidate| FileTitle::new(candidate, None))
-        .any(|title| title.decorations_to_agree(track_title).is_some())
+impl SlotTitle {
+    /// Whether a title the file name `file_name` gives, its extension set
+    /// aside, agrees with this title once decorations that name no version
+    /// are set aside. At most 16 titles are read from one name.
+    #[must_use]
+    pub fn named_by_file_name(&self, file_name: &str) -> bool {
+        let stem = file_name
+            .rsplit_once(EXTENSION_SEPARATOR)
+            .map_or(file_name, |(stem, _)| stem);
+        let scene = !stem.contains(WORD_SEPARATOR);
+        let text = if scene {
+            Cow::Owned(respaced(stem))
+        } else {
+            Cow::Borrowed(stem)
+        };
+        title_candidates(&text, scene)
+            .filter_map(|candidate| FileTitle::new(candidate, None))
+            .any(|title| title.decorations_to_agree(self).is_some())
+    }
 }
 
 fn respaced(scene_stem: &str) -> String {
@@ -89,7 +95,7 @@ fn without_track_number(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TITLE_CANDIDATES, title_candidates};
+    use super::{MAX_TITLE_CANDIDATES, SlotTitle, title_candidates};
 
     #[test]
     fn a_name_of_many_spaced_dashes_reads_a_bounded_number_of_titles() {
@@ -98,6 +104,15 @@ mod tests {
         assert!(
             read <= MAX_TITLE_CANDIDATES,
             "{read} titles read from one name"
+        );
+    }
+
+    #[test]
+    fn a_scene_file_name_names_its_remix_track() {
+        assert!(
+            SlotTitle::new("Hold Us Down (Faze Action Reggae remix)")
+                .named_by_file_name("10-r_and_c--hold_us_down_(faze_action_reggae_remix)-sb.mp3"),
+            "the scene name's title segment is the track's title",
         );
     }
 }

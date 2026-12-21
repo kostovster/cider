@@ -12,7 +12,8 @@ use crate::error::ImportError;
 const OWN_NUMBER_TOLERANCE: Duration = Duration::from_secs(10);
 
 /// Where the import of a grabbed download reads the lengths MusicBrainz lists
-/// for a track whose stored length a file at its own number is far from.
+/// for a track whose stored length a file it claims, at its own number or as
+/// an item, is far from.
 #[derive(Clone, Copy)]
 pub enum Listings<'source> {
     /// Ask `source`.
@@ -52,6 +53,75 @@ pub(super) enum OwnLength {
     Lands,
     Refused,
     Unanswered(MetadataError),
+}
+
+// The listings asked once per pass, each kept only once answered.
+#[derive(Default)]
+pub(super) struct Asked<'file> {
+    groups: BTreeMap<&'file str, Vec<TrackMetadata>>,
+    recordings: BTreeMap<&'file str, Vec<i64>>,
+}
+
+impl<'file> Asked<'file> {
+    pub(super) async fn recording_lengths(
+        &mut self,
+        source: &dyn TrackListings,
+        recording: &'file MbId,
+    ) -> Result<&[i64], MetadataError> {
+        self.listed_for(source, recording, Reading::Import).await
+    }
+
+    async fn lengths(
+        &mut self,
+        source: &dyn TrackListings,
+        claim: OwnNumber<'file>,
+        track_ms: i64,
+        reading: Reading,
+    ) -> Result<Vec<i64>, MetadataError> {
+        let mut lengths = Vec::new();
+        if let Some(group) = claim.release_group {
+            let tracks = match self.groups.entry(group.as_str()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(reading.take(
+                    source.release_group_listings(group).await,
+                    group,
+                    "release group",
+                )?),
+            };
+            lengths.extend(
+                tracks
+                    .iter()
+                    .filter(|listing| lists_the_track(listing, claim.track))
+                    .filter_map(|listing| listing.duration_ms),
+            );
+        }
+        // The recording costs a request of its own, asked only when its album's
+        // releases leave the file refused.
+        if let (false, Some(recording)) = (
+            lands(claim.length, track_ms, &lengths),
+            claim.track.mb_id.as_ref(),
+        ) {
+            lengths.extend(self.listed_for(source, recording, reading).await?);
+        }
+        Ok(lengths)
+    }
+
+    async fn listed_for(
+        &mut self,
+        source: &dyn TrackListings,
+        recording: &'file MbId,
+        reading: Reading,
+    ) -> Result<&[i64], MetadataError> {
+        let listed = match self.recordings.entry(recording.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(reading.take(
+                source.recording_listed_lengths(recording).await,
+                recording,
+                "recording",
+            )?),
+        };
+        Ok(listed.as_slice())
+    }
 }
 
 struct Far<'file> {
@@ -97,58 +167,6 @@ impl Reading {
                 Ok(T::default())
             }
         }
-    }
-}
-
-// The listings asked once per pass, each kept only once answered.
-#[derive(Default)]
-struct Asked<'file> {
-    groups: BTreeMap<&'file str, Vec<TrackMetadata>>,
-    recordings: BTreeMap<&'file str, Vec<i64>>,
-}
-
-impl<'file> Asked<'file> {
-    async fn lengths(
-        &mut self,
-        source: &dyn TrackListings,
-        claim: OwnNumber<'file>,
-        track_ms: i64,
-        reading: Reading,
-    ) -> Result<Vec<i64>, MetadataError> {
-        let mut lengths = Vec::new();
-        if let Some(group) = claim.release_group {
-            let tracks = match self.groups.entry(group.as_str()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(reading.take(
-                    source.release_group_listings(group).await,
-                    group,
-                    "release group",
-                )?),
-            };
-            lengths.extend(
-                tracks
-                    .iter()
-                    .filter(|listing| lists_the_track(listing, claim.track))
-                    .filter_map(|listing| listing.duration_ms),
-            );
-        }
-        // The recording costs a request of its own, asked only when its album's
-        // releases leave the file refused.
-        if let (false, Some(recording)) = (
-            lands(claim.length, track_ms, &lengths),
-            claim.track.mb_id.as_ref(),
-        ) {
-            let listed_for_it = match self.recordings.entry(recording.as_str()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(reading.take(
-                    source.recording_listed_lengths(recording).await,
-                    recording,
-                    "recording",
-                )?),
-            };
-            lengths.extend(listed_for_it.iter().copied());
-        }
-        Ok(lengths)
     }
 }
 
@@ -199,6 +217,14 @@ pub(super) async fn judged(source: &dyn TrackListings, claims: &[OwnNumber<'_>])
     judged
 }
 
+// No negative length is near.
+pub(super) fn near_any(file: Duration, listed_ms: &[i64], tolerance: Duration) -> bool {
+    listed_ms.iter().any(|&listed_ms| {
+        u64::try_from(listed_ms)
+            .is_ok_and(|ms| file.abs_diff(Duration::from_millis(ms)) <= tolerance)
+    })
+}
+
 fn far_from_stored(index: usize, file: &ResolvedFile) -> Option<Far<'_>> {
     let found = file
         .slot
@@ -237,14 +263,11 @@ fn lists_the_track(listing: &TrackMetadata, track: &Track) -> bool {
 }
 
 fn lands(file: Duration, stored_ms: i64, listed_ms: &[i64]) -> bool {
-    std::iter::once(&stored_ms)
-        .chain(listed_ms)
-        .any(|&length| near(file, length))
+    near(file, stored_ms) || near_any(file, listed_ms, OWN_NUMBER_TOLERANCE)
 }
 
 fn near(file: Duration, listed_ms: i64) -> bool {
-    u64::try_from(listed_ms)
-        .is_ok_and(|ms| file.abs_diff(Duration::from_millis(ms)) <= OWN_NUMBER_TOLERANCE)
+    near_any(file, &[listed_ms], OWN_NUMBER_TOLERANCE)
 }
 
 #[cfg(test)]

@@ -25,9 +25,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_core::{AudioAttributes, AudioFormat, MbId, QualityTier};
+use lofty::config::{ParseOptions, ParsingMode};
+use lofty::error::{ErrorKind, LoftyError};
 use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt as _};
 use lofty::id3::v2::Id3v2Tag;
 use lofty::prelude::{Accessor as _, ItemKey};
+use lofty::probe::Probe;
 use lofty::tag::TagType;
 
 use crate::fs::{self, FileOpError};
@@ -46,6 +49,11 @@ const FIELD_PAIR_TOKENS: usize = 3;
 
 // The artist and the album: with one field before it, `Artist - 7 - 01 - Title`, the album is named `7`.
 const FIELDS_BEFORE_PAIR: usize = 2;
+
+// An old scene rip's name opens `NN-artist_title`, its number glued to the next word by a dash.
+const SCENE_NUMBER_DIGITS: usize = 2;
+
+const SCENE_NUMBER_SEPARATOR: char = '-';
 
 // What may stand between a file name's track number and its title (`[03] Glass Onion`).
 const NAME_TITLE_LEADS: [char; 5] = ['.', '-', ')', ']', '_'];
@@ -90,10 +98,8 @@ pub struct MusicTags {
     /// The file's MusicBrainz recording id, when tagged and valid. It places a
     /// file whose own slot is not on the album.
     pub recording_mbid: Option<MbId>,
-    /// The audio's length to the whole millisecond, when the file is tagged
-    /// and its stream properties declare one of at least a millisecond. It
-    /// backs a title agreement that the words alone leave open (an
-    /// `[untitled]` slot, a one-letter typo).
+    /// The audio's length to the whole millisecond, when its stream properties
+    /// declare one of at least a millisecond.
     pub duration: Option<Duration>,
     /// The quality tier the file's audio format classifies to, read from the
     /// stream whether or not the file is tagged; `None` when `lofty` cannot
@@ -128,11 +134,10 @@ impl MusicTags {
 
 /// Read the music tags from the file at `path` via `lofty`, on the blocking pool.
 ///
-/// Returns an empty [`MusicTags`] (all `None`) when the file carries no readable
-/// tag or `lofty` cannot determine its format — a missing tag is not an error
-/// here, it is the file-name-only case the caller backfills. A malformed
-/// release-group id in the tag is dropped (treated as absent) rather than
-/// failing the read.
+/// A file that carries no tag reads only its stream's length, tier and
+/// attributes, and one `lofty` cannot read an empty [`MusicTags`] (all `None`):
+/// neither is an error here. A malformed id in the tag is dropped (treated as
+/// absent) rather than failing the read.
 ///
 /// # Errors
 /// [`FileOpError::Task`] when the blocking task did not complete. A tag that
@@ -199,13 +204,15 @@ fn stream_audio(tagged: &TaggedFile) -> AudioAttributes {
 }
 
 fn read_tags_blocking(path: &Path) -> MusicTags {
-    let Ok(mut tagged) = lofty::read_from_path(path) else {
+    let Ok(mut tagged) = read_tagged_blocking(path) else {
         return MusicTags::default();
     };
     let quality = Some(stream_tier(&tagged));
     let audio = Some(stream_audio(&tagged));
+    let duration = stream_length(tagged.properties().duration());
     let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
         return MusicTags {
+            duration,
             quality,
             audio,
             ..MusicTags::default()
@@ -227,7 +234,7 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
         recording_mbid: tag
             .get_string(ItemKey::MusicBrainzRecordingId)
             .and_then(|raw| MbId::try_from(raw).ok()),
-        duration: stream_length(tagged.properties().duration()),
+        duration,
         quality,
         audio,
     };
@@ -235,6 +242,23 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
         tags.recording_mbid = id3_user_text_recording(&mut tagged);
     }
     tags
+}
+
+// lofty's default read refuses a whole file over a date tag that does not
+// parse (`2019`, NUL, `2019`), so only that failure is read again leniently,
+// which drops the bad tag alone. A lenient read of every file would also take
+// a cut-off download for a readable one, and the twin rule deletes only an
+// unreadable file.
+fn read_tagged_blocking(path: &Path) -> Result<TaggedFile, LoftyError> {
+    lofty::read_from_path(path).or_else(|err| {
+        if matches!(err.kind(), ErrorKind::BadTimestamp(_)) {
+            Probe::open(path)?
+                .options(ParseOptions::new().parsing_mode(ParsingMode::Relaxed))
+                .read()
+        } else {
+            Err(err)
+        }
+    })
 }
 
 // Cut to the whole millisecond, the grain every 2 s length comparison has
@@ -294,8 +318,8 @@ pub struct NameReading {
 /// Every reading of a file *stem* (name without extension) as its place.
 ///
 /// In name order, each a `(disc, track)`: `1-06`, `0101`, `Artist - Album - 02 -
-/// 23 - Title`, `06 Title`; none for a name without such a number (`Karma
-/// Police`).
+/// 23 - Title`, `06 Title`, and `10-artist_title` opening the name; none for a
+/// name without such a number (`Karma Police`).
 #[must_use]
 pub fn parse_track_filename(stem: &str) -> Vec<NameReading> {
     stem_readings(stem)
@@ -360,7 +384,8 @@ fn stem_readings(stem: &str) -> Vec<StemReading<'_>> {
             || {
                 let read = (!token.is_dash())
                     .then(|| token_reading(token, leads))
-                    .flatten();
+                    .flatten()
+                    .or_else(|| (at == 0).then(|| scene_number(token)).flatten());
                 (read, at + 1)
             },
             |pair| (Some(pair), at + FIELD_PAIR_TOKENS),
@@ -424,6 +449,23 @@ fn token_reading<'stem>(token: &NameToken<'stem>, leads: bool) -> Option<StemRea
         reading: read.reading,
         after: &token.tail[start + read.length..],
     })
+}
+
+fn scene_number<'stem>(token: &NameToken<'stem>) -> Option<StemReading<'stem>> {
+    let (digits, rest) = token.raw.split_at_checked(SCENE_NUMBER_DIGITS)?;
+    let mut after_digits = rest.chars();
+    let glued = after_digits.next() == Some(SCENE_NUMBER_SEPARATOR)
+        && after_digits.next().is_some_and(char::is_alphabetic);
+    parse_u16(digits)
+        .filter(|_track| glued)
+        .map(|track| StemReading {
+            reading: NameReading {
+                disc: None,
+                track,
+                leads: true,
+            },
+            after: &token.tail[SCENE_NUMBER_DIGITS..],
+        })
 }
 
 /// A file's place on its album, as [`FilePlacement::slot`] settles it.
@@ -586,6 +628,27 @@ mod test {
     }
 
     #[tokio::test]
+    async fn an_untagged_file_keeps_its_stream_length() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("10 - Jazz Potato.flac");
+        let flac = media_files::flac(Duration::from_secs(365), 16, 44_100).expect("a FLAC stream");
+        std::fs::write(&path, flac).expect("write the flac");
+
+        let tags = read_tags(&path).await.expect("read");
+
+        assert_eq!(
+            MusicTags {
+                duration: Some(Duration::from_secs(365)),
+                quality: Some(QualityTier::Flac),
+                audio: tags.audio,
+                ..MusicTags::default()
+            },
+            tags,
+            "the length the stream states is read though the file carries no tag",
+        );
+    }
+
+    #[tokio::test]
     async fn a_file_reports_its_streams_bit_depth_and_sample_rate() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let path = dir.path().join("01 Untagged.flac");
@@ -690,6 +753,53 @@ mod test {
             Some(QualityTier::Mp3_V0),
             read_tags(&path).await.expect("read").quality,
             "an MPEG stream under 320 kbps is never recorded as 320",
+        );
+    }
+
+    // An ID3v2.4 tag holding each `(id, text)` frame as UTF-8 text.
+    fn id3v24(frames: &[(&str, &[u8])]) -> Vec<u8> {
+        let synchsafe = |len: usize| {
+            let len = u32::try_from(len).expect("a short tag");
+            [21, 14, 7, 0].map(|shift| u8::try_from((len >> shift) & 0x7f).expect("seven bits"))
+        };
+        let body: Vec<u8> = frames
+            .iter()
+            .flat_map(|(id, text)| {
+                let content = [&[3_u8][..], text].concat();
+                [id.as_bytes(), &synchsafe(content.len()), &[0, 0], &content].concat()
+            })
+            .collect();
+        [b"ID3".as_slice(), &[4, 0, 0], &synchsafe(body.len()), &body].concat()
+    }
+
+    #[tokio::test]
+    async fn an_mp3_whose_date_tag_does_not_parse_still_reads() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let tag = id3v24(&[("TIT2", b"Rising"), ("TDRC", b"2019\x002019")]);
+        let whole = dir.path().join("01 Rising.mp3");
+        let stream = media_files::mp3(Duration::from_secs(200), 320, 0).expect("an MP3 stream");
+        std::fs::write(&whole, [tag.as_slice(), &stream].concat()).expect("write the mp3");
+        let cut = dir.path().join("02 Rising.mp3");
+        std::fs::write(&cut, &tag).expect("write the tag alone");
+
+        let whole_tags = read_tags(&whole).await.expect("read");
+        let cut_tags = read_tags(&cut).await.expect("read");
+
+        assert_eq!(
+            (
+                true,
+                MusicTags {
+                    title: Some("Rising".to_owned()),
+                    quality: Some(QualityTier::Mp3_320),
+                    duration: whole_tags.duration,
+                    audio: whole_tags.audio,
+                    ..MusicTags::default()
+                },
+                MusicTags::default(),
+            ),
+            (whole_tags.duration.is_some(), whole_tags, cut_tags),
+            "a date tag holding the year twice drops only that tag, while a tag with no stream \
+             after it still reads as nothing",
         );
     }
 
@@ -942,6 +1052,30 @@ mod test {
         assert_eq!(vec![(Some(1), 6, true)], readings("1-06. Karma Police"));
         assert_eq!(vec![(Some(1), 6, true)], readings("01-06.Karma Police"));
         assert_eq!(vec![(Some(1), 6, true)], readings("01.06.Karma Police"));
+    }
+
+    #[test]
+    fn a_scene_name_reads_its_leading_two_digit_number() {
+        let none = Vec::<(Option<u16>, u16, bool)>::new();
+        assert_eq!(
+            [
+                vec![(None, 10, true)],
+                vec![(None, 1, true)],
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none,
+            ],
+            [
+                readings("10-r_and_c--hold_us_down_(faze_action_reggae_remix)-sb"),
+                readings("01-artist-title-group"),
+                readings("Artist - 10-title"),
+                readings("100-title"),
+                readings("1-title"),
+                readings("10-2pac"),
+            ],
+            "two digits, a dash and a letter read as the track only at the start of a name",
+        );
     }
 
     #[test]

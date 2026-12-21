@@ -9,7 +9,7 @@ use cider_indexers::Release;
 use url::Url;
 
 use super::version::AlbumVersions;
-use super::{Credit, SourceRank, group, name, tier};
+use super::{Credit, SourceRank, group, tier};
 
 // A peer reports whole seconds, so the import's 2 s bar gets one more.
 const LENGTH_TOLERANCE: Duration = Duration::from_secs(3);
@@ -95,7 +95,7 @@ pub fn match_track_files(
             let fits = !folder.is_empty()
                 && writes_tags(&filename)
                 && ranked_tiers.contains(&tier)
-                && name::names_the_track(&title, &filename)
+                && title.named_by_file_name(&filename)
                 && wanted
                     .credit
                     .is_named_in([folder.as_str(), filename.as_str()])

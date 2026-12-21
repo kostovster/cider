@@ -10,15 +10,67 @@ use cider_storage::{NewTrackFile, Storage};
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, EmptiedFolder, Move};
+use crate::fs::{self, EmptiedFolder, FileOpError, Move};
 use crate::landing;
 use crate::music::tags::TitleTags;
+use crate::settle;
 
 // Folders below a root that name a title: a series, then an artist and album.
 const SERIES_TITLE_DEPTH: usize = 1;
 const ALBUM_TITLE_DEPTH: usize = 2;
 // The component a movie file's own name takes below its folder.
 const FILE_NAME_COMPONENTS: usize = 1;
+
+// An album folder's parent, the artist folder, lies strictly inside its root.
+const _: () = assert!(1 < ALBUM_TITLE_DEPTH);
+
+/// The title whose own folder a library delete prunes up to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleLevel {
+    Movie,
+    Series,
+    Album,
+    /// The artist folder holding its album folders.
+    Artist,
+}
+
+impl TitleLevel {
+    /// The level of a delete of one file of `media`.
+    #[must_use]
+    pub const fn of_file(media: MediaType) -> Self {
+        match media {
+            MediaType::Movies => Self::Movie,
+            MediaType::Tv => Self::Series,
+            MediaType::Music => Self::Album,
+        }
+    }
+
+    const fn media(self) -> MediaType {
+        match self {
+            Self::Movie => MediaType::Movies,
+            Self::Series => MediaType::Tv,
+            Self::Album | Self::Artist => MediaType::Music,
+        }
+    }
+
+    fn top<R>(self, path: &Path, roots: &[R]) -> Option<PathBuf>
+    where
+        R: AsRef<Path>,
+    {
+        // A movie's featurette in an extras folder is stepped over as a disc
+        // folder is, so every file of one movie prunes up to the movie's folder.
+        let titled = match self {
+            Self::Movie if settle::video::is_extra(path) => path.parent(),
+            Self::Movie | Self::Series | Self::Album | Self::Artist => Some(path),
+        };
+        titled
+            .and_then(|named| TitleFolder::of(self.media(), named, roots))
+            .and_then(|folder| match self {
+                Self::Artist => folder.0.parent().map(Path::to_path_buf),
+                Self::Movie | Self::Series | Self::Album => Some(folder.0),
+            })
+    }
+}
 
 /// The folder a title's files live in, strictly inside a library root.
 ///
@@ -277,10 +329,32 @@ pub async fn place_one(
     }
 }
 
-/// The folder each file `gone` left, with its title folder; a file whose title
-/// folder `roots` do not hold names none.
+/// Delete library files and the folders they leave empty.
+///
+/// Every file in `paths` goes only when every one lies in one of `roots`; then
+/// each folder left holding nothing at all goes, up to the title's own folder
+/// at `level`, never a root.
+///
+/// # Errors
+/// [`FileOpError::OutsideLibrary`] before any file goes, or the first failed
+/// removal's error; a folder that cannot be removed is only logged.
+pub async fn delete_from_library(
+    level: TitleLevel,
+    roots: Vec<PathBuf>,
+    paths: Vec<PathBuf>,
+) -> Result<(), FileOpError> {
+    let emptied = emptied_folders(level, &roots, &paths);
+    fs::delete_within_roots(roots.clone(), paths).await?;
+    if let Err(err) = fs::prune_empty_folders(roots, emptied).await {
+        tracing::warn!(error = %err, "a folder the delete emptied stays");
+    }
+    Ok(())
+}
+
+/// The folder each file `gone` left, with the topmost folder a prune may remove
+/// at `level`; a file whose title folder `roots` do not hold names none.
 pub(crate) fn emptied_folders<P>(
-    media: MediaType,
+    level: TitleLevel,
     roots: &[PathBuf],
     gone: &[P],
 ) -> Vec<EmptiedFolder>
@@ -291,10 +365,8 @@ where
         .map(AsRef::as_ref)
         .filter_map(|path| {
             path.parent()
-                .zip(TitleFolder::of(media, path, roots))
-                .map(|(folder, top)| {
-                    EmptiedFolder::new(folder.to_path_buf(), top.path().to_path_buf())
-                })
+                .zip(level.top(path, roots))
+                .map(|(folder, top)| EmptiedFolder::new(folder.to_path_buf(), top))
         })
         .collect()
 }
@@ -417,7 +489,8 @@ mod test {
     use crate::music::tags::{SourceRelease, TitleTags};
 
     use super::{
-        Destination, Origin, Placed, Placement, TitleFolder, home_of, owning_root, place_one,
+        Destination, Origin, Placed, Placement, TitleFolder, TitleLevel, delete_from_library,
+        home_of, owning_root, place_one,
     };
 
     const ALBUM_ID: i64 = 9;
@@ -827,6 +900,202 @@ mod test {
                     .collect::<Vec<_>>(),
             ),
             "the download is untouched while its tagged copy is recorded",
+        );
+    }
+
+    #[test]
+    fn a_file_delete_prunes_up_to_its_own_title_folder() {
+        assert_eq!(
+            [TitleLevel::Movie, TitleLevel::Series, TitleLevel::Album],
+            [MediaType::Movies, MediaType::Tv, MediaType::Music].map(TitleLevel::of_file),
+            "a movie file's movie, an episode file's series, a track file's album",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_library_delete_removes_the_folders_it_leaves_empty_up_to_the_title_folder() {
+        let root = TempDir::new().expect("root");
+        let movie = root.path().join("Dune (2021)/Dune.mkv");
+        let episode = root.path().join("Show/Season 01/Show.S01E01.mkv");
+        write(&movie, b"movie");
+        write(&episode, b"episode");
+        let roots = vec![root.path().to_path_buf()];
+
+        delete_from_library(TitleLevel::Movie, roots.clone(), vec![movie])
+            .await
+            .expect("the movie delete");
+        delete_from_library(TitleLevel::Series, roots, vec![episode])
+            .await
+            .expect("the episode delete");
+
+        assert_eq!(
+            (false, false, true),
+            (
+                root.path().join("Dune (2021)").exists(),
+                root.path().join("Show").exists(),
+                root.path().is_dir(),
+            ),
+            "the movie folder, and the season folder then the series folder, go; the root stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_movie_delete_removes_its_folder_after_the_main_file_then_an_extra() {
+        let root = TempDir::new().expect("root");
+        let main = root.path().join("Heat (1995)/Heat (1995) WEBDL-1080p.mkv");
+        let extra = root
+            .path()
+            .join("Heat (1995)/Extras/Heat (1995) WEBDL-1080p.mkv");
+        write(&main, b"movie");
+        write(&extra, b"featurette");
+
+        delete_from_library(
+            TitleLevel::Movie,
+            vec![root.path().to_path_buf()],
+            vec![main, extra],
+        )
+        .await
+        .expect("the movie delete");
+
+        assert_eq!(
+            (false, true),
+            (
+                root.path().join("Heat (1995)").exists(),
+                root.path().is_dir()
+            ),
+            "the extras folder and then the movie folder go; the root stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_movie_delete_removes_its_folder_after_an_extra_then_the_main_file() {
+        let root = TempDir::new().expect("root");
+        let main = root.path().join("Heat (1995)/Heat (1995) WEBDL-1080p.mkv");
+        let extra = root
+            .path()
+            .join("Heat (1995)/Extras/Heat (1995) WEBDL-1080p.mkv");
+        write(&main, b"movie");
+        write(&extra, b"featurette");
+
+        delete_from_library(
+            TitleLevel::Movie,
+            vec![root.path().to_path_buf()],
+            vec![extra, main],
+        )
+        .await
+        .expect("the movie delete");
+
+        assert_eq!(
+            (false, true),
+            (
+                root.path().join("Heat (1995)").exists(),
+                root.path().is_dir()
+            ),
+            "whatever the order of its files, the movie folder goes; the root stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_library_delete_keeps_a_folder_holding_any_other_file() {
+        let root = TempDir::new().expect("root");
+        let movie = root.path().join("Dune (2021)/Dune.mkv");
+        let subtitle = root.path().join("Dune (2021)/Dune.srt");
+        let episode = root.path().join("Show/Season 01/Show.S01E01.mkv");
+        let plexmatch = root.path().join("Show/.plexmatch");
+        for (path, bytes) in [
+            (&movie, b"movie".as_slice()),
+            (&subtitle, b"subtitle"),
+            (&episode, b"episode"),
+            (&plexmatch, b"tvdbid: 1"),
+        ] {
+            write(path, bytes);
+        }
+        let roots = vec![root.path().to_path_buf()];
+
+        delete_from_library(TitleLevel::Movie, roots.clone(), vec![movie.clone()])
+            .await
+            .expect("the movie delete");
+        delete_from_library(TitleLevel::Series, roots, vec![episode])
+            .await
+            .expect("the episode delete");
+
+        assert_eq!(
+            (false, true, false, true),
+            (
+                movie.exists(),
+                subtitle.is_file(),
+                root.path().join("Show/Season 01").exists(),
+                plexmatch.is_file(),
+            ),
+            "a folder holding any other file stays with it; only the emptied season folder goes",
+        );
+    }
+
+    #[tokio::test]
+    async fn an_album_delete_keeps_the_artist_folder() {
+        let root = TempDir::new().expect("root");
+        let track = root.path().join("Artist/A1/01.flac");
+        write(&track, b"audio");
+
+        delete_from_library(
+            TitleLevel::Album,
+            vec![root.path().to_path_buf()],
+            vec![track],
+        )
+        .await
+        .expect("the album delete");
+
+        assert_eq!(
+            (false, true),
+            (
+                root.path().join("Artist/A1").exists(),
+                root.path().join("Artist").is_dir(),
+            ),
+            "the album folder goes and its artist folder stays, even empty",
+        );
+    }
+
+    #[tokio::test]
+    async fn an_artist_delete_removes_the_artist_folder_once_it_holds_nothing() {
+        let root = TempDir::new().expect("root");
+        let first = root.path().join("Artist/A1/01.flac");
+        let second = root.path().join("Artist/A2/CD1/01.flac");
+        write(&first, b"audio");
+        write(&second, b"audio");
+
+        delete_from_library(
+            TitleLevel::Artist,
+            vec![root.path().to_path_buf()],
+            vec![first, second],
+        )
+        .await
+        .expect("the artist delete");
+
+        assert_eq!(
+            (false, true),
+            (root.path().join("Artist").exists(), root.path().is_dir()),
+            "both album folders and the artist folder go; the root stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_directly_in_a_root_leaves_the_root() {
+        let root = TempDir::new().expect("root");
+        let loose = root.path().join("loose.mkv");
+        write(&loose, b"movie");
+
+        delete_from_library(
+            TitleLevel::Movie,
+            vec![root.path().to_path_buf()],
+            vec![loose.clone()],
+        )
+        .await
+        .expect("the delete");
+
+        assert_eq!(
+            (false, true),
+            (loose.exists(), root.path().is_dir()),
+            "the file goes and the root it emptied stays",
         );
     }
 

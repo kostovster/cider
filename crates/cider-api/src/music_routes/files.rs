@@ -488,6 +488,45 @@ mod test {
     }
 
     #[tokio::test]
+    async fn a_track_file_deleted_from_disk_takes_the_album_folder_it_emptied() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (album, track) = seeded_album(&storage).await;
+        let artist_folder = dir.path().join("Pink Floyd");
+        let album_folder = artist_folder.join("Animals (1977)");
+        std::fs::create_dir_all(&album_folder).expect("album folder");
+        let (file_id, path) = seeded_file(
+            &storage,
+            &dir,
+            "Pink Floyd/Animals (1977)/01 - Pigs on the Wing 1.flac",
+            track,
+        )
+        .await;
+
+        let outcome = delete_album_file(
+            State(storage),
+            Path((album, file_id)),
+            AppQuery::new(DeleteFileParams {
+                path: path.to_string_lossy().into_owned(),
+                delete_from_disk: true,
+                blocklist_release: false,
+            }),
+        )
+        .await
+        .map(|outcome| outcome.0);
+
+        assert_eq!(
+            (Ok(NOT_OPTED_IN), false, true),
+            (
+                outcome.map_err(|err| err.status()),
+                album_folder.exists(),
+                artist_folder.is_dir(),
+            ),
+            "the album's only file goes with the album folder it emptied; the artist folder stays",
+        );
+    }
+
+    #[tokio::test]
     async fn a_file_outside_every_music_root_is_refused_and_kept() {
         let TestStorage { storage, dir } = storage().await;
         let (album, track) = seeded_album(&storage).await;

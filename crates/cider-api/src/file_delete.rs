@@ -13,7 +13,7 @@ use axum::extract::Query;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::MediaType;
-use cider_import::ImportError;
+use cider_import::{ImportError, TitleLevel};
 use cider_storage::{GrabRecord, NewBlocklistEntry, Storage, StorageError};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -211,7 +211,7 @@ async fn remove_from_disk(
     path: &str,
 ) -> Result<(), CiderError> {
     let roots = storage.root_folders().paths_for(media).await?;
-    cider_import::delete_within_roots(roots, vec![PathBuf::from(path)])
+    cider_import::delete_from_library(TitleLevel::of_file(media), roots, vec![PathBuf::from(path)])
         .await
         .map_err(|err| error::map_import_error(ImportError::from(err)))
 }

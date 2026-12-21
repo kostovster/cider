@@ -3675,11 +3675,14 @@ mod test {
     }
 
     fn write_item_flac(path: &Path, title: &str) {
+        write_item_flac_lasting(path, title, Duration::from_secs(200));
+    }
+
+    fn write_item_flac_lasting(path: &Path, title: &str, length: Duration) {
         use lofty::config::WriteOptions;
         use lofty::prelude::{Accessor as _, ItemKey, TagExt as _};
         use lofty::tag::{Tag, TagType};
-        let stream =
-            media_files::flac(Duration::from_secs(200), 16, 44_100).expect("a FLAC stream");
+        let stream = media_files::flac(length, 16, 44_100).expect("a FLAC stream");
         std::fs::write(path, stream).expect("write the stream");
         let mut tag = Tag::new(TagType::VorbisComments);
         tag.set_track(5);
@@ -3868,6 +3871,87 @@ mod test {
              blocklist entry, no Failed row and nothing judged for the album",
         );
         grabbed.storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_item_download_waits_while_musicbrainz_does_not_answer() {
+        const HANDLE: &str = "slsk://peer/Late Night Tales (unanswered)";
+        const WAITING: &str = "MusicBrainz did not answer for its tracks' lengths";
+        const PIGS: &str = "5b2f6c4e-7d8a-4e1b-9c3d-2a1f0e9d8c7b";
+        let capture = crate::acquire::shared::test::capture();
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let album_id = seed_artist_and_album(&storage, &lib.path().to_string_lossy()).await;
+        let provider = provider_with_tracks(vec![
+            cider_core::TrackMetadata {
+                mb_id: Some(cider_core::MbId::try_from(PIGS).expect("mbid")),
+                ..track_meta(1, 1, "Pigs on the Wing 1")
+            },
+            track_meta(1, 2, "Dogs"),
+        ]);
+        let _ = refresh_once(&storage, &provider, &NoopLibraryPublisher, at(10_000)).await;
+        let tracks = storage.tracks().by_album(album_id).await.expect("tracks");
+        insert_album_grab(&storage, album_id, HANDLE, GrabStatus::Grabbed).await;
+        cover_track_with(&storage, HANDLE, tracks[0].id, ITEM_FILE).await;
+        let dl = TempDir::new().expect("download dir");
+        let folder = dl.path().join("Late Night Tales");
+        std::fs::create_dir_all(&folder).expect("mkdir the folder");
+        write_item_flac_lasting(
+            &folder.join(ITEM_FILE),
+            "Pigs on the Wing 1",
+            Duration::from_millis(202_414),
+        );
+        let client = FakeDownloadClient::new();
+        client.add_completed(HANDLE, "Late Night Tales", folder);
+        let collaborators = collaborators(
+            &storage,
+            provider.failing(
+                cider_test_support::fake_music_metadata::MusicCall::RecordingListedLengths,
+                cider_test_support::FakeFailure::RateLimited,
+            ),
+        );
+        let mut tracker = super::ZeroProgressTracker::default();
+        let waiting = || {
+            capture
+                .text()
+                .lines()
+                .filter(|line| line.contains(HANDLE) && line.contains(WAITING))
+                .count()
+        };
+
+        super::import_completed_with_client(&collaborators, &client, &mut tracker)
+            .await
+            .expect("the unanswered tick");
+        let waited = (
+            grab_status(&storage, HANDLE).await,
+            removed_handles(&client),
+            waiting(),
+        );
+        for unanswered in tracker.unanswered_since.values_mut() {
+            unanswered.since =
+                Timestamp::from_second(unanswered.since.as_second() - super::LISTINGS_WAIT_SECS)
+                    .expect("a day earlier");
+        }
+        super::import_completed_with_client(&collaborators, &client, &mut tracker)
+            .await
+            .expect("the tick past the wait");
+
+        assert_eq!(
+            (
+                (GrabStatus::Grabbed, Vec::new(), 1),
+                (GrabStatus::Failed, vec![(HANDLE.to_owned(), true)]),
+            ),
+            (
+                waited,
+                (
+                    grab_status(&storage, HANDLE).await,
+                    removed_handles(&client)
+                ),
+            ),
+            "a copy 2.4 s off waits while MusicBrainz does not answer for its recording, with \
+             one WARN, and past the wait the stored length alone refuses it and retires the grab",
+        );
+        storage.close().await;
     }
 
     #[tokio::test]

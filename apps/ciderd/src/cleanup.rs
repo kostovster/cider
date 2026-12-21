@@ -32,6 +32,7 @@ use cider_events::{
     CleanedEpisode, CleanedMovie, Event, EventBus, LibraryChange, LibraryChangeAction,
     LibraryPublisher, MediaCleaned,
 };
+use cider_import::TitleLevel;
 use cider_mediaserver::{
     PlexAccount, PlexClient, PlexError, PlexHistoryEntry, PlexItemMeta, PlexWatchKind,
 };
@@ -922,7 +923,7 @@ async fn delete_movie(storage: &Storage, movie: &MoviePlan) -> Result<(), PlanEr
         .iter()
         .map(|file| PathBuf::from(&file.path))
         .collect();
-    cider_import::delete_within_roots(roots, paths)
+    cider_import::delete_from_library(TitleLevel::Movie, roots, paths)
         .await
         .map_err(|err| PlanError::File(err.to_string()))?;
     storage.movies().delete(movie.movie_id).await?;
@@ -951,7 +952,8 @@ async fn clean_episode(
         .collect::<Result<Vec<&PlannedEpisodeFile>, PlanError>>()?;
     // One guard call before any change, so a refused file leaves the episode as
     // it was; the unmonitor follows only once the files are gone.
-    cider_import::delete_within_roots(
+    cider_import::delete_from_library(
+        TitleLevel::Series,
         storage.root_folders().paths_for(MediaType::Tv).await?,
         to_remove
             .iter()
@@ -1801,8 +1803,16 @@ mod tests {
         root: &TempDir,
         file_dir: &TempDir,
     ) -> (i64, PathBuf) {
+        seed_movie_with_file_at(storage, root, file_dir.path().join("matrix.mkv")).await
+    }
+
+    async fn seed_movie_with_file_at(
+        storage: &Storage,
+        root: &TempDir,
+        file_path: PathBuf,
+    ) -> (i64, PathBuf) {
         let movie_id = seed_movie_row(storage, root, 1).await;
-        let file_path = file_dir.path().join("matrix.mkv");
+        std::fs::create_dir_all(file_path.parent().expect("movie folder")).expect("movie folder");
         std::fs::write(&file_path, b"movie").expect("write movie file");
         storage
             .movie_files()
@@ -1851,6 +1861,14 @@ mod tests {
         dir: &TempDir,
         file_dir: &TempDir,
     ) -> (i64, i64, i64, PathBuf) {
+        seed_series_with_file_at(storage, dir, file_dir.path().join("s01e01.mkv")).await
+    }
+
+    async fn seed_series_with_file_at(
+        storage: &Storage,
+        dir: &TempDir,
+        file_path: PathBuf,
+    ) -> (i64, i64, i64, PathBuf) {
         // The movie fixture's root is `dir` too; root paths are unique, so this
         // one spells the same folder another way.
         let placement = Placement::seed(
@@ -1898,7 +1916,8 @@ mod tests {
                 .expect("episode");
             ids.push(episode.id);
         }
-        let file_path = file_dir.path().join("s01e01.mkv");
+        std::fs::create_dir_all(file_path.parent().expect("episode folder"))
+            .expect("episode folder");
         std::fs::write(&file_path, b"episode").expect("write episode file");
         let file = storage
             .episode_files()
@@ -2237,6 +2256,67 @@ mod tests {
             .expect("sibling")
             .expect("present");
         assert!(sibling.monitored, "the unwatched sibling stays monitored");
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn execute_mode_removes_the_movie_folder_a_watched_movie_leaves_empty() {
+        let TestStorage { storage, dir } = storage().await;
+        let folder = dir.path().join("The Matrix (1999)");
+        let (_movie_id, movie_path) =
+            seed_movie_with_file_at(&storage, &dir, folder.join("matrix.mkv")).await;
+        let server = MockServer::start().await;
+        mount_plex(&server, watched_by_quorum()).await;
+
+        run_once(
+            &storage,
+            &event_bus(),
+            &NoopLibraryPublisher,
+            &plex_for(&server),
+            &policy(false),
+        )
+        .await;
+
+        assert_eq!(
+            (false, false, true),
+            (movie_path.exists(), folder.exists(), dir.path().is_dir()),
+            "the watched movie's file and the folder it emptied go; the movies root stays",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn execute_mode_removes_the_season_and_series_folders_a_cleaned_episode_leaves_empty() {
+        let TestStorage { storage, dir } = storage().await;
+        let series_folder = dir.path().join("The Show");
+        let (_series, _e1, _e2, episode_path) = seed_series_with_file_at(
+            &storage,
+            &dir,
+            series_folder.join("Season 01").join("s01e01.mkv"),
+        )
+        .await;
+        let server = MockServer::start().await;
+        mount_plex(&server, watched_by_quorum()).await;
+
+        run_once(
+            &storage,
+            &event_bus(),
+            &NoopLibraryPublisher,
+            &plex_for(&server),
+            &policy(false),
+        )
+        .await;
+
+        assert_eq!(
+            (false, false, true),
+            (
+                episode_path.exists(),
+                series_folder.exists(),
+                dir.path().is_dir()
+            ),
+            "the cleaned episode's file and the season and series folders it emptied go; the \
+             tv root stays",
+        );
         storage.close().await;
     }
 

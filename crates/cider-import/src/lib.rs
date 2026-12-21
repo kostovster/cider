@@ -40,10 +40,7 @@ pub mod sidecar;
 pub mod tv;
 
 pub use error::{CopyRefusal, ImportError};
-pub use fs::{
-    FileOpError, HardlinkProbe, OrphanSweepReport, cleanup_orphan_tmps, delete_within_roots,
-    probe_hardlink,
-};
+pub use fs::{FileOpError, HardlinkProbe, OrphanSweepReport, cleanup_orphan_tmps, probe_hardlink};
 pub use music::{
     AlbumIdentity, AlbumMatchHint, AlbumRescanSummary, LandedTrack, MATCHER_VERSION,
     MusicImportOutcome, MusicImportPipeline, RefusalReason, TrackRefusal, UnitFiles, rescan_album,
@@ -52,6 +49,7 @@ pub use naming::album_destination_dir;
 pub use naming::destination_path;
 pub use naming::episode_destination_path;
 pub use pipeline::{ImportOutcome, ImportPipeline, MatchHint};
+pub use place::{TitleLevel, delete_from_library};
 pub use ports::{GrabRequest, MovieSearchPort, SearchResult};
 pub use service::{AddMovie, MovieMetadataService, MoviePatch, MovieService};
 pub use tv::{HeldFileKept, SeriesGrab, TvImportOutcome, TvImportPipeline};

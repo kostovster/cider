@@ -8542,6 +8542,163 @@ async fn a_targeted_download_whose_lengths_agree_lands_each_file_at_its_number()
     );
     storage.close().await;
 }
+
+const NOCTURNAL_ACTIVITY_TRACKS: [ListedTrack; 7] = [
+    ListedTrack {
+        disc: 1,
+        number: 1,
+        title: "Not Just Anybody (Atjazz Flugelhorn remix)",
+        recording: None,
+        length_ms: 364_000,
+    },
+    ListedTrack {
+        disc: 1,
+        number: 2,
+        title: "Vai Viver a Vida (Tom & Joyce 80's Funk remix)",
+        recording: None,
+        length_ms: 329_000,
+    },
+    ListedTrack {
+        disc: 1,
+        number: 4,
+        title: "Trailing in the Wake (Only Child Re-Tread)",
+        recording: None,
+        length_ms: 340_000,
+    },
+    ListedTrack {
+        disc: 1,
+        number: 5,
+        title: "Flashlight (Rae & Christian Cover)",
+        recording: None,
+        length_ms: 268_000,
+    },
+    ListedTrack {
+        disc: 1,
+        number: 7,
+        title: "It Ain't Nothing Like (Nextmen remix)",
+        recording: None,
+        length_ms: 259_000,
+    },
+    ListedTrack {
+        disc: 1,
+        number: 8,
+        title: "Let It Go (Groove Armada's Country House mix)",
+        recording: None,
+        length_ms: 263_000,
+    },
+    ListedTrack {
+        disc: 1,
+        number: 10,
+        title: "Hold Us Down (Faze Action Reggae remix)",
+        recording: None,
+        length_ms: 305_000,
+    },
+];
+
+// An old scene rip: no number in its tags, a title tag cut at 30 characters,
+// its number only at the start of each name.
+#[tokio::test]
+async fn a_targeted_scene_rip_whose_lengths_agree_lands_at_its_numbers() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let lib = TempDir::new().expect("library dir");
+    let root = lib.path().to_string_lossy().into_owned();
+    let seeded = seed_album(
+        &storage,
+        &root,
+        ARTIST_MB,
+        "Rae & Christian",
+        "Nocturnal Activity",
+        2001,
+        &[],
+    )
+    .await;
+    let track_ids = seed_listed_tracks(&storage, seeded.album_id, &NOCTURNAL_ACTIVITY_TRACKS).await;
+    let (_dl, dir) = release_dir("Nocturnal Activity");
+    for (stem, title, length_ms) in [
+        (
+            "01-r_and_c--not_just_anyone_(atjazz_flugelhorn_remix)-sb",
+            "Not Just Anyone Feat. Kate Rog",
+            364_081_u64,
+        ),
+        (
+            "02-r_and_c--vai_viver_a_vida_(tom_and_joyces_80s_funk_remix)-sb",
+            "Vai Viver A Vida Feat. Tania M",
+            329_364,
+        ),
+        (
+            "04-r_and_c--trailing_in_the_wake_(only_child_retread)-sb",
+            "Trailing in the Wake (Only Chi",
+            339_864,
+        ),
+        (
+            "05-r_and_c--flashlight_(rae_and_christian_cover)-sb",
+            "Flashlight (Rae and Christian ",
+            267_714,
+        ),
+        (
+            "07-r_and_c--it_aint_nothin_like_(nextmen_remix)-sb",
+            "It Ain't Nothin Like Feat. the",
+            259_277,
+        ),
+        (
+            "08-r_and_c--let_it_go_(groove_armadas_country_house_remix)-sb",
+            "Let it Go Feat the Pharcyde (G",
+            263_222,
+        ),
+        (
+            "10-r_and_c--hold_us_down_(faze_action_reggae_remix)-sb",
+            "Hold Us Down Feat. the Congos ",
+            305_200,
+        ),
+    ] {
+        media_files::write_tagged_flac(
+            &dir.join(format!("{stem}.flac")),
+            Some(Duration::from_millis(length_ms)),
+            &AudioTags {
+                title: Some(title),
+                ..AudioTags::default()
+            },
+        );
+    }
+    let client = FakeDownloadClient::completed("hash-scene", "Nocturnal Activity", dir);
+    let (bus, _disp) = common::quiet_bus();
+    let pipeline = MusicImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let hint = AlbumMatchHint {
+        album_id: Some(seeded.album_id),
+        grab_id: None,
+    };
+
+    let outcomes = pipeline
+        .on_download_complete(
+            &client,
+            "hash-scene",
+            &hint,
+            Listings::StoredOnly,
+            at(5_000),
+        )
+        .await
+        .expect("import");
+
+    assert_eq!(
+        (
+            OutcomeCounts {
+                imported: 7,
+                contested: 0,
+                unmatched: 0,
+                conflict: 0
+            },
+            vec![1; 7]
+        ),
+        (
+            outcome_counts(&outcomes),
+            files_per_track(&storage, &track_ids).await,
+        ),
+        "each name's leading number places its file, and its length agreeing lands it: \
+         {outcomes:?}",
+    );
+    storage.close().await;
+}
+
 // In a download whose lengths agree, a file whose title names a version its
 // track's title does not stays off that track; the others still land.
 #[tokio::test]
