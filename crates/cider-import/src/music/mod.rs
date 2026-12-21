@@ -72,7 +72,7 @@ use crate::settle::fingerprint::{Listener, Program};
 /// Bump it in the change that alters what any file matches. The music import
 /// loop records it on each grab it judges and on the blocklist entry of a
 /// release it refused, and a newer version judges those releases afresh.
-pub const MATCHER_VERSION: i64 = 12;
+pub const MATCHER_VERSION: i64 = 13;
 
 const REFRESH_SITE: &str = "music_import";
 
@@ -3107,8 +3107,8 @@ mod test {
     const OTHER_RELEASE_GROUP: &str = "f0e1d2c3-b4a5-4968-8776-a5b4c3d2e1f0";
 
     #[test]
-    fn the_matcher_version_is_twelve() {
-        assert_eq!(12, MATCHER_VERSION);
+    fn the_matcher_version_is_thirteen() {
+        assert_eq!(13, MATCHER_VERSION);
     }
 
     // The sweep retired the row the rescan read and a new file took its freed id before the rescan's prune ran: the prune must leave the live row alone.
