@@ -773,8 +773,7 @@ pub trait NetworkSession: Send + Sync {
 pub enum Connection {
     /// Connected and logged in.
     LoggedIn,
-    /// Stopped part way through a disconnect, a state the client does not
-    /// leave by itself.
+    /// Part way through a disconnect when read.
     Disconnecting,
     /// Any other state: disconnected, connecting or logging in.
     NotLoggedIn,
