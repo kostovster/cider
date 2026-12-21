@@ -13,6 +13,7 @@ use crate::error::ImportError;
 use crate::fs::{self, EmptiedFolder, FileOpError, Move};
 use crate::landing;
 use crate::music::tags::TitleTags;
+use crate::settle;
 
 // Folders below a root that name a title: a series, then an artist and album.
 const SERIES_TITLE_DEPTH: usize = 1;
@@ -52,15 +53,22 @@ impl TitleLevel {
         }
     }
 
-    // The topmost folder a prune after removing `path` may remove.
     fn top<R>(self, path: &Path, roots: &[R]) -> Option<PathBuf>
     where
         R: AsRef<Path>,
     {
-        TitleFolder::of(self.media(), path, roots).and_then(|folder| match self {
-            Self::Artist => folder.0.parent().map(Path::to_path_buf),
-            Self::Movie | Self::Series | Self::Album => Some(folder.0),
-        })
+        // A movie's featurette in an extras folder is stepped over as a disc
+        // folder is, so every file of one movie prunes up to the movie's folder.
+        let titled = match self {
+            Self::Movie if settle::video::is_extra(path) => path.parent(),
+            Self::Movie | Self::Series | Self::Album | Self::Artist => Some(path),
+        };
+        titled
+            .and_then(|named| TitleFolder::of(self.media(), named, roots))
+            .and_then(|folder| match self {
+                Self::Artist => folder.0.parent().map(Path::to_path_buf),
+                Self::Movie | Self::Series | Self::Album => Some(folder.0),
+            })
     }
 }
 
@@ -928,6 +936,62 @@ mod test {
                 root.path().is_dir(),
             ),
             "the movie folder, and the season folder then the series folder, go; the root stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_movie_delete_removes_its_folder_after_the_main_file_then_an_extra() {
+        let root = TempDir::new().expect("root");
+        let main = root.path().join("Heat (1995)/Heat (1995) WEBDL-1080p.mkv");
+        let extra = root
+            .path()
+            .join("Heat (1995)/Extras/Heat (1995) WEBDL-1080p.mkv");
+        write(&main, b"movie");
+        write(&extra, b"featurette");
+
+        delete_from_library(
+            TitleLevel::Movie,
+            vec![root.path().to_path_buf()],
+            vec![main, extra],
+        )
+        .await
+        .expect("the movie delete");
+
+        assert_eq!(
+            (false, true),
+            (
+                root.path().join("Heat (1995)").exists(),
+                root.path().is_dir()
+            ),
+            "the extras folder and then the movie folder go; the root stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_movie_delete_removes_its_folder_after_an_extra_then_the_main_file() {
+        let root = TempDir::new().expect("root");
+        let main = root.path().join("Heat (1995)/Heat (1995) WEBDL-1080p.mkv");
+        let extra = root
+            .path()
+            .join("Heat (1995)/Extras/Heat (1995) WEBDL-1080p.mkv");
+        write(&main, b"movie");
+        write(&extra, b"featurette");
+
+        delete_from_library(
+            TitleLevel::Movie,
+            vec![root.path().to_path_buf()],
+            vec![extra, main],
+        )
+        .await
+        .expect("the movie delete");
+
+        assert_eq!(
+            (false, true),
+            (
+                root.path().join("Heat (1995)").exists(),
+                root.path().is_dir()
+            ),
+            "whatever the order of its files, the movie folder goes; the root stays",
         );
     }
 
