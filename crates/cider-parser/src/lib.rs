@@ -181,6 +181,16 @@ mod test {
     }
 
     #[test]
+    fn a_dash_joined_scene_music_name_reads_its_format() {
+        for title in [
+            "Arctic Monkeys-The Car-24BIT-WEB-FLAC-2022-YumYum",
+            "Beastie Boys - Ill Communication (1994)(flac 24Bits)",
+        ] {
+            assert_eq!(Some(AudioCodec::Flac), parse(title).audio_codec, "{title}");
+        }
+    }
+
+    #[test]
     fn a_title_word_next_to_a_comma_or_paren_is_not_a_format() {
         for title in [
             "Planet of the Ape, Vol. 2 (2001) [FLAC]",

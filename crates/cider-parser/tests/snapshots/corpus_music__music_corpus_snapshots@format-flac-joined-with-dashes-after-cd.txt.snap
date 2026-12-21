@@ -1,0 +1,19 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Linkin Park-One More Light-CD-FLAC-2017-RiBS
+input_file: crates/cider-parser/tests/corpus/music/format-flac-joined-with-dashes-after-cd.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    release_group: Some(
+        "RiBS",
+    ),
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}
