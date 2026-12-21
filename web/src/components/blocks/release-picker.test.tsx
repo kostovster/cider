@@ -665,6 +665,38 @@ describe("ReleasePicker", () => {
     expect(grabbed).not.toHaveProperty("category");
   });
 
+  it("query target: the hint dialog keeps its typed hint across a re-read of the search", async () => {
+    const user = userEvent.setup();
+    const target = {
+      kind: "query" as const,
+      text: "dune",
+      category: "5000",
+      indexers: [] as string[],
+    };
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([INDEXER])),
+      http.get("/api/search", () =>
+        HttpResponse.json(makeReleaseSearch([makeReleaseView({ title: "Free text hit" })])),
+      ),
+    );
+    const queryClient = testQueryClient();
+    renderWithProviders(<ReleasePicker target={target} showQueryControls />, ["/"], {
+      queryClient,
+    });
+    await user.click(await screen.findByRole("button", { name: "Grab Free text hit" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Target hint (optional)"), "movies");
+
+    await queryClient.refetchQueries({ queryKey: queryKeys.releasePicker.query(target) });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.releasePicker.query(target))?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
+    expect(screen.getByLabelText("Target hint (optional)")).toHaveValue("movies");
+  });
+
   it("query target: shows a distinct empty state when no indexers are configured", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([])));
     server.use(http.get("/api/search", () => HttpResponse.json(makeReleaseSearch([]))));
@@ -1130,6 +1162,39 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
 
     expect(await within(flux).findByRole("alert")).toHaveTextContent(reason);
     expect(within(flux).getByRole("button", { name: `Grabbed ${FLUX}` })).toBeDisabled();
+    expect(grabbed).toHaveLength(1);
+  });
+
+  it("a running grab's button stays off across a re-read of the search", async () => {
+    const user = userEvent.setup();
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const grabbed = stubSeason(async () => {
+      await answered;
+      return HttpResponse.json({ external_id: "h1" });
+    });
+    const queryClient = testQueryClient();
+    renderSeasonWithToasts(queryClient);
+    const picker = await screen.findByRole("dialog", { name: "Releases" });
+    await user.click(
+      within(listRowOf(await within(picker).findByText(FLUX))).getByRole("button", {
+        name: `Grab ${FLUX}`,
+      }),
+    );
+    await within(picker).findByRole("button", { name: `Grabbing… ${FLUX}` });
+
+    await queryClient.refetchQueries({ queryKey: queryKeys.releasePicker.season(1, 1) });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.releasePicker.season(1, 1))?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
+    expect(within(picker).getByRole("button", { name: `Grabbing… ${FLUX}` })).toBeDisabled();
+    answer();
+    expect(await within(picker).findByRole("button", { name: `Grabbed ${FLUX}` })).toBeDisabled();
     expect(grabbed).toHaveLength(1);
   });
 
