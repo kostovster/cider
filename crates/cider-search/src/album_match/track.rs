@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use cider_core::{AudioFormat, QualityTier, SlotTitle, SourceSignals};
+use cider_core::{AudioFormat, QualityTier, SlotTitle, SoulseekMatch, SourceSignals};
 use cider_download::AlbumFolder;
 use cider_indexers::Release;
 use url::Url;
@@ -68,6 +68,8 @@ pub struct TrackCandidate {
     pub size_bytes: u64,
     /// The peer's ranking signals, when the source reported them.
     pub source_signals: Option<SourceSignals>,
+    /// The one file, in its own folder.
+    pub matched: SoulseekMatch,
 }
 
 /// The files in `releases` that can be `wanted`, ranked by their tier's place
@@ -109,6 +111,7 @@ pub fn match_track_files(
                 tier,
                 size_bytes: release.size_bytes,
                 source_signals: release.source_signals,
+                matched: SoulseekMatch::one_file(folder),
             })
         })
         .collect();
@@ -135,7 +138,7 @@ mod tests {
 
     use cider_common::slsk::SlskAddress;
     use cider_core::{
-        Artist, AudioAttributes, MbId, QualityTier, ReleaseProtocol, SourceSignals,
+        Artist, AudioAttributes, MbId, QualityTier, ReleaseProtocol, SoulseekMatch, SourceSignals,
         VARIOUS_ARTISTS_MBID,
     };
     use cider_indexers::Release;
@@ -280,9 +283,11 @@ mod tests {
                 tier: QualityTier::Flac,
                 size_bytes: 40_000_000,
                 source_signals: None,
+                matched: SoulseekMatch::one_file(r"Music\Drum and Bass Warfare\CD2".to_owned()),
             }],
             candidates,
-            "the file is a candidate, its folder link the album folder a disc folder folds into",
+            "the file is a candidate, its folder link the album folder a disc folder folds into, \
+             its match the disc folder that holds it",
         );
     }
 

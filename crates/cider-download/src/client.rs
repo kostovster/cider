@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use cider_core::ReleaseUrlKind;
+use cider_core::{ReleaseUrlKind, SoulseekMatch};
 use reqwest::StatusCode;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -125,12 +125,10 @@ pub struct EnqueueRequest {
     pub save_path: Option<PathBuf>,
     /// Which of the release's files to download.
     pub files: FileSelection,
-    /// The album's match-time audio-file count expectation. `Some(n)` for a
-    /// Soulseek peer-folder batch — the enqueue fails closed when the peer
-    /// folder's live audio-file count no longer matches it.
-    /// `None` for torrent/NZB releases, whose file set is fixed by the metainfo
-    /// and never re-counted at enqueue.
-    pub expected_audio_count: Option<u32>,
+    /// What the search matched of a Soulseek peer copy: the folders a
+    /// peer-folder grab lists and the audio-file count it must find there.
+    /// `None` for a torrent or NZB release.
+    pub soulseek_match: Option<SoulseekMatch>,
 }
 
 /// Which of a release's files a download client downloads.

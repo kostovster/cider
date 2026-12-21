@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM soulseek_match_folders WHERE release_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "0dd908c0a750369ec725bae6f4d9825999c6cc36c64d64bdf59c726cd833c956"
+}

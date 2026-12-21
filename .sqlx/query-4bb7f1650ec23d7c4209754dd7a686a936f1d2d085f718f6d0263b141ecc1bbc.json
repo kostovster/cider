@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO soulseek_match_folders (release_id, folder) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4bb7f1650ec23d7c4209754dd7a686a936f1d2d085f718f6d0263b141ecc1bbc"
+}
