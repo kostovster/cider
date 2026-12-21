@@ -37,8 +37,6 @@ impl<'a> SoulseekExpectationRepo<'a> {
     ) -> Result<(), StorageError> {
         let count = i64::from(matched.audio_files());
         let mut tx = self.pool.begin_immediate().await?;
-        // An update, never a replace: a replaced row would cascade away the
-        // folders of a match the delete below has not yet read.
         sqlx::query!(
             r#"INSERT INTO soulseek_match_expectations (release_id, expected_audio_count, matched_at)
                VALUES (?1, ?2, ?3)
@@ -87,8 +85,7 @@ impl<'a> SoulseekExpectationRepo<'a> {
 
     /// The persisted match-time expectation for `release_id`, or `None` when
     /// none was recorded with a folder — a never-matched release, a pruned row,
-    /// or a torrent (which records nothing). The grab path's fail-closed gate
-    /// treats `None` as "no expectation" and refuses the grab.
+    /// or a torrent (which records nothing).
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.

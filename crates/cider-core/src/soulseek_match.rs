@@ -1,5 +1,3 @@
-//! What a Soulseek search matched of one peer copy.
-
 use std::collections::BTreeSet;
 
 /// The audio files a Soulseek search matched of one peer copy: how many, and
