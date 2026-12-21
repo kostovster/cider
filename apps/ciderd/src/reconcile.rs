@@ -204,7 +204,6 @@ impl ChildHistory {
         )
     }
 
-    // The media of the title `grab` covered when this leaves it owed a search at once.
     fn owed_search(self, grab: &GrabRecord) -> Option<GrabTargetKind> {
         debug_assert!(
             self != Self::RetryAtOnce || grab.media_target.is_some(),
@@ -241,8 +240,6 @@ struct PassClock<'a> {
 #[derive(Debug, Default)]
 struct MissingSince(HashMap<i64, i64>);
 
-// What a pass leaves the tick: the absence clock for the next pass, and the
-// media of each title a dead post's retirement left owed a search at once.
 #[derive(Debug)]
 struct PassOutcome {
     missing_since: MissingSince,
@@ -4670,7 +4667,6 @@ pub mod test {
         storage.close().await;
     }
 
-    // Whether the movie, series and album search loops hold a wake, taking it.
     fn woken_loops(wakes: &SearchWakes) -> [bool; 3] {
         [
             GrabTargetKind::Movie,

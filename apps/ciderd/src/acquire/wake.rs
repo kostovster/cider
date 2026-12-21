@@ -3,8 +3,7 @@ use std::sync::Arc;
 use cider_core::GrabTargetKind;
 use tokio::sync::Notify;
 
-/// One wake per media's search loop, so a search owed at once runs without
-/// waiting out the loop's period.
+/// One wake per media's search loop.
 #[derive(Debug, Clone, Default)]
 pub struct SearchWakes {
     movies: Arc<Notify>,

@@ -51,7 +51,6 @@ pub async fn every_or_woken<S, C, R, ReadFut, P, T, TickFut>(
         read,
         period,
         |pause| async move {
-            // A notification and the period running out both end the pause.
             tokio::time::timeout(pause, wake.notified())
                 .await
                 .unwrap_or_default();
@@ -348,7 +347,6 @@ mod test {
         seen
     }
 
-    // The second each tick ran at, every read answering `WOKEN_PERIOD`; `on_tick` sees how many ran before.
     async fn woken_tick_times<F>(wake: &Notify, until: Duration, mut on_tick: F) -> Vec<u64>
     where
         F: FnMut(u32),
