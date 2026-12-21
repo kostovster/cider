@@ -17,6 +17,7 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 - The notices that confirm an action, such as approving a request, follow the chosen theme; in the dark theme they used to be light.
 - The Requests page and the requester's My requests page follow an open request by themselves, every 5 seconds, from searching to downloading to done; the Requests page used to keep showing "Searching" while the title was already downloading.
+- The release list no longer grabs the same copy twice for one title: after a grab its button reads Grabbed until you search again, and a copy that is already downloading for that title is refused with the reason under its row. The same copy can still be grabbed for two different titles. For API callers, the grab routes of movies, series, seasons, episodes and albums now answer 409 Conflict for a copy already downloading for the same title.
 
 ## v0.69.0
 

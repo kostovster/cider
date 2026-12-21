@@ -7,7 +7,12 @@ import { Toaster } from "sonner";
 import type { IndexerFailureView, IndexerView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { server } from "@/test/server";
-import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
+import {
+  clientHoldingHome,
+  renderWithProviders,
+  staleHomeReads,
+  testQueryClient,
+} from "@/test/render";
 import { stubDesktop } from "@/test/music";
 import {
   HD_ENGLISH,
@@ -984,7 +989,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
   const FLUX = "MobLand.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX";
   const ETHEL = "MobLand.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-ETHEL";
 
-  function renderSeasonWithToasts() {
+  function renderSeasonWithToasts(queryClient = testQueryClient()) {
     renderWithProviders(
       <>
         <Toaster />
@@ -994,6 +999,8 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
           onClose={() => {}}
         />
       </>,
+      ["/"],
+      { queryClient },
     );
   }
 
@@ -1090,8 +1097,58 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     await user.click(running);
     answer();
 
-    expect(await within(flux).findByRole("button", { name: `Grab ${FLUX}` })).toBeEnabled();
+    expect(await within(flux).findByRole("button", { name: `Grabbed ${FLUX}` })).toBeDisabled();
     expect(grabbed).toHaveLength(1);
+  });
+
+  it("a grabbed release reads Grabbed and stays off", async () => {
+    const user = userEvent.setup();
+    const grabbed = stubSeason();
+    renderSeasonWithToasts();
+    const picker = await screen.findByRole("dialog", { name: "Releases" });
+    const flux = listRowOf(await within(picker).findByText(FLUX));
+
+    await user.click(within(flux).getByRole("button", { name: `Grab ${FLUX}` }));
+
+    const done = await within(flux).findByRole("button", { name: `Grabbed ${FLUX}` });
+    expect(done).toBeDisabled();
+    expect(done).toHaveTextContent("Grabbed");
+    await user.click(done);
+    expect(grabbed).toHaveLength(1);
+  });
+
+  it("a release already downloading shows why and turns its button off", async () => {
+    const user = userEvent.setup();
+    const reason =
+      "this copy is already downloading for this title; search again once it has finished or failed";
+    const grabbed = stubSeason(() => apiError(409, "conflict", reason));
+    renderSeasonWithToasts();
+    const picker = await screen.findByRole("dialog", { name: "Releases" });
+    const flux = listRowOf(await within(picker).findByText(FLUX));
+
+    await user.click(within(flux).getByRole("button", { name: `Grab ${FLUX}` }));
+
+    expect(await within(flux).findByRole("alert")).toHaveTextContent(reason);
+    expect(within(flux).getByRole("button", { name: `Grabbed ${FLUX}` })).toBeDisabled();
+    expect(grabbed).toHaveLength(1);
+  });
+
+  it("a new search answer makes a grabbed release grabbable again", async () => {
+    const user = userEvent.setup();
+    stubSeason();
+    const queryClient = testQueryClient();
+    renderSeasonWithToasts(queryClient);
+    const picker = await screen.findByRole("dialog", { name: "Releases" });
+    await user.click(
+      within(listRowOf(await within(picker).findByText(FLUX))).getByRole("button", {
+        name: `Grab ${FLUX}`,
+      }),
+    );
+    await within(picker).findByRole("button", { name: `Grabbed ${FLUX}` });
+
+    await queryClient.refetchQueries({ queryKey: queryKeys.releasePicker.season(1, 1) });
+
+    expect(await within(picker).findByRole("button", { name: `Grab ${FLUX}` })).toBeEnabled();
   });
 });
 

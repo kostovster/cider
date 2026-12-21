@@ -87,7 +87,10 @@ const FEW_SEEDERS = 20;
 
 const PHONE_ACTION = "h-11 px-4 py-0 text-body-m font-medium";
 const GRABBING = "Grabbing…";
+const GRABBED = "Grabbed";
 const INTERNAL_ERROR = 500;
+// The one refusal a grab route answers 409: the copy is already downloading for the title.
+const CONFLICT = 409;
 
 function targetQueryKey(target: ReleaseTarget): readonly unknown[] {
   switch (target.kind) {
@@ -532,7 +535,8 @@ function ReleaseResults({
             ) : null}
             {rows.map((row, index) => (
               <ReleaseItem
-                key={row.release_id}
+                // A new search answer gives every row a new grab, so Grabbed lasts until then.
+                key={`${query.dataUpdatedAt}:${row.release_id}`}
                 target={target}
                 row={row}
                 layout={layout}
@@ -762,7 +766,8 @@ function GrabAction({
   const [queryGrabOpen, setQueryGrabOpen] = useState(false);
   const [hint, setHint] = useState("");
   const idle = row.blocklisted ? "Grab anyway" : "Grab";
-  const label = grab.isPending ? GRABBING : idle;
+  const done = grab.isSuccess || (grab.error instanceof ApiError && grab.error.status === CONFLICT);
+  const label = done ? GRABBED : grab.isPending ? GRABBING : idle;
 
   const handleGrab = () => {
     if (target.kind === "query") {
@@ -792,7 +797,7 @@ function GrabAction({
           primary && "border border-transparent",
         )}
         onClick={handleGrab}
-        disabled={grab.isPending}
+        disabled={grab.isPending || done}
         aria-label={`${label} ${row.title}`}
       >
         {label}
