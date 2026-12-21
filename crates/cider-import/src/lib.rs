@@ -52,6 +52,7 @@ pub use naming::album_destination_dir;
 pub use naming::destination_path;
 pub use naming::episode_destination_path;
 pub use pipeline::{ImportOutcome, ImportPipeline, MatchHint};
+pub use place::{TitleLevel, delete_from_library};
 pub use ports::{GrabRequest, MovieSearchPort, SearchResult};
 pub use service::{AddMovie, MovieMetadataService, MoviePatch, MovieService};
 pub use tv::{HeldFileKept, SeriesGrab, TvImportOutcome, TvImportPipeline};

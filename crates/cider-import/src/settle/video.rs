@@ -21,7 +21,7 @@ use super::{self as settle, Claim, Judgement, SlotCopy};
 use crate::error::ImportError;
 use crate::fs::{self, Duplicate, FileIdentity, Move, PendingReplacement};
 use crate::pipeline::ImportOutcome;
-use crate::place::{self, Destination, TitleFolder};
+use crate::place::{self, Destination, TitleFolder, TitleLevel};
 use crate::tv::TvImportOutcome;
 use crate::{landing, naming};
 
@@ -928,7 +928,7 @@ impl Disk {
         let Some(home) = &self.home else {
             return;
         };
-        let emptied = place::emptied_folders(self.media, &self.roots, gone);
+        let emptied = place::emptied_folders(TitleLevel::of_file(self.media), &self.roots, gone);
         if let Err(err) =
             fs::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied).await
         {
