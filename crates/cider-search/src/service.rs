@@ -37,7 +37,8 @@ use cider_common::settings_validation::{
 use cider_common::slsk::{self, SEPARATORS, SlskAddress};
 use cider_core::{
     GrabStatus, GrabTargetKind, ImdbId, IndexerTimeout, MediaType, ProfileLanguage, QualityProfile,
-    QualityTier, ReleaseLanguages, ReleaseProtocol, Source, SourceSignals, TrackerKind,
+    QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source, SourceSignals,
+    TrackerKind,
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
@@ -744,6 +745,10 @@ pub struct ReleaseView {
     /// this field is display metadata, not a trust input the grab reads back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_audio_count: Option<u32>,
+    /// What the search matched of a Soulseek candidate; `None` for every other
+    /// candidate. Never serialized.
+    #[serde(skip)]
+    pub soulseek_match: Option<SoulseekMatch>,
     /// The torrent-relative paths a grab of this pack-fallback candidate
     /// downloads: the album's files and their folder's non-audio files; `None`
     /// downloads the whole release. Never serialized.
@@ -863,6 +868,7 @@ impl ReleaseView {
             source: parsed.source,
             languages: parsed.language,
             expected_audio_count,
+            soulseek_match: None,
             // In-process grab-planning field; a fixture models search output, not a
             // grab plan, so it is never a pack candidate.
             pack_files: None,
@@ -934,6 +940,7 @@ impl ReleaseView {
             source: ranked.parsed.source,
             languages: ranked.parsed.language.clone(),
             expected_audio_count: None,
+            soulseek_match: None,
             pack_files: None,
             track_file: None,
             nzb: None,
@@ -1059,7 +1066,7 @@ fn album_candidate_view(
             size_bytes: candidate.total_size_bytes,
             source_signals: candidate.source_signals,
             tier: candidate.tier,
-            audio_files: candidate.audio_file_count,
+            matched: &candidate.matched,
             barred: Barred::AnyEntry,
         },
         profile,
@@ -1078,7 +1085,7 @@ struct SoulseekFind<'find> {
     size_bytes: u64,
     source_signals: Option<SourceSignals>,
     tier: QualityTier,
-    audio_files: u32,
+    matched: &'find SoulseekMatch,
     barred: Barred<'find>,
 }
 
@@ -1135,7 +1142,8 @@ fn soulseek_view(
         unmatched_reason: unmatched,
     };
     let mut view = ReleaseView::from_ranked(&ranked, names, blocklist, find.barred);
-    view.expected_audio_count = Some(find.audio_files);
+    view.expected_audio_count = Some(find.matched.audio_files());
+    view.soulseek_match = Some(find.matched.clone());
     view
 }
 
@@ -2192,10 +2200,10 @@ impl<'a> SearchService<'a> {
             .iter()
             .map(|candidate| view(candidate, views))
             .collect();
-        // Record each matched folder's match-time audio-file count
-        // server-side (keyed by release_id) before it can be grabbed, so the grab
-        // path's fail-closed count gate reads a server-owned expectation instead of
-        // a client-echoed wire value. Every mint site lands here — the manual
+        // Record each matched folder's match-time audio-file count and the
+        // folders holding those files server-side (keyed by release_id) before
+        // it can be grabbed, so the grab path's fail-closed count gate reads a
+        // server-owned expectation instead of a client-echoed wire value. Every mint site lands here — the manual
         // picker search, the automatic loop and the item search.
         self.persist_match_expectations(&kept, now.as_second())
             .await?;
@@ -2214,10 +2222,10 @@ impl<'a> SearchService<'a> {
         matched_at: i64,
     ) -> Result<(), SearchServiceError> {
         for view in kept {
-            if let Some(expected) = view.expected_audio_count {
+            if let Some(matched) = &view.soulseek_match {
                 self.storage
                     .soulseek_expectations()
-                    .upsert(&view.release_id, expected, matched_at)
+                    .upsert(&view.release_id, matched, matched_at)
                     .await?;
             }
         }
@@ -2541,7 +2549,8 @@ impl<'a> SearchService<'a> {
             .soulseek_expectations()
             .get(&release_id_of_url(&release.download_url))
             .await
-            .map_err(SearchServiceError::from)?;
+            .map_err(SearchServiceError::from)?
+            .map(|matched| matched.audio_files());
         let Chosen {
             link,
             release_url,
@@ -4728,11 +4737,11 @@ mod test {
         ApiKeyCredential, Artist, DownloadClientAuthKind, DownloadClientKind, GrabStatus,
         GrabTargetKind, IndexerAuth, IndexerCategory, IndexerTimeout, Language, LanguageCode,
         MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, ReleaseType,
-        TitledAlbum, TrackerKind,
+        SoulseekMatch, TitledAlbum, TrackerKind,
     };
     use cider_download::{
         CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
-        FinishedOutput, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
+        FinishedOutput, PeerFile, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
     use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
@@ -9368,6 +9377,7 @@ mod test {
             source: None,
             languages: None,
             expected_audio_count: None,
+            soulseek_match: None,
             pack_files: None,
             track_file: None,
             nzb: None,
@@ -10808,6 +10818,11 @@ mod test {
         server
     }
 
+    fn folder_match(audio_files: u32, folder: &str) -> SoulseekMatch {
+        SoulseekMatch::of_folders(audio_files, BTreeSet::from([folder.to_owned()]))
+            .expect("a named folder makes a match")
+    }
+
     async fn with_soulseek(storage: &Storage, server: &MockServer) {
         storage
             .download_clients()
@@ -10850,7 +10865,11 @@ mod test {
         with_soulseek(&storage, &slskd).await;
         storage
             .soulseek_expectations()
-            .upsert(&super::release_id_of_url("slsk://peer/Album"), 2, 100)
+            .upsert(
+                &super::release_id_of_url("slsk://peer/Album"),
+                &folder_match(2, "Album"),
+                100,
+            )
             .await
             .expect("persist the match-time expectation");
 
@@ -10979,7 +10998,7 @@ mod test {
         let key = super::release_id_of_url("slsk://peer/Album");
         storage
             .soulseek_expectations()
-            .upsert(&key, 2, 100)
+            .upsert(&key, &folder_match(2, "Album"), 100)
             .await
             .expect("persist the match-time expectation");
 
@@ -11065,7 +11084,7 @@ mod test {
         let other_key = super::release_id_of_url("slsk://peer/OtherAlbum");
         storage
             .soulseek_expectations()
-            .upsert(&other_key, 2, 100)
+            .upsert(&other_key, &folder_match(2, "OtherAlbum"), 100)
             .await
             .expect("persist the other folder's expectation");
 
@@ -11128,6 +11147,7 @@ mod test {
             source: None,
             languages: None,
             expected_audio_count,
+            soulseek_match: None,
             pack_files: None,
             track_file: None,
             nzb: None,
@@ -14556,15 +14576,24 @@ mod test {
         server
     }
 
-    // The item matcher records an expectation of one file under the file's link.
+    // The item matcher records an expectation of one file in its own folder
+    // under the file's link.
     async fn item_link(storage: &Storage, peer_path: &str) -> String {
         let link = format!(
             "slsk://peer/{}",
             cider_common::path::encode_path_segment(peer_path)
         );
+        let folder = PeerFile::of(peer_path)
+            .expect("the item names a file in a folder")
+            .folder()
+            .to_owned();
         storage
             .soulseek_expectations()
-            .upsert(&super::release_id_of_url(&link), 1, 100)
+            .upsert(
+                &super::release_id_of_url(&link),
+                &SoulseekMatch::one_file(folder),
+                100,
+            )
             .await
             .expect("the item's match-time expectation is stored");
         link

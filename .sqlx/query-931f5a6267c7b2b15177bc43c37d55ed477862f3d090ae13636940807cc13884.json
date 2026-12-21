@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT expectation.expected_audio_count AS \"expected_audio_count!: u32\",\n                      folder.folder\n               FROM soulseek_match_expectations AS expectation\n               JOIN soulseek_match_folders AS folder ON folder.release_id = expectation.release_id\n               WHERE expectation.release_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "expected_audio_count!: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "soulseek_match_expectations",
+            "name": "expected_audio_count"
+          }
+        }
+      },
+      {
+        "name": "folder",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "soulseek_match_folders",
+            "name": "folder"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "931f5a6267c7b2b15177bc43c37d55ed477862f3d090ae13636940807cc13884"
+}
