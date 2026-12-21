@@ -9,6 +9,11 @@ ParsedRelease {
     audio_codec: Some(
         Mp3,
     ),
+    bitrate: Some(
+        Kbps(
+            320,
+        ),
+    ),
     release_group: None,
     year: Some(
         2020,

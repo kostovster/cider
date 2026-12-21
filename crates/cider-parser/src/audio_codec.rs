@@ -6,7 +6,13 @@
 
 use cider_core::AudioCodec;
 
-use crate::GROUP_SEPARATOR;
+use crate::{GROUP_SEPARATOR, normalise};
+
+pub const T_MP3: &str = "MP3";
+// The tokeniser keeps a group's punctuation on its tokens: `[24.44 FLAC]` gives
+// `FLAC]`, `[MP3, 320]` gives `[MP3,`.
+pub const OPENING_BRACKETS: &[char] = &['[', '(', '{'];
+pub const CLOSING_BRACKETS: &[char] = &[']', ')', '}'];
 
 const T_DDP: &str = "DDP";
 const T_EAC3_SOLID: &str = "EAC3";
@@ -24,7 +30,6 @@ const T_TRUEHD: &str = "TrueHD";
 const T_TRUE_HD: &str = "TRUE-HD";
 const T_ATMOS: &str = "ATMOS";
 const T_FLAC: &str = "FLAC";
-const T_MP3: &str = "MP3";
 const T_AAC: &str = "AAC";
 const T_AAC2: &str = "AAC2";
 const T_OPUS: &str = "OPUS";
@@ -53,10 +58,15 @@ const TAG_ITEM_ONLY: &[(&str, AudioCodec)] = &[
     ("AIF", AudioCodec::Aiff),
 ];
 
-// The tokeniser keeps a group's punctuation on its tokens: `[24.44 FLAC]` gives
-// `FLAC]`, `[MP3, 320]` gives `[MP3,`.
-const OPENING_BRACKETS: &[char] = &['[', '(', '{'];
-const CLOSING_BRACKETS: &[char] = &[']', ')', '}'];
+// Read inside a word joined by dashes or brackets (`Car-24BIT-WEB-FLAC-2022-YumYum`,
+// `(1994)(flac`); `OPUS` stays out, being a title word too (`Magnum-Opus`).
+const GLUED_FORMATS: &[(&str, AudioCodec)] = &[
+    (T_FLAC, AudioCodec::Flac),
+    (T_MP3, AudioCodec::Mp3),
+    (T_ALAC, AudioCodec::Alac),
+    (T_AAC, AudioCodec::Aac),
+];
+
 const LIST_SEPARATOR: char = ',';
 
 /// The codec the release names: the first one cider can import, else the
@@ -95,6 +105,7 @@ fn codec_at(tokens: &[String], idx: usize, tag_item: bool) -> Option<AudioCodec>
     match_at(token, next1, next2)
         .or_else(|| music_format(token))
         .or_else(|| tag_item.then(|| tag_item_music_format(token)).flatten())
+        .or_else(|| glued_music_format(unwrapped))
 }
 
 fn tag_items(tokens: &[String]) -> Vec<bool> {
@@ -236,6 +247,15 @@ fn tag_item_music_format(token: &str) -> Option<AudioCodec> {
         .map(|(_, codec)| *codec)
 }
 
+fn glued_music_format(token: &str) -> Option<AudioCodec> {
+    normalise::glued_parts(token).find_map(|part| {
+        GLUED_FORMATS
+            .iter()
+            .find(|(name, _)| eq_ci(part, name))
+            .map(|(_, codec)| *codec)
+    })
+}
+
 fn eq_ci(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
@@ -366,6 +386,32 @@ mod test {
         for word in ["Ape", "Wav", "Ogg", "DSD", "Aiff", "WV", "DSDX"] {
             assert_eq!(None, extract(&toks(&[word])), "{word}");
         }
+    }
+
+    #[test]
+    fn a_format_joined_with_dashes_or_brackets_is_read() {
+        assert_eq!(
+            [
+                Some(AudioCodec::Flac),
+                Some(AudioCodec::Flac),
+                Some(AudioCodec::Flac),
+                Some(AudioCodec::Mp3),
+                Some(AudioCodec::Alac),
+                Some(AudioCodec::Aac),
+                None,
+                None,
+            ],
+            [
+                extract(&toks(&["Car-24BIT-WEB-FLAC-2022-YumYum"])),
+                extract(&toks(&["(1994)(flac", "24Bits)"])),
+                extract(&toks(&["Light-CD-FLAC-2017-RiBS"])),
+                extract(&toks(&["MP3@320kbps"])),
+                extract(&toks(&["Album-WEB-ALAC-2020-GRP"])),
+                extract(&toks(&["Album-WEB-AAC-2020-GRP"])),
+                extract(&toks(&["Ape-Escape"])),
+                extract(&toks(&["Magnum-Opus-2001"])),
+            ],
+        );
     }
 
     #[test]

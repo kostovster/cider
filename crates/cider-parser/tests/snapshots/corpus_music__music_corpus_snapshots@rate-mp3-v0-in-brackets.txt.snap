@@ -1,0 +1,22 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Artist - Album (2012) [MP3 V0]"
+input_file: crates/cider-parser/tests/corpus/music/rate-mp3-v0-in-brackets.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Mp3,
+    ),
+    bitrate: Some(
+        Variable,
+    ),
+    release_group: None,
+    year: Some(
+        2012,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

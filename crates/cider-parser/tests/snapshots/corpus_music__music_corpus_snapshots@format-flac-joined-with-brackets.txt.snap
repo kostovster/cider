@@ -1,0 +1,18 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Beastie Boys - Ill Communication (1994)(flac 24Bits)
+input_file: crates/cider-parser/tests/corpus/music/format-flac-joined-with-brackets.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: Some(
+        Flac,
+    ),
+    bitrate: None,
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

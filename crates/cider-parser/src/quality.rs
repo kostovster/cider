@@ -1,6 +1,6 @@
-use cider_core::{AudioCodec, QualityTier, Resolution, Source};
+use cider_core::{AudioAttributes, AudioCodec, AudioFormat, QualityTier, Resolution, Source};
 
-use crate::ParsedRelease;
+use crate::{ParsedRelease, StatedBitrate};
 
 /// The family of a release source, which places it on the video ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +43,33 @@ impl ParsedRelease {
         match (self.source, self.resolution) {
             (Some(source), Some(resolution)) => video_tier(source, resolution),
             (None, Some(resolution)) => resolution_only_tier(resolution),
-            (None, None) => self.audio_codec.map_or(QualityTier::Unknown, audio_tier),
+            (None, None) => self.audio_tier(None),
             (Some(_), None) => QualityTier::Unknown,
         }
+    }
+
+    /// The audio rung of the codec this release names, else of `implied`, at
+    /// the MP3 rate it states; [`QualityTier::Unknown`] when neither names a
+    /// format with a rung.
+    #[must_use]
+    pub fn audio_tier(&self, implied: Option<AudioCodec>) -> QualityTier {
+        self.audio_codec
+            .or(implied)
+            .map_or(QualityTier::Unknown, |codec| match (codec, self.bitrate) {
+                (AudioCodec::Mp3, Some(rate)) => mp3_rung(rate),
+                (codec, _) => codec_tier(codec),
+            })
+    }
+}
+
+// The 320 floor stays in `AudioFormat`, so a title's rate and a file's split alike.
+fn mp3_rung(rate: StatedBitrate) -> QualityTier {
+    match rate {
+        StatedBitrate::Kbps(kbps) => AudioFormat::Mp3.tier(AudioAttributes {
+            bitrate_kbps: Some(kbps.get()),
+            ..AudioAttributes::default()
+        }),
+        StatedBitrate::Variable => QualityTier::Mp3_V0,
     }
 }
 
@@ -60,10 +84,10 @@ const fn resolution_only_tier(resolution: Resolution) -> QualityTier {
     }
 }
 
-// A bare `MP3` token carries no bitrate, so it takes the conventional 320 rung.
-// The soundtrack codecs are reached only by a release with no video dimension.
-// A format cider never imports has no rung.
-const fn audio_tier(codec: AudioCodec) -> QualityTier {
+// An MP3 stating no rate takes the conventional 320 rung. The soundtrack codecs
+// are reached only by a release with no video dimension. A format cider never
+// imports has no rung.
+const fn codec_tier(codec: AudioCodec) -> QualityTier {
     match codec {
         AudioCodec::Flac
         | AudioCodec::Alac
@@ -283,6 +307,68 @@ mod test {
                 parse(title).quality_tier(),
                 "{title} names its format"
             );
+        }
+    }
+
+    #[test]
+    fn a_title_stating_an_mp3_rate_below_320_takes_the_v0_rung() {
+        for (title, tier) in [
+            ("Artist - Album (2012) [MP3 V0]", QualityTier::Mp3_V0),
+            ("Artist - Album (2012) [MP3 V2]", QualityTier::Mp3_V0),
+            ("Artist - Album MP3 VBR", QualityTier::Mp3_V0),
+            ("Artist - Album (2012) [MP3 256]", QualityTier::Mp3_V0),
+            ("Artist - Album (2012) [MP3, 192 kbps]", QualityTier::Mp3_V0),
+            ("Artist - Album (2012) [MP3 160]", QualityTier::Mp3_V0),
+            ("Album-MP3-128-2001-GRP", QualityTier::Mp3_V0),
+            ("Artist - Album (2012) [V0] MP3", QualityTier::Mp3_V0),
+            ("Daft Punk Discovery 2001 MP3", QualityTier::Mp3_320),
+            (
+                "Massive Attack - Mezzanine (1998) [MP3, 320 kbps]",
+                QualityTier::Mp3_320,
+            ),
+            ("Album MP3 320kbps", QualityTier::Mp3_320),
+            ("Album [FLAC 24-192]", QualityTier::Flac),
+            ("Album [FLAC] 256kbps", QualityTier::Flac),
+        ] {
+            assert_eq!(tier, parse(title).quality_tier(), "{title}");
+        }
+    }
+
+    #[test]
+    fn the_audio_rung_reads_the_named_codec_before_the_implied_one() {
+        for (title, implied, tier) in [
+            (
+                "Album [256kbps]",
+                Some(AudioCodec::Mp3),
+                QualityTier::Mp3_V0,
+            ),
+            (
+                "Album [320kbps]",
+                Some(AudioCodec::Mp3),
+                QualityTier::Mp3_320,
+            ),
+            ("Album", Some(AudioCodec::Mp3), QualityTier::Mp3_320),
+            ("Album WEB FLAC", Some(AudioCodec::Mp3), QualityTier::Flac),
+            ("Album [256kbps]", Some(AudioCodec::Flac), QualityTier::Flac),
+            (
+                "Album [WEB, APE]",
+                Some(AudioCodec::Flac),
+                QualityTier::Unknown,
+            ),
+            ("Album WEB MP3 V0", None, QualityTier::Mp3_V0),
+            (
+                "Artist - Album (2010) [192-320kbps]",
+                Some(AudioCodec::Mp3),
+                QualityTier::Mp3_V0,
+            ),
+            (
+                "Artist - Album (2010) [MP3 192-320kbps]",
+                Some(AudioCodec::Mp3),
+                QualityTier::Mp3_V0,
+            ),
+            ("Album", None, QualityTier::Unknown),
+        ] {
+            assert_eq!(tier, parse(title).audio_tier(implied), "{title}");
         }
     }
 
