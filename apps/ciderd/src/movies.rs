@@ -4218,6 +4218,30 @@ mod search_loop_test {
     }
 
     #[tokio::test]
+    async fn a_grab_for_a_missing_movie_is_not_found_not_already_downloading() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = seed_movie(&storage).await;
+        let qbit =
+            cider_test_support::mocks::qbittorrent_mock("cider", ROUTED_RELEASE_TITLE, "/dl").await;
+        seed_client(&storage, DownloadClientKind::Qbittorrent, &qbit.uri()).await;
+        let collaborators = quiet_collaborators(&storage);
+        manual_grab(&collaborators, movie_id, ROUTED_MAGNET)
+            .await
+            .expect("the copy is open for the seeded movie");
+        let missing = movie_id + 999;
+
+        let err = manual_grab(&collaborators, missing, ROUTED_MAGNET)
+            .await
+            .expect_err("no movie has that id");
+
+        assert!(
+            matches!(err, ImportError::MovieNotFound { id } if id == missing),
+            "a grab for a missing movie answers not found, got {err:?}",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
     async fn a_movie_loop_grab_records_the_routed_client() {
         let TestStorage { storage, dir: _dir } = storage().await;
         seed_movie(&storage).await;
