@@ -2925,15 +2925,14 @@ mod test {
     }
 
     #[tokio::test]
-    async fn enqueue_queues_both_discs_when_their_listings_together_stay_inside_the_grab_s_bound()
-    {
+    async fn enqueue_queues_both_discs_when_their_listings_together_stay_inside_the_grab_s_bound() {
         let server = MockServer::start().await;
         mount_slow_listings(&server, Duration::from_millis(300)).await;
         mount_slskd_batches(&server).await;
         forbid_peer_enqueue(&server).await;
         let mut client = client_for(&server);
         client.listing_timeout = Duration::from_millis(500);
-        client.grab_listings_timeout = Duration::from_millis(1_000);
+        client.grab_listings_timeout = Duration::from_secs(1);
 
         client
             .enqueue(disc_split(
@@ -2949,7 +2948,10 @@ mod test {
             batch_bodies(&server)
                 .await
                 .iter()
-                .map(|body| body["options"]["destination"].as_str().unwrap_or_default().to_owned())
+                .map(|body| body["options"]["destination"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned())
                 .collect::<Vec<_>>(),
             "each disc is queued",
         );
