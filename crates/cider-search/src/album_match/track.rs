@@ -9,7 +9,7 @@ use cider_indexers::Release;
 use url::Url;
 
 use super::version::AlbumVersions;
-use super::{SourceRank, group, name, tier};
+use super::{Credit, SourceRank, group, name, tier};
 
 // A peer reports whole seconds, so the import's 2 s bar gets one more.
 const LENGTH_TOLERANCE: Duration = Duration::from_secs(3);
@@ -24,6 +24,8 @@ pub struct WantedTrack {
     pub title: String,
     pub album: String,
     pub artist: String,
+    /// Whose name a Soulseek file's folder path or name must carry.
+    pub credit: Credit,
     /// Its stored length, when known.
     pub length: Option<Duration>,
 }
@@ -72,9 +74,10 @@ pub struct TrackCandidate {
 /// in `ranked_tiers`, then by source signals.
 ///
 /// A file's name gives the track's title, as the import agrees titles with
-/// decorations naming no version set aside; its folder path names no version
-/// the titles lack; it is FLAC, MPEG or MP4 of a tier in `ranked_tiers`; and
-/// its length is within 3 s of the track's where both are known.
+/// decorations naming no version set aside; its folder path or name names the
+/// wanted credit, and its folder path no version the titles lack; it is FLAC,
+/// MPEG or MP4 of a tier in `ranked_tiers`; and its length is within 3 s of
+/// the track's where both are known.
 #[must_use]
 pub fn match_track_files(
     releases: &[Release],
@@ -92,6 +95,9 @@ pub fn match_track_files(
                 && writes_tags(&filename)
                 && ranked_tiers.contains(&tier)
                 && name::names_the_track(&title, &filename)
+                && wanted
+                    .credit
+                    .is_named_in([folder.as_str(), filename.as_str()])
                 && !versions.names_another_anywhere(&folder)
                 && wanted.length_allows(release.audio.and_then(|audio| audio.length_secs));
             if !fits {
@@ -129,17 +135,43 @@ mod tests {
     use jiff::Timestamp;
 
     use cider_common::slsk::SlskAddress;
-    use cider_core::{AudioAttributes, QualityTier, ReleaseProtocol, SourceSignals};
+    use cider_core::{
+        Artist, AudioAttributes, MbId, QualityTier, ReleaseProtocol, SourceSignals,
+        VARIOUS_ARTISTS_MBID,
+    };
     use cider_indexers::Release;
     use url::Url;
 
-    use super::{TrackCandidate, WantedTrack, match_track_files};
+    use super::{Credit, TrackCandidate, WantedTrack, match_track_files};
 
+    fn various_artists() -> Credit {
+        Credit::of(&Artist {
+            id: 1,
+            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS_MBID).expect("a canonical mbid")),
+            name: "Various Artists".to_owned(),
+            sort_name: "Various Artists".to_owned(),
+            country: None,
+            genres: Vec::new(),
+            monitored: true,
+            metadata_profile_id: 1,
+            quality_profile_id: 1,
+            root_folder_id: 1,
+            path: None,
+            added_at: Timestamp::UNIX_EPOCH,
+            last_search_at: None,
+            image_url: None,
+            bio: None,
+            bio_source_url: None,
+        })
+    }
+
+    // The names alone decide: a compilation's credit asks no path to name an artist.
     fn circles() -> WantedTrack {
         WantedTrack {
             title: "Circles".to_owned(),
             album: "Kaleidoscope".to_owned(),
             artist: "Adam F".to_owned(),
+            credit: various_artists(),
             length: Some(Duration::from_mins(5)),
         }
     }
@@ -205,6 +237,7 @@ mod tests {
             title: title.to_owned(),
             album: album.to_owned(),
             artist: artist.to_owned(),
+            credit: various_artists(),
             length: None,
         }
     }
@@ -247,6 +280,43 @@ mod tests {
             }],
             candidates,
             "the file is a candidate, its folder link the album folder a disc folder folds into",
+        );
+    }
+
+    #[test]
+    fn a_soulseek_file_whose_path_names_another_artist_is_not_a_candidate() {
+        let rows = [
+            row(
+                "peer",
+                r"Music\Adam Calhoun - Songs\03 - Circles.flac",
+                None,
+            ),
+            row(
+                "peer",
+                r"Music\Drum and Bass Warfare\CD2\05 - Adam F - Circles.flac",
+                None,
+            ),
+            row("peer", r"Music\Bass Classics\06 - Circles.flac", None),
+        ];
+        let adam_f = WantedTrack {
+            credit: Credit::named("Adam F"),
+            ..circles()
+        };
+        assert_eq!(
+            (
+                vec!["05 - Adam F - Circles.flac".to_owned()],
+                vec![
+                    "03 - Circles.flac".to_owned(),
+                    "05 - Adam F - Circles.flac".to_owned(),
+                    "06 - Circles.flac".to_owned(),
+                ],
+            ),
+            (kept(&rows, &adam_f), {
+                let mut names = kept(&rows, &circles());
+                names.sort();
+                names
+            }),
+            "a path must name the artist in whole words; a compilation's track needs none",
         );
     }
 

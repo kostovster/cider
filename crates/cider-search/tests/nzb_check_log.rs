@@ -10,7 +10,7 @@ use cider_core::{
     ApiKeyCredential, IndexerAuth, IndexerCategory, MediaType, QualityProfile, QualityTier,
     TrackerKind,
 };
-use cider_search::{AdapterCache, SearchService, SearchTarget, TrackRequest, WantedTrack};
+use cider_search::{AdapterCache, Credit, SearchService, SearchTarget, TrackRequest, WantedTrack};
 use cider_storage::NewIndexer;
 use cider_storage::test_util::{self, TestStorage, storage};
 use jiff::Timestamp;
@@ -80,6 +80,7 @@ async fn an_nzb_check_failure_logs_the_link_by_its_origin_only() {
                 title: "Pigs".to_owned(),
                 album: "Animals".to_owned(),
                 artist: "Pink Floyd".to_owned(),
+                credit: Credit::named("Pink Floyd"),
                 length: None,
             },
             profile: &music,
