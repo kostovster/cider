@@ -714,6 +714,33 @@ async fn an_item_file_whose_title_tag_is_cut_at_thirty_characters_lands_by_its_n
 }
 
 #[tokio::test]
+async fn an_item_file_whose_cut_title_names_a_live_version_never_lands_by_its_name() {
+    const NAME: &str = "05 Paranoid Android.flac";
+    const CUT: &str = "Paranoid Android (Live at Glas";
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let download = item_download(&storage, &library, library.paranoid, NAME).await;
+    let file = download.file(NAME);
+    flac(
+        &file,
+        &Fixture::compilation(Some(CUT), None).lasting(Some(LENGTH_MS)),
+    );
+
+    let outcomes = import(&storage, &download).await.expect("the import");
+
+    assert_eq!(
+        (30, vec![unmatched(&file)], Vec::new()),
+        (
+            CUT.chars().count(),
+            outcomes,
+            recorded(&storage, library.paranoid).await
+        ),
+        "a title tag cut inside a group naming a version the track lacks lands nothing, \
+         though the file's name agrees and its length is the track's",
+    );
+}
+
+#[tokio::test]
 async fn an_item_file_two_point_five_seconds_off_does_not_land() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = library(&storage).await;

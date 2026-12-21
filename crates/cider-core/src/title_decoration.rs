@@ -148,6 +148,31 @@ impl<'title> TrailingGroup<'title> {
             .filter(|group| !group.core.is_empty())
     }
 
+    // A title cut off before its bracket closed (an ID3v1 field ends at 30
+    // characters): its first bracket left open, whose group holds only the
+    // whole words, a last word the cut may have shortened set aside.
+    pub(crate) fn cut(title: &'title str) -> Option<Self> {
+        let mut open: Vec<(usize, char)> = Vec::new();
+        for (index, ch) in title.char_indices() {
+            match ch {
+                '(' | '[' => open.push((index, ch)),
+                _ if open
+                    .last()
+                    .is_some_and(|&(_, opened)| opening_bracket(ch) == Some(opened)) =>
+                {
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+        let &(at, opened) = open.first()?;
+        Some(Self {
+            core: title[..at].trim_end(),
+            inner: title[at + opened.len_utf8()..].trim_end_matches(char::is_alphanumeric),
+        })
+        .filter(|group| !group.core.is_empty())
+    }
+
     /// The trimmed text before the group; never empty.
     #[must_use]
     pub const fn core(&self) -> &'title str {

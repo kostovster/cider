@@ -606,15 +606,19 @@ fn evidence_of(
     file_name: &str,
     compilation: bool,
 ) -> Option<ItemClaim> {
-    let another_version = tags
-        .title
-        .as_deref()
-        .is_some_and(|title| cider_core::names_a_version_beyond(title, &track.title));
+    let titled = titled(tags, track, file_name);
+    // A cut tag still tells a version by the whole words its open group kept.
+    let another_version = tags.title.as_deref().is_some_and(|title| {
+        cider_core::names_a_version_beyond(title, &track.title)
+            || (name_stands_in(tags)
+                && titled != Some(Titled::AsWritten)
+                && cider_core::cut_group_names_a_version_beyond(title, &track.title))
+    });
     let same_recording = tags.recording_mbid.is_some() && tags.recording_mbid == track.mb_id;
     let claim = if same_recording {
         Some(ItemClaim::Recording)
     } else {
-        (!compilation && titled(tags, track, file_name).is_some()).then_some(ItemClaim::Title)
+        (!compilation && titled.is_some()).then_some(ItemClaim::Title)
     };
     claim.filter(|_claim| !another_version)
 }
@@ -962,6 +966,13 @@ mod test {
             (
                 "a 29-character tag, the name agreeing",
                 file(Some("Some Other Words Entirely Her"), None, Some(200_000)),
+                SCENE_NAME,
+                track("Circles", Some(200_000)),
+                None,
+            ),
+            (
+                "a 30-character tag cut inside a live group, the name agreeing",
+                file(Some("Some Other Words (Live at Glas"), None, Some(200_000)),
                 SCENE_NAME,
                 track("Circles", Some(200_000)),
                 None,

@@ -449,17 +449,32 @@ pub fn album_titles_agree(first: &str, second: &str) -> bool {
 /// one, are read; `pt` and `rmx` read as `part` and `remix`, and accents are
 /// folded, on both sides.
 pub fn names_a_version_beyond(file_title: &str, slot_title: &str) -> bool {
+    let bracketed = bracketed(capped(file_title));
+    let evidence = std::iter::successors(TrailingGroup::split(&bracketed), |group| {
+        TrailingGroup::split(group.core())
+    })
+    .take(MAX_DECORATIONS)
+    .flat_map(|group| group.version_evidence());
+    beyond(evidence, slot_title)
+}
+
+/// Whether the group `file_title` leaves open names a version `slot_title` lacks.
+///
+/// The open group is read as a closed group is, but a last word the cut may
+/// have shortened is not read.
+pub fn cut_group_names_a_version_beyond(file_title: &str, slot_title: &str) -> bool {
+    TrailingGroup::cut(capped(file_title))
+        .is_some_and(|group| beyond(group.version_evidence(), slot_title))
+}
+
+fn beyond(evidence: impl IntoIterator<Item = String>, slot_title: &str) -> bool {
     let carried: BTreeSet<String> = lowercase_words(slot_title)
         .iter()
         .map(|word| compared_word(word))
         .collect();
-    let bracketed = bracketed(capped(file_title));
-    std::iter::successors(TrailingGroup::split(&bracketed), |group| {
-        TrailingGroup::split(group.core())
-    })
-    .take(MAX_DECORATIONS)
-    .flat_map(|group| group.version_evidence())
-    .any(|word| !carried.contains(&compared_word(&word)))
+    evidence
+        .into_iter()
+        .any(|word| !carried.contains(&compared_word(&word)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -730,8 +745,9 @@ mod tests {
     use proptest::prelude::{any, prop_assert_eq, proptest};
 
     use super::{
-        FileTitle, MAX_DECORATIONS, MAX_TITLE_BYTES, SlotTitle, capped, fold_to_base_letters,
-        names_a_version_beyond, normalise_for_match, set_aside_trailing_group, strip_feat_credit,
+        FileTitle, MAX_DECORATIONS, MAX_TITLE_BYTES, SlotTitle, capped,
+        cut_group_names_a_version_beyond, fold_to_base_letters, names_a_version_beyond,
+        normalise_for_match, set_aside_trailing_group, strip_feat_credit,
         strip_track_number_prefix,
     };
 
@@ -1335,6 +1351,47 @@ mod tests {
         assert!(!typo("Knows Dawn", "Know Down"), "two differing words");
         assert!(!typo("Knew It", "Know"), "a different word count");
         assert!(!typo("Know", "Knowing"), "two letters apart");
+    }
+
+    #[test]
+    fn a_title_cut_inside_a_group_names_a_version_only_by_its_whole_words() {
+        let cases: &[(&str, &str, bool)] = &[
+            ("Paranoid Android (Live at Glas", "Paranoid Android", true),
+            (
+                "Paranoid Android (Live at Glas",
+                "Paranoid Android (Live)",
+                false,
+            ),
+            (
+                "Song Title That Runs (Remix by",
+                "Song Title That Runs",
+                true,
+            ),
+            (
+                "A Song Title That Is Long (Liv",
+                "A Song Title That Is Long",
+                false,
+            ),
+            (
+                "Trailing in the Wake (Only Chi",
+                "Trailing in the Wake",
+                false,
+            ),
+            ("Flashlight (Rae and Christian ", "Flashlight", false),
+            ("Let it Go Feat the Pharcyde (G", "Let It Go", false),
+            ("Song (feat. Live Crew and Some", "Song", false),
+            ("Paranoid Android (2017 Remaste", "Paranoid Android", false),
+            ("Song (Live)", "Song", false),
+            ("Song - Live", "Song", false),
+        ];
+        for &(file_title, slot_title, beyond) in cases {
+            assert_eq!(
+                beyond,
+                cut_group_names_a_version_beyond(file_title, slot_title),
+                "whether the group {file_title:?} leaves open names a version beyond \
+                 {slot_title:?}",
+            );
+        }
     }
 
     #[test]

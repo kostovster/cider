@@ -110,8 +110,8 @@ pub use similarity::{
 pub use source::Source;
 pub use source_signals::SourceSignals;
 pub use title_agreement::{
-    FileTitle, QUALIFIER_DASHES, SlotTitle, album_titles_agree, fold_to_base_letters,
-    names_a_version_beyond, normalise_for_match,
+    FileTitle, QUALIFIER_DASHES, SlotTitle, album_titles_agree, cut_group_names_a_version_beyond,
+    fold_to_base_letters, names_a_version_beyond, normalise_for_match,
 };
 pub use title_decoration::{TrailingGroup, is_feat_keyword, is_version_word};
 pub use tracker_kind::TrackerKind;
