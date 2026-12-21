@@ -21,7 +21,7 @@ pub use wording::SoulseekQuery;
 use std::collections::BTreeSet;
 
 use cider_common::slsk::SlskAddress;
-use cider_core::{QualityTier, SourceSignals};
+use cider_core::{QualityTier, SoulseekMatch, SourceSignals};
 use cider_download::AlbumFolder;
 use cider_indexers::Release;
 use url::Url;
@@ -55,8 +55,9 @@ pub struct AlbumCandidate {
     pub download_url: Url,
     /// The folder's quality tier (its worst audio file's tier).
     pub tier: QualityTier,
-    /// The folder's audio-file count: the album's tracks and any extras.
-    pub audio_file_count: u32,
+    /// The folder's audio files, the album's tracks and any extras: their
+    /// count and the folders holding them, its disc folders included.
+    pub matched: SoulseekMatch,
     /// The extensions of the folder's audio files, its disc folders'
     /// included, as the files write them.
     pub audio_extensions: BTreeSet<String>,
@@ -166,7 +167,10 @@ fn build_candidate(
     let total_size_bytes = audio
         .iter()
         .try_fold(0_u64, |acc, (file, _)| acc.checked_add(file.size_bytes))?;
-    let audio_file_count = u32::try_from(audio.len()).ok()?;
+    let matched = SoulseekMatch::of_folders(
+        u32::try_from(audio.len()).ok()?,
+        audio.iter().map(|(file, _)| file.folder.clone()).collect(),
+    )?;
     let audio_extensions = audio
         .iter()
         .filter_map(|(file, _)| file.filename.rsplit_once('.'))
@@ -185,7 +189,7 @@ fn build_candidate(
         remote_dir,
         download_url,
         tier: folder_tier,
-        audio_file_count,
+        matched,
         audio_extensions,
         total_size_bytes,
         source_signals,
@@ -257,7 +261,7 @@ mod tests {
 
     use cider_common::slsk::SlskAddress;
     use cider_core::{
-        Artist, AudioAttributes, MbId, QualityTier, ReleaseProtocol, SourceSignals,
+        Artist, AudioAttributes, MbId, QualityTier, ReleaseProtocol, SoulseekMatch, SourceSignals,
         VARIOUS_ARTISTS_MBID,
     };
     use cider_download::WantedFiles;
@@ -367,6 +371,24 @@ mod tests {
         total_size_bytes: u64,
         extensions: &[&str],
     ) -> AlbumCandidate {
+        disc_candidate(
+            remote_dir,
+            &[remote_dir],
+            tier,
+            audio_file_count,
+            total_size_bytes,
+            extensions,
+        )
+    }
+
+    fn disc_candidate(
+        remote_dir: &str,
+        folders: &[&str],
+        tier: QualityTier,
+        audio_file_count: u32,
+        total_size_bytes: u64,
+        extensions: &[&str],
+    ) -> AlbumCandidate {
         AlbumCandidate {
             peer: "p".to_owned(),
             remote_dir: remote_dir.to_owned(),
@@ -377,7 +399,11 @@ mod tests {
             .folder_grab_url()
             .expect("well-formed slsk uri"),
             tier,
-            audio_file_count,
+            matched: SoulseekMatch::of_folders(
+                audio_file_count,
+                folders.iter().map(|folder| (*folder).to_owned()).collect(),
+            )
+            .expect("a candidate names a folder"),
             audio_extensions: extensions
                 .iter()
                 .map(|extension| (*extension).to_owned())
@@ -601,9 +627,20 @@ mod tests {
                 &[QualityTier::Flac],
             );
             assert_eq!(
-                vec![candidate(r"Music\Album", QualityTier::Flac, 4, 4, FLAC)],
+                vec![disc_candidate(
+                    r"Music\Album",
+                    &[
+                        &format!(r"Music\Album\{first}"),
+                        &format!(r"Music\Album\{second}")
+                    ],
+                    QualityTier::Flac,
+                    4,
+                    4,
+                    FLAC
+                )],
                 got,
-                "{first}/{second}: the album folder is the candidate, every disc's files counted",
+                "{first}/{second}: the album folder is the candidate, every disc's files counted \
+                 in the disc folders that hold them",
             );
         }
     }
@@ -618,9 +655,17 @@ mod tests {
             &[QualityTier::Flac],
         );
         assert_eq!(
-            vec![candidate(r"Music\Album", QualityTier::Flac, 5, 5, FLAC)],
+            vec![disc_candidate(
+                r"Music\Album",
+                &[r"Music\Album", r"Music\Album\CD1", r"Music\Album\CD2"],
+                QualityTier::Flac,
+                5,
+                5,
+                FLAC
+            )],
             got,
-            "the folder's own audio is counted with its discs' for the enqueue",
+            "the folder's own audio is counted with its discs' for the enqueue, the album folder \
+             among the folders holding it",
         );
     }
 
@@ -1548,7 +1593,7 @@ mod tests {
                     })
                     .count();
                 prop_assert!(exp.track_titles.len() <= audio_in_folder);
-                prop_assert_eq!(usize::try_from(candidate.audio_file_count).expect("a folder count fits usize"), audio_in_folder);
+                prop_assert_eq!(usize::try_from(candidate.matched.audio_files()).expect("a folder count fits usize"), audio_in_folder);
             }
         }
 

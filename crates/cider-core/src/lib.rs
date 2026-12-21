@@ -37,6 +37,7 @@ mod search_cadence;
 mod series;
 mod series_metadata;
 mod similarity;
+mod soulseek_match;
 mod source;
 mod source_signals;
 mod title_agreement;
@@ -107,6 +108,7 @@ pub use similarity::{
     jaro_winkler, normalize, normalize_file_name, release_names_the_album,
     release_names_the_series, series_years_agree, title_carries_extra_tokens, title_tokens,
 };
+pub use soulseek_match::SoulseekMatch;
 pub use source::Source;
 pub use source_signals::SourceSignals;
 pub use title_agreement::{

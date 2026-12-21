@@ -614,6 +614,7 @@ mod tests {
             source: None,
             languages: None,
             expected_audio_count: None,
+            soulseek_match: None,
             pack_files: None,
             track_file: None,
             nzb: None,
