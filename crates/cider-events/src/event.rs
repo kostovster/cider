@@ -112,9 +112,9 @@ pub struct MediaUpgraded {
     pub title: String,
     /// Release year, when known.
     pub year: Option<u16>,
-    /// The new file that replaced the previous one.
+    /// The new file that replaced the held ones.
     pub file: FilePayload,
-    /// Quality tier the file being replaced had.
+    /// The best quality tier, by the profile's order, among the replaced files.
     #[schema(value_type = String)]
     pub previous_quality: QualityTier,
 }

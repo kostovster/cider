@@ -1,8 +1,10 @@
 //! Settling a video file the library scan adopts against the files its movie
 //! or episode set already holds: a copy as good or worse is deleted, a better
 //! copy replaces the held file, any other version is recorded beside it, and a
-//! kept copy takes the scheme's name in the title's folder when it is free. An
-//! import judges a download's better file against the held files the same way.
+//! kept copy takes the scheme's name in the title's folder when it is free. A
+//! movie import's better copy replaces every held file the profile ranks; a TV
+//! import judges a download's better file against the held files as the settle
+//! does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -259,29 +261,53 @@ where
         .map(|row| settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path())))
 }
 
-/// The `copy_settled` events of a file landed at `landed`: each file it
-/// replaced, else one `kept_beside` per held file it lands beside.
+/// The `copy_settled` events of a file landed at `landed`: one `replaced` per
+/// file it replaced, then one `kept_beside` per held file it lands beside.
 pub fn landing_events<Row>(landed: &Path, replaced: &[Row], beside: &[Row]) -> Vec<CopySettled>
 where
     Row: VideoRow,
 {
     let landed = display(landed);
-    if replaced.is_empty() {
-        beside
-            .iter()
-            .map(|held| CopySettled::KeptBeside {
-                landed: landed.clone(),
-                beside: held.path().to_owned(),
-            })
-            .collect()
-    } else {
-        replaced
-            .iter()
-            .map(|replaced| CopySettled::Replaced {
-                replaced: replaced.path().to_owned(),
-                kept: landed.clone(),
-            })
-            .collect()
+    replaced
+        .iter()
+        .map(|replaced| CopySettled::Replaced {
+            replaced: replaced.path().to_owned(),
+            kept: landed.clone(),
+        })
+        .chain(beside.iter().map(|held| CopySettled::KeptBeside {
+            landed: landed.clone(),
+            beside: held.path().to_owned(),
+        }))
+        .collect()
+}
+
+/// The held files a better copy the upgrade gate admitted replaces, the ones of
+/// an effective tier the profile ranks, and the rest, which stay beside it.
+pub struct Replacing<Row> {
+    pub replaced: Vec<Row>,
+    pub beside: Vec<Row>,
+}
+
+impl<Row> Replacing<Row>
+where
+    Row: VideoRow,
+{
+    /// Split `held`, rows outside every extras folder, by whether `profile`
+    /// ranks their effective tier.
+    pub fn of(held: Vec<Row>, profile: &QualityProfile) -> Self {
+        let (replaced, beside) = held.into_iter().partition(|row| {
+            profile.ranks(settle::effective_tier(
+                Some(row.recorded_tier()),
+                Path::new(row.path()),
+            ))
+        });
+        Self { replaced, beside }
+    }
+
+    /// The best tier, by `profile`'s order, among the replaced files; `None`
+    /// when none is replaced.
+    pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
+        profile.best_held(held_tiers(&self.replaced))
     }
 }
 
