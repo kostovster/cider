@@ -301,9 +301,11 @@ pub fn normalise_for_match(value: &str) -> String {
     out
 }
 
-/// `value` with its accents folded away: compatibility forms decomposed,
-/// combining marks dropped, and the letters no decomposition reaches (`ø`,
-/// `ß`, `ð`, `ı`, …) spelled in ASCII of their case. Every other character is kept.
+/// `value` with its accents folded away.
+///
+/// Compatibility forms are decomposed, combining marks dropped, and the letters
+/// no decomposition reaches (`ø`, `ß`, `ð`, `ı`, …) spelled in ASCII of their
+/// case. Every other character is kept.
 #[must_use]
 pub fn fold_to_base_letters(value: &str) -> String {
     // Each table letter is its own decomposition, so one lookup after decomposing also reaches the table letters an accent sits on (`ǿ`).

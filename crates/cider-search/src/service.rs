@@ -4715,10 +4715,10 @@ mod test {
     use cider_common::error::CiderError;
     use cider_common::path::percent_decode;
     use cider_core::{
-        ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind,
-        IndexerAuth, IndexerCategory, IndexerTimeout, Language, LanguageCode, MediaType,
-        ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, ReleaseType, TitledAlbum,
-        TrackerKind,
+        ApiKeyCredential, Artist, DownloadClientAuthKind, DownloadClientKind, GrabStatus,
+        GrabTargetKind, IndexerAuth, IndexerCategory, IndexerTimeout, Language, LanguageCode,
+        MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, ReleaseType,
+        TitledAlbum, TrackerKind,
     };
     use cider_download::{
         CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
@@ -5124,7 +5124,28 @@ mod test {
     }
 
     fn someone() -> Credit {
-        Credit::named("some")
+        credited("some")
+    }
+
+    fn credited(name: &str) -> Credit {
+        Credit::of(&Artist {
+            id: 1,
+            mb_id: None,
+            name: name.to_owned(),
+            sort_name: name.to_owned(),
+            country: None,
+            genres: Vec::new(),
+            monitored: true,
+            metadata_profile_id: 1,
+            quality_profile_id: 1,
+            root_folder_id: 1,
+            path: None,
+            added_at: Timestamp::UNIX_EPOCH,
+            last_search_at: None,
+            image_url: None,
+            bio: None,
+            bio_source_url: None,
+        })
     }
 
     fn profile() -> QualityProfile {
@@ -6898,7 +6919,7 @@ mod test {
                     title: "Track 1".to_owned(),
                     album: "Some Album".to_owned(),
                     artist: "Artist".to_owned(),
-                    credit: Credit::named("Artist"),
+                    credit: credited("Artist"),
                     length: None,
                 },
                 profile: &profile(),
@@ -6976,7 +6997,7 @@ mod test {
                     title: "Pigs".to_owned(),
                     album: "Animals".to_owned(),
                     artist: "Pink Floyd".to_owned(),
-                    credit: Credit::named("Pink Floyd"),
+                    credit: credited("Pink Floyd"),
                     length: None,
                 },
                 profile: &music,
@@ -9787,7 +9808,7 @@ mod test {
                         release_type: ReleaseType::Album,
                     },
                     album_id,
-                    credit: &Credit::named("Pink Floyd"),
+                    credit: &credited("Pink Floyd"),
                     album_query: ANIMALS_QUERY,
                     album_target: &target,
                     artist_query: PINK_FLOYD_QUERY,
@@ -9887,7 +9908,7 @@ mod test {
                         release_type: ReleaseType::Album,
                     },
                     album_id,
-                    credit: &Credit::named("Brock Berrigan"),
+                    credit: &credited("Brock Berrigan"),
                     album_query: "Brock Berrigan Aprils Neck Brace",
                     album_target: &target,
                     artist_query: "Brock Berrigan",
@@ -13777,7 +13798,7 @@ mod test {
                             title: "Track 1".to_owned(),
                             album: "Some Album".to_owned(),
                             artist: "Artist".to_owned(),
-                            credit: Credit::named("Artist"),
+                            credit: credited("Artist"),
                             length: None,
                         },
                         profile: &profile(),

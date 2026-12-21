@@ -271,12 +271,20 @@ mod tests {
         Timestamp::from_second(0).expect("epoch is valid")
     }
 
+    fn credit(name: &str) -> Credit {
+        Credit::of(&artist(name, None))
+    }
+
     fn various_artists() -> Credit {
-        Credit::of(&Artist {
+        Credit::of(&artist("Various Artists", Some(VARIOUS_ARTISTS_MBID)))
+    }
+
+    fn artist(name: &str, mb_id: Option<&str>) -> Artist {
+        Artist {
             id: 1,
-            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS_MBID).expect("a canonical mbid")),
-            name: "Various Artists".to_owned(),
-            sort_name: "Various Artists".to_owned(),
+            mb_id: mb_id.map(|id| MbId::try_from(id).expect("a canonical mbid")),
+            name: name.to_owned(),
+            sort_name: name.to_owned(),
             country: None,
             genres: Vec::new(),
             monitored: true,
@@ -289,7 +297,7 @@ mod tests {
             image_url: None,
             bio: None,
             bio_source_url: None,
-        })
+        }
     }
 
     // The titles alone decide: a compilation's credit asks no folder to name an artist.
@@ -1013,20 +1021,19 @@ mod tests {
             match_albums(
                 &releases,
                 &expected(&["The EXP Tapes 86\u{2013}97: Volume 8"]),
-                &Credit::named("Nightmares on Wax"),
+                &credit("Nightmares on Wax"),
                 &[QualityTier::Flac],
             ),
             "volume 7's folder is not volume 8",
         );
     }
 
-    // The peer folders of one-file rows, a candidate among them or not.
-    fn named_folders(credit: &Credit, titles: &[&str], paths: &[&str]) -> Vec<String> {
+    fn named_folders(credited: &Credit, titles: &[&str], paths: &[&str]) -> Vec<String> {
         let releases: Vec<Release> = paths
             .iter()
             .map(|path| release("p", path, None, 1, None))
             .collect();
-        match_albums(&releases, &expected(titles), credit, &[QualityTier::Flac])
+        match_albums(&releases, &expected(titles), credited, &[QualityTier::Flac])
             .into_iter()
             .map(|candidate| candidate.remote_dir)
             .collect()
@@ -1038,12 +1045,12 @@ mod tests {
             (Vec::<String>::new(), Vec::<String>::new()),
             (
                 named_folders(
-                    &Credit::named("K/DA"),
+                    &credit("K/DA"),
                     &["MORE"],
                     &[r"Music\Dave Neven - Love You More\01 - Love You More.flac"],
                 ),
                 named_folders(
-                    &Credit::named("Adam F"),
+                    &credit("Adam F"),
                     &["Pressure"],
                     &[r"Music\Adam Calhoun - Pressure\01 Pressure.flac"],
                 ),
@@ -1062,12 +1069,12 @@ mod tests {
             ),
             (
                 named_folders(
-                    &Credit::named("K/DA"),
+                    &credit("K/DA"),
                     &["MORE"],
                     &[r"Music\KDA - MORE (2020)\01 MORE.flac"],
                 ),
                 named_folders(
-                    &Credit::named("Kraak & Smaak"),
+                    &credit("Kraak & Smaak"),
                     &["Chrome Waves", "Squeeze Me"],
                     &[
                         r"Music\Kraak and Smaak - Chrome Waves\01 Chrome Waves.flac",
@@ -1075,7 +1082,7 @@ mod tests {
                     ],
                 ),
                 named_folders(
-                    &Credit::named("Trentem\u{f8}ller"),
+                    &credit("Trentem\u{f8}ller"),
                     &["X"],
                     &[r"Music\Trentemoller - X\01 X.flac"],
                 ),
@@ -1091,7 +1098,7 @@ mod tests {
             (vec!["D".to_owned()], vec!["D".to_owned()]),
             (
                 named_folders(
-                    &Credit::named("Someone"),
+                    &credit("Someone"),
                     &["One", "Two", "Three", "Four"],
                     &[
                         r"D\01 One.flac",

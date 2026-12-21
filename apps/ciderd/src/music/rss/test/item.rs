@@ -243,13 +243,21 @@ fn handle_of(folder: &str) -> String {
 }
 
 pub async fn folder_release_id(storage: &Storage, titles: &[&str], folder: &str) -> String {
+    let pink_floyd = storage
+        .artists()
+        .list()
+        .await
+        .expect("the artists read")
+        .into_iter()
+        .find(|artist| artist.name == "Pink Floyd")
+        .expect("the album's artist");
     SearchService::new(storage, dialling_cache())
         .search_soulseek_albums(
             &SoulseekQuery::of("Pink Floyd", folder),
             &ExpectedAlbum {
                 track_titles: titles.iter().map(|title| (*title).to_owned()).collect(),
             },
-            &Credit::named("Pink Floyd"),
+            &Credit::of(&pink_floyd),
             &music_profile(),
             &SearchTarget::free_text(),
             None,

@@ -144,11 +144,15 @@ mod tests {
     use super::{Credit, TrackCandidate, WantedTrack, match_track_files};
 
     fn various_artists() -> Credit {
-        Credit::of(&Artist {
+        Credit::of(&artist("Various Artists", Some(VARIOUS_ARTISTS_MBID)))
+    }
+
+    fn artist(name: &str, mb_id: Option<&str>) -> Artist {
+        Artist {
             id: 1,
-            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS_MBID).expect("a canonical mbid")),
-            name: "Various Artists".to_owned(),
-            sort_name: "Various Artists".to_owned(),
+            mb_id: mb_id.map(|id| MbId::try_from(id).expect("a canonical mbid")),
+            name: name.to_owned(),
+            sort_name: name.to_owned(),
             country: None,
             genres: Vec::new(),
             monitored: true,
@@ -161,7 +165,7 @@ mod tests {
             image_url: None,
             bio: None,
             bio_source_url: None,
-        })
+        }
     }
 
     // The names alone decide: a compilation's credit asks no path to name an artist.
@@ -298,7 +302,7 @@ mod tests {
             row("peer", r"Music\Bass Classics\06 - Circles.flac", None),
         ];
         let adam_f = WantedTrack {
-            credit: Credit::named("Adam F"),
+            credit: Credit::of(&artist("Adam F", None)),
             ..circles()
         };
         assert_eq!(
