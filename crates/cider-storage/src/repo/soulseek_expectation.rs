@@ -117,21 +117,6 @@ mod test {
     use crate::error::StorageError;
     use crate::test_util::{TestStorage, storage};
 
-    fn matching(audio_files: u32, folders: &[&str]) -> SoulseekMatch {
-        SoulseekMatch::of_folders(
-            audio_files,
-            folders.iter().map(|folder| (*folder).to_owned()).collect(),
-        )
-        .expect("a match names a folder")
-    }
-
-    async fn folder_rows(storage: &Storage) -> Vec<(String, String)> {
-        sqlx::query_as("SELECT release_id, folder FROM soulseek_match_folders ORDER BY 1, 2")
-            .fetch_all(storage.pool().read())
-            .await
-            .expect("the folder rows read")
-    }
-
     #[tokio::test]
     async fn a_count_past_u32_is_a_decode_error() {
         let TestStorage { storage, dir: _dir } = storage().await;
@@ -246,5 +231,20 @@ mod test {
             "a row older than the retention window is pruned on the next write, its folders \
              with it",
         );
+    }
+
+    fn matching(audio_files: u32, folders: &[&str]) -> SoulseekMatch {
+        SoulseekMatch::of_folders(
+            audio_files,
+            folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        )
+        .expect("a match names a folder")
+    }
+
+    async fn folder_rows(storage: &Storage) -> Vec<(String, String)> {
+        sqlx::query_as("SELECT release_id, folder FROM soulseek_match_folders ORDER BY 1, 2")
+            .fetch_all(storage.pool().read())
+            .await
+            .expect("the folder rows read")
     }
 }

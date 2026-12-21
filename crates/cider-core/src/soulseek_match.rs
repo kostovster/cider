@@ -48,27 +48,43 @@ mod test {
 
     use super::SoulseekMatch;
 
+    #[test]
+    fn a_match_of_no_folder_or_of_an_empty_folder_is_refused() {
+        assert_eq!(
+            (None, None),
+            (
+                SoulseekMatch::of_folders(3, BTreeSet::new()),
+                SoulseekMatch::of_folders(3, folders(&["", "A"])),
+            ),
+            "no folder, or an empty one among them, makes no match",
+        );
+    }
+
+    #[test]
+    fn a_match_names_its_count_and_each_folder_once_in_order() {
+        let split = SoulseekMatch::of_folders(3, folders(&[r"A\CD2", r"A\CD1", r"A\CD2"]))
+            .expect("two disc folders make a match");
+        assert_eq!(
+            (3, vec![r"A\CD1", r"A\CD2"]),
+            named(&split),
+            "the count as given and each folder once, in order",
+        );
+    }
+
+    #[test]
+    fn one_file_is_one_audio_file_in_its_folder() {
+        assert_eq!(
+            (1, vec!["A"]),
+            named(&SoulseekMatch::one_file("A".to_owned())),
+            "one file, in the folder given",
+        );
+    }
+
     fn folders(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     fn named(found: &SoulseekMatch) -> (u32, Vec<&str>) {
         (found.audio_files(), found.folders().collect())
-    }
-
-    #[test]
-    fn a_match_names_each_folder_once_and_none_without_a_folder() {
-        let split = SoulseekMatch::of_folders(3, folders(&[r"A\CD2", r"A\CD1"]))
-            .expect("two disc folders make a match");
-        assert_eq!(
-            (None, None, (3, vec![r"A\CD1", r"A\CD2"]), (1, vec!["A"])),
-            (
-                SoulseekMatch::of_folders(3, BTreeSet::new()),
-                SoulseekMatch::of_folders(3, folders(&["", "A"])),
-                named(&split),
-                named(&SoulseekMatch::one_file("A".to_owned())),
-            ),
-            "no folder, or an empty one, makes no match; each folder is named once, in order",
-        );
     }
 }

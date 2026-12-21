@@ -9247,7 +9247,31 @@ mod test {
     }
 
     #[tokio::test]
-    async fn s2_0130_deleting_an_expectation_deletes_its_folders_and_an_empty_folder_is_refused() {
+    async fn s2_0130_an_empty_match_folder_is_refused() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        run(&pool).await.expect("0130 applies");
+        seed(&pool, &SEED_TWO_EXPECTATIONS).await;
+
+        let refusal = sqlx::query(
+            "INSERT INTO soulseek_match_folders (release_id, folder) VALUES ('item', '')",
+        )
+        .execute(pool.write())
+        .await
+        .expect_err("the empty folder is refused")
+        .to_string();
+
+        assert!(
+            refusal.contains("CHECK constraint failed"),
+            "the table's CHECK refuses the empty folder: {refusal}"
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn s2_0130_deleting_an_expectation_deletes_its_folders() {
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = Pool::open(dir.path().join("c.db"))
             .await
@@ -9256,23 +9280,15 @@ mod test {
         seed(&pool, &SEED_TWO_EXPECTATIONS).await;
         seed(&pool, &SEED_THEIR_FOLDERS).await;
 
-        let empty_folder = sqlx::query(
-            "INSERT INTO soulseek_match_folders (release_id, folder) VALUES ('item', '')",
-        )
-        .execute(pool.write())
-        .await;
         sqlx::query("DELETE FROM soulseek_match_expectations WHERE release_id = 'album'")
             .execute(pool.write())
             .await
             .expect("the album's expectation is deleted");
 
         assert_eq!(
-            (
-                true,
-                vec![("item".to_owned(), r"Music\Compilation".to_owned())]
-            ),
-            (empty_folder.is_err(), match_folders(&pool).await),
-            "an empty folder is refused, and a deleted expectation takes its folders with it",
+            vec![("item".to_owned(), r"Music\Compilation".to_owned())],
+            match_folders(&pool).await,
+            "the deleted expectation's folders went with it, the other's stayed",
         );
         pool.close().await;
     }
