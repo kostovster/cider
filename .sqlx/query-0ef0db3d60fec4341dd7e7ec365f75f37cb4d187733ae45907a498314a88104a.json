@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM episode_file_episodes\n          WHERE episode_file_id = ?1\n            AND episode_id IN (SELECT value FROM json_each(?3))\n            AND EXISTS (SELECT 1 FROM episode_files WHERE id = ?1 AND path = ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0ef0db3d60fec4341dd7e7ec365f75f37cb4d187733ae45907a498314a88104a"
+}

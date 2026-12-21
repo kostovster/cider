@@ -1732,7 +1732,7 @@ mod search_loop_test {
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         BlocklistKind, ConsecutiveFailures, GrabTarget, MovieFilter, NewDownloadClient, NewGrab,
-        NewMovie, Storage,
+        NewMovie, NewMovieFile, Storage,
     };
     use cider_test_support::FakeDownloadClient;
     use cider_test_support::file_grab_link::{FileTable, file_grab_links, forget_file_row};
@@ -3545,6 +3545,107 @@ mod search_loop_test {
                 removal_grab_status(&storage, "hash-1").await,
             ),
             "the file lands linked to its grab, and the grab closes as imported",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_hand_picked_better_copy_replaces_the_held_file_whatever_its_content() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage {
+            storage,
+            dir: _db_dir,
+        } = storage().await;
+        let movie_id = seed_upgradable_movie(&storage, &lib.path().to_string_lossy()).await;
+        // Plain bytes state no length, so the held file is never the same content.
+        let held = lib
+            .path()
+            .join("Test Movie (2024)/Test Movie (2024) WEBDL-720p.mkv");
+        std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
+        std::fs::write(&held, b"the held 720p copy").expect("write the held file");
+        storage
+            .movie_files()
+            .insert(&NewMovieFile {
+                movie_id,
+                path: held.display().to_string(),
+                size_bytes: 18,
+                quality: QualityTier::WebDl720p,
+                added_at: at(3_000),
+                grab_id: None,
+            })
+            .await
+            .expect("the held row");
+        let client_id = storage
+            .download_clients()
+            .create(&test_util::new_download_client(
+                "qbit",
+                DownloadClientKind::Qbittorrent,
+                "http://192.168.1.10:8080",
+            ))
+            .await
+            .expect("seed the enabled download client")
+            .id;
+        // The fake hands its first enqueue the handle `hash-1`.
+        let (client, _dl) = stage_completed_download("hash-1");
+        let collaborators = removal_collaborators(&storage);
+        let adapter_cache = dialling_cache();
+        let router = ClientList::qbittorrent(client_id, client.clone());
+        let port = super::SearchPortAdapter::new(&storage, &adapter_cache, &router);
+        let metadata =
+            TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+                .expect("provider");
+        let service = cider_import::MovieService::new(&metadata, &storage, &port);
+        let release = SearchResult {
+            release_id: "rid-picked".to_owned(),
+            title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
+            download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
+            size_bytes: 700 * 1024 * 1024,
+            seeders: Some(10),
+            score_total: 100,
+            quality: "WEBDL-1080p".to_owned(),
+            published_at: 1,
+            tracker: None,
+        };
+
+        service
+            .grab(movie_id, &release, Timestamp::now())
+            .await
+            .expect("the operator's pick is grabbed");
+        super::import_completed_with_client(&collaborators, client_id, &client)
+            .await
+            .expect("the import tick");
+        let picked = grab_id_of(&storage, "hash-1").await;
+        let history = storage
+            .movie_history()
+            .by_movie(movie_id)
+            .await
+            .expect("history");
+
+        assert_eq!(
+            (
+                vec![(QualityTier::WebDl1080p, Some(picked))],
+                false,
+                Some(MovieHistoryKind::Upgraded),
+                GrabStatus::Imported,
+            ),
+            (
+                storage
+                    .movie_files()
+                    .by_movie(movie_id)
+                    .await
+                    .expect("files")
+                    .into_iter()
+                    .map(|file| (file.quality, file.grab_id))
+                    .collect::<Vec<_>>(),
+                held.exists(),
+                history
+                    .iter()
+                    .max_by_key(|row| (row.created_at, row.id))
+                    .map(|row| row.event),
+                removal_grab_status(&storage, "hash-1").await,
+            ),
+            "a hand-picked better copy replaces the held file it holds other content than, \
+             and the grab closes as imported",
         );
         storage.close().await;
     }

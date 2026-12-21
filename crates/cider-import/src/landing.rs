@@ -170,8 +170,9 @@ pub fn preference_rank(tier: QualityTier, profile: &QualityProfile) -> usize {
         .unwrap_or(profile.preferred_order.len())
 }
 
-// The file the judge found a landing at `destination` replaces, once the
-// landing's transaction removed its row: deleted inside the roots of `media`
+// A held file the landing at `destination` replaces (one of a tier the profile
+// ranks, the upgrade gate having admitted the landing), once the landing's
+// transaction removed its row: deleted inside the roots of `media`
 // only while the landed file stands apart from it and no other row records it.
 // Best-effort: the new file landed and its row is durable, so a failure is only
 // logged.

@@ -6,6 +6,8 @@
 //! `movie_id` is `ON DELETE CASCADE`, so deleting a movie removes its file
 //! rows (the on-disk files are removed by the import/delete pipeline).
 
+use std::collections::BTreeSet;
+
 use cider_core::{MovieFile, MovieHistoryKind, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite};
@@ -44,24 +46,25 @@ pub struct NewMovieFile {
 pub struct NewMovieImport<'file> {
     /// The landed file.
     pub file: NewMovieFile,
-    /// The file an upgrade replaces, as the caller read it.
-    pub replaced: Option<&'file MovieFile>,
+    /// The held files a better copy replaces, as the caller read them; empty for
+    /// a fresh landing.
+    pub replaced: &'file [MovieFile],
     /// The history row's detail.
     pub detail: Option<String>,
     /// Whether the landing monitors the movie.
     pub monitors_movie: bool,
     /// What the landing did beside the movie's files, each kept as an event of
-    /// the movie; written only while the replaced row still matched.
+    /// the movie; written only while every replaced row still matched.
     pub settled: &'file [CopySettled],
 }
 
-/// A recorded movie import: the stored file, and whether the replaced row was deleted.
+/// A recorded movie import: the stored file, and the replaced rows deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedMovieImport {
     /// The stored file.
     pub file: MovieFile,
-    /// Whether the replaced file's row still matched and was deleted.
-    pub removed_replaced_row: bool,
+    /// The replaced files whose rows still matched and were deleted.
+    pub removed_replaced_ids: BTreeSet<i64>,
 }
 
 /// A recorded movie file moved to `path`, its row as the caller read it.
@@ -130,7 +133,7 @@ impl<'a> MovieFileRepo<'a> {
         insert_with(self.pool.write(), file).await
     }
 
-    /// Record a landed file in one transaction: delete the replaced row while it
+    /// Record a landed file in one transaction: delete each replaced row while it
     /// still has the id, path and movie it was read with, insert the file, write
     /// its `Imported` (`Upgraded`) history row and its `copy_settled` events,
     /// monitor the movie when asked. A failed write records nothing.
@@ -143,15 +146,18 @@ impl<'a> MovieFileRepo<'a> {
         import: NewMovieImport<'_>,
     ) -> Result<RecordedMovieImport, StorageError> {
         let movie_id = import.file.movie_id;
-        let event = match import.replaced {
-            Some(_) => MovieHistoryKind::Upgraded,
-            None => MovieHistoryKind::Imported,
+        let event = if import.replaced.is_empty() {
+            MovieHistoryKind::Imported
+        } else {
+            MovieHistoryKind::Upgraded
         };
         let mut tx = self.pool.begin_immediate().await?;
-        let removed_replaced_row = match import.replaced {
-            Some(previous) => delete_replaced(&mut *tx, previous).await?,
-            None => false,
-        };
+        let mut removed_replaced_ids = BTreeSet::new();
+        for previous in import.replaced {
+            if delete_replaced(&mut *tx, previous).await? {
+                removed_replaced_ids.insert(previous.id);
+            }
+        }
         let file = insert_with(&mut *tx, &import.file).await?;
         let history = NewMovieHistory {
             movie_id,
@@ -163,7 +169,7 @@ impl<'a> MovieFileRepo<'a> {
         if import.monitors_movie {
             movie::set_monitored_with(&mut *tx, movie_id, true).await?;
         }
-        if import.replaced.is_none() || removed_replaced_row {
+        if removed_replaced_ids.len() == import.replaced.len() {
             for settled in import.settled {
                 activity_event::record_copy_settled(
                     &mut tx,
@@ -177,7 +183,7 @@ impl<'a> MovieFileRepo<'a> {
         tx.commit().await?;
         Ok(RecordedMovieImport {
             file,
-            removed_replaced_row,
+            removed_replaced_ids,
         })
     }
 
@@ -546,6 +552,8 @@ where
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::collections::BTreeSet;
+
     use super::{MovieCopyChange, MovieRelocation, NewMovieFile, NewMovieImport, SettledMovieCopy};
     use crate::error::StorageError;
     use crate::redact;
@@ -1367,7 +1375,7 @@ mod test {
             .movie_files()
             .record_import(NewMovieImport {
                 file: sample(movie_id, "/data/movies/Fight Club.mkv"),
-                replaced: Some(&replaced),
+                replaced: std::slice::from_ref(&replaced),
                 detail: Some("/data/movies/Fight Club.mkv".to_owned()),
                 monitors_movie: true,
                 settled: &[],
@@ -1397,6 +1405,75 @@ mod test {
             (vec![replaced], Vec::new(), false),
             (files, history, monitored),
             "the replaced row, the history and the flag are as before the import",
+        );
+    }
+
+    #[tokio::test]
+    async fn record_import_deletes_every_replaced_row_still_matching_its_id_path_and_movie() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = movie(&storage).await;
+        let repo = storage.movie_files();
+        let mut held = Vec::new();
+        for path in [
+            "/data/movies/Fight Club 720p.mkv",
+            "/data/movies/Fight Club Extended 720p.mkv",
+            "/data/movies/Fight Club Theatrical 720p.mkv",
+        ] {
+            held.push(repo.insert(&sample(movie_id, path)).await.expect("held"));
+        }
+        sqlx::query("UPDATE movie_files SET path = ?1 WHERE id = ?2")
+            .bind("/data/movies/Fight Club Theatrical 720p moved.mkv")
+            .bind(held[2].id)
+            .execute(storage.pool().write())
+            .await
+            .expect("move the third row after it was read");
+        let landed = sample(movie_id, "/data/movies/Fight Club (1999) WEBDL-1080p.mkv");
+        let settled: Vec<CopySettled> = held
+            .iter()
+            .map(|replaced| CopySettled::Replaced {
+                replaced: replaced.path.clone(),
+                kept: landed.path.clone(),
+            })
+            .collect();
+
+        let recorded = repo
+            .record_import(NewMovieImport {
+                file: landed.clone(),
+                replaced: &held,
+                detail: Some(landed.path.clone()),
+                monitors_movie: false,
+                settled: &settled,
+            })
+            .await
+            .expect("record");
+
+        assert_eq!(
+            (
+                BTreeSet::from([held[0].id, held[1].id]),
+                vec![
+                    "/data/movies/Fight Club Theatrical 720p moved.mkv".to_owned(),
+                    landed.path.clone(),
+                ],
+                vec![MovieHistoryKind::Upgraded],
+                Vec::<String>::new(),
+            ),
+            (
+                recorded.removed_replaced_ids,
+                repo.by_movie(movie_id)
+                    .await
+                    .expect("files")
+                    .into_iter()
+                    .map(|file| file.path)
+                    .collect::<Vec<_>>(),
+                recorded_history(&storage, movie_id)
+                    .await
+                    .into_iter()
+                    .map(|row| row.event)
+                    .collect::<Vec<_>>(),
+                copy_settled_reasons(&storage, "movie", movie_id).await,
+            ),
+            "each replaced row still holding its id, path and movie goes, a moved one stays, \
+             and no copy_settled event is written while one row did not match",
         );
     }
 

@@ -1,8 +1,8 @@
 //! Settling a video file the library scan adopts against the files its movie
 //! or episode set already holds: a copy as good or worse is deleted, a better
 //! copy replaces the held file, any other version is recorded beside it, and a
-//! kept copy takes the scheme's name in the title's folder when it is free. An
-//! import judges a download's better file against the held files the same way.
+//! kept copy takes the scheme's name in the title's folder when it is free. A
+//! movie or TV import's better copy replaces every held file the profile ranks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -248,6 +248,16 @@ impl VideoRow for EpisodeFile {
     }
 }
 
+impl VideoRow for HeldEpisodeFile {
+    fn path(&self) -> &str {
+        self.file.path()
+    }
+
+    fn recorded_tier(&self) -> QualityTier {
+        self.file.recorded_tier()
+    }
+}
+
 /// The tiers an import's upgrade gate reads `held` at, the rows in an extras
 /// folder left out.
 pub fn held_tiers<Row>(held: &[Row]) -> impl Iterator<Item = QualityTier> + use<'_, Row>
@@ -259,100 +269,53 @@ where
         .map(|row| settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path())))
 }
 
-/// The `copy_settled` events of a file landed at `landed`: each file it
-/// replaced, else one `kept_beside` per held file it lands beside.
+/// The `copy_settled` events of a file landed at `landed`: one `replaced` per
+/// file it replaced, then one `kept_beside` per held file it lands beside.
 pub fn landing_events<Row>(landed: &Path, replaced: &[Row], beside: &[Row]) -> Vec<CopySettled>
 where
     Row: VideoRow,
 {
     let landed = display(landed);
-    if replaced.is_empty() {
-        beside
-            .iter()
-            .map(|held| CopySettled::KeptBeside {
-                landed: landed.clone(),
-                beside: held.path().to_owned(),
-            })
-            .collect()
-    } else {
-        replaced
-            .iter()
-            .map(|replaced| CopySettled::Replaced {
-                replaced: replaced.path().to_owned(),
-                kept: landed.clone(),
-            })
-            .collect()
-    }
+    replaced
+        .iter()
+        .map(|replaced| CopySettled::Replaced {
+            replaced: replaced.path().to_owned(),
+            kept: landed.clone(),
+        })
+        .chain(beside.iter().map(|held| CopySettled::KeptBeside {
+            landed: landed.clone(),
+            beside: held.path().to_owned(),
+        }))
+        .collect()
 }
 
-/// A title's held video files, as an import judges a download's better file
-/// against each of them.
-pub struct HeldVideos<Row> {
-    disk: Disk,
-    profile: QualityProfile,
-    held: Vec<(Row, SlotCopy)>,
+/// The held files a better copy the upgrade gate admitted replaces, the ones of
+/// an effective tier the profile ranks, and the rest, which stay beside it.
+pub struct Replacing<Row> {
+    pub replaced: Vec<Row>,
+    pub beside: Vec<Row>,
 }
 
-impl<Row> HeldVideos<Row>
+impl<Row> Replacing<Row>
 where
     Row: VideoRow,
 {
-    /// Read `judged`, the files a download's file may hold the content of, in
-    /// `home`, the title's folder among the `roots` of `media`.
-    ///
-    /// # Errors
-    /// [`ImportError`] when a file read fails.
-    pub async fn read(
-        media: MediaType,
-        roots: Vec<PathBuf>,
-        home: Option<TitleFolder>,
-        profile: QualityProfile,
-        judged: Vec<Row>,
-    ) -> Result<Self, ImportError> {
-        let disk = Disk { media, roots, home };
-        let mut held = Vec::with_capacity(judged.len());
-        for row in judged {
-            let path = PathBuf::from(row.path());
-            if let Some(copy) = disk.copy(&path, Some(row.recorded_tier())).await? {
-                held.push((row, copy));
-            }
-        }
-        Ok(Self {
-            disk,
-            profile,
-            held,
-        })
+    /// Split `held`, rows outside every extras folder, by whether `profile`
+    /// ranks their effective tier.
+    pub fn of(held: Vec<Row>, profile: &QualityProfile) -> Self {
+        let (replaced, beside) = held.into_iter().partition(|row| {
+            profile.ranks(settle::effective_tier(
+                Some(row.recorded_tier()),
+                Path::new(row.path()),
+            ))
+        });
+        Self { replaced, beside }
     }
 
-    /// The held file `source`, a download's file of `tier`, is a better copy
-    /// of; `None` when it holds other content than every one. `tier` ranks
-    /// above every held file's effective tier.
-    ///
-    /// # Errors
-    /// [`ImportError`] when the file read fails.
-    pub async fn replaced_by(
-        &self,
-        source: &Path,
-        tier: QualityTier,
-    ) -> Result<Option<&Row>, ImportError> {
-        debug_assert!(
-            self.held.iter().all(|(_row, held)| {
-                landing::preference_rank(tier, &self.profile)
-                    < landing::preference_rank(held.tier, &self.profile)
-            }),
-            "precondition: the download ranks above every held file",
-        );
-        let candidate = self.disk.copy(source, Some(tier)).await?;
-        let held = self.held.iter().map(|(_row, copy)| copy);
-        Ok(
-            match candidate.map(|candidate| Verdict::of(&candidate, held, &self.profile)) {
-                Some(Verdict::Replaces(replaced)) => Some(&self.held[replaced].0),
-                Some(Verdict::Distinct) | None => None,
-                Some(Verdict::Redundant(_kept)) => {
-                    unreachable!("invariant: a better tier than every held file is never redundant")
-                }
-            },
-        )
+    /// The best tier, by `profile`'s order, among the replaced files; `None`
+    /// when none is replaced.
+    pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
+        profile.best_held(held_tiers(&self.replaced))
     }
 }
 
@@ -650,6 +613,7 @@ impl Title for EpisodeTitle<'_> {
             episode_ids: &claim.episode_ids,
             replaced_episode_ids,
             superseded: &[],
+            unlinked: &[],
             monitors_landed: true,
             settled: &[],
         };

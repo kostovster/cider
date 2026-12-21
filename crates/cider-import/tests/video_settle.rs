@@ -6,15 +6,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cider_core::{MediaType, Movie, MovieHistoryKind, QualityProfile, QualityTier, Series};
+use cider_core::{
+    GrabTargetKind, MediaType, Movie, MovieHistoryKind, QualityProfile, QualityTier, Series,
+};
 use cider_events::{BusConfig, EventBus};
 use cider_import::pipeline::{ImportOutcome, ImportPipeline, MatchHint};
 use cider_import::tv::{TvImportOutcome, TvImportPipeline};
 use cider_import::{AdoptionLock, ImportError, destination_path, episode_destination_path};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    NewEpisode, NewEpisodeFile, NewMovie, NewMovieFile, NewSeason, NewSeries, QualityProfileUpdate,
-    Storage,
+    GrabTarget, NewEpisode, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewSeason, NewSeries,
+    QualityProfileUpdate, Storage,
 };
 use cider_test_support::FakeDownloadClient;
 use tempfile::TempDir;
@@ -1491,12 +1493,31 @@ const DOWNLOAD: &str = "hash-upgrade";
 async fn allow_upgrades(storage: &Storage, profile_id: i64, media_type: MediaType) {
     let mut upgrading = profile(media_type);
     upgrading.upgrade_allowed = true;
+    set_profile(storage, profile_id, upgrading).await;
+}
+
+async fn set_profile(storage: &Storage, profile_id: i64, profile: QualityProfile) {
     storage
         .quality_profiles()
-        .update(profile_id, &QualityProfileUpdate { profile: upgrading })
+        .update(profile_id, &QualityProfileUpdate { profile })
         .await
         .expect("update")
         .expect("the profile is stored");
+}
+
+// Production's movie order: 4K first, up to its cutoff.
+fn four_k_profile() -> QualityProfile {
+    test_util::quality_profile(
+        "4K",
+        MediaType::Movies,
+        &[
+            QualityTier::WebDl2160p,
+            QualityTier::BluRay1080p,
+            QualityTier::WebDl1080p,
+            QualityTier::WebDl720p,
+        ],
+        QualityTier::WebDl2160p,
+    )
 }
 
 // A movie naming no runtime, so the import's size floor passes the small fixtures.
@@ -1536,15 +1557,51 @@ async fn try_import_movie(
     movie: &Movie,
     client: &FakeDownloadClient,
 ) -> Result<ImportOutcome, ImportError> {
+    try_import_claimed_movie(storage, movie, client, None).await
+}
+
+async fn try_import_claimed_movie(
+    storage: &Storage,
+    movie: &Movie,
+    client: &FakeDownloadClient,
+    grab_id: Option<i64>,
+) -> Result<ImportOutcome, ImportError> {
     let (bus, _dispatcher) = EventBus::start(BusConfig::default(), Vec::new()).expect("bus");
     let hint = MatchHint {
         movie_id: Some(movie.id),
-        grab_id: None,
+        grab_id,
     };
     ImportPipeline::new(storage, &bus, &[], AdoptionLock::default())
         .on_download_complete(client, DOWNLOAD, &hint, at(7_000))
         .await
         .map(|mut outcomes| outcomes.remove(0))
+}
+
+async fn movie_grab(storage: &Storage, movie: &Movie, release: &str) -> i64 {
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some(DOWNLOAD.to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie.id,
+            }),
+            ..test_util::new_grab("rid-upgrade", release, 6_000)
+        })
+        .await
+        .expect("the grab")
+        .id
+}
+
+async fn movie_history(storage: &Storage, movie: &Movie) -> Vec<MovieHistoryKind> {
+    storage
+        .movie_history()
+        .by_movie(movie.id)
+        .await
+        .expect("history")
+        .into_iter()
+        .map(|row| row.event)
+        .collect()
 }
 
 async fn import_movie(
@@ -1564,46 +1621,96 @@ fn upgraded_path(outcome: &ImportOutcome) -> Option<String> {
     }
 }
 
+fn replaced_quality(outcome: &ImportOutcome) -> Option<QualityTier> {
+    match outcome {
+        ImportOutcome::Upgraded {
+            previous_quality, ..
+        } => Some(*previous_quality),
+        _ => None,
+    }
+}
+
 #[tokio::test]
-async fn an_upgrade_of_another_length_keeps_the_replaced_file() {
+async fn a_better_copy_of_another_cut_replaces_the_held_file() {
+    const RELEASE: &str = "Heat.1995.Extended.2160p.WEB-DL.x265-GRP";
     let TestStorage { storage, dir: _db } = storage().await;
     let library = TempDir::new().expect("library");
-    let movie = seed_upgradable_movie(&storage, library.path()).await;
+    let movie = seed_movie_running(&storage, library.path(), None).await;
+    set_profile(&storage, movie.quality_profile_id, four_k_profile()).await;
     let held = put(
         &library
             .path()
-            .join("Heat (1995)/Heat (1995) WEBDL-720p.mkv"),
+            .join("Heat (1995)/Heat (1995) Bluray-1080p.mkv"),
         RUNTIME,
         "held",
     );
+    record_movie(&storage, &movie, &held, QualityTier::BluRay1080p).await;
+    let grab = movie_grab(&storage, &movie, RELEASE).await;
+    let (_downloads, client, _source) = download(RELEASE, longer(RUNTIME));
+
+    let outcome = try_import_claimed_movie(&storage, &movie, &client, Some(grab))
+        .await
+        .expect("the import runs");
+
+    let landed = movie_scheme(library.path(), QualityTier::WebDl2160p, "mkv");
+    let rows: Vec<(String, QualityTier, Option<i64>)> = storage
+        .movie_files()
+        .by_movie(movie.id)
+        .await
+        .expect("files")
+        .into_iter()
+        .map(|file| (file.path, file.quality, file.grab_id))
+        .collect();
+    assert_eq!(
+        (
+            Some(QualityTier::BluRay1080p),
+            vec![(text(&landed), QualityTier::WebDl2160p, Some(grab))],
+            (false, true),
+            vec![MovieHistoryKind::Upgraded],
+            vec![event("replaced", &[("from", &held), ("kept", &landed)])],
+        ),
+        (
+            replaced_quality(&outcome),
+            rows,
+            (held.exists(), landed.exists()),
+            movie_history(&storage, &movie).await,
+            settled_events(&storage, "movie", movie.id).await,
+        ),
+        "a better copy of another cut and length replaces the held file, which is deleted: \
+         {outcome:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_better_copy_replaces_a_held_file_whose_length_cannot_be_read() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = TempDir::new().expect("library");
+    let movie = seed_upgradable_movie(&storage, library.path()).await;
+    let held = put_bytes(
+        &library
+            .path()
+            .join("Heat (1995)/Heat (1995) WEBDL-720p.avi"),
+        AVI_HEADER,
+    );
     record_movie(&storage, &movie, &held, QualityTier::WebDl720p).await;
-    let (_downloads, client, _source) =
-        download("Heat.1995.1080p.BluRay.x264-GRP", longer(RUNTIME));
+    let (_downloads, client, _source) = download("Heat.1995.1080p.BluRay.x264-GRP", RUNTIME);
 
     let outcome = import_movie(&storage, &movie, &client).await;
 
     let landed = movie_scheme(library.path(), QualityTier::BluRay1080p, "mkv");
     assert_eq!(
         (
-            true,
-            vec![
-                (text(&held), QualityTier::WebDl720p),
-                (text(&landed), QualityTier::BluRay1080p),
-            ],
-            (true, true),
-            vec![event(
-                "kept_beside",
-                &[("from", &landed), ("beside", &held)]
-            )],
+            Some(QualityTier::WebDl720p),
+            vec![(text(&landed), QualityTier::BluRay1080p)],
+            false,
         ),
         (
-            matches!(outcome, ImportOutcome::Imported { .. }),
+            replaced_quality(&outcome),
             movie_files(&storage, &movie).await,
-            (held.exists(), landed.exists()),
-            settled_events(&storage, "movie", movie.id).await,
+            held.exists(),
         ),
-        "a better download of another length lands beside the held file, which stays: \
-         {outcome:?}",
+        "a better copy replaces a held file whatever its length, a length no header \
+         states included: {outcome:?}",
     );
 }
 
@@ -1624,18 +1731,17 @@ async fn an_upgrade_lands_in_the_folder_the_movie_already_uses() {
     let landed = folder.join(scheme.file_name().expect("a name"));
     assert_eq!(
         (
-            vec![
-                (text(&held), QualityTier::WebDl720p),
-                (text(&landed), QualityTier::BluRay1080p),
-            ],
+            vec![(text(&landed), QualityTier::BluRay1080p)],
+            false,
             false,
         ),
         (
             movie_files(&storage, &movie).await,
+            held.exists(),
             library.path().join("Heat (1995)").exists(),
         ),
-        "the download lands in the folder holding the movie's file, under the scheme's name: \
-         {outcome:?}",
+        "the download lands in the folder holding the movie's file, under the scheme's name, \
+         and replaces that file: {outcome:?}",
     );
 }
 
@@ -1710,42 +1816,216 @@ async fn a_replaced_file_outside_every_movie_root_stays_on_disk() {
 }
 
 #[tokio::test]
-async fn an_upgrade_judged_against_two_held_cuts_replaces_only_the_one_it_copies() {
+async fn a_better_copy_replaces_every_held_cut_and_reports_the_best_replaced_tier() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = TempDir::new().expect("library");
     let movie = seed_upgradable_movie(&storage, library.path()).await;
     let folder = library.path().join("Heat (1995)");
     let theatrical = put(&folder.join("Heat (1995) WEBDL-720p.mkv"), RUNTIME, "cut");
     let extended = put(
-        &folder.join("Heat (1995) Extended WEBDL-720p.mkv"),
+        &folder.join("Heat (1995) Extended Bluray-1080p.mkv"),
         longer(RUNTIME),
         "extended",
     );
-    record_movie(&storage, &movie, &extended, QualityTier::WebDl720p).await;
     record_movie(&storage, &movie, &theatrical, QualityTier::WebDl720p).await;
-    let (_downloads, client, _source) = download(
-        "Heat.1995.Extended.Cut.1080p.BluRay.x264-GRP",
-        longer(RUNTIME),
+    record_movie(&storage, &movie, &extended, QualityTier::BluRay1080p).await;
+    let (_downloads, client, _source) = download("Heat.1995.1080p.WEB-DL.x264-GRP", RUNTIME);
+
+    let outcome = import_movie(&storage, &movie, &client).await;
+
+    let landed = movie_scheme(library.path(), QualityTier::WebDl1080p, "mkv");
+    let mut replaced = vec![
+        event("replaced", &[("from", &theatrical), ("kept", &landed)]),
+        event("replaced", &[("from", &extended), ("kept", &landed)]),
+    ];
+    replaced.sort();
+    let mut events = settled_events(&storage, "movie", movie.id).await;
+    events.sort();
+    assert_eq!(
+        (
+            Some(QualityTier::BluRay1080p),
+            vec![(text(&landed), QualityTier::WebDl1080p)],
+            (false, false),
+            replaced,
+        ),
+        (
+            replaced_quality(&outcome),
+            movie_files(&storage, &movie).await,
+            (theatrical.exists(), extended.exists()),
+            events,
+        ),
+        "a better copy replaces every held cut, and the best replaced tier is reported: \
+         {outcome:?}",
     );
+}
+
+#[tokio::test]
+async fn a_better_copy_replaces_the_ranked_held_file_and_keeps_an_unranked_one() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = TempDir::new().expect("library");
+    let movie = seed_upgradable_movie(&storage, library.path()).await;
+    let mut unranked_allowed = profile(MediaType::Movies);
+    unranked_allowed.upgrade_allowed = true;
+    unranked_allowed.allowed.insert(QualityTier::WebDl480p);
+    set_profile(&storage, movie.quality_profile_id, unranked_allowed).await;
+    let folder = library.path().join("Heat (1995)");
+    let ranked = put(
+        &folder.join("Heat (1995) WEBDL-720p.mkv"),
+        longer(RUNTIME),
+        "ranked",
+    );
+    let unranked = put(
+        &folder.join("Heat (1995) WEBDL-480p.mkv"),
+        RUNTIME,
+        "unranked",
+    );
+    record_movie(&storage, &movie, &ranked, QualityTier::WebDl720p).await;
+    record_movie(&storage, &movie, &unranked, QualityTier::WebDl480p).await;
+    let (_downloads, client, _source) = download("Heat.1995.1080p.BluRay.x264-GRP", RUNTIME);
 
     let outcome = import_movie(&storage, &movie, &client).await;
 
     let landed = movie_scheme(library.path(), QualityTier::BluRay1080p, "mkv");
     assert_eq!(
         (
-            Some(text(&landed)),
+            Some(QualityTier::WebDl720p),
             vec![
-                (text(&theatrical), QualityTier::WebDl720p),
+                (text(&unranked), QualityTier::WebDl480p),
                 (text(&landed), QualityTier::BluRay1080p),
             ],
-            (true, false),
+            (false, true),
+            vec![
+                event("replaced", &[("from", &ranked), ("kept", &landed)]),
+                event("kept_beside", &[("from", &landed), ("beside", &unranked)]),
+            ],
         ),
         (
-            upgraded_path(&outcome),
+            replaced_quality(&outcome),
             movie_files(&storage, &movie).await,
-            (theatrical.exists(), extended.exists()),
+            (ranked.exists(), unranked.exists()),
+            settled_events(&storage, "movie", movie.id).await,
         ),
-        "the better extended cut replaces the held extended cut alone",
+        "the held file the profile ranks is replaced, the one it does not rank stays beside: \
+         {outcome:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_copy_not_ranked_above_the_held_file_is_refused_and_deletes_nothing() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = TempDir::new().expect("library");
+    let movie = seed_upgradable_movie(&storage, library.path()).await;
+    let held = put(
+        &library
+            .path()
+            .join("Heat (1995)/Heat.1995.Theatrical.1080p.BluRay.mkv"),
+        RUNTIME,
+        "held",
+    );
+    record_movie(&storage, &movie, &held, QualityTier::BluRay1080p).await;
+    let (_downloads, client, _source) = download(
+        "Heat.1995.Extended.Cut.1080p.BluRay.x264-GRP",
+        longer(RUNTIME),
+    );
+
+    let imported = try_import_movie(&storage, &movie, &client).await;
+
+    assert_eq!(
+        (
+            true,
+            vec![(text(&held), QualityTier::BluRay1080p)],
+            true,
+            Vec::<MovieHistoryKind>::new(),
+            Vec::<(String, String)>::new(),
+        ),
+        (
+            matches!(imported, Err(ImportError::NotAnUpgrade { .. })),
+            movie_files(&storage, &movie).await,
+            held.exists(),
+            movie_history(&storage, &movie).await,
+            settled_events(&storage, "movie", movie.id).await,
+        ),
+        "a copy the profile ranks no higher than the held file is refused, whatever its cut: \
+         {imported:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_better_copy_whose_placement_fails_deletes_nothing() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = TempDir::new().expect("library");
+    let movie = seed_upgradable_movie(&storage, library.path()).await;
+    let held = put(
+        &library.path().join("Heat.1995.720p.WEB-DL.mkv"),
+        longer(RUNTIME),
+        "held",
+    );
+    record_movie(&storage, &movie, &held, QualityTier::WebDl720p).await;
+    put_bytes(
+        &library.path().join("Heat (1995)"),
+        b"a file where the folder goes",
+    );
+    let (_downloads, client, _source) = download("Heat.1995.1080p.BluRay.x264-GRP", RUNTIME);
+
+    let imported = try_import_movie(&storage, &movie, &client).await;
+
+    assert_eq!(
+        (
+            true,
+            vec![(text(&held), QualityTier::WebDl720p)],
+            true,
+            Vec::<MovieHistoryKind>::new(),
+            Vec::<(String, String)>::new(),
+        ),
+        (
+            imported.is_err(),
+            movie_files(&storage, &movie).await,
+            held.exists(),
+            movie_history(&storage, &movie).await,
+            settled_events(&storage, "movie", movie.id).await,
+        ),
+        "a better copy that cannot be placed records and deletes nothing: {imported:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_better_copy_whose_record_fails_deletes_nothing() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = TempDir::new().expect("library");
+    let movie = seed_upgradable_movie(&storage, library.path()).await;
+    let held = put(
+        &library
+            .path()
+            .join("Heat (1995)/Heat (1995) WEBDL-720p.mkv"),
+        longer(RUNTIME),
+        "held",
+    );
+    record_movie(&storage, &movie, &held, QualityTier::WebDl720p).await;
+    let (_downloads, client, _source) = download("Heat.1995.1080p.BluRay.x264-GRP", RUNTIME);
+    sqlx::query(
+        "CREATE TRIGGER refuse_the_landing BEFORE INSERT ON movie_files \
+         BEGIN SELECT RAISE(ABORT, 'the record is refused'); END",
+    )
+    .execute(storage.pool().write())
+    .await
+    .expect("arm the failing write");
+
+    let imported = try_import_movie(&storage, &movie, &client).await;
+
+    let landed = movie_scheme(library.path(), QualityTier::BluRay1080p, "mkv");
+    assert_eq!(
+        (
+            true,
+            vec![(text(&held), QualityTier::WebDl720p)],
+            (true, true),
+        ),
+        (
+            imported.is_err(),
+            movie_files(&storage, &movie).await,
+            (held.exists(), landed.exists()),
+        ),
+        "a better copy whose record fails stays unrecorded where it was placed, and the held \
+         file stays: {imported:?}",
     );
 }
 
@@ -2039,7 +2319,7 @@ async fn import_episode(
 }
 
 #[tokio::test]
-async fn an_episode_upgrade_of_another_length_keeps_the_replaced_file() {
+async fn a_better_episode_copy_of_another_length_replaces_the_held_file() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = TempDir::new().expect("library");
     let series = seed_upgradable_series(&storage, library.path()).await;
@@ -2057,29 +2337,26 @@ async fn an_episode_upgrade_of_another_length_keeps_the_replaced_file() {
     let outcome = import_episode(&storage, &client).await.expect("import");
 
     let landed = episode_scheme(library.path(), 1, QualityTier::BluRay1080p);
-    let mut both = vec![
-        (text(&held), Some(QualityTier::WebDl720p)),
-        (text(&landed), Some(QualityTier::BluRay1080p)),
-    ];
-    both.sort();
     let episode = episode_id(&storage, &series, 1).await;
     assert_eq!(
         (
-            true,
-            both,
-            true,
-            vec![event(
-                "kept_beside",
-                &[("from", &landed), ("beside", &held)]
-            )],
+            Some(Some(QualityTier::WebDl720p)),
+            vec![(text(&landed), Some(QualityTier::BluRay1080p))],
+            false,
+            vec![event("replaced", &[("from", &held), ("kept", &landed)])],
         ),
         (
-            matches!(outcome, TvImportOutcome::Imported { .. }),
+            match &outcome {
+                TvImportOutcome::Upgraded {
+                    previous_quality, ..
+                } => Some(*previous_quality),
+                _ => None,
+            },
             episode_files(&storage, &series, 1).await,
             held.exists(),
             settled_events(&storage, "episode", episode).await,
         ),
-        "a better episode file of another length lands beside the held one: {outcome:?}",
+        "a better episode file of another length replaces the held one: {outcome:?}",
     );
 }
 
@@ -2098,15 +2375,15 @@ async fn an_episode_upgrade_lands_in_the_folder_the_series_already_uses() {
 
     let scheme = episode_scheme(library.path(), 1, QualityTier::BluRay1080p);
     let landed = season.join(scheme.file_name().expect("a name"));
-    let mut both = vec![text(&held), text(&landed)];
-    both.sort();
     assert_eq!(
-        (both, false),
+        (vec![text(&landed)], false, false),
         (
             episode_paths(&storage, &series, 1).await,
+            held.exists(),
             library.path().join("Show").exists(),
         ),
-        "the download lands in the season folder the series' files use: {outcome:?}",
+        "the download lands in the season folder the series' files use and replaces the \
+         held file: {outcome:?}",
     );
 }
 

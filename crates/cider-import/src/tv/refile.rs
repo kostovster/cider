@@ -201,9 +201,7 @@ async fn plan_series(
             grabbed.file.quality.unwrap_or(QualityTier::Unknown),
             &landing::extension_lossy(source),
         );
-        let destination = super::series_landing(storage, series, to_season, &scheme)
-            .await?
-            .destination;
+        let destination = super::series_destination(storage, series, to_season, &scheme).await?;
         wanted.push(PlannedMove {
             grabbed: grabbed.clone(),
             from: Filed {

@@ -285,6 +285,12 @@ impl QualityProfile {
             .position(|listed| *listed == tier)
     }
 
+    /// Whether `tier` is a classified tier [`Self::preferred_order`] lists.
+    #[must_use]
+    pub fn ranks(&self, tier: QualityTier) -> bool {
+        tier.is_classified() && self.preference_rank(tier).is_some()
+    }
+
     /// How many distinct allowed tiers [`Self::preferred_order`] lists ahead of
     /// `tier`; an allowed tier it leaves out ranks just past every listed one.
     #[must_use]
@@ -780,6 +786,25 @@ mod test {
         assert_eq!(Some(1), p.preference_rank(QualityTier::WebDl1080p));
         assert_eq!(Some(2), p.preference_rank(QualityTier::WebDl720p));
         assert_eq!(None, p.preference_rank(QualityTier::WebDl2160p));
+    }
+
+    #[test]
+    fn a_profile_ranks_only_the_classified_tiers_its_order_lists() {
+        let mut p = four_k_profile();
+        p.allowed.insert(QualityTier::WebDl480p);
+        assert_eq!(
+            [true, true, false, false, false],
+            [
+                QualityTier::WebDl2160p,
+                QualityTier::WebDl720p,
+                QualityTier::WebDl480p,
+                QualityTier::Unknown,
+                QualityTier::UnknownSource2160p,
+            ]
+            .map(|tier| p.ranks(tier)),
+            "the profile ranks the tiers its order lists, never an allowed tier it leaves \
+             out, an unknown one or one it does not list",
+        );
     }
 
     #[test]
