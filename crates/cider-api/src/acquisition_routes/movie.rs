@@ -279,9 +279,9 @@ mod tests {
     use super::{MovieSchedule, movie_status};
     use crate::acquisition_routes::fixtures::{HOUR, blocklist, dead_post, grab, indexer};
     use crate::acquisition_routes::view::{
-        AcquisitionGate, AcquisitionStatusView, AcquisitionVerdict, BlocklistedReleaseView,
-        FailedGrabView, LastSearchOutcomeView, ReleaseGateView, SearchResultView, SearchTierView,
-        SkippedIndexerView,
+        AcquisitionGate, AcquisitionStatusView, AcquisitionVerdict, AwaitedReleaseView,
+        BlocklistedReleaseView, FailedGrabView, LastSearchOutcomeView, ReleaseGateView,
+        SearchResultView, SearchTierView, SkippedIndexerView,
     };
     use crate::ws::EventHub;
 
@@ -673,6 +673,14 @@ mod tests {
 
     // A movie out since second 1 under production's movie profile (upgrades on, up to its 4K cutoff), holding a file of `held`.
     async fn held_movie(storage: &Storage, held: QualityTier) -> TrackedMovie {
+        held_movie_in_cinemas(storage, held, Some(at(1))).await
+    }
+
+    async fn held_movie_in_cinemas(
+        storage: &Storage,
+        held: QualityTier,
+        in_cinemas_at: Option<Timestamp>,
+    ) -> TrackedMovie {
         let placement = Placement::seed(
             storage,
             "/data/movies",
@@ -691,7 +699,7 @@ mod tests {
         let id = storage
             .movies()
             .create(&NewMovie {
-                in_cinemas_at: Some(at(1)),
+                in_cinemas_at,
                 ..test_util::new_movie(603, "The Matrix", placement)
             })
             .await
@@ -793,6 +801,57 @@ mod tests {
                 listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
             ),
         );
+    }
+
+    // The loop's search of a movie whose release gate is shut asks no indexer, a held one's better-copy search included.
+    async fn waits_for_its_release(in_cinemas_at: Option<Timestamp>, gate: ReleaseGateView) {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let tracked =
+            held_movie_in_cinemas(&storage, QualityTier::BluRay1080p, in_cinemas_at).await;
+
+        let view = status_of_movie(&storage, tracked.movie.id, 13 * HOUR).await;
+        assert_eq!(
+            (
+                AcquisitionVerdict::Waiting,
+                vec![AcquisitionGate::WaitingForRelease(gate)],
+                None,
+                None,
+                Some(MovieSchedule::default()),
+            ),
+            (
+                view.verdict,
+                view.gates,
+                view.last_search_at,
+                view.next_search_at,
+                listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
+            ),
+            "a held movie its release gate holds waits on that gate, seeks no better copy and \
+             has no next search",
+        );
+    }
+
+    #[tokio::test]
+    async fn an_undated_held_movie_waits_for_a_release_date_and_seeks_no_better_copy() {
+        waits_for_its_release(
+            None,
+            ReleaseGateView {
+                release: None,
+                opens_at: None,
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_not_out_yet_waits_for_its_release_and_seeks_no_better_copy() {
+        waits_for_its_release(
+            Some(at(30 * HOUR)),
+            ReleaseGateView {
+                release: Some(AwaitedReleaseView::Cinema),
+                opens_at: Some(rfc3339::print(at(30 * HOUR))),
+            },
+        )
+        .await;
     }
 
     #[tokio::test]
