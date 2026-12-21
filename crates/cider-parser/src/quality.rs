@@ -356,6 +356,16 @@ mod test {
                 QualityTier::Unknown,
             ),
             ("Album WEB MP3 V0", None, QualityTier::Mp3_V0),
+            (
+                "Artist - Album (2010) [192-320kbps]",
+                Some(AudioCodec::Mp3),
+                QualityTier::Mp3_V0,
+            ),
+            (
+                "Artist - Album (2010) [MP3 192-320kbps]",
+                Some(AudioCodec::Mp3),
+                QualityTier::Mp3_V0,
+            ),
             ("Album", None, QualityTier::Unknown),
         ] {
             assert_eq!(tier, parse(title).audio_tier(implied), "{title}");

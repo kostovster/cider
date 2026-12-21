@@ -1,6 +1,3 @@
-//! Stated-bitrate extractor: the audio rate a release name writes out, a
-//! variable one (`VBR`, `MP3 V0`, `192-320 kbps`) before any constant one.
-
 use std::num::NonZeroU32;
 
 use crate::{audio_codec, normalise, title_trim};
@@ -64,17 +61,20 @@ fn states_variable(parts: &[Part<'_>], at: usize) -> bool {
         || opens_a_range(parts, at)
 }
 
-// `192-320 kbps`: a word made of two numbers, followed by a unit.
 fn opens_a_range(parts: &[Part<'_>], at: usize) -> bool {
+    debug_assert!(at < parts.len(), "opens_a_range takes an index into parts");
     let word = parts[at].word;
     let in_word = |index: usize| parts.get(index).is_some_and(|part| part.word == word);
     let starts_word = at.checked_sub(1).is_none_or(|before| !in_word(before));
+    let ends_in_a_unit = |upper: &str| {
+        glued_unit(upper).is_some()
+            || (number(upper).is_some() && parts.get(at + 2).is_some_and(|part| is_unit(part.text)))
+    };
     starts_word
         && in_word(at + 1)
         && !in_word(at + 2)
         && number(parts[at].text).is_some()
-        && number(parts[at + 1].text).is_some()
-        && parts.get(at + 2).is_some_and(|part| is_unit(part.text))
+        && ends_in_a_unit(parts[at + 1].text)
 }
 
 fn constant_at(parts: &[Part<'_>], at: usize) -> Option<NonZeroU32> {
@@ -118,7 +118,7 @@ fn is_unit(text: &str) -> bool {
 fn glued_unit(text: &str) -> Option<u32> {
     UNIT_WORDS
         .iter()
-        .find_map(|unit| number(strip_suffix_ignoring_case(text, unit)?))
+        .find_map(|unit| strip_suffix_ignoring_case(text, unit).and_then(number))
 }
 
 fn glued_k(text: &str) -> Option<u32> {
@@ -182,6 +182,8 @@ mod test {
             "Album [MP3 V0]",
             "6th Borough Project - Find Your Rhythm - 2017 (WEB - MP3 - V0)",
             "Album [MP3, 192-320 kbps]",
+            "Artist - Album (2010) [192-320kbps]",
+            "Artist - Album (2010) [MP3 192-320kbps]",
             "Album 320kbps (VBR V2)",
             "Album (2012) [V0]",
             "Album MP3-V2",
