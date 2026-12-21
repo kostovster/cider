@@ -5,6 +5,8 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use crate::TrailingGroup;
 
+mod file_name;
+
 /// The spaced dashes a title's trailing qualifier may follow (`Song - Live`).
 pub const QUALIFIER_DASHES: [&str; 3] = [" - ", " \u{2013} ", " \u{2014} "];
 

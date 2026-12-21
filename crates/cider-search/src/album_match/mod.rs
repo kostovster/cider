@@ -6,7 +6,6 @@
 
 mod credit;
 mod group;
-mod name;
 mod pack;
 mod similarity;
 mod tier;
