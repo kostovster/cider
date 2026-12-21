@@ -23,8 +23,8 @@ mod service;
 mod torrent_meta;
 
 pub use album_match::{
-    AlbumCandidate, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack, match_albums,
-    match_track_files, seen_folders,
+    AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack,
+    match_albums, match_track_files, seen_folders,
 };
 pub use cider_download::CategoryWrites;
 pub use cider_indexers::TvSearch;

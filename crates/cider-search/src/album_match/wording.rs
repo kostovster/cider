@@ -33,7 +33,7 @@ impl SoulseekQuery {
 }
 
 // A part none of whose words is left keeps them all, split at its apostrophes (`90's` reads `90 s`).
-fn soulseek_words(part: &str) -> Vec<String> {
+pub(super) fn soulseek_words(part: &str) -> Vec<String> {
     let spaced = part.replace(BREAKS, WORD_SEPARATOR);
     let kept: Vec<String> = spaced
         .split_whitespace()

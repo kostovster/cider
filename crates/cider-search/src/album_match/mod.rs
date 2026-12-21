@@ -4,6 +4,7 @@
 //! and [`match_track_files`] into the files of one wanted track; both are pure
 //! and infallible, skipping a bad row.
 
+mod credit;
 mod group;
 mod name;
 mod pack;
@@ -13,6 +14,7 @@ mod track;
 mod version;
 mod wording;
 
+pub use credit::Credit;
 pub(crate) use track::writes_tags;
 pub use track::{TrackCandidate, WantedTrack, match_track_files};
 pub use wording::SoulseekQuery;
@@ -26,6 +28,9 @@ use cider_indexers::Release;
 use url::Url;
 
 use crate::release_order::PeerRank;
+
+// An album of this many wanted titles or fewer says too little by its titles alone: a one-word title fits any folder holding the word.
+const ARTIST_NAMED_MAX_TRACKS: usize = 3;
 
 /// The MusicBrainz-derived expectation for the album being matched.
 ///
@@ -92,26 +97,23 @@ pub fn seen_folders(releases: &[Release]) -> Vec<(String, String)> {
 /// (the profile's allowed tiers, best first), ranked by their tier's place in
 /// `ranked_tiers`, then by source signals.
 ///
-/// Deterministic and permutation-invariant; empty when nothing qualified.
+/// A folder of an album of at most three wanted titles must name `credit` in
+/// its paths or file names. Deterministic and permutation-invariant; empty
+/// when nothing qualified.
 #[must_use]
 pub fn match_albums(
     releases: &[Release],
     expected: &ExpectedAlbum,
+    credit: &Credit,
     ranked_tiers: &[QualityTier],
 ) -> Vec<AlbumCandidate> {
-    let expected_count = expected.track_titles.len();
     let folders = group::group(releases);
 
     let mut candidates: Vec<AlbumCandidate> = Vec::new();
     for ((peer, remote_dir), files) in folders {
-        let Some(candidate) = build_candidate(
-            peer,
-            remote_dir,
-            &files,
-            expected,
-            expected_count,
-            ranked_tiers,
-        ) else {
+        let Some(candidate) =
+            build_candidate(peer, remote_dir, &files, expected, credit, ranked_tiers)
+        else {
             continue;
         };
         candidates.push(candidate);
@@ -126,9 +128,19 @@ fn build_candidate(
     remote_dir: String,
     files: &[group::FolderFile],
     expected: &ExpectedAlbum,
-    expected_count: usize,
+    credit: &Credit,
     ranked_tiers: &[QualityTier],
 ) -> Option<AlbumCandidate> {
+    let expected_count = expected.track_titles.len();
+    if expected_count <= ARTIST_NAMED_MAX_TRACKS
+        && !credit.is_named_in(
+            files
+                .iter()
+                .flat_map(|file| [file.folder.as_str(), file.filename.as_str()]),
+        )
+    {
+        return None;
+    }
     // Two folders of one disc number would land in one local disc folder.
     if AlbumFolder::repeat_a_disc(files.iter().map(|file| file.folder.as_str())) {
         return None;
@@ -245,15 +257,48 @@ mod tests {
     use proptest::prelude::*;
 
     use cider_common::slsk::SlskAddress;
-    use cider_core::{AudioAttributes, QualityTier, ReleaseProtocol, SourceSignals};
+    use cider_core::{
+        Artist, AudioAttributes, MbId, QualityTier, ReleaseProtocol, SourceSignals,
+        VARIOUS_ARTISTS_MBID,
+    };
     use cider_download::WantedFiles;
     use cider_indexers::Release;
 
-    use super::{AlbumCandidate, ExpectedAlbum, match_albums, seen_folders};
+    use super::{AlbumCandidate, Credit, ExpectedAlbum, match_albums, seen_folders};
     use crate::torrent_meta::parse_torrent_meta;
 
     fn epoch() -> Timestamp {
         Timestamp::from_second(0).expect("epoch is valid")
+    }
+
+    fn various_artists() -> Credit {
+        Credit::of(&Artist {
+            id: 1,
+            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS_MBID).expect("a canonical mbid")),
+            name: "Various Artists".to_owned(),
+            sort_name: "Various Artists".to_owned(),
+            country: None,
+            genres: Vec::new(),
+            monitored: true,
+            metadata_profile_id: 1,
+            quality_profile_id: 1,
+            root_folder_id: 1,
+            path: None,
+            added_at: epoch(),
+            last_search_at: None,
+            image_url: None,
+            bio: None,
+            bio_source_url: None,
+        })
+    }
+
+    // The titles alone decide: a compilation's credit asks no folder to name an artist.
+    fn match_titles(
+        releases: &[Release],
+        expected: &ExpectedAlbum,
+        ranked_tiers: &[QualityTier],
+    ) -> Vec<AlbumCandidate> {
+        match_albums(releases, expected, &various_artists(), ranked_tiers)
     }
 
     fn signals(free_slot: bool, avg_speed_bps: u32, queue_len: u32) -> SourceSignals {
@@ -343,7 +388,7 @@ mod tests {
             release("peer", r"Music\Album/01 One.flac", None, 10, None),
             release("peer", r"Music\Album\02 Two.flac", None, 20, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(1, got.len());
         assert_eq!(r"Music\Album", got[0].remote_dir);
         assert_eq!(30, got[0].total_size_bytes);
@@ -357,7 +402,7 @@ mod tests {
             release("bob", r"B\01 One.flac", None, 1, None),
             release("bob", r"B\02 Two.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(2, got.len());
         let peers: BTreeSet<&str> = got.iter().map(|c| c.peer.as_str()).collect();
         assert_eq!(BTreeSet::from(["alice", "bob"]), peers);
@@ -369,7 +414,7 @@ mod tests {
             release("p", r"D\01 One.flac", None, u64::MAX, None),
             release("p", r"D\02 Two.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             Vec::<AlbumCandidate>::new(),
             got,
@@ -383,7 +428,7 @@ mod tests {
             release("p", r"D\01 One.flac", None, 1, None),
             release("p", r"D\02 Two.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(1, got.len());
     }
 
@@ -394,7 +439,7 @@ mod tests {
             release("p", r"D\02 Two.flac", None, 1, None),
             release("p", r"D\03 Bonus.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec![candidate("D", QualityTier::Flac, 3, 3, FLAC)],
             got,
@@ -410,7 +455,7 @@ mod tests {
             release("p", r"D\03 One (Live).flac", None, 1, None),
             release("p", r"D\04 Two (Demo).mp3", Some(320), 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec![candidate("D", QualityTier::Flac, 4, 4, FLAC_AND_MP3)],
             got,
@@ -425,7 +470,7 @@ mod tests {
             release("p", r"D\02 Two (Remastered).flac", None, 1, None),
             release("p", r"D\03 One (Live).flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec![candidate("D", QualityTier::Flac, 3, 3, FLAC)],
             got,
@@ -440,7 +485,7 @@ mod tests {
             release("p", r"D\02 Two (Remastered).flac", None, 1, None),
             release("p", r"D\03 One (Bonus).mp3", Some(320), 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec![candidate("D", QualityTier::Flac, 3, 3, FLAC_AND_MP3)],
             got,
@@ -455,7 +500,7 @@ mod tests {
             release("p", r"D\02 Two (Remastered).flac", None, 1, None),
             release("p", r"D\03 One (Bonus).mp3", Some(320), 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two"]),
             &[QualityTier::Flac, QualityTier::Mp3_320],
@@ -486,7 +531,7 @@ mod tests {
                 WantedFiles::new(vec!["D/01 One.flac".to_owned(), "D/02 Two.flac".to_owned()]),
             ),
             (
-                match_albums(&soulseek, &album, &[QualityTier::Flac]),
+                match_titles(&soulseek, &album, &[QualityTier::Flac]),
                 pack.album_files(&album),
             ),
             "both folders are the album; the pack grab leaves the bonus track undownloaded",
@@ -496,7 +541,7 @@ mod tests {
     #[test]
     fn a_folder_holding_fewer_files_than_the_album_is_rejected() {
         let releases = vec![release("p", r"D\01 One.flac", None, 1, None)];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert!(got.is_empty());
     }
 
@@ -543,7 +588,7 @@ mod tests {
             ("Disk1", "Disk2"),
             ("Disc 1 - The First", "Disc 2 - The Second"),
         ] {
-            let got = match_albums(
+            let got = match_titles(
                 &two_disc_album(first, second),
                 &expected(&["One", "Two", "Three", "Four"]),
                 &[QualityTier::Flac],
@@ -560,7 +605,7 @@ mod tests {
     fn audio_beside_the_disc_folders_belongs_to_the_album() {
         let mut releases = two_disc_album("CD1", "CD2");
         releases.push(release("p", r"Music\Album\Hidden.flac", None, 1, None));
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two", "Three", "Four"]),
             &[QualityTier::Flac],
@@ -583,7 +628,7 @@ mod tests {
             None,
         ));
         releases.push(release("p", r"Music\Album\cover.jpg", None, 1, None));
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two", "Three", "Four"]),
             &[QualityTier::Flac],
@@ -603,7 +648,7 @@ mod tests {
             .into_iter()
             .filter(|release| !release.title.ends_with("Four.flac"))
             .collect();
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two", "Three", "Four"]),
             &[QualityTier::Flac],
@@ -622,7 +667,7 @@ mod tests {
             release("p", r"Music\Album\Disc 1\01 Three.flac", None, 1, None),
             release("p", r"Music\Album\Disc 1\02 Four.flac", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two", "Three", "Four"]),
             &[QualityTier::Flac],
@@ -640,7 +685,7 @@ mod tests {
             release("p", r"Music\Album\02 Two.flac", None, 1, None),
             release("p", r"Music\Album\Bonus\03 Three.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec![candidate(r"Music\Album", QualityTier::Flac, 2, 2, FLAC)],
             got,
@@ -654,7 +699,7 @@ mod tests {
             release("p", r"CD1\01 One.flac", None, 1, None),
             release("p", r"CD1\02 Two.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec![candidate("CD1", QualityTier::Flac, 2, 2, FLAC)],
             got,
@@ -680,7 +725,7 @@ mod tests {
             release("p", r"D\cover.jpg", None, 999, None),
             release("p", r"D\album.nfo", None, 999, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(1, got.len());
         assert_eq!(2, got[0].total_size_bytes, "only audio bytes are summed");
     }
@@ -699,7 +744,7 @@ mod tests {
             release("flacpeer", r"F\01 One.flac", None, 1, slow),
             release("flacpeer", r"F\02 Two.flac", None, 1, slow),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two"]),
             &[
@@ -760,7 +805,7 @@ mod tests {
             1,
             Some(signals(false, 1, 50)),
         ));
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(
             vec!["flacpeer"],
             got.iter().map(|c| c.peer.as_str()).collect::<Vec<_>>(),
@@ -784,7 +829,7 @@ mod tests {
                     ..release("alacpeer", path, None, 1, None)
                 })
                 .collect();
-            let got = match_albums(
+            let got = match_titles(
                 &releases,
                 &expected(&["One", "Two"]),
                 &[QualityTier::Flac, QualityTier::Mp3_320],
@@ -803,7 +848,7 @@ mod tests {
             release("p", r"M\01 One.mp3", Some(245), 1, None),
             release("p", r"M\02 Two.ogg", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &mixed,
             &expected(&["One", "Two"]),
             &[
@@ -828,7 +873,7 @@ mod tests {
             release("p", r"M\01 One.ogg", None, 1, None),
             release("p", r"M\02 Two.ogg", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &both,
             &expected(&["One", "Two"]),
             &[
@@ -851,7 +896,7 @@ mod tests {
             release("p", r"M\01 One.mp3", Some(320), 1, None),
             release("p", r"M\02 Two.mp3", Some(320), 1, None),
         ];
-        let got = match_albums(&at_320, &expected(&["One", "Two"]), &[QualityTier::Mp3_320]);
+        let got = match_titles(&at_320, &expected(&["One", "Two"]), &[QualityTier::Mp3_320]);
         assert_eq!(1, got.len());
         assert_eq!(QualityTier::Mp3_320, got[0].tier);
 
@@ -859,7 +904,7 @@ mod tests {
             release("p", r"M\01 One.mp3", Some(256), 1, None),
             release("p", r"M\02 Two.mp3", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &below_320,
             &expected(&["One", "Two"]),
             &[QualityTier::Mp3_V0],
@@ -876,9 +921,9 @@ mod tests {
             release("p", r"D\01 One.flac", None, 1, None),
             release("p", r"D\02 Two.mp3", Some(320), 1, None),
         ];
-        let flac_only = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let flac_only = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert!(flac_only.is_empty(), "worst file (mp3) fails a flac allow");
-        let mp3_ok = match_albums(
+        let mp3_ok = match_titles(
             &releases,
             &expected(&["One", "Two"]),
             &[QualityTier::Mp3_320],
@@ -893,7 +938,7 @@ mod tests {
             release("p", r"D\01 One.flac", None, 1, None),
             release("p", r"D\02 Two.flac", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["One", "Two"]),
             &[QualityTier::Mp3_320],
@@ -908,7 +953,7 @@ mod tests {
             release("p", r"D\01_-_Hello_World.flac", None, 1, None),
             release("p", r"D\02. Goodbye (Blue) Sky.flac", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["Hello World", "Goodbye Blue Sky"]),
             &[QualityTier::Flac],
@@ -923,7 +968,7 @@ mod tests {
             release("p", r"D\02 Second Song.flac", None, 1, None),
             release("p", r"D\01 First Song.flac", None, 1, None),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["First Song", "Second Song"]),
             &[QualityTier::Flac],
@@ -945,7 +990,7 @@ mod tests {
                 None,
             ),
         ];
-        let got = match_albums(
+        let got = match_titles(
             &releases,
             &expected(&["Hello World", "Goodbye Blue Sky"]),
             &[QualityTier::Flac],
@@ -968,9 +1013,96 @@ mod tests {
             match_albums(
                 &releases,
                 &expected(&["The EXP Tapes 86\u{2013}97: Volume 8"]),
+                &Credit::named("Nightmares on Wax"),
                 &[QualityTier::Flac],
             ),
             "volume 7's folder is not volume 8",
+        );
+    }
+
+    // The peer folders of one-file rows, a candidate among them or not.
+    fn named_folders(credit: &Credit, titles: &[&str], paths: &[&str]) -> Vec<String> {
+        let releases: Vec<Release> = paths
+            .iter()
+            .map(|path| release("p", path, None, 1, None))
+            .collect();
+        match_albums(&releases, &expected(titles), credit, &[QualityTier::Flac])
+            .into_iter()
+            .map(|candidate| candidate.remote_dir)
+            .collect()
+    }
+
+    #[test]
+    fn a_one_song_folder_of_another_artist_is_refused() {
+        assert_eq!(
+            (Vec::<String>::new(), Vec::<String>::new()),
+            (
+                named_folders(
+                    &Credit::named("K/DA"),
+                    &["MORE"],
+                    &[r"Music\Dave Neven - Love You More\01 - Love You More.flac"],
+                ),
+                named_folders(
+                    &Credit::named("Adam F"),
+                    &["Pressure"],
+                    &[r"Music\Adam Calhoun - Pressure\01 Pressure.flac"],
+                ),
+            ),
+            "a title the folder holds says nothing of whose record it is",
+        );
+    }
+
+    #[test]
+    fn a_small_album_folder_naming_its_artist_in_soulseek_spelling_is_the_album() {
+        assert_eq!(
+            (
+                vec![r"Music\KDA - MORE (2020)".to_owned()],
+                vec![r"Music\Kraak and Smaak - Chrome Waves".to_owned()],
+                vec![r"Music\Trentemoller - X".to_owned()],
+            ),
+            (
+                named_folders(
+                    &Credit::named("K/DA"),
+                    &["MORE"],
+                    &[r"Music\KDA - MORE (2020)\01 MORE.flac"],
+                ),
+                named_folders(
+                    &Credit::named("Kraak & Smaak"),
+                    &["Chrome Waves", "Squeeze Me"],
+                    &[
+                        r"Music\Kraak and Smaak - Chrome Waves\01 Chrome Waves.flac",
+                        r"Music\Kraak and Smaak - Chrome Waves\02 Squeeze Me.flac",
+                    ],
+                ),
+                named_folders(
+                    &Credit::named("Trentem\u{f8}ller"),
+                    &["X"],
+                    &[r"Music\Trentemoller - X\01 X.flac"],
+                ),
+            ),
+            "the artist reads as the search text reads it: its words joined, `&` and `and` \
+             left out, accents folded",
+        );
+    }
+
+    #[test]
+    fn a_four_song_or_various_artists_folder_needs_no_artist_name() {
+        assert_eq!(
+            (vec!["D".to_owned()], vec!["D".to_owned()]),
+            (
+                named_folders(
+                    &Credit::named("Someone"),
+                    &["One", "Two", "Three", "Four"],
+                    &[
+                        r"D\01 One.flac",
+                        r"D\02 Two.flac",
+                        r"D\03 Three.flac",
+                        r"D\04 Four.flac",
+                    ],
+                ),
+                named_folders(&various_artists(), &["One"], &[r"D\01 One.flac"]),
+            ),
+            "four titles say enough, and a compilation names no one artist",
         );
     }
 
@@ -992,7 +1124,7 @@ mod tests {
             "(Piano Version)",
         ];
         for decoration in decorations {
-            let got = match_albums(
+            let got = match_titles(
                 &decorated_folder(decoration),
                 &expected(&["One", "Two"]),
                 &[QualityTier::Flac],
@@ -1035,7 +1167,7 @@ mod tests {
                 .iter()
                 .map(|path| release("p", path, None, 1, None))
                 .collect();
-            let got = match_albums(&releases, &expected(&titles), &[QualityTier::Flac]);
+            let got = match_titles(&releases, &expected(&titles), &[QualityTier::Flac]);
             assert_eq!(
                 1,
                 got.len(),
@@ -1054,7 +1186,7 @@ mod tests {
             "(Original Mix)",
         ];
         for decoration in decorations {
-            let got = match_albums(
+            let got = match_titles(
                 &decorated_folder(decoration),
                 &expected(&["One", "Two"]),
                 &[QualityTier::Flac],
@@ -1104,7 +1236,7 @@ mod tests {
                 .iter()
                 .map(|path| release("p", path, None, 1, None))
                 .collect();
-            let got = match_albums(&releases, &expected(&titles), &[QualityTier::Flac]);
+            let got = match_titles(&releases, &expected(&titles), &[QualityTier::Flac]);
             assert_eq!(
                 1,
                 got.len(),
@@ -1122,7 +1254,7 @@ mod tests {
             "(Lead Vocals: Ann Wilson)",
         ];
         for decoration in decorations {
-            let got = match_albums(
+            let got = match_titles(
                 &decorated_folder(decoration),
                 &expected(&["One", "Two"]),
                 &[QualityTier::Flac],
@@ -1137,7 +1269,7 @@ mod tests {
 
     #[test]
     fn a_version_group_behind_three_others_is_left_to_the_import() {
-        let got = match_albums(
+        let got = match_titles(
             &decorated_folder("(Live) (2011) (Remaster) [FLAC]"),
             &expected(&["One", "Two"]),
             &[QualityTier::Flac],
@@ -1198,7 +1330,7 @@ mod tests {
                 Some(signals(true, 9000, 0)),
             ),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         let order: Vec<&str> = got.iter().map(|c| c.peer.as_str()).collect();
         assert_eq!(vec!["best", "slow_q", "no_slot"], order);
     }
@@ -1235,7 +1367,7 @@ mod tests {
                 Some(signals(true, 9000, 0)),
             ),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         let order: Vec<&str> = got.iter().map(|c| c.peer.as_str()).collect();
         assert_eq!(vec!["fast", "slow"], order);
     }
@@ -1249,7 +1381,7 @@ mod tests {
             release("alpha", r"A\01 One.flac", None, 1, sig),
             release("alpha", r"A\02 Two.flac", None, 1, sig),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         let order: Vec<&str> = got.iter().map(|c| c.peer.as_str()).collect();
         assert_eq!(vec!["alpha", "zeta"], order);
     }
@@ -1262,7 +1394,7 @@ mod tests {
             release("Case_Peer", r"@@x\My Album\01 One.flac", None, 1, None),
             release("Case_Peer", r"@@x\My Album\02 Two.flac", None, 1, None),
         ];
-        let got = match_albums(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
+        let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
         assert_eq!(1, got.len());
         let serialized = got[0].download_url.as_str();
         let rest = serialized.strip_prefix("slsk://").expect("slsk prefix");
@@ -1395,7 +1527,7 @@ mod tests {
                 QualityTier::Mp3_V0,
                 QualityTier::Vorbis_High,
             ];
-            let got = match_albums(&releases, &exp, &allowed);
+            let got = match_titles(&releases, &exp, &allowed);
             for candidate in &got {
                 // Re-derive the emitted folder's audio-file count straight from the
                 // input GenFiles — asserting the REAL invariant (the folder truly
@@ -1429,14 +1561,14 @@ mod tests {
                 QualityTier::Vorbis_High,
             ];
 
-            let once = match_albums(&releases, &exp, &allowed);
-            let twice = match_albums(&releases, &exp, &allowed);
+            let once = match_titles(&releases, &exp, &allowed);
+            let twice = match_titles(&releases, &exp, &allowed);
             prop_assert_eq!(&once, &twice);
 
             let mut idx: Vec<usize> = (0..releases.len()).collect();
             idx.sort_by_key(|&i| keys.get(i).copied().unwrap_or(0));
             let shuffled: Vec<Release> = idx.into_iter().map(|i| releases[i].clone()).collect();
-            let permuted = match_albums(&shuffled, &exp, &allowed);
+            let permuted = match_titles(&shuffled, &exp, &allowed);
             prop_assert_eq!(&once, &permuted);
         }
     }
@@ -1464,9 +1596,9 @@ mod tests {
         ];
         let exp = expected(&["One", "Two"]);
         let allowed = [QualityTier::Flac, QualityTier::Mp3_320];
-        let forward = match_albums(&releases, &exp, &allowed);
+        let forward = match_titles(&releases, &exp, &allowed);
         releases.reverse();
-        let backward = match_albums(&releases, &exp, &allowed);
+        let backward = match_titles(&releases, &exp, &allowed);
         assert_eq!(forward, backward);
     }
 }

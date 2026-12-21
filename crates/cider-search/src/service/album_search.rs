@@ -13,7 +13,7 @@ use super::{
     IndexerFailures, ReleaseView, SearchService, SearchServiceError, SoulseekAlbumSearch,
     TargetedSearch, UnmatchedRelease, VerifyFor,
 };
-use crate::album_match::{ExpectedAlbum, SoulseekQuery};
+use crate::album_match::{Credit, ExpectedAlbum, SoulseekQuery};
 use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 
@@ -24,6 +24,8 @@ pub struct AlbumRequest<'request> {
     pub album: TitledAlbum<'request>,
     /// The album's library id, whose wanted tracks a folder or a pack holds.
     pub album_id: i64,
+    /// Whose name a Soulseek folder of a small album must carry.
+    pub credit: &'request Credit,
     /// The query the torrent and Usenet legs send.
     pub album_query: &'request str,
     /// The library titles the album legs' promo cliff exempts.
@@ -182,6 +184,7 @@ impl SearchService<'_> {
                 self.search_soulseek_albums(
                     &SoulseekQuery::of(request.album.artist, request.album.title),
                     &expected,
+                    request.credit,
                     request.profile,
                     request.album_target,
                     remaining(),

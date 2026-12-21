@@ -10,7 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use cider_core::{GrabStatus, GrabTargetKind, QualityTier, ReleaseType, TrackHistoryKind};
 use cider_download::DownloadClientKind;
-use cider_search::{ExpectedAlbum, SearchService, SearchTarget, SoulseekQuery};
+use cider_search::{Credit, ExpectedAlbum, SearchService, SearchTarget, SoulseekQuery};
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
     BlocklistKind, CoveredFile, GrabRecord, GrabTarget, MatcherVersion, NewAlbum, NewGrab,
@@ -249,6 +249,7 @@ pub async fn folder_release_id(storage: &Storage, titles: &[&str], folder: &str)
             &ExpectedAlbum {
                 track_titles: titles.iter().map(|title| (*title).to_owned()).collect(),
             },
+            &Credit::named("Pink Floyd"),
             &music_profile(),
             &SearchTarget::free_text(),
             None,
@@ -307,10 +308,10 @@ async fn animals_in_flac_and_mp3(lib: &Library) -> TwoTierAlbum {
     let (album_id, _tracks) =
         partly_filled(&lib.storage, lib.root.path(), &["Dogs", "Pigs"], 0).await;
     let slskd = slskd_answering(&[
-        row("Music/Animals [FLAC]", "01 - Dogs.flac"),
-        row("Music/Animals [FLAC]", "02 - Pigs.flac"),
-        row("Music/Animals [MP3 320]", "01 - Dogs.mp3"),
-        row("Music/Animals [MP3 320]", "02 - Pigs.mp3"),
+        row("Music/Pink Floyd/Animals [FLAC]", "01 - Dogs.flac"),
+        row("Music/Pink Floyd/Animals [FLAC]", "02 - Pigs.flac"),
+        row("Music/Pink Floyd/Animals [MP3 320]", "01 - Dogs.mp3"),
+        row("Music/Pink Floyd/Animals [MP3 320]", "02 - Pigs.mp3"),
     ])
     .await;
     seed_soulseek_indexer(&lib.storage, &slskd).await;

@@ -58,7 +58,7 @@ use cider_storage::{
 
 use crate::AdapterCache;
 use crate::album_match::{
-    self, AlbumCandidate, ExpectedAlbum, SoulseekQuery, match_albums, seen_folders,
+    self, AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, match_albums, seen_folders,
 };
 use crate::orchestrator::{
     self, DialDeadline, DialOutcome, DialRun, DialledIndexer, RankedRelease, SearchContext,
@@ -2108,6 +2108,7 @@ impl<'a> SearchService<'a> {
         &self,
         query: &SoulseekQuery,
         expected: &ExpectedAlbum,
+        credit: &Credit,
         profile: &QualityProfile,
         target: &SearchTarget,
         deadline: Option<Duration>,
@@ -2116,7 +2117,7 @@ impl<'a> SearchService<'a> {
             .soulseek_leg(
                 query,
                 deadline,
-                |releases| match_albums(releases, expected, &profile.ranked_tiers()),
+                |releases| match_albums(releases, expected, credit, &profile.ranked_tiers()),
                 |candidate, views| album_candidate_view(candidate, profile, target, views),
             )
             .await?;
@@ -4741,7 +4742,7 @@ mod test {
     };
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-    use crate::{AdapterCache, SoulseekQuery, WantedTrack};
+    use crate::{AdapterCache, Credit, SoulseekQuery, WantedTrack};
 
     use super::{
         AlbumRequest, CandidatesFor, ClientRouter as _, DialOutcome, DialledIndexer, DownloadError,
@@ -5120,6 +5121,10 @@ mod test {
 
     fn some_album() -> SoulseekQuery {
         SoulseekQuery::of("some", "album")
+    }
+
+    fn someone() -> Credit {
+        Credit::named("some")
     }
 
     fn profile() -> QualityProfile {
@@ -6799,7 +6804,14 @@ mod test {
         let target = SearchTarget::for_library(["Some Album".to_owned()]);
 
         let album = service
-            .search_soulseek_albums(&some_album(), &expected, &profile(), &target, None)
+            .search_soulseek_albums(
+                &some_album(),
+                &expected,
+                &someone(),
+                &profile(),
+                &target,
+                None,
+            )
             .await
             .expect("the soulseek leg");
         let movie = service
@@ -9773,6 +9785,7 @@ mod test {
                         release_type: ReleaseType::Album,
                     },
                     album_id,
+                    credit: &Credit::named("Pink Floyd"),
                     album_query: ANIMALS_QUERY,
                     album_target: &target,
                     artist_query: PINK_FLOYD_QUERY,
@@ -9872,6 +9885,7 @@ mod test {
                         release_type: ReleaseType::Album,
                     },
                     album_id,
+                    credit: &Credit::named("Brock Berrigan"),
                     album_query: "Brock Berrigan Aprils Neck Brace",
                     album_target: &target,
                     artist_query: "Brock Berrigan",
@@ -13678,6 +13692,7 @@ mod test {
             .search_soulseek_albums(
                 &some_album(),
                 &expected,
+                &someone(),
                 &profile(),
                 &SearchTarget::for_library(["Some Album".to_owned()]),
                 Some(Duration::from_millis(100)),
@@ -13743,6 +13758,7 @@ mod test {
                         &super::ExpectedAlbum {
                             track_titles: vec!["Track 1".to_owned()],
                         },
+                        &someone(),
                         &profile(),
                         &target,
                         deadline,
@@ -13835,7 +13851,14 @@ mod test {
 
         for _ in 0..SLSKD_WINDOW_SEARCHES {
             SearchService::new(&storage, cache.clone())
-                .search_soulseek_albums(&some_album(), &expected, &profile(), &target, None)
+                .search_soulseek_albums(
+                    &some_album(),
+                    &expected,
+                    &someone(),
+                    &profile(),
+                    &target,
+                    None,
+                )
                 .await
                 .expect("soulseek leg");
         }
@@ -13849,6 +13872,7 @@ mod test {
             .search_soulseek_albums(
                 &some_album(),
                 &expected,
+                &someone(),
                 &profile(),
                 &target,
                 Some(Duration::from_millis(500)),
@@ -13910,7 +13934,14 @@ mod test {
         let target = SearchTarget::for_library(["Some Album".to_owned()]);
         for _ in 0..SLSKD_WINDOW_SEARCHES {
             SearchService::new(&storage, cache.clone())
-                .search_soulseek_albums(&some_album(), &expected, &profile(), &target, None)
+                .search_soulseek_albums(
+                    &some_album(),
+                    &expected,
+                    &someone(),
+                    &profile(),
+                    &target,
+                    None,
+                )
                 .await
                 .expect("soulseek leg");
         }
@@ -13924,6 +13955,7 @@ mod test {
             .search_soulseek_albums(
                 &some_album(),
                 &expected,
+                &someone(),
                 &profile(),
                 &target,
                 Some(Duration::from_millis(500)),
