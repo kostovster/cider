@@ -458,7 +458,7 @@ mod test {
             title: "Some.Movie.2024.1080p.WEB-DL".to_owned(),
             save_path: None,
             files: FileSelection::Whole,
-            expected_audio_count: None,
+            soulseek_match: None,
         }
     }
 

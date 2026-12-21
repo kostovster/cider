@@ -2542,15 +2542,14 @@ impl<'a> SearchService<'a> {
             &self.clients.policy(),
         )
         .await?;
-        // The count comes from the match this server recorded, keyed by
+        // The match comes from the search this server recorded, keyed by
         // the link the grab fetches, never from the caller's release id.
-        let expected_audio_count = self
+        let soulseek_match = self
             .storage
             .soulseek_expectations()
             .get(&release_id_of_url(&release.download_url))
             .await
-            .map_err(SearchServiceError::from)?
-            .map(|matched| matched.audio_files());
+            .map_err(SearchServiceError::from)?;
         let Chosen {
             link,
             release_url,
@@ -2570,7 +2569,7 @@ impl<'a> SearchService<'a> {
                 title: release.title.clone(),
                 save_path: None,
                 files: selection,
-                expected_audio_count,
+                soulseek_match,
             })
             .await;
         let handle = match enqueued {
@@ -11022,6 +11021,211 @@ mod test {
         assert_eq!(1, history.len());
         assert_eq!("rid", history[0].release_id);
         storage.close().await;
+    }
+
+    // slskd 0.26.2 as the two-disc grab meets it: a search finding a copy kept
+    // in two disc folders that share a file name, an album folder listing that
+    // flattens both discs, and a batch route refusing a request naming one file
+    // twice.
+    async fn two_disc_slskd() -> MockServer {
+        let server = MockServer::start().await;
+        let found = serde_json::json!({"id": "search", "isComplete": true, "responses": [{
+            "username": "peer", "hasFreeUploadSlot": true, "uploadSpeed": 1000, "queueLength": 0,
+            "files": [
+                {"filename": r"Music\Album\CD1\01 One.flac", "size": 100},
+                {"filename": r"Music\Album\CD1\02 Two.flac", "size": 100},
+                {"filename": r"Music\Album\CD2\01 One.flac", "size": 100},
+                {"filename": r"Music\Album\CD2\02 Three.flac", "size": 100},
+                {"filename": r"Music\Album\CD2\03 Four.flac", "size": 100}
+            ]
+        }]});
+        Mock::given(method("POST"))
+            .and(path("/api/v0/searches"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/api/v0/searches/.+$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(found))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path_regex(r"^/api/v0/searches/.+$"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let flat = |names: &[&str]| -> serde_json::Value {
+            names
+                .iter()
+                .map(|name| serde_json::json!({"filename": name, "size": 100}))
+                .collect()
+        };
+        for (directory, files) in [
+            (
+                r"Music\Album",
+                flat(&[
+                    "01 One.flac",
+                    "02 Two.flac",
+                    "01 One.flac",
+                    "02 Three.flac",
+                    "03 Four.flac",
+                ]),
+            ),
+            (r"Music\Album\CD1", flat(&["01 One.flac", "02 Two.flac"])),
+            (
+                r"Music\Album\CD2",
+                flat(&["01 One.flac", "02 Three.flac", "03 Four.flac"]),
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(path("/api/v0/users/peer/directory"))
+                .and(wiremock::matchers::body_json(
+                    serde_json::json!({"directory": directory}),
+                ))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!([{"name": directory, "files": files}])),
+                )
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(path(SLSKD_BATCHES))
+            .and(|request: &Request| slskd_batch_files(request).is_some())
+            .respond_with(|request: &Request| {
+                let files = slskd_batch_files(request).unwrap_or_default();
+                let distinct: BTreeSet<&String> = files.iter().collect();
+                if distinct.len() < files.len() {
+                    ResponseTemplate::new(400)
+                        .set_body_string("Two or more files in the request are repeated")
+                } else {
+                    ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                        "batch": {"id": "6f0d3c8e-5a43-4c1e-9d9b-2f1c0a7b8e11", "username": "peer", "transfers": []},
+                        "failures": []
+                    }))
+                }
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    // The fields slskd's batch route reads: the peer, each file's name and size,
+    // and the destination.
+    fn slskd_batch_files(request: &Request) -> Option<Vec<String>> {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).ok()?;
+        body["username"].as_str()?;
+        body["options"]["destination"].as_str()?;
+        body["files"]
+            .as_array()?
+            .iter()
+            .map(|file| {
+                file["size"].as_u64()?;
+                file["filename"].as_str().map(str::to_owned)
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_two_disc_soulseek_folder_the_search_found_is_grabbed_disc_by_disc() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let server = two_disc_slskd().await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+        with_soulseek(&storage, &server).await;
+        let music = QualityProfile {
+            upgrade_allowed: false,
+            ..test_util::quality_profile(
+                "music",
+                MediaType::Music,
+                &[QualityTier::Flac],
+                QualityTier::Flac,
+            )
+        };
+        let service = SearchService::new(&storage, dialling_cache());
+        let found = service
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two", "Three", "Four"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &music,
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .expect("the album leg");
+        let [copy] = found.kept.as_slice() else {
+            panic!("the two-disc folder is the one candidate: {:?}", found.kept);
+        };
+        let recorded = storage
+            .soulseek_expectations()
+            .get(&super::release_id_of_url(&copy.download_url))
+            .await
+            .expect("the expectation reads");
+
+        let ack = service
+            .grab(
+                &GrabRelease {
+                    release_id: copy.release_id.clone(),
+                    title: copy.title.clone(),
+                    download_url: copy.download_url.clone(),
+                    indexer: None,
+                },
+                None,
+                None,
+                100,
+            )
+            .await
+            .expect("each disc is grabbed from its own folder");
+
+        assert_eq!(
+            (
+                SoulseekMatch::of_folders(
+                    5,
+                    BTreeSet::from([r"Music\Album\CD1".to_owned(), r"Music\Album\CD2".to_owned()]),
+                ),
+                "grabbed",
+                vec![
+                    serde_json::json!({
+                        "username": "peer",
+                        "files": [
+                            {"filename": r"Music\Album\CD1\01 One.flac", "size": 100},
+                            {"filename": r"Music\Album\CD1\02 Two.flac", "size": 100}
+                        ],
+                        "options": {"destination": "Album/Disc 1"}
+                    }),
+                    serde_json::json!({
+                        "username": "peer",
+                        "files": [
+                            {"filename": r"Music\Album\CD2\01 One.flac", "size": 100},
+                            {"filename": r"Music\Album\CD2\02 Three.flac", "size": 100},
+                            {"filename": r"Music\Album\CD2\03 Four.flac", "size": 100}
+                        ],
+                        "options": {"destination": "Album/Disc 2"}
+                    }),
+                ],
+            ),
+            (
+                recorded,
+                ack.status.as_str(),
+                slskd_batch_bodies(&server).await
+            ),
+            "the search records both disc folders, and the grab queues each disc from its own \
+             folder into its own disc folder",
+        );
+        storage.close().await;
+    }
+
+    async fn slskd_batch_bodies(server: &MockServer) -> Vec<serde_json::Value> {
+        server
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|request| request.url.path() == SLSKD_BATCHES)
+            .map(|request| serde_json::from_slice(&request.body).expect("batch body is json"))
+            .collect()
     }
 
     #[tokio::test]
