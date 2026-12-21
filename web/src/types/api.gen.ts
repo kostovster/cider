@@ -3088,8 +3088,9 @@ export interface components {
          */
         AddArtistAlbumRequest: {
             /**
-             * @description MusicBrainz release group (release-group MBID) to add. MusicBrainz must
-             *     credit the artist with it (else `422`, nothing added).
+             * @description MusicBrainz release group (release-group MBID) to add. Unless the
+             *     artist's album already holds it, MusicBrainz must credit the artist with
+             *     it (else `422`), and another artist's album must not hold it (else `409`).
              */
             release_group_mb_id: string;
         };

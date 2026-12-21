@@ -726,8 +726,9 @@ function useAddTitle(pick: AddPick, onAdded: () => void) {
     onSuccess: (artist) =>
       added(searchedNow(artist.name, artist.monitored), titlePath("artist", artist.id)),
     onError: (err: unknown, body) => {
-      // A 409 means the artist is already tracked — "adding" from an album of
-      // an existing artist opens that artist instead of dead-ending.
+      // A 409 means the artist is already tracked: an artist pick of a held
+      // artist, or an album pick while the library's artist list did not yet
+      // show it, opens that artist instead of dead-ending.
       if (err instanceof ApiError && err.status === 409) {
         // Fire-and-forget is safe: a failed lookup leaves the 409 shown in the dialog.
         void api.listArtists().then((artists) => {

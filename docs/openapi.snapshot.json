@@ -498,7 +498,7 @@
         "description": "Body for `POST /api/artists/{id}/albums` — add one release group to an\nartist the library holds.",
         "properties": {
           "release_group_mb_id": {
-            "description": "MusicBrainz release group (release-group MBID) to add. MusicBrainz must\ncredit the artist with it (else `422`, nothing added).",
+            "description": "MusicBrainz release group (release-group MBID) to add. Unless the\nartist's album already holds it, MusicBrainz must credit the artist with\nit (else `422`), and another artist's album must not hold it (else `409`).",
             "type": "string"
           }
         },

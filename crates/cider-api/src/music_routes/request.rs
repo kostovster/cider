@@ -133,8 +133,9 @@ impl AddArtistRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddArtistAlbumRequest {
-    /// MusicBrainz release group (release-group MBID) to add. MusicBrainz must
-    /// credit the artist with it (else `422`, nothing added).
+    /// MusicBrainz release group (release-group MBID) to add. Unless the
+    /// artist's album already holds it, MusicBrainz must credit the artist with
+    /// it (else `422`), and another artist's album must not hold it (else `409`).
     pub release_group_mb_id: String,
 }
 
