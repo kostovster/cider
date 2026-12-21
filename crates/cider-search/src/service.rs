@@ -4740,7 +4740,7 @@ mod test {
     };
     use cider_download::{
         CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
-        FinishedOutput, PeerFile, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
+        FinishedOutput, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
     use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
@@ -14787,9 +14787,9 @@ mod test {
             "slsk://peer/{}",
             cider_common::path::encode_path_segment(peer_path)
         );
-        let folder = PeerFile::of(peer_path)
-            .expect("the item names a file in a folder")
-            .folder()
+        let folder = peer_path
+            .rsplit_once(['\\', '/'])
+            .map_or(peer_path, |(folder, _name)| folder)
             .to_owned();
         storage
             .soulseek_expectations()
