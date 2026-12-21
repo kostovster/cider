@@ -86,7 +86,8 @@ pub struct QualityProfile {
     /// Preference order, best → worst; an earlier tier outranks a later
     /// one when both are allowed.
     pub preferred_order: Vec<QualityTier>,
-    /// When `true`, a better-tier release re-grabs an existing one.
+    /// Whether an import may bring in a copy ranked above the best held file,
+    /// until a held file meets [`Self::cutoff`].
     pub upgrade_allowed: bool,
     /// Stop upgrading once a release at this tier exists.
     pub cutoff: QualityTier,
@@ -94,6 +95,26 @@ pub struct QualityProfile {
     /// any language, or one the release must state unless it states the
     /// title's original language, several languages, or none.
     pub language: ProfileLanguage,
+}
+
+/// A copy better than the best file an item holds: one of the classified
+/// tiers its profile allows and ranks above that file, of which there is at
+/// least one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BetterCopy {
+    held: QualityTier,
+    above: BTreeSet<QualityTier>,
+}
+
+/// Why an item keeps its best held file as the best copy its profile takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldStays {
+    /// The profile takes no upgrades.
+    UpgradesOff,
+    /// The held file meets the profile's cutoff.
+    CutoffMet { cutoff: QualityTier },
+    /// The profile ranks no tier it allows above the held file.
+    NothingRanksAbove,
 }
 
 impl QualityTier {
@@ -313,11 +334,67 @@ impl QualityProfile {
         I: IntoIterator<Item = Option<QualityTier>>,
     {
         self.preference_rank(self.cutoff).is_some()
-            && tiers
-                .into_iter()
-                .flatten()
-                .min_by_key(|tier| self.preference_rank(*tier).unwrap_or(usize::MAX))
+            && self
+                .best_held(tiers.into_iter().flatten())
                 .is_some_and(|best| self.cutoff_met(best))
+    }
+
+    /// The tier of `held` this profile ranks first, a tier it does not rank
+    /// coming last; `None` when `held` is empty.
+    #[must_use]
+    pub fn best_held<I>(&self, held: I) -> Option<QualityTier>
+    where
+        I: IntoIterator<Item = QualityTier>,
+    {
+        held.into_iter()
+            .min_by_key(|tier| self.preference_rank(*tier).unwrap_or(usize::MAX))
+    }
+
+    /// The better copy an item whose best held file is of tier `best` may take
+    /// under this profile, else why it keeps that file. A tier this profile
+    /// does not rank ranks below every ranked one.
+    pub fn better_copy(&self, best: QualityTier) -> Result<BetterCopy, HeldStays> {
+        if !self.upgrade_allowed {
+            return Err(HeldStays::UpgradesOff);
+        }
+        if self.cutoff_met(best) {
+            return Err(HeldStays::CutoffMet {
+                cutoff: self.cutoff,
+            });
+        }
+        let held_rank = self
+            .preference_rank(best)
+            .unwrap_or(self.preferred_order.len());
+        let above = self
+            .preferred_order
+            .iter()
+            .take(held_rank)
+            .copied()
+            .filter(|tier| tier.is_classified() && self.allows(*tier))
+            .collect();
+        BetterCopy::new(best, above).ok_or(HeldStays::NothingRanksAbove)
+    }
+}
+
+impl BetterCopy {
+    fn new(held: QualityTier, above: BTreeSet<QualityTier>) -> Option<Self> {
+        (!above.is_empty()).then(|| {
+            let better = Self { held, above };
+            debug_assert!(better.invariant_held());
+            better
+        })
+    }
+
+    /// Whether a copy of `tier` is better than the held file.
+    #[must_use]
+    pub fn admits(&self, tier: QualityTier) -> bool {
+        self.above.contains(&tier)
+    }
+
+    fn invariant_held(&self) -> bool {
+        !self.above.is_empty()
+            && !self.above.contains(&self.held)
+            && self.above.iter().all(|tier| tier.is_classified())
     }
 }
 
@@ -326,7 +403,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
-    use super::{QualityProfile, QualityTier};
+    use super::{HeldStays, QualityProfile, QualityTier};
     use crate::{MediaType, ProfileLanguage, Resolution};
 
     #[test]
@@ -784,6 +861,104 @@ mod test {
     }
 
     #[test]
+    fn the_best_held_tier_is_the_one_the_profile_ranks_first_an_unranked_one_last() {
+        let p = four_k_profile();
+        assert_eq!(
+            [
+                Some(QualityTier::BluRay1080p),
+                Some(QualityTier::WebDl720p),
+                Some(QualityTier::Unknown),
+                None,
+            ],
+            [
+                vec![QualityTier::WebDl1080p, QualityTier::BluRay1080p],
+                vec![QualityTier::Unknown, QualityTier::WebDl720p],
+                vec![QualityTier::Unknown],
+                Vec::new(),
+            ]
+            .map(|held| p.best_held(held)),
+            "the profile's order picks the best held tier, an unranked tier only when \
+             nothing ranked is held, and nothing held has none",
+        );
+    }
+
+    #[test]
+    fn a_profile_that_allows_upgrades_wants_only_tiers_ranked_above_the_best_held_file() {
+        let p = four_k_profile();
+        let admitted = |held: Vec<QualityTier>| {
+            let better = p
+                .best_held(held)
+                .map(|best| p.better_copy(best))
+                .expect("a held tier")
+                .expect("a better copy below the cutoff");
+            QualityTier::video_ladder()
+                .iter()
+                .copied()
+                .filter(|tier| better.admits(*tier))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            [
+                vec![QualityTier::WebDl2160p],
+                vec![QualityTier::BluRay1080p, QualityTier::WebDl2160p],
+                vec![
+                    QualityTier::WebDl720p,
+                    QualityTier::WebDl1080p,
+                    QualityTier::BluRay1080p,
+                    QualityTier::WebDl2160p,
+                ],
+            ],
+            [
+                admitted(vec![QualityTier::BluRay1080p, QualityTier::WebDl1080p]),
+                admitted(vec![QualityTier::WebDl1080p]),
+                admitted(vec![QualityTier::Unknown]),
+            ],
+            "only the tiers the profile ranks above the best held file are a better copy; \
+             an unranked held tier ranks below every ranked one",
+        );
+    }
+
+    #[test]
+    fn no_better_copy_is_taken_with_upgrades_off_at_the_cutoff_or_with_nothing_ranked_above() {
+        let upgrades_off = QualityProfile {
+            upgrade_allowed: false,
+            ..four_k_profile()
+        };
+        let music = QualityProfile {
+            name: "Lossless".to_owned(),
+            media_type: MediaType::Music,
+            allowed: BTreeSet::from([QualityTier::Flac, QualityTier::Mp3_320]),
+            preferred_order: vec![QualityTier::Flac, QualityTier::Mp3_320],
+            upgrade_allowed: false,
+            cutoff: QualityTier::Flac,
+            language: ProfileLanguage::Any,
+        };
+        let unranked_cutoff = QualityProfile {
+            cutoff: QualityTier::BluRay2160p,
+            ..four_k_profile()
+        };
+        assert_eq!(
+            [
+                Err(HeldStays::UpgradesOff),
+                Err(HeldStays::UpgradesOff),
+                Err(HeldStays::CutoffMet {
+                    cutoff: QualityTier::WebDl2160p,
+                }),
+                Err(HeldStays::NothingRanksAbove),
+            ],
+            [
+                upgrades_off.better_copy(QualityTier::WebDl720p),
+                music.better_copy(QualityTier::Mp3_320),
+                four_k_profile().better_copy(QualityTier::WebDl2160p),
+                unranked_cutoff.better_copy(QualityTier::WebDl2160p),
+            ]
+            .map(|better| better.map(|_better| ())),
+            "upgrades off, a held file at the cutoff and a held file the profile ranks first \
+             each keep the held file",
+        );
+    }
+
+    #[test]
     fn ranked_tiers_put_a_last_resort_after_every_other_allowed_tier() {
         let music = QualityProfile {
             name: "High Quality".to_owned(),
@@ -815,5 +990,23 @@ mod test {
             "listed allowed tiers first, then the unlisted allowed one, MP3 V0 last and \
              a listed but disallowed tier left out",
         );
+    }
+
+    fn four_k_profile() -> QualityProfile {
+        let order = vec![
+            QualityTier::WebDl2160p,
+            QualityTier::BluRay1080p,
+            QualityTier::WebDl1080p,
+            QualityTier::WebDl720p,
+        ];
+        QualityProfile {
+            name: "4K".to_owned(),
+            media_type: MediaType::Movies,
+            allowed: order.iter().copied().collect(),
+            preferred_order: order,
+            upgrade_allowed: true,
+            cutoff: QualityTier::WebDl2160p,
+            language: ProfileLanguage::Any,
+        }
     }
 }

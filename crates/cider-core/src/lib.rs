@@ -84,7 +84,7 @@ pub use music_metadata::{
 };
 pub use naming::format_season_episode_tag;
 pub use protocol::ReleaseProtocol;
-pub use quality::{QualityProfile, QualityTier};
+pub use quality::{BetterCopy, HeldStays, QualityProfile, QualityTier};
 pub use request::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TargetSummary,
 };

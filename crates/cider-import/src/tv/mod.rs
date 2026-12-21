@@ -1040,11 +1040,7 @@ struct Arrival<'a> {
 
 impl Arrival<'_> {
     fn refusal(&self) -> Option<landing::RejectImport> {
-        landing::upgrade_decision(
-            self.quality,
-            video::effective_tiers(&self.held),
-            &self.profile,
-        )
+        landing::upgrade_decision(self.quality, video::held_tiers(&self.held), &self.profile)
     }
 
     async fn judged(self) -> Result<Judged, ImportError> {
