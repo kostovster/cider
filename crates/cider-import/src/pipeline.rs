@@ -612,7 +612,7 @@ impl<'a> ImportPipeline<'a> {
             .persist_import(movie, destination, size_bytes, quality, &landing, now)
             .await?;
         match &landing.replaced {
-            Some(previous) if persisted.removed_replaced_row => {
+            Some(previous) if persisted.removed_replaced_ids.contains(&previous.id) => {
                 landing::delete_superseded(
                     self.storage,
                     MediaType::Movies,
@@ -791,7 +791,7 @@ impl<'a> ImportPipeline<'a> {
                 added_at: now,
                 grab_id: landing.grab_id,
             },
-            replaced: landing.replaced.as_ref(),
+            replaced: landing.replaced.as_slice(),
             detail: Some(import_detail(destination, landing.passed_over)),
             monitors_movie: landing.monitors_movie,
             settled: &settled,

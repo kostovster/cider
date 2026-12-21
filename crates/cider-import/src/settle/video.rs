@@ -650,6 +650,7 @@ impl Title for EpisodeTitle<'_> {
             episode_ids: &claim.episode_ids,
             replaced_episode_ids,
             superseded: &[],
+            unlinked: &[],
             monitors_landed: true,
             settled: &[],
         };

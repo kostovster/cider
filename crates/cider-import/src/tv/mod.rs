@@ -609,6 +609,7 @@ impl<'a> TvImportPipeline<'a> {
             episode_ids: request.episode_ids,
             replaced_episode_ids: &request.judged.replaced_episode_ids,
             superseded: &request.judged.superseded,
+            unlinked: &[],
             monitors_landed: request.monitors_landed,
             settled: &settled,
         };
