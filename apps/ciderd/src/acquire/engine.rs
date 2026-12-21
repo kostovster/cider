@@ -800,7 +800,7 @@ mod test {
     use jiff::{SignedDuration, Timestamp};
     use tokio::sync::oneshot;
 
-    use cider_core::{ReleaseProtocol, SearchTurn, SearchedItem};
+    use cider_core::{ReleaseProtocol, SearchTurn, SearchedItem, Sought};
     use cider_download::CopyFault;
     use cider_download::ReleaseUrlKind;
     use cider_search::{Diagnosed, IndexerFailures, ReleaseView, ReleaseViewParts, ScoreView};
@@ -935,7 +935,9 @@ mod test {
 
     const NEVER_SEARCHED: SearchedItem = SearchedItem {
         last_search_at: None,
-        missing_since: Timestamp::UNIX_EPOCH,
+        sought: Sought::Missing {
+            since: Timestamp::UNIX_EPOCH,
+        },
         owes_retry: false,
     };
 

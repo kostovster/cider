@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
-use cider_core::{Album, Artist, GrabTargetKind, QualityProfile, SearchTurn, SearchedItem, Track};
+use cider_core::{
+    Album, Artist, GrabTargetKind, QualityProfile, SearchTurn, SearchedItem, Sought, Track,
+};
 use cider_download::{FileSelection, ReleaseUrlKind};
 use cider_events::EventBus;
 use cider_import::ImportError;
@@ -367,7 +369,9 @@ impl MediaAcquisition for MusicAcquisition<'_> {
                 artist: scope.clone(),
                 searched: SearchedItem {
                     last_search_at: stamps.get(&album.id).copied(),
-                    missing_since: album.missing_since(scope.added_at),
+                    sought: Sought::Missing {
+                        since: album.missing_since(scope.added_at),
+                    },
                     owes_retry: owed.contains(&album.id),
                 },
                 album,

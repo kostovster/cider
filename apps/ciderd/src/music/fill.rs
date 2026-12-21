@@ -13,7 +13,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use cider_core::{Album, Artist, GrabTargetKind, QualityProfile, SearchTurn, SearchedItem, Track};
+use cider_core::{
+    Album, Artist, GrabTargetKind, QualityProfile, SearchTurn, SearchedItem, Sought, Track,
+};
 use cider_download::ReleaseUrlKind;
 use cider_import::ImportError;
 use cider_import::music::{CopyNames, NameRule};
@@ -347,7 +349,9 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
     fn searched_items(&self, sub: &TrackSub, _now: Timestamp) -> Vec<SearchedItem> {
         vec![SearchedItem {
             last_search_at: sub.searched,
-            missing_since: sub.album.missing_since(sub.artist.added_at),
+            sought: Sought::Missing {
+                since: sub.album.missing_since(sub.artist.added_at),
+            },
             owes_retry: false,
         }]
     }

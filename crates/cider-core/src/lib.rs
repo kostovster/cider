@@ -92,7 +92,7 @@ pub use resolution::Resolution;
 pub use role::Role;
 pub use search_cadence::{
     DAY, MAX_RETRIES_AT_ONCE, NextSearch, RETRY_WINDOW, RetryAtOnce, SearchCadence, SearchTier,
-    SearchTurn, SearchedItem,
+    SearchTurn, SearchedItem, Sought,
 };
 pub use series::{
     Episode, EpisodeFile, EpisodeHistory, EpisodeHistoryKind, SPECIALS_SEASON_NUMBER, Season,

@@ -10,7 +10,8 @@ const DAILY_AFTER: SignedDuration = SignedDuration::from_hours(24 * 30);
 pub enum SearchTier {
     /// The base interval: the item has been missing for less than 30 days.
     Regular,
-    /// Once a day: the item has been missing for 30 days or more.
+    /// Once a day: the item has been missing for 30 days or more, or is
+    /// sought for a better copy.
     Daily,
 }
 
@@ -61,14 +62,23 @@ pub enum SearchTurn {
     OutOfTurn,
 }
 
+/// What the automatic search looks for in an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sought {
+    /// A file, for an item holding none and missing since `since`.
+    Missing { since: Timestamp },
+    /// A copy better than the file the item holds.
+    BetterCopy,
+}
+
 /// One item as the cadence reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchedItem {
     /// When the automatic search last searched the item; `None` when it never
     /// did.
     pub last_search_at: Option<Timestamp>,
-    /// Since when the item has been missing.
-    pub missing_since: Timestamp,
+    /// What the search looks for in the item.
+    pub sought: Sought,
     /// Whether the item is owed a search at once, whatever its tier.
     pub owes_retry: bool,
 }
@@ -80,8 +90,11 @@ pub fn missing_since(came_out: Option<Timestamp>, added_at: Timestamp) -> Timest
     came_out.map_or(added_at, |came_out| came_out.max(added_at))
 }
 
-/// The re-search cadence over a base interval: every `base` until an item has
-/// been missing for 30 days, then once a day (or every `base`, when longer).
+/// The re-search cadence over a base interval.
+///
+/// A missing item is searched every `base` until it has been missing for 30
+/// days, then once a day (or every `base`, when longer); an item sought for a
+/// better copy is searched on that daily gap from its first search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchCadence {
     base: SignedDuration,
@@ -99,10 +112,10 @@ impl SearchCadence {
     }
 
     /// When `item` is next searched, as of `now`: no later than `now` when it
-    /// was never searched or is owed a search at once. The tier is daily once
-    /// the base interval's next search falls 30 days or more after the item
-    /// went missing. An instant past [`Timestamp::MAX`] counts as later than
-    /// every instant.
+    /// was never searched or is owed a search at once. The tier is daily for
+    /// an item sought for a better copy, and for a missing one once the base
+    /// interval's next search falls 30 days or more after it went missing. An
+    /// instant past [`Timestamp::MAX`] counts as later than every instant.
     #[must_use]
     pub fn next_search(self, item: SearchedItem, now: Timestamp) -> NextSearch {
         let scheduled = self.scheduled(item, now);
@@ -121,18 +134,24 @@ impl SearchCadence {
             item.last_search_at
                 .map_or(now, |last| last.checked_add(gap).unwrap_or(Timestamp::MAX))
         };
-        let regular = next_after(self.base);
-        let daily_from = item.missing_since.checked_add(DAILY_AFTER).ok();
-        if daily_from.is_none_or(|daily_from| regular < daily_from) {
-            NextSearch {
-                at: regular,
-                tier: SearchTier::Regular,
+        let daily = || NextSearch {
+            at: next_after(self.base.max(DAY)),
+            tier: SearchTier::Daily,
+        };
+        match item.sought {
+            Sought::Missing { since } => {
+                let regular = next_after(self.base);
+                let daily_from = since.checked_add(DAILY_AFTER).ok();
+                if daily_from.is_none_or(|daily_from| regular < daily_from) {
+                    NextSearch {
+                        at: regular,
+                        tier: SearchTier::Regular,
+                    }
+                } else {
+                    daily()
+                }
             }
-        } else {
-            NextSearch {
-                at: next_after(self.base.max(DAY)),
-                tier: SearchTier::Daily,
-            }
+            Sought::BetterCopy => daily(),
         }
     }
 
@@ -172,7 +191,8 @@ mod tests {
     use crate::{Movie, TmdbId};
 
     use super::{
-        NextSearch, RetryAtOnce, SearchCadence, SearchTier, SearchTurn, SearchedItem, missing_since,
+        NextSearch, RetryAtOnce, SearchCadence, SearchTier, SearchTurn, SearchedItem, Sought,
+        missing_since,
     };
 
     const HOUR: i64 = 3_600;
@@ -189,7 +209,9 @@ mod tests {
     fn item(last_search_at: Option<i64>, missing_since: i64) -> SearchedItem {
         SearchedItem {
             last_search_at: last_search_at.map(at),
-            missing_since: at(missing_since),
+            sought: Sought::Missing {
+                since: at(missing_since),
+            },
             owes_retry: false,
         }
     }
@@ -295,6 +317,32 @@ mod tests {
     }
 
     #[test]
+    fn an_item_sought_for_a_better_copy_is_searched_once_a_day_from_its_first_search() {
+        let better = |last_search_at: Option<i64>| SearchedItem {
+            last_search_at: last_search_at.map(at),
+            sought: Sought::BetterCopy,
+            owes_retry: false,
+        };
+        assert_eq!(
+            [
+                NextSearch {
+                    at: at(41 * DAY),
+                    tier: SearchTier::Daily,
+                },
+                NextSearch {
+                    at: at(40 * DAY + 2 * HOUR),
+                    tier: SearchTier::Daily,
+                },
+            ],
+            [
+                cadence().next_search(better(Some(40 * DAY)), at(40 * DAY + 2 * HOUR)),
+                cadence().next_search(better(None), at(40 * DAY + 2 * HOUR)),
+            ],
+            "a better copy is sought a day after its last search, and now when never sought",
+        );
+    }
+
+    #[test]
     fn a_base_interval_longer_than_a_day_stays_the_daily_gap() {
         assert_eq!(
             at(40 * DAY + 2 * DAY),
@@ -367,7 +415,9 @@ mod tests {
             cadence().next_search(
                 SearchedItem {
                     last_search_at: Some(at(40 * DAY)),
-                    missing_since,
+                    sought: Sought::Missing {
+                        since: missing_since,
+                    },
                     owes_retry: false,
                 },
                 at(40 * DAY),
@@ -399,7 +449,9 @@ mod tests {
         };
         let item = SearchedItem {
             last_search_at: movie.last_search_at,
-            missing_since: movie.missing_since(now),
+            sought: Sought::Missing {
+                since: movie.missing_since(now),
+            },
             owes_retry: false,
         };
         let outcome = std::panic::catch_unwind(|| {
