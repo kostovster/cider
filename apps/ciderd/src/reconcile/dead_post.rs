@@ -15,7 +15,7 @@ use crate::acquire::SearchWakes;
 
 use super::{MissingSince, ReconcileConfig, reconcile_tick};
 
-const JOBS: usize = 9;
+const JOBS: usize = 8;
 
 /// A SABnzbd whose history lists jobs it aborted because their post is
 /// incomplete on the provider.

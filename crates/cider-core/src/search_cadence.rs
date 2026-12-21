@@ -28,7 +28,7 @@ pub struct NextSearch {
 pub const RETRY_WINDOW: SignedDuration = DAY;
 
 /// How many searches at once an item is owed within [`RETRY_WINDOW`].
-pub const MAX_RETRIES_AT_ONCE: u32 = 8;
+pub const MAX_RETRIES_AT_ONCE: u32 = 7;
 
 /// The search at once an item's newest dead Usenet post asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
