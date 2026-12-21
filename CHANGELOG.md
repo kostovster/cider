@@ -13,7 +13,9 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
-## Unreleased
+## v0.70.0
+
+This version runs migrations 0129, 0130 and 0131: take the snapshot above first. Before you update: give the API key cider uses in slskd the administrator role, and if you want to keep another cut of a movie or episode beside a better copy, switch Allow upgrades off in your movie and TV quality profiles (both explained below). After the update, expect a wave of repeat downloads for incomplete albums, since the matching rules move to version 13. To go back, restore the snapshot and start v0.69.0; each change below says what it leaves behind.
 
 - The notices that confirm an action, such as approving a request, follow the chosen theme; in the dark theme they used to be light.
 - Soulseek searches spell names the way people name their folders: `&`, `+` and `and` are left out, and so is a word with an apostrophe, or with an accented letter while a plain word remains, so albums such as `April's Neck Brace` are found; torrent and Usenet searches are unchanged. Before a download, a song title that starts with a number (`4U`, `555Hz`) fits its file, a song left without a file takes one the import would accept, a file named for the title with another number (another volume) fits no song, and on albums of one to three songs the Soulseek folder or file must name the album artist, as must every Soulseek file the single-song search takes to fill a partly held album, compilations excepted.
