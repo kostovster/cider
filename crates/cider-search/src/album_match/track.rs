@@ -73,11 +73,10 @@ pub struct TrackCandidate {
 /// The files in `releases` that can be `wanted`, ranked by their tier's place
 /// in `ranked_tiers`, then by source signals.
 ///
-/// A file's name gives the track's title, as the import agrees titles with
-/// decorations naming no version set aside; its folder path or name names the
-/// wanted credit, and its folder path no version the titles lack; it is FLAC,
-/// MPEG or MP4 of a tier in `ranked_tiers`; and its length is within 3 s of
-/// the track's where both are known.
+/// A file's name gives the track's title as the import agrees titles, setting
+/// aside only decorations that name no version; its path names the wanted
+/// credit and its folder no version the titles lack; it is FLAC, MPEG or MP4 of
+/// a tier in `ranked_tiers`, within 3 s of the track's length where both are known.
 #[must_use]
 pub fn match_track_files(
     releases: &[Release],
