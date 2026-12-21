@@ -2342,7 +2342,8 @@ mod test {
     #[tokio::test]
     async fn tick_after_recheck_window_re_examines_the_artist() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let _seeded = seed_artist_album_tracks(&storage, 1).await;
+        // Two tracks, so the second empty search brings the album to no item fill.
+        let _seeded = seed_artist_album_tracks(&storage, 2).await;
         seed_download_client(&storage).await;
         let _slskd = silent_source(&storage).await;
         let collaborators = quiet_collaborators(&storage);
@@ -2515,7 +2516,8 @@ mod test {
     #[tokio::test]
     async fn refresh_tick_does_not_consume_the_search_throttle() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let _seeded = seed_artist_album_tracks(&storage, 1).await;
+        // Two tracks, so the second empty search brings the album to no item fill.
+        let _seeded = seed_artist_album_tracks(&storage, 2).await;
         seed_download_client(&storage).await;
         let _slskd = silent_source(&storage).await;
         let collaborators = quiet_collaborators(&storage);
