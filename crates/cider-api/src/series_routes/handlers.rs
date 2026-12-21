@@ -744,6 +744,7 @@ pub async fn search_episode(
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
         (status = 404, description = "No such series"),
+        (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "TV library disabled")
     ),
@@ -773,6 +774,7 @@ pub async fn grab_series(
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
         (status = 404, description = "No such series"),
+        (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "TV library disabled")
     ),
@@ -802,6 +804,7 @@ pub async fn grab_season(
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
         (status = 404, description = "No such series"),
+        (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "TV library disabled")
     ),

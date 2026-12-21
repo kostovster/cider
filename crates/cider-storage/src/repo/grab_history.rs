@@ -968,6 +968,33 @@ impl<'a> GrabHistoryRepo<'a> {
         Ok(row.present != 0)
     }
 
+    /// Whether release `release_id` has an open grab naming `title`.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn has_open_grab_of_release(
+        &self,
+        title: GrabTarget,
+        release_id: &str,
+    ) -> Result<bool, StorageError> {
+        let columns = TitleColumns::of(Some(title));
+        let row = sqlx::query!(
+            r#"SELECT EXISTS(
+                   SELECT 1 FROM grab_history
+                   WHERE (movie_id = ?1 OR series_id = ?2 OR album_id = ?3)
+                     AND release_id = ?4 AND status = ?5
+               ) AS "present!: i64""#,
+            columns.movie,
+            columns.series,
+            columns.album,
+            release_id,
+            GrabStatus::Grabbed.as_str(),
+        )
+        .fetch_one(self.pool.read())
+        .await?;
+        Ok(row.present != 0)
+    }
+
     /// Every open grab — a row still in the `grabbed` status — most recent
     /// first then by id.
     ///
@@ -2964,6 +2991,53 @@ mod test {
                     .expect("has_open_grab"),
                 "a {terminal:?} grab is no longer open",
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_grab_of_a_release_counts_only_for_its_own_title() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.grab_history();
+        for kind in [
+            GrabTargetKind::Movie,
+            GrabTargetKind::Series,
+            GrabTargetKind::Album,
+        ] {
+            let title = GrabTarget { kind, id: 5 };
+            let other_title = GrabTarget { kind, id: 6 };
+            seed_title(&storage, title).await;
+            seed_title(&storage, other_title).await;
+            let mut grab = sample("rid-open");
+            grab.media_target = Some(title);
+            let created = repo.insert(&grab).await.expect("insert");
+            let open = |target: GrabTarget, release_id: &'static str| {
+                let repo = storage.grab_history();
+                async move {
+                    repo.has_open_grab_of_release(target, release_id)
+                        .await
+                        .expect("has_open_grab_of_release")
+                }
+            };
+
+            assert_eq!(
+                [true, false, false],
+                [
+                    open(title, "rid-open").await,
+                    open(other_title, "rid-open").await,
+                    open(title, "rid-other").await,
+                ],
+                "a {kind:?} grab is open for its own release and title, never another title's or \
+                 another release's",
+            );
+            for terminal in [GrabStatus::Imported, GrabStatus::Failed] {
+                repo.mark_status(created.id, terminal, 1_000)
+                    .await
+                    .expect("mark_status");
+                assert!(
+                    !open(title, "rid-open").await,
+                    "a {terminal:?} {kind:?} grab is no longer open",
+                );
+            }
         }
     }
 

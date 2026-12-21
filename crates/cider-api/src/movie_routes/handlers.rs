@@ -533,6 +533,7 @@ pub async fn search_movie(
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
         (status = 404, description = "No such movie"),
+        (status = 409, description = "The release is already downloading for this movie"),
         (status = 502, description = "Download-client push failure")
     ),
     security(("api_key" = []))

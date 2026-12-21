@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Inbox, Package, Search as SearchIcon, Settings, TriangleAlert, X } from "lucide-react";
@@ -87,7 +87,10 @@ const FEW_SEEDERS = 20;
 
 const PHONE_ACTION = "h-11 px-4 py-0 text-body-m font-medium";
 const GRABBING = "Grabbing…";
+const GRABBED = "Grabbed";
 const INTERNAL_ERROR = 500;
+// The one refusal a grab route answers 409: the copy is already downloading for the title.
+const CONFLICT = 409;
 
 function targetQueryKey(target: ReleaseTarget): readonly unknown[] {
   switch (target.kind) {
@@ -535,6 +538,7 @@ function ReleaseResults({
                 key={row.release_id}
                 target={target}
                 row={row}
+                searchedAt={query.dataUpdatedAt}
                 layout={layout}
                 primary={index === 0 && !row.blocklisted}
                 usenet={isUsenetRelease(row, usenetIndexers)}
@@ -656,12 +660,14 @@ function ReleaseTags({ row, usenet }: { row: ReleaseView; usenet: boolean }) {
 function ReleaseItem({
   target,
   row,
+  searchedAt,
   layout,
   primary,
   usenet,
 }: {
   target: ReleaseTarget;
   row: ReleaseView;
+  searchedAt: number;
   layout: Layout;
   primary: boolean;
   usenet: boolean;
@@ -669,13 +675,21 @@ function ReleaseItem({
   const age = row.published_at > 0 ? formatReleaseAge(row.published_at) : null;
   const source = row.indexers.join(", ");
   const quality = row.quality ? releaseTierLabel(row.quality) : null;
-  const grab = useGrab(target, row);
+  const { grab, done } = useGrab(target, row, searchedAt);
   const action = (
-    <GrabAction target={target} row={row} grab={grab} primary={primary} layout={layout} />
+    <GrabAction
+      target={target}
+      row={row}
+      grab={grab}
+      done={done}
+      primary={primary}
+      layout={layout}
+    />
   );
-  // The free-text grab's refusal shows in its hint dialog instead.
+  // The free-text grab's refusal shows in its hint dialog instead; an already-downloading
+  // refusal goes with its Grabbed state once the list is searched again.
   const refusal =
-    grab.isError && target.kind !== "query" ? (
+    grab.isError && target.kind !== "query" && (done || !isAlreadyDownloading(grab.error)) ? (
       <RowError error={grab.error} fallback="Grab failed." />
     ) : null;
 
@@ -730,11 +744,28 @@ function ReleaseItem({
   );
 }
 
-function useGrab(target: ReleaseTarget, row: ReleaseView) {
+function isAlreadyDownloading(error: unknown): boolean {
+  return error instanceof ApiError && error.status === CONFLICT;
+}
+
+// A row stays Grabbed until the search answers again after its grab ended, while a grab still
+// running and the hint dialog survive any re-read: the row is never remounted for one.
+function useGrab(target: ReleaseTarget, row: ReleaseView, searchedAt: number) {
   const queryClient = useQueryClient();
-  return useMutation({
+  const shownAnswer = useRef(searchedAt);
+  useEffect(() => {
+    shownAnswer.current = searchedAt;
+  });
+  const [doneFor, setDoneFor] = useState<number | null>(null);
+  const grab = useMutation({
     mutationFn: (hint: string) => grabFor(target, row, hint),
+    onError: (error) => {
+      if (isAlreadyDownloading(error)) {
+        setDoneFor(shownAnswer.current);
+      }
+    },
     onSuccess: () => {
+      setDoneFor(shownAnswer.current);
       toast.success(`Grabbed “${row.title}”, follow it under Downloading on Home`);
       const library = grabLibrary(target);
       if (library !== null) {
@@ -744,25 +775,28 @@ function useGrab(target: ReleaseTarget, row: ReleaseView) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.queue() });
     },
   });
+  return { grab, done: doneFor === searchedAt };
 }
 
 function GrabAction({
   target,
   row,
   grab,
+  done,
   primary,
   layout,
 }: {
   target: ReleaseTarget;
   row: ReleaseView;
-  grab: ReturnType<typeof useGrab>;
+  grab: ReturnType<typeof useGrab>["grab"];
+  done: boolean;
   primary: boolean;
   layout: Layout;
 }) {
   const [queryGrabOpen, setQueryGrabOpen] = useState(false);
   const [hint, setHint] = useState("");
   const idle = row.blocklisted ? "Grab anyway" : "Grab";
-  const label = grab.isPending ? GRABBING : idle;
+  const label = done ? GRABBED : grab.isPending ? GRABBING : idle;
 
   const handleGrab = () => {
     if (target.kind === "query") {
@@ -792,7 +826,7 @@ function GrabAction({
           primary && "border border-transparent",
         )}
         onClick={handleGrab}
-        disabled={grab.isPending}
+        disabled={grab.isPending || done}
         aria-label={`${label} ${row.title}`}
       >
         {label}

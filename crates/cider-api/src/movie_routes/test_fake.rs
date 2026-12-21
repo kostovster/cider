@@ -29,6 +29,7 @@ pub struct FakeMovieLibrary {
     search: Mutex<Option<ReleaseSearchView>>,
     grab_handle: Mutex<Option<String>>,
     grab_refusal: Mutex<Option<String>>,
+    copy_downloading: Mutex<bool>,
     last_delete_from_disk: Mutex<Option<bool>>,
     // A search-missing waits for a permit; each start and end is reported as `search 1`, `done 1`.
     search_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
@@ -93,6 +94,11 @@ impl FakeMovieLibrary {
     #[must_use]
     pub fn refuse_grabs(self, detail: String) -> Self {
         *self.grab_refusal.lock().expect("lock") = Some(detail);
+        self
+    }
+    #[must_use]
+    pub fn refuse_grabs_as_downloading(self) -> Self {
+        *self.copy_downloading.lock().expect("lock") = true;
         self
     }
     #[must_use]
@@ -267,6 +273,9 @@ impl MovieLibrary for FakeMovieLibrary {
         _r: &SearchResult,
         _now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
+        if *self.copy_downloading.lock().expect("lock") {
+            return Err(ImportError::AlreadyDownloading);
+        }
         let refusal = self.grab_refusal.lock().expect("lock").clone();
         match refusal {
             Some(detail) => Err(ImportError::NoCapableClient { detail }),

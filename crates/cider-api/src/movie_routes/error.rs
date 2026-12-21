@@ -36,7 +36,6 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::DownloadRefused { .. }
         | ImportError::TooManyReleaseGroups { .. }
         | ImportError::ReleaseGroupNotListed { .. } => CiderError::Unprocessable(err.to_string()),
-        ImportError::ProfileAllowsNoRelease { .. } => CiderError::Conflict(err.to_string()),
         ImportError::ProviderRateLimited => CiderError::RateLimited,
         ImportError::AlbumFolderMissing { album_id, path } => {
             tracing::warn!(album_id, path = %path, "album folder not found or unreadable");
@@ -54,9 +53,10 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         ImportError::InvalidReference { .. }
         | ImportError::EgressBlocked { .. }
         | ImportError::NoCapableClient { .. } => CiderError::BadRequest(err.to_string()),
-        ImportError::NotAnUpgrade { .. } | ImportError::CutoffSatisfied { .. } => {
-            CiderError::Conflict(err.to_string())
-        }
+        ImportError::ProfileAllowsNoRelease { .. }
+        | ImportError::NotAnUpgrade { .. }
+        | ImportError::CutoffSatisfied { .. }
+        | ImportError::AlreadyDownloading => CiderError::Conflict(err.to_string()),
         // This crate may not name the provider's error type, so every provider
         // failure, an unknown TMDB id included, is one upstream 502.
         ImportError::Metadata(_)
@@ -118,6 +118,22 @@ mod test {
         assert!(
             matches!(&mapped, CiderError::BadRequest(message) if message == REASON),
             "a blocked egress target maps to a 400 carrying the guard's wording, got {mapped:?}",
+        );
+    }
+
+    #[test]
+    fn a_copy_already_downloading_answers_409() {
+        let mapped = map_import_error(ImportError::AlreadyDownloading);
+
+        assert_eq!(
+            (
+                409,
+                "this copy is already downloading for this title; search again once it has \
+                 finished or failed"
+                    .to_owned()
+            ),
+            (mapped.status().as_u16(), mapped.public_message()),
+            "a copy already downloading for its title answers 409 with the error's sentence",
         );
     }
 

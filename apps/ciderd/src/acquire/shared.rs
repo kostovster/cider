@@ -543,6 +543,24 @@ pub async fn refuse_copy(
     Ok(())
 }
 
+/// Refuse a release-list grab of `release_id` for `title` while that release
+/// has an open grab naming the same title.
+///
+/// # Errors
+/// [`ImportError::AlreadyDownloading`] while such a grab is open, or
+/// [`ImportError::Storage`] when the grabs could not be read.
+pub async fn refuse_a_copy_downloading(
+    storage: &Storage,
+    release_id: &str,
+    title: GrabTarget,
+) -> Result<(), ImportError> {
+    let open = storage
+        .grab_history()
+        .has_open_grab_of_release(title, release_id)
+        .await?;
+    (!open).then_some(()).ok_or(ImportError::AlreadyDownloading)
+}
+
 /// Refuse a search-missing run up front when egress-blocked rows leave no
 /// client that can be used taking a release sent as one of `transports`.
 ///

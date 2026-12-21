@@ -18,8 +18,8 @@ use cider_api::series_routes::port::{
     SeriesLibrary, SeriesPatch, SeriesRefresh, SeriesSource, SeriesWithCounts,
 };
 use cider_core::{
-    Episode, EpisodeDetail, EpisodeHistory, EpisodeIndex, LanguageCode, MediaType, QualityProfile,
-    Season, SeasonNumbers, Series, SeriesAlias, SeriesCandidate,
+    Episode, EpisodeDetail, EpisodeHistory, EpisodeIndex, GrabTargetKind, LanguageCode, MediaType,
+    QualityProfile, Season, SeasonNumbers, Series, SeriesAlias, SeriesCandidate,
     SeriesDetail as MetadataSeriesDetail, SeriesFull, SeriesStatus, TvdbId,
 };
 use cider_import::ImportError;
@@ -30,9 +30,9 @@ use cider_search::{
     SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AliasWrite, EpisodeWithFile, NewEpisode, NewSeason, NewSeasonWithEpisodes, NewSeries,
-    SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter, SeriesMetadataPatch, SeriesUpdate,
-    Storage,
+    AliasWrite, EpisodeWithFile, GrabTarget, NewEpisode, NewSeason, NewSeasonWithEpisodes,
+    NewSeries, SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter, SeriesMetadataPatch,
+    SeriesUpdate, Storage,
 };
 
 use super::TvCollaborators;
@@ -338,6 +338,12 @@ impl SeriesLibrary for TvCollaborators {
         let Some(series) = self.storage().series().by_id(series_id).await? else {
             return Ok(None);
         };
+        let title = GrabTarget {
+            kind: GrabTargetKind::Series,
+            id: series_id,
+        };
+        acquire::shared::refuse_a_copy_downloading(self.storage(), &release.release_id, title)
+            .await?;
         // Coverage is derived from the release title since the manual request
         // carries no scope, and it names the files the grab downloads.
         let coverage =
@@ -1771,8 +1777,8 @@ mod test {
         use cider_api::SearchMissingSummary;
         use cider_api::series_routes::port::{SearchScope, SeriesLibrary};
         use cider_core::{
-            EpisodeHistoryKind, GrabTargetKind, Language, LanguageCode, MediaType, ProfileLanguage,
-            QualityProfile, QualityTier, SeriesAlias, TrackerKind,
+            EpisodeHistoryKind, GrabStatus, GrabTargetKind, Language, LanguageCode, MediaType,
+            ProfileLanguage, QualityProfile, QualityTier, SeriesAlias, TrackerKind,
         };
         use cider_download::DownloadClientKind;
         use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
@@ -1780,8 +1786,8 @@ mod test {
         use cider_search::{AdapterCache, GrabRelease, IndexerFailureView, ReleaseSearchView};
         use cider_storage::test_util::{self, Placement, TestStorage, storage};
         use cider_storage::{
-            GrabTarget, NewEpisode, NewIndexer, NewQualityProfile, NewRootFolder, NewSeason,
-            NewSeries,
+            GrabTarget, NewEpisode, NewGrab, NewIndexer, NewQualityProfile, NewRootFolder,
+            NewSeason, NewSeries,
         };
         use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
         use cider_test_support::mocks::{
@@ -1789,7 +1795,9 @@ mod test {
             torznab_item,
         };
 
-        use crate::acquire::shared::test::{SOULSEEK_URL, recorded_clients, seed_client};
+        use crate::acquire::shared::test::{
+            SOULSEEK_URL, qbit_adds, recorded_clients, seed_client,
+        };
         use crate::tv::TvCollaborators;
 
         async fn bare_only_mock() -> MockServer {
@@ -2996,6 +3004,66 @@ mod test {
             assert!(
                 matches!(&err, ImportError::NoCapableClient { detail } if *detail == expected),
                 "the series grab names the client a magnet needs, got {err:?}",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn a_copy_already_downloading_for_its_series_is_refused() {
+            const MAGNET: &str = "magnet:?xt=urn:btih:xmendeadbeef";
+            let indexer = MockServer::start().await;
+            let (collaborators, series_id, _dir) = seed(&indexer, true).await;
+            let qbit =
+                cider_test_support::mocks::qbittorrent_mock("cider", ROUTED_EPISODE_TITLE, "/dl")
+                    .await;
+            let qbit_id = seed_client(
+                collaborators.storage(),
+                DownloadClientKind::Qbittorrent,
+                &qbit.uri(),
+            )
+            .await;
+            collaborators
+                .storage()
+                .grab_history()
+                .insert(&NewGrab {
+                    release_id: "rid".to_owned(),
+                    title: ROUTED_EPISODE_TITLE.to_owned(),
+                    indexer: None,
+                    download_client: qbit_id,
+                    external_id: Some("open".to_owned()),
+                    target: None,
+                    media_target: Some(GrabTarget {
+                        kind: GrabTargetKind::Series,
+                        id: series_id,
+                    }),
+                    status: GrabStatus::Grabbed,
+                    grabbed_at: 1,
+                })
+                .await
+                .expect("an open grab of the copy");
+            let release = GrabRelease {
+                release_id: "rid".to_owned(),
+                title: ROUTED_EPISODE_TITLE.to_owned(),
+                download_url: MAGNET.to_owned(),
+                indexer: None,
+            };
+
+            let err = collaborators
+                .grab(series_id, &release, Timestamp::now())
+                .await
+                .expect_err("the copy is already downloading for the series");
+
+            assert!(
+                matches!(err, ImportError::AlreadyDownloading),
+                "the grab is refused as already downloading, got {err:?}",
+            );
+            assert_eq!(
+                (0, vec![qbit_id]),
+                (
+                    qbit_adds(&qbit).await,
+                    recorded_clients(collaborators.storage()).await
+                ),
+                "nothing is pushed and no second grab row is recorded",
             );
             collaborators.storage().close().await;
         }

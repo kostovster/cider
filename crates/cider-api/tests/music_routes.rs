@@ -2450,6 +2450,37 @@ async fn no_accepting_client_is_a_400_on_every_grab_route() {
     h.close().await;
 }
 
+#[tokio::test]
+async fn a_copy_already_downloading_for_the_album_is_a_409_naming_why() {
+    let library = Arc::new(
+        FakeArtistLibrary::default()
+            .seed_album(1, 5, album(5, 1, ReleaseType::Album, true))
+            .seed_error(ImportError::AlreadyDownloading),
+    );
+    let h = harness(library).await;
+    let (status, body) = h
+        .send(
+            "POST",
+            "/api/artists/1/albums/5/grab",
+            Some(json!({
+                "release_id": "rid",
+                "title": "Pink.Floyd.Animals.FLAC",
+                "download_url": "magnet:?xt=urn:btih:rid"
+            })),
+        )
+        .await;
+    assert_eq!(
+        (
+            StatusCode::CONFLICT,
+            "this copy is already downloading for this title; search again once it has finished \
+             or failed"
+        ),
+        (status, body["message"].as_str().expect("message")),
+        "a copy already downloading for the album answers 409 saying why",
+    );
+    h.close().await;
+}
+
 // The text every grab route answers when no enabled download client accepts the release: here, a magnet with no qBittorrent client enabled.
 fn no_accepting_client_detail() -> String {
     cider_search::unserviceable_release_message(

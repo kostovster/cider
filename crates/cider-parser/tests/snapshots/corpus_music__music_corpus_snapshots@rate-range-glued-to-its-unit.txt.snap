@@ -1,0 +1,22 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Artist - Album (2010) [192-320kbps]"
+input_file: crates/cider-parser/tests/corpus/music/rate-range-glued-to-its-unit.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    bitrate: Some(
+        Variable,
+    ),
+    release_group: Some(
+        "192-320kbps",
+    ),
+    year: Some(
+        2010,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}

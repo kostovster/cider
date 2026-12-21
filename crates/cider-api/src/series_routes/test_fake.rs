@@ -45,6 +45,7 @@ pub struct FakeSeriesLibrary {
     last_calendar: Mutex<Option<CalendarCall>>,
     grabbed: Mutex<Vec<(i64, GrabRelease)>>,
     grab_refusal: Mutex<Option<String>>,
+    copy_downloading: Mutex<bool>,
     refresh_counts: Mutex<(u32, u32)>,
     alias_refusal: Mutex<Option<AliasRefusal>>,
     // A search-missing waits for a permit; each start and end is reported as `search 7`, `done 7`.
@@ -162,6 +163,11 @@ impl FakeSeriesLibrary {
     #[must_use]
     pub fn refuse_grabs(self, detail: String) -> Self {
         *self.grab_refusal.lock().expect("lock") = Some(detail);
+        self
+    }
+    #[must_use]
+    pub fn refuse_grabs_as_downloading(self) -> Self {
+        *self.copy_downloading.lock().expect("lock") = true;
         self
     }
     pub fn grabbed(&self) -> Vec<(i64, GrabRelease)> {
@@ -371,6 +377,9 @@ impl SeriesLibrary for FakeSeriesLibrary {
         release: &GrabRelease,
         _now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
+        if *self.copy_downloading.lock().expect("lock") {
+            return Err(ImportError::AlreadyDownloading);
+        }
         let refusal = self.grab_refusal.lock().expect("lock").clone();
         let known = self.series.lock().expect("lock").contains_key(&series_id)
             || self.details.lock().expect("lock").contains_key(&series_id);
