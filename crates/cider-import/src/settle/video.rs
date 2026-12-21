@@ -9,7 +9,9 @@ use std::future::Future;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use cider_core::{EpisodeFile, MediaType, Movie, MovieFile, QualityProfile, QualityTier, Series};
+use cider_core::{
+    BetterCopy, EpisodeFile, MediaType, Movie, MovieFile, QualityProfile, QualityTier, Series,
+};
 use cider_storage::{
     CopySettled, EpisodeCopyChange, EpisodeRelocation, HeldEpisodeFile, MovieCopyChange,
     MovieRelocation, NewEpisodeFile, NewEpisodeImport, NewMovieFile, SettledEpisodeCopy,
@@ -267,6 +269,24 @@ where
     held.iter()
         .filter(|row| !is_extra(Path::new(row.path())))
         .map(|row| settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path())))
+}
+
+/// The better copy `episode` may take under `profile` over the files of `held`
+/// that back it, weighed as an import of that episode alone weighs them;
+/// `None` when it keeps them.
+pub fn episode_better_copy(
+    profile: &QualityProfile,
+    held: &[HeldEpisodeFile],
+    episode: i64,
+) -> Option<BetterCopy> {
+    let backing: Vec<HeldEpisodeFile> = held
+        .iter()
+        .filter(|file| file.episodes.contains(&episode))
+        .cloned()
+        .collect();
+    profile
+        .best_held(held_tiers(&backing))
+        .and_then(|best| profile.better_copy(best).ok())
 }
 
 /// The `copy_settled` events of a file landed at `landed`: one `replaced` per
@@ -1270,16 +1290,17 @@ mod test {
     use std::path::{Path, PathBuf};
 
     use cider_core::{
-        MediaType, ProfileLanguage, QualityProfile, QualityTier, SeriesStatus, TvdbId,
+        EpisodeFile, MediaType, ProfileLanguage, QualityProfile, QualityTier, SeriesStatus, TvdbId,
     };
     use cider_storage::test_util::{TestStorage, at, storage};
     use cider_storage::{
-        NewEpisode, NewEpisodeFile, NewQualityProfile, NewRootFolder, NewSeason, NewSeries, Storage,
+        HeldEpisodeFile, NewEpisode, NewEpisodeFile, NewQualityProfile, NewRootFolder, NewSeason,
+        NewSeries, Storage,
     };
 
     use crate::place::{Destination, TitleFolder};
 
-    use super::{is_extra, season_files};
+    use super::{episode_better_copy, is_extra, season_files};
 
     // B's files are newer than A's, and both folders hold two of the season's
     // episodes: the tie goes to the folder of the season's first episode.
@@ -1327,6 +1348,67 @@ mod test {
         ] {
             assert_eq!(extra, is_extra(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn an_episode_is_weighed_by_the_files_that_back_it_alone() {
+        let order = [
+            QualityTier::WebDl2160p,
+            QualityTier::BluRay1080p,
+            QualityTier::WebDl1080p,
+        ];
+        let profile = QualityProfile {
+            name: "4K".to_owned(),
+            media_type: MediaType::Tv,
+            allowed: order.iter().copied().collect(),
+            preferred_order: order.to_vec(),
+            upgrade_allowed: true,
+            cutoff: QualityTier::WebDl2160p,
+            language: ProfileLanguage::Any,
+        };
+        let held = |id, name: &str, quality, episodes: &[i64]| HeldEpisodeFile {
+            file: EpisodeFile {
+                id,
+                path: format!("/data/tv/Show/Season 01/{name}"),
+                size_bytes: 1,
+                quality,
+                parsed: None,
+                imported_at: at(1),
+                grab_id: None,
+            },
+            episodes: episodes.iter().copied().collect(),
+        };
+        let files = [
+            held(
+                1,
+                "Show - S01E01-E02 - WEBDL-1080p.mkv",
+                Some(QualityTier::WebDl1080p),
+                &[1, 2],
+            ),
+            held(
+                2,
+                "Show - S01E02 - WEBDL-2160p.mkv",
+                Some(QualityTier::WebDl2160p),
+                &[2],
+            ),
+            held(3, "Show - S01E03.mkv", None, &[3]),
+        ];
+
+        assert_eq!(
+            [
+                Some(
+                    profile
+                        .better_copy(QualityTier::WebDl1080p)
+                        .expect("a 4K copy is better than WEB-DL 1080p")
+                ),
+                None,
+                None,
+                None,
+            ],
+            [1, 2, 3, 4].map(|episode| episode_better_copy(&profile, &files, episode)),
+            "E1 may take a copy better than the shared 1080p file; E2 holds its own 4K file at \
+             the cutoff; E3's file is of no tier the profile ranks; E4 holds nothing",
+        );
     }
 
     async fn season_of_four(storage: &Storage) -> (i64, [i64; 4]) {
