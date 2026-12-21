@@ -34,7 +34,8 @@ use cider_events::{
 use cider_mediaserver::LibraryNotifier;
 use cider_parser::{EpisodeName, EpisodeNumbers, parse};
 use cider_storage::{
-    CopySettled, EpisodeFailure, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, Storage,
+    CopySettled, EpisodeFailure, HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport,
+    RecordedEpisodeImport, Storage,
 };
 
 use crate::AdoptionLock;
@@ -42,7 +43,7 @@ use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::landing::{self, CollisionVerdict, DestinationRecord};
 use crate::naming::episode_destination_path;
-use crate::place::{Destination, TitleFolder};
+use crate::place::Destination;
 use crate::reference;
 use crate::settle;
 use crate::settle::video::{self, EpisodeClaim, EpisodeCopies};
@@ -87,13 +88,14 @@ pub enum TvImportOutcome {
         /// The episode ids the file was attached to.
         episode_ids: Vec<i64>,
     },
-    /// An existing lower-quality file was replaced for the matched episode(s).
+    /// A better copy replaced held files of the matched episode(s); a replaced
+    /// file that also backs another episode keeps that episode.
     Upgraded {
         /// The stored episode-file row for the new file.
         file: EpisodeFile,
         /// The episode ids the new file was attached to.
         episode_ids: Vec<i64>,
-        /// The tier the replaced file had, when it was classified.
+        /// The best tier among the replaced files, when it was classified.
         previous_quality: Option<QualityTier>,
     },
     /// The destination existed with byte-identical content; the re-import was an
@@ -435,40 +437,26 @@ impl<'a> TvImportPipeline<'a> {
         Ok(self.announce(&arriving, landed).await)
     }
 
-    // The title's files are read on the turn, so the gate and the judge see
-    // what a settle that held it left.
+    // The title's files are read on the turn, so the gate and the replacement
+    // see what a settle that held it left.
     async fn land(
         &self,
         arriving: &Arriving<'_>,
         profile: QualityProfile,
     ) -> Result<Landed, ImportError> {
-        let found = series_landing(
+        let destination = series_destination(
             self.storage,
             arriving.series,
             arriving.season,
             arriving.scheme,
         )
         .await?;
-        let episodes: BTreeSet<i64> = arriving.episode_ids.iter().copied().collect();
-        let mut held = Vec::new();
-        let mut same_set = Vec::new();
-        for held_file in video::held_outside_extras(self.storage, arriving.episode_ids).await? {
-            if held_file.backs_exactly(&episodes) {
-                same_set.push(held_file.file.clone());
-            }
-            held.push(held_file.file);
-        }
         let arrival = Arrival {
-            source: arriving.source,
             quality: arriving.quality,
             profile,
-            held,
-            same_set,
-            roots: found.roots,
-            home: found.home,
-            episodes,
+            held: video::held_outside_extras(self.storage, arriving.episode_ids).await?,
+            episodes: arriving.episode_ids.iter().copied().collect(),
         };
-        let destination = found.destination;
         let at_destination = if fs::exists(&destination).await? {
             Some(self.collision(&arriving.collision(&destination)).await?)
         } else {
@@ -478,15 +466,12 @@ impl<'a> TvImportPipeline<'a> {
             (Some(AtDestination::Settled(outcome)), _) => Ok(Landed::Settled(outcome)),
             (Some(AtDestination::TakeOver), refusal) => {
                 // A file a stopped pass placed that the gate now refuses is
-                // recorded beside the held files, judged against none.
-                let judged = match refusal {
-                    Some(_refusal) => Judged {
-                        beside: arrival.held,
-                        ..Judged::default()
-                    },
-                    None => arrival.judged().await?,
+                // recorded beside the held files, replacing none.
+                let supersession = match refusal {
+                    Some(_refusal) => arrival.beside_held(),
+                    None => arrival.supersession(),
                 };
-                self.record_landed(&arriving.request(&destination, &judged))
+                self.record_landed(&arriving.request(&destination, &supersession))
                     .await
                     .map(Landed::Recorded)
             }
@@ -495,8 +480,8 @@ impl<'a> TvImportPipeline<'a> {
                 reason: refusal.into(),
             })),
             (None, None) => {
-                let judged = arrival.judged().await?;
-                self.land_file(&arriving.request(&destination, &judged))
+                let supersession = arrival.supersession();
+                self.land_file(&arriving.request(&destination, &supersession))
                     .await
             }
         }
@@ -559,8 +544,9 @@ impl<'a> TvImportPipeline<'a> {
         let stored = persisted.file;
 
         // A row removed while the upgrade copied (an operator delete keeping the
-        // file) leaves its file alone: it is no longer the upgrade's.
-        for previous in &request.judged.superseded {
+        // file) leaves its file alone: it is no longer the upgrade's. A file
+        // only unlinked still backs another episode and is never deleted.
+        for previous in &request.supersession.superseded {
             if persisted.removed_superseded_ids.contains(&previous.id) {
                 landing::delete_superseded(
                     self.storage,
@@ -580,7 +566,7 @@ impl<'a> TvImportPipeline<'a> {
 
         let landed_as = if request.is_upgrade() {
             LandedAs::Upgraded {
-                previous_quality: request.judged.previous_quality,
+                previous_quality: request.supersession.previous_quality,
             }
         } else {
             LandedAs::Imported
@@ -596,7 +582,7 @@ impl<'a> TvImportPipeline<'a> {
         request: &LandRequest<'_>,
         size_bytes: u64,
     ) -> Result<RecordedEpisodeImport, ImportError> {
-        let settled = request.judged.settled(request.destination);
+        let settled = request.supersession.settled(request.destination);
         let import = NewEpisodeImport {
             file: NewEpisodeFile {
                 path: request.destination.display().to_string(),
@@ -607,9 +593,9 @@ impl<'a> TvImportPipeline<'a> {
                 grab_id: request.grab_id,
             },
             episode_ids: request.episode_ids,
-            replaced_episode_ids: &request.judged.replaced_episode_ids,
-            superseded: &request.judged.superseded,
-            unlinked: &[],
+            replaced_episode_ids: &request.supersession.replaced_episode_ids,
+            superseded: &request.supersession.superseded,
+            unlinked: &request.supersession.unlinked,
             monitors_landed: request.monitors_landed,
             settled: &settled,
         };
@@ -797,7 +783,7 @@ impl<'a> TvImportPipeline<'a> {
                         source: file,
                         destination: file,
                         quality: video::adopted_tier(file),
-                        judged: &Judged::default(),
+                        supersession: &Supersession::default(),
                         grab_id: None,
                         monitors_landed: true,
                         now,
@@ -931,7 +917,7 @@ struct LandRequest<'a> {
     source: &'a Path,
     destination: &'a Path,
     quality: QualityTier,
-    judged: &'a Judged,
+    supersession: &'a Supersession,
     grab_id: Option<i64>,
     // Whether the transaction that records the file also monitors each episode it backs, the season holding it, and that season's episodes airing after `now`.
     monitors_landed: bool,
@@ -939,8 +925,8 @@ struct LandRequest<'a> {
 }
 
 impl LandRequest<'_> {
-    const fn is_upgrade(&self) -> bool {
-        !self.judged.superseded.is_empty()
+    fn is_upgrade(&self) -> bool {
+        !self.supersession.replaced_episode_ids.is_empty()
     }
 }
 
@@ -980,7 +966,11 @@ impl<'a> Arriving<'a> {
         }
     }
 
-    const fn request(self, destination: &'a Path, judged: &'a Judged) -> LandRequest<'a> {
+    const fn request(
+        self,
+        destination: &'a Path,
+        supersession: &'a Supersession,
+    ) -> LandRequest<'a> {
         LandRequest {
             series: self.series,
             season: self.season,
@@ -989,7 +979,7 @@ impl<'a> Arriving<'a> {
             source: self.source,
             destination,
             quality: self.quality,
-            judged,
+            supersession,
             grab_id: self.grab_id,
             monitors_landed: false,
             now: self.now,
@@ -1008,17 +998,11 @@ struct Recorded {
 }
 
 enum LandedAs {
-    // `previous_quality` is the replaced file's, when it recorded a tier.
+    // `previous_quality` is the best tier among the replaced files.
     Upgraded {
         previous_quality: Option<QualityTier>,
     },
     Imported,
-}
-
-struct SeriesLanding {
-    roots: Vec<PathBuf>,
-    home: Option<TitleFolder>,
-    destination: PathBuf,
 }
 
 enum AtDestination {
@@ -1028,62 +1012,69 @@ enum AtDestination {
     TakeOver,
 }
 
-struct Arrival<'a> {
-    source: &'a Path,
+// The files the landing's episodes hold outside any extras folder, read on the
+// adoption turn, each with every episode it backs.
+struct Arrival {
     quality: QualityTier,
     profile: QualityProfile,
-    held: Vec<EpisodeFile>,
-    same_set: Vec<EpisodeFile>,
-    roots: Vec<PathBuf>,
-    home: Option<TitleFolder>,
+    held: Vec<HeldEpisodeFile>,
     episodes: BTreeSet<i64>,
 }
 
-impl Arrival<'_> {
+impl Arrival {
     fn refusal(&self) -> Option<landing::RejectImport> {
         landing::upgrade_decision(self.quality, video::held_tiers(&self.held), &self.profile)
     }
 
-    async fn judged(self) -> Result<Judged, ImportError> {
-        if self.held.is_empty() {
-            return Ok(Judged::default());
+    fn beside_held(self) -> Supersession {
+        Supersession {
+            beside: self.held.into_iter().map(|held| held.file).collect(),
+            ..Supersession::default()
         }
-        let videos = video::HeldVideos::read(
-            MediaType::Tv,
-            self.roots,
-            self.home,
-            self.profile,
-            self.same_set,
-        )
-        .await?;
-        Ok(match videos.replaced_by(self.source, self.quality).await? {
-            Some(replaced) => Judged {
-                superseded: vec![replaced.clone()],
-                replaced_episode_ids: self.episodes,
-                previous_quality: replaced.quality,
-                beside: Vec::new(),
-            },
-            None => Judged {
-                beside: self.held,
-                ..Judged::default()
-            },
-        })
+    }
+
+    // The copy the gate admitted replaces every held file the profile ranks: a
+    // file backing only the landing's episodes goes, a file also backing
+    // another episode only loses its links to them.
+    fn supersession(self) -> Supersession {
+        let replacing = video::Replacing::of(self.held, &self.profile);
+        let previous_quality = replacing.previous_quality(&self.profile);
+        let replaced_episode_ids = replacing
+            .replaced
+            .iter()
+            .flat_map(|held| held.episodes.intersection(&self.episodes).copied())
+            .collect();
+        let (superseded, unlinked): (Vec<HeldEpisodeFile>, Vec<HeldEpisodeFile>) = replacing
+            .replaced
+            .into_iter()
+            .partition(|held| held.backs_only(&self.episodes));
+        Supersession {
+            superseded: superseded.into_iter().map(|held| held.file).collect(),
+            unlinked: unlinked.into_iter().map(|held| held.file).collect(),
+            replaced_episode_ids,
+            previous_quality,
+            beside: replacing.beside.into_iter().map(|held| held.file).collect(),
+        }
     }
 }
 
-// What a landing changes beside its episodes' held files: the one it replaces
-// (deleted, row and file, once the new file lands), the episodes whose history
-// therefore reads upgraded and the replaced file's quality, or the held files
-// it lands beside, which stay.
+// What a landing changes beside its episodes' held files: the replaced files
+// backing only its episodes (deleted, row and file, once the new file lands),
+// the replaced files also backing another episode (unlinked from its episodes,
+// kept), the episodes whose history therefore reads upgraded and the best
+// replaced tier, and the held files it lands beside, which stay.
 #[derive(Default)]
-struct Judged {
+struct Supersession {
     superseded: Vec<EpisodeFile>,
+    unlinked: Vec<EpisodeFile>,
     replaced_episode_ids: BTreeSet<i64>,
     previous_quality: Option<QualityTier>,
     beside: Vec<EpisodeFile>,
 }
 
-impl Judged {
+impl Supersession {
+    // An unlinked file is still on disk and keeps its other episodes, so it
+    // has no copy_settled event.
     fn settled(&self, destination: &Path) -> Vec<CopySettled> {
         video::landing_events(destination, &self.superseded, &self.beside)
     }
@@ -1160,12 +1151,12 @@ fn single_episode_title(episodes: &[Episode]) -> Option<String> {
 
 // A series holding files lands in their folder and its season's folder, so
 // an import never splits a title the scan gathered; else the scheme's.
-async fn series_landing(
+async fn series_destination(
     storage: &Storage,
     series: &Series,
     season: u16,
     scheme: &Path,
-) -> Result<SeriesLanding, ImportError> {
+) -> Result<PathBuf, ImportError> {
     let roots = storage.root_folders().paths_for(MediaType::Tv).await?;
     let home = video::series_home(storage, series, &roots).await?;
     let destination = match &home {
@@ -1177,13 +1168,7 @@ async fn series_landing(
         None if fs::path_within_limit(scheme) => Ok(scheme.to_path_buf()),
         None => Err(scheme.to_path_buf()),
     };
-    destination
-        .map(|destination| SeriesLanding {
-            roots,
-            home,
-            destination,
-        })
-        .map_err(|overlong| landing::too_long(&overlong))
+    destination.map_err(|overlong| landing::too_long(&overlong))
 }
 
 // Judged against no episode, a name is the episodes it numbers.
@@ -1206,7 +1191,7 @@ mod test {
     use jiff::Timestamp;
 
     use super::{
-        HeldFileKept, Judged, LandRequest, TvImportOutcome, TvImportPipeline, series_named_by,
+        HeldFileKept, LandRequest, Supersession, TvImportOutcome, TvImportPipeline, series_named_by,
     };
     use crate::AdoptionLock;
 
@@ -1340,8 +1325,9 @@ mod test {
                 source: &source,
                 destination: &destination,
                 quality: QualityTier::WebDl1080p,
-                judged: &Judged {
+                supersession: &Supersession {
                     superseded: vec![superseded.clone()],
+                    unlinked: Vec::new(),
                     replaced_episode_ids: BTreeSet::from([episode.id]),
                     previous_quality: None,
                     beside: Vec::new(),

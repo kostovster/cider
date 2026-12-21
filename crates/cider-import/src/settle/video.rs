@@ -2,9 +2,7 @@
 //! or episode set already holds: a copy as good or worse is deleted, a better
 //! copy replaces the held file, any other version is recorded beside it, and a
 //! kept copy takes the scheme's name in the title's folder when it is free. A
-//! movie import's better copy replaces every held file the profile ranks; a TV
-//! import judges a download's better file against the held files as the settle
-//! does.
+//! movie or TV import's better copy replaces every held file the profile ranks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -250,6 +248,16 @@ impl VideoRow for EpisodeFile {
     }
 }
 
+impl VideoRow for HeldEpisodeFile {
+    fn path(&self) -> &str {
+        self.file.path()
+    }
+
+    fn recorded_tier(&self) -> QualityTier {
+        self.file.recorded_tier()
+    }
+}
+
 /// The tiers an import's upgrade gate reads `held` at, the rows in an extras
 /// folder left out.
 pub fn held_tiers<Row>(held: &[Row]) -> impl Iterator<Item = QualityTier> + use<'_, Row>
@@ -308,77 +316,6 @@ where
     /// when none is replaced.
     pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
         profile.best_held(held_tiers(&self.replaced))
-    }
-}
-
-/// A title's held video files, as an import judges a download's better file
-/// against each of them.
-pub struct HeldVideos<Row> {
-    disk: Disk,
-    profile: QualityProfile,
-    held: Vec<(Row, SlotCopy)>,
-}
-
-impl<Row> HeldVideos<Row>
-where
-    Row: VideoRow,
-{
-    /// Read `judged`, the files a download's file may hold the content of, in
-    /// `home`, the title's folder among the `roots` of `media`.
-    ///
-    /// # Errors
-    /// [`ImportError`] when a file read fails.
-    pub async fn read(
-        media: MediaType,
-        roots: Vec<PathBuf>,
-        home: Option<TitleFolder>,
-        profile: QualityProfile,
-        judged: Vec<Row>,
-    ) -> Result<Self, ImportError> {
-        let disk = Disk { media, roots, home };
-        let mut held = Vec::with_capacity(judged.len());
-        for row in judged {
-            let path = PathBuf::from(row.path());
-            if let Some(copy) = disk.copy(&path, Some(row.recorded_tier())).await? {
-                held.push((row, copy));
-            }
-        }
-        Ok(Self {
-            disk,
-            profile,
-            held,
-        })
-    }
-
-    /// The held file `source`, a download's file of `tier`, is a better copy
-    /// of; `None` when it holds other content than every one. `tier` ranks
-    /// above every held file's effective tier.
-    ///
-    /// # Errors
-    /// [`ImportError`] when the file read fails.
-    pub async fn replaced_by(
-        &self,
-        source: &Path,
-        tier: QualityTier,
-    ) -> Result<Option<&Row>, ImportError> {
-        debug_assert!(
-            self.held.iter().all(|(_row, held)| {
-                landing::preference_rank(tier, &self.profile)
-                    < landing::preference_rank(held.tier, &self.profile)
-            }),
-            "precondition: the download ranks above every held file",
-        );
-        let candidate = self.disk.copy(source, Some(tier)).await?;
-        let held = self.held.iter().map(|(_row, copy)| copy);
-        Ok(
-            match candidate.map(|candidate| Verdict::of(&candidate, held, &self.profile)) {
-                Some(Verdict::Replaces(replaced)) => Some(&self.held[replaced].0),
-                Some(Verdict::Distinct) | None => None,
-                Some(Verdict::Redundant(_kept)) => {
-                    unreachable!("invariant: a better tier than every held file is never redundant")
-                }
-            },
-        )
     }
 }
 

@@ -2319,7 +2319,7 @@ async fn import_episode(
 }
 
 #[tokio::test]
-async fn an_episode_upgrade_of_another_length_keeps_the_replaced_file() {
+async fn a_better_episode_copy_of_another_length_replaces_the_held_file() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = TempDir::new().expect("library");
     let series = seed_upgradable_series(&storage, library.path()).await;
@@ -2337,29 +2337,26 @@ async fn an_episode_upgrade_of_another_length_keeps_the_replaced_file() {
     let outcome = import_episode(&storage, &client).await.expect("import");
 
     let landed = episode_scheme(library.path(), 1, QualityTier::BluRay1080p);
-    let mut both = vec![
-        (text(&held), Some(QualityTier::WebDl720p)),
-        (text(&landed), Some(QualityTier::BluRay1080p)),
-    ];
-    both.sort();
     let episode = episode_id(&storage, &series, 1).await;
     assert_eq!(
         (
-            true,
-            both,
-            true,
-            vec![event(
-                "kept_beside",
-                &[("from", &landed), ("beside", &held)]
-            )],
+            Some(Some(QualityTier::WebDl720p)),
+            vec![(text(&landed), Some(QualityTier::BluRay1080p))],
+            false,
+            vec![event("replaced", &[("from", &held), ("kept", &landed)])],
         ),
         (
-            matches!(outcome, TvImportOutcome::Imported { .. }),
+            match &outcome {
+                TvImportOutcome::Upgraded {
+                    previous_quality, ..
+                } => Some(*previous_quality),
+                _ => None,
+            },
             episode_files(&storage, &series, 1).await,
             held.exists(),
             settled_events(&storage, "episode", episode).await,
         ),
-        "a better episode file of another length lands beside the held one: {outcome:?}",
+        "a better episode file of another length replaces the held one: {outcome:?}",
     );
 }
 
@@ -2378,15 +2375,15 @@ async fn an_episode_upgrade_lands_in_the_folder_the_series_already_uses() {
 
     let scheme = episode_scheme(library.path(), 1, QualityTier::BluRay1080p);
     let landed = season.join(scheme.file_name().expect("a name"));
-    let mut both = vec![text(&held), text(&landed)];
-    both.sort();
     assert_eq!(
-        (both, false),
+        (vec![text(&landed)], false, false),
         (
             episode_paths(&storage, &series, 1).await,
+            held.exists(),
             library.path().join("Show").exists(),
         ),
-        "the download lands in the season folder the series' files use: {outcome:?}",
+        "the download lands in the season folder the series' files use and replaces the \
+         held file: {outcome:?}",
     );
 }
 

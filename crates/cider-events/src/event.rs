@@ -208,9 +208,9 @@ pub struct EpisodeUpgraded {
     pub season: u16,
     /// Episode numbers the file backs.
     pub episodes: Vec<u16>,
-    /// The new file that replaced the previous one.
+    /// The new file that replaced the held ones.
     pub file: EpisodeFilePayload,
-    /// Quality tier the file being replaced had, when it was classified.
+    /// The best quality tier among the replaced files, when it was classified.
     #[schema(value_type = Option<String>)]
     pub previous_quality: Option<QualityTier>,
 }

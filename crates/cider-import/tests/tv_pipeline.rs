@@ -1261,7 +1261,7 @@ async fn seed_existing_file(
 }
 
 #[tokio::test]
-async fn a_multi_episode_file_lands_beside_each_episodes_own_file() {
+async fn a_two_episode_file_replaces_both_single_episode_files() {
     let TestStorage { storage, dir: _db } = storage().await;
     let lib = TempDir::new().expect("library dir");
     let root_path = lib.path().to_string_lossy().into_owned();
@@ -1281,7 +1281,7 @@ async fn a_multi_episode_file_lands_beside_each_episodes_own_file() {
     write_video(Path::new(&old_a), "old E07");
     write_video(Path::new(&old_b), "old E08");
 
-    // Incoming single 1080p file covering BOTH E07 and E08, of the same length.
+    // Incoming single 1080p file covering BOTH E07 and E08.
     let release = "Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GROUP";
     let (_dl, content_path) = staged_video_download(release, &[&format!("{release}.mkv")]);
     let client = FakeDownloadClient::completed("hash-multi-upg", release, content_path);
@@ -1292,41 +1292,60 @@ async fn a_multi_episode_file_lands_beside_each_episodes_own_file() {
         .on_download_complete(&client, "hash-multi-upg", None, at(6_000))
         .await
         .expect("import");
-    assert_eq!(1, outcomes.len());
-    let TvImportOutcome::Imported {
-        file, episode_ids, ..
-    } = &outcomes[0]
+    let [
+        TvImportOutcome::Upgraded {
+            file,
+            previous_quality,
+            ..
+        },
+    ] = outcomes.as_slice()
     else {
-        panic!("expected Imported, got {:?}", outcomes[0]);
+        panic!("the two-episode file replaces both episodes' files: {outcomes:?}");
     };
-    assert_eq!(2, episode_ids.len(), "the new file backs both episodes");
 
-    // A file of two episodes is never the same content as one episode's file,
-    // so both old files stay, on disk and recorded, beside the new one.
-    let beside = |old: &str| {
-        let mut both = vec![old.to_owned(), file.path.clone()];
-        both.sort();
-        both
-    };
     assert_eq!(
-        ((true, true), beside(&old_a), beside(&old_b)),
         (
+            Some(QualityTier::WebDl720p),
+            (false, false),
+            vec![file.path.clone()],
+            vec![file.path.clone()],
+            (
+                vec![EpisodeHistoryKind::Upgraded],
+                vec![EpisodeHistoryKind::Upgraded]
+            ),
+        ),
+        (
+            *previous_quality,
             (
                 PathBuf::from(&old_a).exists(),
                 PathBuf::from(&old_b).exists()
             ),
             sorted_paths(storage.episode_files().for_episode(ep7).await.expect("e7")),
             sorted_paths(storage.episode_files().for_episode(ep8).await.expect("e8")),
+            (
+                history_kinds(&storage, ep7).await,
+                history_kinds(&storage, ep8).await
+            ),
         ),
-        "each episode keeps its own file beside the new two-episode file",
+        "the two-episode file replaces each episode's own file, which is deleted",
     );
     storage.close().await;
 }
 
-// E07's file backs E07 alone, so it is never the same content as an E07-E08
-// file: the pack file lands beside it, and neither episode's row reads upgraded.
+// Newest first.
+async fn history_kinds(storage: &Storage, episode_id: i64) -> Vec<EpisodeHistoryKind> {
+    storage
+        .episode_history()
+        .by_episode(episode_id)
+        .await
+        .expect("history reads")
+        .into_iter()
+        .map(|row| row.kind)
+        .collect()
+}
+
 #[tokio::test]
-async fn a_pack_file_spanning_a_filed_and_a_file_less_episode_lands_beside_the_filed_ones_file() {
+async fn a_pack_file_spanning_a_filed_and_a_file_less_episode_replaces_the_filed_ones_file() {
     let TestStorage { storage, dir: _db } = storage().await;
     let lib = TempDir::new().expect("library dir");
     let root_path = lib.path().to_string_lossy().into_owned();
@@ -1351,44 +1370,28 @@ async fn a_pack_file_spanning_a_filed_and_a_file_less_episode_lands_beside_the_f
         .on_download_complete(&client, "hash-pack-mixed", None, at(6_000))
         .await
         .expect("import");
-    assert!(
-        matches!(outcomes.as_slice(), [TvImportOutcome::Imported { .. }]),
-        "the file lands beside E07's file: {outcomes:?}",
-    );
-    let kinds =
-        |history: Vec<EpisodeHistory>| history.into_iter().map(|row| row.kind).collect::<Vec<_>>();
+
     assert_eq!(
-        (true, vec![EpisodeHistoryKind::Imported]),
         (
+            true,
+            false,
+            vec![EpisodeHistoryKind::Upgraded],
+            vec![EpisodeHistoryKind::Imported],
+        ),
+        (
+            matches!(outcomes.as_slice(), [TvImportOutcome::Upgraded { .. }]),
             PathBuf::from(&old_e07).exists(),
-            kinds(
-                storage
-                    .episode_history()
-                    .by_episode(ep7)
-                    .await
-                    .expect("E07's history reads")
-            ),
+            history_kinds(&storage, ep7).await,
+            history_kinds(&storage, ep8).await,
         ),
-        "E07's file stays, so its row reads imported",
-    );
-    assert_eq!(
-        vec![EpisodeHistoryKind::Imported],
-        kinds(
-            storage
-                .episode_history()
-                .by_episode(ep8)
-                .await
-                .expect("E08's history reads")
-        ),
-        "E08 had no file before, so its row reads imported, not upgraded",
+        "the pack file replaces E07's file, so E07 reads upgraded and E08, which held no \
+         file, imported: {outcomes:?}",
     );
     storage.close().await;
 }
 
-// A file shared with E09 is never the same content as an E07-E08 file, so the
-// better file lands beside it: the shared file is NOT deleted and E09 keeps it.
 #[tokio::test]
-async fn a_better_file_lands_beside_a_held_file_shared_beyond_its_episodes() {
+async fn a_better_file_keeps_a_held_file_shared_beyond_its_episodes_for_the_other_episode() {
     let TestStorage { storage, dir: _db } = storage().await;
     let lib = TempDir::new().expect("library dir");
     let root_path = lib.path().to_string_lossy().into_owned();
@@ -1415,26 +1418,33 @@ async fn a_better_file_lands_beside_a_held_file_shared_beyond_its_episodes() {
         .on_download_complete(&client, "hash-shared", None, at(6_000))
         .await
         .expect("the better file lands");
-    let [TvImportOutcome::Imported { file, .. }] = outcomes.as_slice() else {
-        panic!("the better file lands beside the shared one: {outcomes:?}");
+    let [TvImportOutcome::Upgraded { file, .. }] = outcomes.as_slice() else {
+        panic!("the better file replaces E08's shared file: {outcomes:?}");
     };
-    let mut both = vec![shared.clone(), file.path.clone()];
-    both.sort();
     assert_eq!(
-        (true, vec![shared.clone()], both, vec![file.path.clone()]),
+        (
+            true,
+            vec![shared.clone()],
+            vec![file.path.clone()],
+            vec![file.path.clone()],
+            vec![EpisodeHistoryKind::Upgraded],
+            vec![EpisodeHistoryKind::Imported],
+        ),
         (
             PathBuf::from(&shared).exists(),
             sorted_paths(storage.episode_files().for_episode(ep9).await.expect("e9")),
             sorted_paths(storage.episode_files().for_episode(ep8).await.expect("e8")),
             sorted_paths(storage.episode_files().for_episode(ep7).await.expect("e7")),
+            history_kinds(&storage, ep8).await,
+            history_kinds(&storage, ep7).await,
         ),
-        "the shared file stays on disk and backs E08 and E09; the better file backs E07 and E08",
+        "the shared file stays on disk and keeps E09; E07 and E08 have only the better file",
     );
     storage.close().await;
 }
 
 #[tokio::test]
-async fn a_two_episode_upgrade_replaces_the_held_file_of_its_episodes_only() {
+async fn a_two_episode_upgrade_replaces_every_held_file_within_its_episodes() {
     let TestStorage { storage, dir: _db } = storage().await;
     let lib = TempDir::new().expect("library dir");
     let root_path = lib.path().to_string_lossy().into_owned();
@@ -1469,15 +1479,13 @@ async fn a_two_episode_upgrade_replaces_the_held_file_of_its_episodes_only() {
         },
     ] = outcomes.as_slice()
     else {
-        panic!("the better file replaces the E07-E08 file: {outcomes:?}");
+        panic!("the better file replaces the E07-E08 file and E07's own: {outcomes:?}");
     };
-    let mut e07 = vec![single.clone(), file.path.clone()];
-    e07.sort();
     assert_eq!(
         (
             Some(QualityTier::WebDl720p),
-            (false, true),
-            e07,
+            (false, false),
+            vec![file.path.clone()],
             vec![file.path.clone()],
         ),
         (
@@ -1489,7 +1497,7 @@ async fn a_two_episode_upgrade_replaces_the_held_file_of_its_episodes_only() {
             sorted_paths(storage.episode_files().for_episode(ep7).await.expect("e7")),
             sorted_paths(storage.episode_files().for_episode(ep8).await.expect("e8")),
         ),
-        "the E07-E08 file is replaced and deleted; E07's own file stays beside the new one",
+        "the E07-E08 file and E07's own file are both replaced and deleted",
     );
     storage.close().await;
 }
