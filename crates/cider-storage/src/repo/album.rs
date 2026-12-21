@@ -962,23 +962,27 @@ impl<'a> AlbumRepo<'a> {
         .collect()
     }
 
-    /// The ids of the monitored albums holding a file on one track while
-    /// another track holds none, in id order.
+    /// The ids of the monitored albums missing a wanted track's file that hold
+    /// a file or want that track alone, in id order.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
-    pub async fn partly_filled(&self) -> Result<Vec<i64>, StorageError> {
+    pub async fn item_fill_candidates(&self) -> Result<Vec<i64>, StorageError> {
         sqlx::query_scalar(
             "SELECT a.id FROM albums a
               WHERE a.monitored = 1
-                AND EXISTS (SELECT 1 FROM tracks t JOIN track_files f ON f.track_id = t.id
-                             WHERE t.album_id = a.id)
                 AND EXISTS (SELECT 1 FROM tracks t
                              WHERE t.album_id = a.id
+                               AND t.edition_extra IS NOT ?1
                                AND NOT EXISTS (SELECT 1 FROM track_files f
                                                 WHERE f.track_id = t.id))
+                AND (EXISTS (SELECT 1 FROM tracks t JOIN track_files f ON f.track_id = t.id
+                              WHERE t.album_id = a.id)
+                     OR (SELECT COUNT(*) FROM tracks t
+                          WHERE t.album_id = a.id AND t.edition_extra IS NOT ?1) = 1)
               ORDER BY a.id",
         )
+        .bind(EditionExtra::Optional.as_str())
         .fetch_all(self.pool.read())
         .await
         .map_err(StorageError::from)
