@@ -188,20 +188,32 @@ describe("MyRequests", () => {
     expect(await screen.findByText("3 on the way")).toBeInTheDocument();
   });
 
-  it("asks again only while something downloads", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const idle = serve(makePortalRequests().filter((r) => r.progress?.kind !== "downloading"));
-    const view = renderPage();
-    await screen.findByText("2 on the way");
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(idle.calls).toBe(1);
-    view.unmount();
+  it.each(["pending", "approved"] as const)(
+    "asks again within 5 s while a request is %s",
+    async (status) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const open = serve([makeRequestView({ status, title: "Wildwood", progress: null })]);
+      renderPage();
+      await screen.findByText("1 on the way");
 
-    const busy = serve(makePortalRequests());
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+      await waitFor(() => expect(open.calls).toBe(2));
+    },
+  );
+
+  it("asks once in 30 s when every request is completed or declined", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const closed = serve([
+      ...makePortalRequests().filter((request) => request.status === "completed"),
+      makeRequestView({ id: 40, status: "declined", title: "Sinners", decline_reason: "Seen it" }),
+    ]);
     renderPage();
-    await screen.findByText("3 on the way");
-    await act(() => vi.advanceTimersByTimeAsync(11_000));
-    expect(busy.calls).toBeGreaterThanOrEqual(3);
+    await screen.findByRole("region", { name: "In library" });
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(closed.calls).toBe(1);
   });
 });
 

@@ -8,6 +8,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { requestLine, type RequestCondition, type RequestLine } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { useLayout, type Layout } from "@/hooks/useLayout";
+import { REQUESTS_POLL_MS } from "@/hooks/useRequestPortal";
 import { QueryBand } from "@/components/blocks/query-band";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -77,10 +78,14 @@ function requesterNames(users: readonly UserView[] | undefined): (id: number) =>
   return (id) => names.get(id) ?? `User ${id}`;
 }
 
-function useRequestList(status: RequestStatus): UseQueryResult<AdminRequestView[]> {
+function useRequestList(
+  status: RequestStatus,
+  refetchInterval: number | false = false,
+): UseQueryResult<AdminRequestView[]> {
   return useQuery({
     queryKey: queryKeys.adminRequests(status),
     queryFn: ({ signal }) => api.listRequests(status, signal),
+    refetchInterval,
   });
 }
 
@@ -339,8 +344,9 @@ export function Requests() {
   const layout = useLayout();
   const nowMs = Date.now();
   const pending = useRequestList("pending");
-  const approved = useRequestList("approved");
-  const completed = useRequestList("completed");
+  // A finished request leaves Approved for Completed, so both are asked again.
+  const approved = useRequestList("approved", REQUESTS_POLL_MS);
+  const completed = useRequestList("completed", REQUESTS_POLL_MS);
   const declined = useRequestList("declined");
   const users = useQuery(queries.users());
   const nameOf = requesterNames(users.data);
