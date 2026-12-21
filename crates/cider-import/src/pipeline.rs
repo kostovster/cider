@@ -767,7 +767,7 @@ impl<'a> ImportPipeline<'a> {
                 movie,
                 file,
                 size_bytes,
-                QualityTier::Unknown,
+                video::adopted_tier(file),
                 &Landing::in_place_monitoring(),
                 now,
             )
