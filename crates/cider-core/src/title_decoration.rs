@@ -196,7 +196,8 @@ impl<'title> TrailingGroup<'title> {
             .filter(|word| !word.is_empty())
             .map(str::to_owned)
             .collect();
-        if opens_a_credit(self.inner) || PRIMARY_RECORDING_GROUPS.contains(&words.join(" ").as_str())
+        if opens_a_credit(self.inner)
+            || PRIMARY_RECORDING_GROUPS.contains(&words.join(" ").as_str())
         {
             Vec::new()
         } else {

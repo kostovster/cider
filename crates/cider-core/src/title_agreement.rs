@@ -1369,7 +1369,10 @@ mod tests {
             "Let It Go (Groove Armada's Country House mix)",
         ));
         assert!(
-            !reads_alike("Let It Go (Groove Armadas Remix)", "Let It Go (Other Crew Mix)"),
+            !reads_alike(
+                "Let It Go (Groove Armadas Remix)",
+                "Let It Go (Other Crew Mix)"
+            ),
             "two remixers still read apart",
         );
     }

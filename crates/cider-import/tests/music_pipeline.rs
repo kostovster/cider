@@ -8570,8 +8570,7 @@ async fn a_targeted_scene_rip_whose_lengths_agree_lands_at_its_numbers() {
         &[],
     )
     .await;
-    let track_ids =
-        seed_listed_tracks(&storage, seeded.album_id, &NOCTURNAL_ACTIVITY_TRACKS).await;
+    let track_ids = seed_listed_tracks(&storage, seeded.album_id, &NOCTURNAL_ACTIVITY_TRACKS).await;
     let (_dl, dir) = release_dir("Nocturnal Activity");
     for (stem, title, length_ms) in [
         (
@@ -8628,7 +8627,13 @@ async fn a_targeted_scene_rip_whose_lengths_agree_lands_at_its_numbers() {
     };
 
     let outcomes = pipeline
-        .on_download_complete(&client, "hash-scene", &hint, Listings::StoredOnly, at(5_000))
+        .on_download_complete(
+            &client,
+            "hash-scene",
+            &hint,
+            Listings::StoredOnly,
+            at(5_000),
+        )
         .await
         .expect("import");
 
