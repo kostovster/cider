@@ -29,10 +29,30 @@ const SETTINGS: CleanupSettingsView = {
     { id: 2, name: "kim" },
   ],
   watch_quorum: 2,
+  watch_quorum_rule: "half",
   updated_at: 1700000000,
 };
 
 const DELETE_MODE: CleanupSettingsView = { ...SETTINGS, report_only: false };
+
+// Five saved accounts under at least half: three of them must have watched.
+const FIVE_AT_HALF: CleanupSettingsView = {
+  ...SETTINGS,
+  watch_accounts: [
+    { id: 1, name: "owner" },
+    { id: 2, name: "kim" },
+    { id: 3, name: "alex" },
+    { id: 4, name: "Robin" },
+    { id: 5, name: "jo" },
+  ],
+  watch_quorum: 3,
+};
+
+const FIVE_ANY_TWO: CleanupSettingsView = {
+  ...FIVE_AT_HALF,
+  watch_quorum: 2,
+  watch_quorum_rule: "any_two",
+};
 
 const putBody = z.record(z.string(), z.unknown());
 
@@ -45,6 +65,7 @@ const BODY = {
   weekday: null,
   margin_hours: 48,
   watch_accounts: SETTINGS.watch_accounts,
+  watch_quorum_rule: "half",
 };
 
 function report(movies: number, episodes: number): CleanupReport {
@@ -764,5 +785,71 @@ describe("CleanupPage below lg", () => {
     expect(
       screen.getByText("Save to see how many of these 3 accounts must have watched an item."),
     ).toBeInTheDocument();
+  });
+
+  it("asks for a save before stating the bar when only the rule changed", async () => {
+    stubReads(FIVE_AT_HALF);
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route path="/admin/settings/library/cleanup" element={<CleanupPage />} />
+      </Routes>,
+      ["/admin/settings/library/cleanup"],
+    );
+
+    expect(
+      await screen.findByText(
+        "An item is deleted once 3 of these 5 accounts have watched it, 48 hours after the latest of those watches.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "Any two" }));
+
+    expect(
+      screen.getByText("Save to see how many of these 5 accounts must have watched an item."),
+    ).toBeInTheDocument();
+  });
+
+  it("saves Any two and states the server's bar for it", async () => {
+    stubReads(FIVE_AT_HALF);
+    let stored = FIVE_AT_HALF;
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.get("/api/cleanup", () => HttpResponse.json(stored)),
+      http.put("/api/cleanup", async ({ request }) => {
+        bodies.push(putBody.parse(await request.json()));
+        stored = FIVE_ANY_TWO;
+        return HttpResponse.json(stored);
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route path="/admin/settings/library/cleanup" element={<CleanupPage />} />
+      </Routes>,
+      ["/admin/settings/library/cleanup"],
+    );
+
+    expect(
+      await screen.findByText(
+        "The bar is half the ticked accounts, rounded up, and never fewer than 2 unless you tick only one.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Any two" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText(
+        "An item is deleted once 2 of these 5 accounts have watched it, 48 hours after the latest of those watches.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Any 2 of the ticked accounts are enough, or the one account when you tick only one.",
+      ),
+    ).toBeInTheDocument();
+    expect(bodies).toEqual([
+      { ...BODY, watch_accounts: FIVE_AT_HALF.watch_accounts, watch_quorum_rule: "any_two" },
+    ]);
   });
 });

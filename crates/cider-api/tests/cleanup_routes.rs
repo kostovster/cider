@@ -11,6 +11,7 @@ use cider_api::{
     CleanupAccount, CleanupError, CleanupPort, CleanupReport, NullCleanup, RouterDeps,
 };
 use cider_storage::NewCleanupRun;
+use cider_storage::test_util::store_raw_watch_accounts;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
@@ -83,8 +84,19 @@ fn valid_put_body() -> Value {
         "watch_accounts": [
             { "id": 1, "name": "kostovster" },
             { "id": 2, "name": "guest" }
-        ]
+        ],
+        "watch_quorum_rule": "half"
     })
+}
+
+fn five_accounts() -> Value {
+    json!([
+        { "id": 1, "name": "owner" },
+        { "id": 2, "name": "kim" },
+        { "id": 3, "name": "Robin" },
+        { "id": 4, "name": "alex" },
+        { "id": 5, "name": "jo" }
+    ])
 }
 
 #[tokio::test]
@@ -287,13 +299,7 @@ async fn the_policy_serves_the_watch_quorum_its_accounts_derive() {
     let h = serve(RecordingCleanup::new()).await;
     let (_, fresh) = h.request("GET", "/api/cleanup", None).await;
     let mut five = valid_put_body();
-    five["watch_accounts"] = json!([
-        { "id": 1, "name": "owner" },
-        { "id": 2, "name": "kim" },
-        { "id": 3, "name": "Robin" },
-        { "id": 4, "name": "alex" },
-        { "id": 5, "name": "jo" }
-    ]);
+    five["watch_accounts"] = five_accounts();
     let (status, stored) = h.request("PUT", "/api/cleanup", Some(five)).await;
     let (_, reread) = h.request("GET", "/api/cleanup", None).await;
 
@@ -306,6 +312,89 @@ async fn the_policy_serves_the_watch_quorum_its_accounts_derive() {
             reread["watch_quorum"].clone(),
         ),
         "no ticked account needs one watch, and five need three, on the write and the read",
+    );
+    h.storage.close().await;
+}
+
+#[tokio::test]
+async fn an_upgraded_policy_serves_at_least_half_and_its_quorum() {
+    let h = serve(RecordingCleanup::new()).await;
+    store_raw_watch_accounts(&h.storage, &five_accounts().to_string()).await;
+
+    let (status, body) = h.request("GET", "/api/cleanup", None).await;
+
+    assert_eq!(
+        (StatusCode::OK, json!("half"), json!(3)),
+        (
+            status,
+            body["watch_quorum_rule"].clone(),
+            body["watch_quorum"].clone()
+        ),
+        "five accounts stored before the rule existed keep at least half: three of them",
+    );
+    h.storage.close().await;
+}
+
+#[tokio::test]
+async fn put_any_two_serves_a_quorum_of_two_for_five_accounts() {
+    let h = serve(RecordingCleanup::new()).await;
+    let mut any_two = valid_put_body();
+    any_two["watch_accounts"] = five_accounts();
+    any_two["watch_quorum_rule"] = json!("any_two");
+
+    let (status, stored) = h.request("PUT", "/api/cleanup", Some(any_two)).await;
+    let (_, reread) = h.request("GET", "/api/cleanup", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!("any_two"),
+            json!(2),
+            json!("any_two"),
+            json!(2)
+        ),
+        (
+            status,
+            stored["watch_quorum_rule"].clone(),
+            stored["watch_quorum"].clone(),
+            reread["watch_quorum_rule"].clone(),
+            reread["watch_quorum"].clone(),
+        ),
+        "any two of five accounts is two, on the write and the read",
+    );
+    h.storage.close().await;
+}
+
+#[tokio::test]
+async fn put_without_or_with_an_unknown_quorum_rule_is_400_and_stores_nothing() {
+    let h = serve(RecordingCleanup::new()).await;
+    let (_, before) = h.request("GET", "/api/cleanup", None).await;
+    let mut without = valid_put_body();
+    without
+        .as_object_mut()
+        .expect("the body is an object")
+        .remove("watch_quorum_rule");
+    let mut unknown = valid_put_body();
+    unknown["watch_quorum_rule"] = json!("three");
+
+    let mut answers = Vec::new();
+    for body in [without, unknown] {
+        let (status, answer) = h.request("PUT", "/api/cleanup", Some(body)).await;
+        answers.push((status, answer["code"].clone()));
+    }
+    let (_, after) = h.request("GET", "/api/cleanup", None).await;
+
+    assert_eq!(
+        (
+            vec![
+                (StatusCode::BAD_REQUEST, json!("bad_request")),
+                (StatusCode::BAD_REQUEST, json!("bad_request")),
+            ],
+            before,
+        ),
+        (answers, after),
+        "a policy without its quorum rule, or with one cider does not know, is refused and \
+         nothing is stored",
     );
     h.storage.close().await;
 }

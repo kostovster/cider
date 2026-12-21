@@ -4103,9 +4103,11 @@ export interface components {
             /**
              * Format: int64
              * @description How many of those accounts must have watched an item before cleanup
-             *     deletes it.
+             *     deletes it, by that rule.
              */
             watch_quorum: number;
+            /** @description The operator's rule for how many of those accounts must have watched. */
+            watch_quorum_rule: components["schemas"]["QuorumRuleView"];
             /**
              * Format: int32
              * @description Weekday (0 = Monday … 6 = Sunday) for a weekly cadence; `None` otherwise.
@@ -6000,6 +6002,12 @@ export interface components {
             /** @enum {string} */
             kind: "removed";
         };
+        /**
+         * @description How many of the ticked accounts must have watched an item before cleanup
+         *     deletes it.
+         * @enum {string}
+         */
+        QuorumRuleView: "half" | "any_two";
         /** @description Wire-format payload of `/ready`. */
         ReadyResponse: {
             /** @description This process's id; a different one after cider restarted. */
@@ -7664,6 +7672,8 @@ export interface components {
             schedule_time: string;
             /** @description The accounts that count toward the quorum. */
             watch_accounts: components["schemas"]["CleanupAccount"][];
+            /** @description How many of those accounts must have watched an item. */
+            watch_quorum_rule: components["schemas"]["QuorumRuleView"];
             /**
              * Format: int32
              * @description Weekday (0 = Monday … 6 = Sunday); required for `weekly`, ignored for

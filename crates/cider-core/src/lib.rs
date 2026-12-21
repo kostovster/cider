@@ -50,7 +50,7 @@ pub use audio_codec::AudioCodec;
 pub use audio_format::AudioFormat;
 pub use availability::{MovieRelease, ReleaseDate, ReleaseDates, SearchOpening};
 pub use candidate_ref::{CandidateRef, CandidateRefError, MusicRef};
-pub use cleanup::watch_quorum;
+pub use cleanup::WatchQuorumRule;
 pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 pub use episode_title::{EpisodeIndex, NamedEpisode};
@@ -84,7 +84,7 @@ pub use music_metadata::{
 };
 pub use naming::format_season_episode_tag;
 pub use protocol::ReleaseProtocol;
-pub use quality::{QualityProfile, QualityTier};
+pub use quality::{BetterCopy, HeldStays, QualityProfile, QualityTier};
 pub use request::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TargetSummary,
 };
@@ -92,7 +92,7 @@ pub use resolution::Resolution;
 pub use role::Role;
 pub use search_cadence::{
     DAY, MAX_RETRIES_AT_ONCE, NextSearch, RETRY_WINDOW, RetryAtOnce, SearchCadence, SearchTier,
-    SearchTurn, SearchedItem,
+    SearchTurn, SearchedItem, Sought,
 };
 pub use series::{
     Episode, EpisodeFile, EpisodeHistory, EpisodeHistoryKind, SPECIALS_SEASON_NUMBER, Season,
