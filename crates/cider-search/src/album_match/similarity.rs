@@ -7,6 +7,8 @@ use super::name;
 /// for filename↔title matching; below it, wrong-edition false positives creep in.
 pub(super) const JARO_THRESHOLD: f64 = 0.85;
 
+const LEADING_ZERO: char = '0';
+
 /// The indexes into `filenames` of the distinct files `titles` take, `None`
 /// when a title takes none: by letters at [`JARO_THRESHOLD`] or more with its
 /// leading number set aside (the name holding the fewest words winning a tie),
@@ -145,7 +147,6 @@ impl<'name> Taking<'name> {
         agreed.map(|idx| self.take(idx)).is_some()
     }
 
-    // The files no title took, in order, but those giving `title` with another number.
     fn free_for<'taking>(
         &'taking self,
         title: &'taking Wanted,
@@ -178,7 +179,9 @@ fn same_words(title: &[&str], window: &[&str], same: fn(&str, &str) -> bool) -> 
 // Numbers compare as text with their leading zeros set aside, so no number is too long to read.
 fn same_word(a: &str, b: &str) -> bool {
     a == b
-        || (is_number(a) && is_number(b) && a.trim_start_matches('0') == b.trim_start_matches('0'))
+        || (is_number(a)
+            && is_number(b)
+            && a.trim_start_matches(LEADING_ZERO) == b.trim_start_matches(LEADING_ZERO))
 }
 
 fn same_or_numbers(a: &str, b: &str) -> bool {
