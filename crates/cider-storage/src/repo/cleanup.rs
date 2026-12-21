@@ -64,6 +64,8 @@ pub struct CleanupSettingsUpdate {
     pub margin_hours: i64,
     /// The accounts that count.
     pub watch_accounts: Vec<WatchAccount>,
+    /// How many of those accounts must have watched an item.
+    pub watch_quorum_rule: WatchQuorumRule,
 }
 
 /// One persisted cleanup run — the row `GET /api/cleanup/runs` reads.
@@ -141,7 +143,7 @@ impl<'a> CleanupSettingsRepo<'a> {
             "UPDATE cleanup_settings
              SET enabled = ?1, report_only = ?2, cadence = ?3, schedule_time = ?4,
                  weekday = ?5, margin_hours = ?6, watch_accounts = ?7,
-                 updated_at = ?8
+                 watch_quorum_rule = ?8, updated_at = ?9
              WHERE id = 1
              RETURNING enabled, report_only, cadence, schedule_time, weekday,
                        margin_hours, watch_accounts AS watch_accounts_json, watch_quorum_rule,
@@ -154,6 +156,7 @@ impl<'a> CleanupSettingsRepo<'a> {
         .bind(update.weekday)
         .bind(update.margin_hours)
         .bind(serde_json::to_string(&update.watch_accounts)?)
+        .bind(update.watch_quorum_rule.as_str())
         .bind(updated_at)
         .fetch_one(self.pool.write())
         .await?
@@ -275,7 +278,32 @@ mod tests {
                 id: 1,
                 name: "kostovster".to_owned(),
             }],
+            watch_quorum_rule: WatchQuorumRule::AtLeastHalf,
         }
+    }
+
+    #[tokio::test]
+    async fn put_and_get_round_trip_the_quorum_rule() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let fresh = storage.cleanup_settings().get().await.expect("get");
+        storage
+            .cleanup_settings()
+            .put(
+                &CleanupSettingsUpdate {
+                    watch_quorum_rule: WatchQuorumRule::AnyTwo,
+                    ..update()
+                },
+                1_700_000_000,
+            )
+            .await
+            .expect("put");
+        let reread = storage.cleanup_settings().get().await.expect("get");
+        assert_eq!(
+            (WatchQuorumRule::AtLeastHalf, WatchQuorumRule::AnyTwo),
+            (fresh.watch_quorum_rule, reread.watch_quorum_rule),
+            "a fresh policy is at least half, and the operator's any two is read back",
+        );
+        storage.close().await;
     }
 
     #[tokio::test]

@@ -155,8 +155,10 @@ pub struct CleanupSettingsView {
     pub margin_hours: u32,
     /// The accounts that count toward the quorum (the checked ones).
     pub watch_accounts: Vec<CleanupAccount>,
+    /// The operator's rule for how many of those accounts must have watched.
+    pub watch_quorum_rule: QuorumRuleView,
     /// How many of those accounts must have watched an item before cleanup
-    /// deletes it.
+    /// deletes it, by that rule.
     #[schema(minimum = 1)]
     pub watch_quorum: u64,
     /// Last write time, Unix seconds, or `None` when never edited.
@@ -186,6 +188,28 @@ pub struct UpdateCleanupSettingsRequest {
     pub margin_hours: u32,
     /// The accounts that count toward the quorum.
     pub watch_accounts: Vec<CleanupAccount>,
+    /// How many of those accounts must have watched an item.
+    pub watch_quorum_rule: QuorumRuleView,
+}
+
+/// How many of the ticked accounts must have watched an item before cleanup
+/// deletes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuorumRuleView {
+    /// Half of them, rounded up, never fewer than two unless only one is ticked.
+    Half,
+    /// Any two of them, or the one when only one is ticked.
+    AnyTwo,
+}
+
+impl From<WatchQuorumRule> for QuorumRuleView {
+    fn from(rule: WatchQuorumRule) -> Self {
+        match rule {
+            WatchQuorumRule::AtLeastHalf => Self::Half,
+            WatchQuorumRule::AnyTwo => Self::AnyTwo,
+        }
+    }
 }
 
 /// The `?mode=` query on the run-now action.
@@ -322,6 +346,7 @@ fn to_view(settings: CleanupSettings) -> CleanupSettingsView {
             .into_iter()
             .map(CleanupAccount::from)
             .collect(),
+        watch_quorum_rule: settings.watch_quorum_rule.into(),
         updated_at: settings.updated_at,
     }
 }
@@ -368,6 +393,7 @@ pub async fn update_cleanup_settings(
             .into_iter()
             .map(WatchAccount::from)
             .collect(),
+        watch_quorum_rule: request.watch_quorum_rule.into(),
     };
     let stored = storage
         .cleanup_settings()
@@ -459,6 +485,15 @@ impl From<CleanupAccount> for WatchAccount {
     }
 }
 
+impl From<QuorumRuleView> for WatchQuorumRule {
+    fn from(rule: QuorumRuleView) -> Self {
+        match rule {
+            QuorumRuleView::Half => Self::AtLeastHalf,
+            QuorumRuleView::AnyTwo => Self::AnyTwo,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -468,7 +503,10 @@ mod tests {
     use cider_core::WatchQuorumRule;
     use cider_storage::WatchAccount;
 
-    use super::{CleanupAccount, UpdateCleanupSettingsRequest, WatchAccounts, validate_update};
+    use super::{
+        CleanupAccount, QuorumRuleView, UpdateCleanupSettingsRequest, WatchAccounts,
+        validate_update,
+    };
 
     fn base() -> UpdateCleanupSettingsRequest {
         UpdateCleanupSettingsRequest {
@@ -482,6 +520,7 @@ mod tests {
                 id: 1,
                 name: "a".to_owned(),
             }],
+            watch_quorum_rule: QuorumRuleView::Half,
         }
     }
 
