@@ -4537,6 +4537,8 @@ mod test {
             ("Green Sand", "Greensand"),
             ("Nowhere", "No Where"),
             ("No Where", "Nowhere"),
+            ("Blade Runner 2049", "Blade Runner2049"),
+            ("Latin1/4", "Latin 1/4"),
         ] {
             let slot = track(1, 3, slot_title);
             let candidates = [track(1, 1, "Opening"), slot.clone()];
@@ -4700,7 +4702,6 @@ mod test {
             ("The M", "Them"),
             ("Part 12", "Part 1 2"),
             ("Song 1 2", "Song 12"),
-            ("Blade Runner 2049", "Blade Runner2049"),
             ("X (Y Z Remix)", "X Y (Z Mix)"),
             ("X (Y Remix)", "W (Y Mix)"),
         ] {
