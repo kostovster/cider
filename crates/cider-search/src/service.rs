@@ -4740,7 +4740,7 @@ mod test {
     };
     use cider_download::{
         CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
-        FinishedOutput, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
+        FinishedOutput, NetworkSession, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
     use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
@@ -8590,6 +8590,10 @@ mod test {
 
         async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {
             Ok(PathBuf::from("/downloads"))
+        }
+
+        fn network_session(&self) -> Option<&dyn NetworkSession> {
+            None
         }
     }
 

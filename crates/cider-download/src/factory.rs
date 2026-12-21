@@ -389,6 +389,52 @@ mod test {
     }
 
     #[test]
+    fn only_a_soulseek_client_keeps_a_network_session() {
+        let built = |kind: DownloadClientKind,
+                     auth_kind: DownloadClientAuthKind,
+                     username: Option<&str>,
+                     password: Option<&str>| {
+            let mut cfg = config(auth_kind);
+            cfg.username = username.map(SecretString::new);
+            cfg.password = password.map(SecretString::new);
+            build(kind, cfg).expect("the client builds")
+        };
+        let clients = [
+            built(
+                DownloadClientKind::Qbittorrent,
+                DownloadClientAuthKind::Subnet,
+                None,
+                None,
+            ),
+            built(
+                DownloadClientKind::Soulseek,
+                DownloadClientAuthKind::ApiKey,
+                None,
+                Some("slskd-key"),
+            ),
+            built(
+                DownloadClientKind::Sabnzbd,
+                DownloadClientAuthKind::ApiKey,
+                None,
+                Some("sab-key"),
+            ),
+            built(
+                DownloadClientKind::Nzbget,
+                DownloadClientAuthKind::Password,
+                Some("nzbget"),
+                Some("secret"),
+            ),
+        ];
+        assert_eq!(
+            vec![false, true, false, false],
+            clients
+                .iter()
+                .map(|client| client.network_session().is_some())
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
     fn subnet_mode_builds_a_live_client() {
         let client = build(
             DownloadClientKind::Qbittorrent,

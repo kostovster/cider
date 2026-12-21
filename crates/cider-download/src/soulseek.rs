@@ -37,9 +37,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 
 use crate::client::{
-    self, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
-    EnqueueRequest, FileSelection, QueueItem, QueueState, ReleaseUrl, TransferFailures,
-    TransferOutcome,
+    self, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
+    EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl,
+    TransferFailures, TransferOutcome,
 };
 use crate::confine::{self, Entry, path_excerpt};
 use crate::finished_output::FinishedOutput;
@@ -57,6 +57,7 @@ const DOWNLOADS_SEGMENTS: [&str; 4] = ["api", "v0", "transfers", "downloads"];
 const BATCHES_SEGMENTS: [&str; 5] = ["api", "v0", "transfers", "downloads", "batches"];
 const EVENTS_SEGMENTS: [&str; 3] = ["api", "v0", "events"];
 const APPLICATION_SEGMENTS: [&str; 3] = ["api", "v0", "application"];
+const SERVER_SEGMENTS: [&str; 3] = ["api", "v0", "server"];
 const USERS_SEGMENTS: [&str; 3] = ["api", "v0", "users"];
 const DIRECTORY_SEGMENT: &str = "directory";
 const QUERY_REMOVE: &str = "remove";
@@ -91,6 +92,7 @@ const DELETE_CALL: &str = "the transfer delete";
 const DOWNLOADS_CALL: &str = "the transfer listing";
 const EVENTS_CALL: &str = "the event listing";
 const APPLICATION_CALL: &str = "the health check";
+const RECONNECT_CALL: &str = "the reconnect";
 const FILE: &str = "file";
 const FILES: &str = "files";
 // A full day reaches a peer that shares only in its own evening, in any time
@@ -280,6 +282,13 @@ impl SoulseekClient {
             listing_timeout: LISTING_TIMEOUT,
             grab_listings_timeout: GRAB_LISTINGS_TIMEOUT,
         })
+    }
+
+    async fn application(&self) -> Result<SlskdApplication, DownloadError> {
+        let url = self.base_url.endpoint(&APPLICATION_SEGMENTS);
+        SlskdCall::Application
+            .answer(self.request(Method::GET, url))
+            .await
     }
 
     fn host_downloads_dir(&self) -> Option<PathBuf> {
@@ -976,9 +985,7 @@ impl DownloadClient for SoulseekClient {
         // A mis-set downloads directory is as fatal to an import as an
         // unreachable slskd, so `/test` checks it before the network probe.
         self.check_downloads_dir_readable().await?;
-        let url = self.base_url.endpoint(&APPLICATION_SEGMENTS);
-        SlskdCall::Application
-            .answer::<SlskdApplication>(self.request(Method::GET, url))
+        self.application()
             .await?
             .offline_reason()
             .map_or(Ok(()), |reason| Err(DownloadError::Offline { reason }))
@@ -989,6 +996,39 @@ impl DownloadClient for SoulseekClient {
         // legacy row with no configured directory; a Soulseek client requires
         // one at the REST layer.
         Ok(self.host_downloads_dir().unwrap_or_default())
+    }
+
+    fn network_session(&self) -> Option<&dyn NetworkSession> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl NetworkSession for SoulseekClient {
+    // No downloads-directory check: a broken directory must not hide a hang.
+    async fn connection(&self) -> Result<Connection, DownloadError> {
+        self.application()
+            .await
+            .map(|application| connection_of(&application))
+    }
+
+    // slskd's action takes no parameter, so no body and no content type go.
+    async fn reconnect(&self) -> Result<(), DownloadError> {
+        let url = self.base_url.endpoint(&SERVER_SEGMENTS);
+        error::send_ok(self.request(Method::PUT, url))
+            .await
+            .map(drop)
+            .map_err(|err| SlskdCall::Reconnect.status_error(err))
+    }
+}
+
+fn connection_of(application: &SlskdApplication) -> Connection {
+    if application.is_logged_in() {
+        Connection::LoggedIn
+    } else if application.is_disconnecting() {
+        Connection::Disconnecting
+    } else {
+        Connection::NotLoggedIn
     }
 }
 
@@ -1004,6 +1044,7 @@ enum SlskdCall {
     Downloads,
     Events,
     Application,
+    Reconnect,
 }
 
 impl SlskdCall {
@@ -1092,6 +1133,7 @@ impl SlskdCall {
             Self::Downloads => DOWNLOADS_CALL,
             Self::Events => EVENTS_CALL,
             Self::Application => APPLICATION_CALL,
+            Self::Reconnect => RECONNECT_CALL,
         }
     }
 
@@ -1106,7 +1148,8 @@ impl SlskdCall {
             | Self::TransferDelete
             | Self::Downloads
             | Self::Events
-            | Self::Application => format!(
+            | Self::Application
+            | Self::Reconnect => format!(
                 "slskd's answer to {} did not decode (line {line}, column {column})",
                 self.noun()
             ),
@@ -1120,7 +1163,8 @@ impl SlskdCall {
             | Self::TransferDelete
             | Self::Downloads
             | Self::Events
-            | Self::Application => failure.to_owned(),
+            | Self::Application
+            | Self::Reconnect => failure.to_owned(),
         }
     }
 }
@@ -2026,7 +2070,7 @@ mod test {
     use jiff::{SignedDuration, Timestamp};
     use serde_json::Value;
     use tempfile::TempDir;
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     use super::{
@@ -2035,9 +2079,9 @@ mod test {
         is_bare_name, is_soulseek_handle, last_component, map_file_state, parse_slskd_time,
     };
     use crate::client::{
-        CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest,
-        FileSelection, QueueItem, QueueState, ReleaseUrl, TransferFailures, TransferOutcome,
-        WantedFiles,
+        Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
+        EnqueueRequest, FileSelection, NetworkSession as _, QueueItem, QueueState, ReleaseUrl,
+        TransferFailures, TransferOutcome, WantedFiles,
     };
     use crate::path_mapping::PathMappings;
 
@@ -3834,6 +3878,117 @@ mod test {
     }
 
     #[tokio::test]
+    async fn the_connection_reads_logged_in_disconnecting_and_every_other_state() {
+        let mut read = Vec::new();
+        for (state, connected, logged_in) in [
+            ("Connected, LoggedIn", true, true),
+            ("Disconnecting", false, false),
+            ("Disconnected", false, false),
+            ("Connected, LoggingIn", true, false),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v0/application"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(application(state, connected, logged_in)),
+                )
+                .mount(&server)
+                .await;
+            read.push(
+                client_for(&server)
+                    .connection()
+                    .await
+                    .expect("the server state reads"),
+            );
+        }
+        assert_eq!(
+            vec![
+                Connection::LoggedIn,
+                Connection::Disconnecting,
+                Connection::NotLoggedIn,
+                Connection::NotLoggedIn,
+            ],
+            read,
+        );
+    }
+
+    #[tokio::test]
+    async fn the_connection_read_needs_no_downloads_directory() {
+        let dir = TempDir::new().expect("tempdir");
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v0/application"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(application(
+                "Disconnecting",
+                false,
+                false,
+            )))
+            .mount(&server)
+            .await;
+        let client = client_with_dir(&server, Some(dir.path().join("does-not-exist")));
+
+        assert!(
+            matches!(client.health().await, Err(DownloadError::Rejected { .. })),
+            "the probe fails on the missing downloads directory"
+        );
+        assert_eq!(
+            Connection::Disconnecting,
+            client
+                .connection()
+                .await
+                .expect("the server state reads without the directory"),
+        );
+    }
+
+    #[tokio::test]
+    async fn reconnect_puts_slskds_server_route_with_the_key_and_no_body() {
+        for status in [200_u16, 205] {
+            let server = MockServer::start().await;
+            Mock::given(method("PUT"))
+                .and(path("/api/v0/server"))
+                .and(header("x-api-key", "k"))
+                .and(|request: &Request| {
+                    request.body.is_empty() && !request.headers.contains_key("content-type")
+                })
+                .respond_with(ResponseTemplate::new(status))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            client_for(&server)
+                .reconnect()
+                .await
+                .unwrap_or_else(|err| panic!("slskd's {status} is a reconnect: {err}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_slskd_forbids_is_an_auth_failure_in_ciders_words() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/v0/server"))
+            .respond_with(ResponseTemplate::new(403).set_body_string(SLSKD_MARK))
+            .mount(&server)
+            .await;
+
+        let err = client_for(&server)
+            .reconnect()
+            .await
+            .expect_err("slskd refused the reconnect");
+
+        assert!(
+            matches!(err, DownloadError::AuthFailed { .. }),
+            "a 403 is the key's refusal: {err:?}"
+        );
+        assert_eq!(
+            "download client authentication failed: slskd answered the reconnect with a client \
+             error (403 Forbidden)",
+            err.to_string(),
+        );
+    }
+
+    #[tokio::test]
     async fn every_slskd_call_carries_the_api_key_header() {
         let server = MockServer::start().await;
         mount_listing(
@@ -3863,6 +4018,11 @@ mod test {
             .respond_with(ResponseTemplate::new(200).set_body_json(logged_in()))
             .mount(&server)
             .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/v0/server"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
         let client = client_for(&server);
         let handle = DownloadHandle {
             client_id: DownloadClientId::new(1),
@@ -3880,6 +4040,8 @@ mod test {
             .remove(&handle, false)
             .await
             .expect("the records are dropped");
+        client.connection().await.expect("the server state reads");
+        client.reconnect().await.expect("the reconnect is taken");
 
         let sent: Vec<String> = server
             .received_requests()
@@ -3913,6 +4075,8 @@ mod test {
                 "GET /api/v0/transfers/downloads x-api-key: k",
                 "GET /api/v0/transfers/downloads x-api-key: k",
                 "DELETE /api/v0/transfers/downloads/peer/t1?remove=true x-api-key: k",
+                "GET /api/v0/application x-api-key: k",
+                "PUT /api/v0/server x-api-key: k",
             ],
             sent
         );
@@ -3986,15 +4150,26 @@ mod test {
                     .mount(&server)
                     .await;
             }
+            Mock::given(method("PUT"))
+                .and(path("/api/v0/server"))
+                .respond_with(ResponseTemplate::new(status).set_body_string(SLSKD_MARK))
+                .mount(&server)
+                .await;
             let client = client_for(&server);
 
             let queue = client.queue().await.expect_err("slskd refused the listing");
             let health = client.health().await.expect_err("slskd refused the probe");
+            let reconnect = client
+                .reconnect()
+                .await
+                .expect_err("slskd refused the reconnect");
 
             assert!(
-                !queue.to_string().contains(SLSKD_MARK) && !health.to_string().contains(SLSKD_MARK),
+                [&queue, &health, &reconnect]
+                    .iter()
+                    .all(|err| !err.to_string().contains(SLSKD_MARK)),
                 "a {status} from slskd is worded in cider's words, never slskd's text: \
-                 queue `{queue}`, health `{health}`"
+                 queue `{queue}`, health `{health}`, reconnect `{reconnect}`"
             );
         }
     }

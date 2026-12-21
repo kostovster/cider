@@ -26,6 +26,7 @@ mod reconcile;
 mod reload;
 mod requests;
 mod search_budget;
+mod soulseek_reconnect;
 mod tv;
 
 use std::net::{IpAddr, SocketAddr};
@@ -623,6 +624,12 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     tokio::spawn(download_client_health::run_egress_verdict_loop(
         storage.clone(),
         egress,
+    ));
+    // An slskd hung half way through a disconnect is asked to reconnect,
+    // never restarted.
+    tokio::spawn(soulseek_reconnect::run(
+        storage.clone(),
+        adapter_cache.clone(),
     ));
     // The watched-media cleanup loop is DB-driven, not a fixed-interval
     // job: it re-reads the `cleanup_settings` row every poll so a policy or
