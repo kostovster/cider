@@ -9270,7 +9270,6 @@ mod test {
         storage.close().await;
     }
 
-    // Scored as a 4K web copy at the top of a movie profile, on Usenet.
     fn usenet_4k(title: &str) -> super::RankedRelease {
         super::RankedRelease {
             release: Release {

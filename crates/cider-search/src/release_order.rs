@@ -70,7 +70,6 @@ impl ReleaseOrder {
     }
 }
 
-// The tier a release ranked on, the score's tier component and its total.
 #[derive(Debug, Clone, Copy)]
 struct TierScore {
     tier: Option<QualityTier>,
@@ -79,8 +78,6 @@ struct TierScore {
 }
 
 impl TierScore {
-    // The tier component of a release that ranked on a tier of `ladder` and was
-    // not disqualified.
     fn kept_on(self, ladder: &[QualityTier]) -> Option<i32> {
         self.tier
             .zip(self.component)
@@ -102,9 +99,6 @@ impl AudioBand {
     }
 }
 
-// How a video release ranks among releases of its score: the tier earlier in
-// its profile (a higher tier component), then an original web copy before a
-// re-encode, then a copy naming no second language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct CopyRank {
     place: Reverse<i32>,
@@ -180,8 +174,6 @@ mod tests {
     // The score's tier components of a profile ranking FLAC first and MP3 320 second.
     const FLAC_RANK: i32 = 1000;
     const MP3_320_RANK: i32 = 990;
-    // The score's tier components of a movie profile ranking 4K web copies first
-    // and 1080p Blu-ray second.
     const WEB_2160P_RANK: i32 = 1000;
     const BLURAY_1080P_RANK: i32 = 990;
     const CLEAN_4K: &str = "Dune.2021.2160p.WEB-DL.DDP5.1-CCC";
