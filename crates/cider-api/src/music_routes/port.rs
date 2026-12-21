@@ -210,10 +210,9 @@ pub trait ArtistLibrary: Send + Sync {
     /// wrong media type, or [`ImportError`] on a persistence failure.
     async fn update(&self, id: i64, patch: &ArtistPatch) -> Result<Option<Artist>, ImportError>;
 
-    /// Delete an artist and its albums / tracks / files / history (FKs cascade).
-    /// With `delete_from_disk` every album's files are removed first, only when
-    /// every one of them lies in a music root folder (otherwise none is), with
-    /// each folder they leave empty up to the artist folder.
+    /// Delete an artist and its albums, tracks, files and history; with
+    /// `delete_from_disk` its files go first, with each folder they leave empty
+    /// up to the artist folder, only when every one lies in a music root folder.
     ///
     /// # Errors
     /// Returns [`ImportError::ArtistNotFound`] when absent, [`ImportError::File`]
@@ -221,10 +220,9 @@ pub trait ArtistLibrary: Send + Sync {
     /// [`ImportError`] on a persistence failure.
     async fn delete(&self, id: i64, delete_from_disk: bool) -> Result<(), ImportError>;
 
-    /// Delete one album and its tracks / files / history, leaving its artist.
-    /// With `delete_files` its track files are removed first, only when every
-    /// one lies in a music root folder, with each folder they leave empty up to
-    /// the album folder.
+    /// Delete one album and its tracks, files and history, leaving its artist;
+    /// with `delete_files` its files go first, with each folder they leave empty
+    /// up to the album folder, only when every one lies in a music root folder.
     ///
     /// # Errors
     /// Returns [`ImportError::AlbumNotFound`] when no album has `album_id`,

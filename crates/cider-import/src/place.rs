@@ -328,9 +328,8 @@ pub async fn place_one(
 /// at `level`, never a root.
 ///
 /// # Errors
-/// [`FileOpError::OutsideLibrary`] for the first file in no root, before any file
-/// is removed; [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] for the
-/// first removal that fails. A folder that cannot be removed is only logged.
+/// [`FileOpError::OutsideLibrary`] before any file goes, or the first failed
+/// removal's error; a folder that cannot be removed is only logged.
 pub async fn delete_from_library(
     level: TitleLevel,
     roots: Vec<PathBuf>,
