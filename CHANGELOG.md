@@ -17,6 +17,7 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 - The notices that confirm an action, such as approving a request, follow the chosen theme; in the dark theme they used to be light.
 - The Requests page and the requester's My requests page follow an open request by themselves, every 5 seconds, from searching to downloading to done; the Requests page used to keep showing "Searching" while the title was already downloading.
+- A movie or an episode the library scan takes in records the quality its file name states (`Bluray-1080p`, `1080p.BluRay`), as a downloaded one does; it used to show an unknown quality. A file in a Plex extras folder still records none. This version runs migration 0129, which changes data only: it fills in the quality of the movie and episode files already recorded with none whose names end in cider's own quality tag (`Heat (1995) Bluray-1080p.mkv`). Nothing to do before or after. "Unmonitor what already meets its cutoff" can now count such titles. To go back: restore the snapshot, or run `examples/sql/soft-rollback-to-v0.50.0.sql` from its 0129 step, which removes only the version; the filled-in qualities stay, and the older version reads them.
 
 ## v0.69.0
 
