@@ -308,40 +308,44 @@ pub struct ReleaseSignals<'signals> {
 /// knows where the release came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TierSource {
-    /// An indexer release: its title, else `audio_category`, the audio tier its
-    /// indexer's music category implies (`None` for a video search or a
-    /// release in no music category).
+    /// An indexer release: its title, else its audio rung with `category_codec`
+    /// implied (`None` for a video search or a release in no music category).
     Title {
-        /// The category-implied audio tier, consulted only when the title
-        /// yields no tier of its own.
-        audio_category: Option<QualityTier>,
+        /// The audio codec the indexer's music category implies, read only when
+        /// the title yields no tier of its own.
+        category_codec: Option<AudioCodec>,
     },
     /// A Soulseek folder: the tier of its files, whatever its name says.
     Files(QualityTier),
 }
 
-/// The tier a release ranks on, or `None` when its title names only music
-/// formats cider never imports (APE, WavPack, DSD, AIFF), which disqualifies it
-/// whatever the profile allows.
+/// The tier a release ranks on, or `None` when it would rank on its audio rung
+/// and its title names only music formats cider never imports (APE, WavPack,
+/// DSD, AIFF), which disqualifies it whatever the profile allows.
 #[must_use]
 pub fn release_tier(parsed: &ParsedRelease, source: TierSource) -> Option<QualityTier> {
     match source {
         TierSource::Files(tier) => Some(tier),
-        TierSource::Title { audio_category } => {
+        TierSource::Title { category_codec } => {
             let audio_only = parsed.source.is_none() && parsed.resolution.is_none();
+            let audio_rung =
+                audio_only || (category_codec.is_some() && !parsed.quality_tier().is_classified());
             let unimportable = parsed
                 .audio_codec
                 .is_some_and(AudioCodec::is_unimportable_music_format);
-            (!(audio_only && unimportable)).then(|| effective_tier(parsed, audio_category))
+            (!(audio_rung && unimportable)).then(|| effective_tier(parsed, category_codec))
         }
     }
 }
 
-// A codec-less music title (`Artist - Album (2008)`) classifies on the audio
-// tier its indexer's music category implies; a title naming a tier keeps it.
-fn effective_tier(parsed: &ParsedRelease, audio_category: Option<QualityTier>) -> QualityTier {
+// A title naming no tier of its own (`Artist - Album (2008)`, `Album WEB FLAC`)
+// in a music category ranks on its audio rung, its own codec before the
+// category's; a title naming a tier keeps it.
+fn effective_tier(parsed: &ParsedRelease, category_codec: Option<AudioCodec>) -> QualityTier {
     match parsed.quality_tier() {
-        QualityTier::Unknown => audio_category.unwrap_or(QualityTier::Unknown),
+        QualityTier::Unknown => {
+            category_codec.map_or(QualityTier::Unknown, |codec| parsed.audio_tier(Some(codec)))
+        }
         classified => classified,
     }
 }
@@ -536,7 +540,7 @@ mod test {
     use super::{
         COMPONENT_DISC_OR_3D, COMPONENT_LANGUAGE, COMPONENT_PROMO, MarkerScope, MatchScore,
         ReleaseSignals, TierSource, UnmatchedReason, WEIGHT_DISC_OR_3D_DISQUALIFIED,
-        WEIGHT_LANGUAGE_REFUSED, WEIGHT_PROMO_DISQUALIFIED, effective_tier, score,
+        WEIGHT_LANGUAGE_REFUSED, WEIGHT_PROMO_DISQUALIFIED, effective_tier, release_tier, score,
         unmatched_reason,
     };
 
@@ -602,7 +606,7 @@ mod test {
             preferred_groups,
             before_home_release: false,
             tier_source: TierSource::Title {
-                audio_category: None,
+                category_codec: None,
             },
             original_language: None,
         }
@@ -620,7 +624,7 @@ mod test {
             QualityTier::UnknownSource1080p,
             effective_tier(
                 &parsed(None, Some(Resolution::R1080p)),
-                Some(QualityTier::Flac),
+                Some(AudioCodec::Flac),
             ),
         );
         // The rescue still fires where it was meant to: a codec-less music
@@ -628,13 +632,13 @@ mod test {
         // which has no rung of its own.
         assert_eq!(
             QualityTier::Flac,
-            effective_tier(&parsed(None, None), Some(QualityTier::Flac)),
+            effective_tier(&parsed(None, None), Some(AudioCodec::Flac)),
         );
         assert_eq!(
             QualityTier::Flac,
             effective_tier(
                 &parsed(None, Some(Resolution::R480p)),
-                Some(QualityTier::Flac),
+                Some(AudioCodec::Flac),
             ),
         );
     }
@@ -700,7 +704,7 @@ mod test {
         }
     }
 
-    fn music_signals(audio_category: Option<QualityTier>) -> ReleaseSignals<'static> {
+    fn music_signals(category_codec: Option<AudioCodec>) -> ReleaseSignals<'static> {
         let now = "2026-05-29T00:00:00Z".parse::<Timestamp>().unwrap();
         ReleaseSignals {
             title: NEUTRAL_TITLE,
@@ -711,7 +715,7 @@ mod test {
             now,
             preferred_groups: &[],
             before_home_release: false,
-            tier_source: TierSource::Title { audio_category },
+            tier_source: TierSource::Title { category_codec },
             original_language: None,
         }
     }
@@ -727,7 +731,7 @@ mod test {
         let scored = score(
             &codeless,
             &music_profile(),
-            &music_signals(Some(QualityTier::Flac)),
+            &music_signals(Some(AudioCodec::Flac)),
         );
         assert!(
             !scored.is_disqualified(),
@@ -765,7 +769,7 @@ mod test {
             let scored = score(
                 &parsed,
                 &music_profile(),
-                &music_signals(Some(QualityTier::Flac)),
+                &music_signals(Some(AudioCodec::Flac)),
             );
             assert!(
                 scored.is_disqualified(),
@@ -777,7 +781,7 @@ mod test {
                     &parsed,
                     &scored,
                     TierSource::Title {
-                        audio_category: Some(QualityTier::Flac)
+                        category_codec: Some(AudioCodec::Flac)
                     }
                 ),
                 "{title} is a policy drop, not a parser gap",
@@ -795,7 +799,7 @@ mod test {
         let dsd_only = score(
             &cider_parser::parse("Miles Davis - Kind of Blue (1959) [DSD128]"),
             &music_profile(),
-            &music_signals(Some(QualityTier::Flac)),
+            &music_signals(Some(AudioCodec::Flac)),
         );
         assert_eq!(
             (false, true),
@@ -833,15 +837,15 @@ mod test {
             &profile,
             &ReleaseSignals {
                 seeders: Some(0),
-                ..music_signals(Some(QualityTier::Mp3_320))
+                ..music_signals(Some(AudioCodec::Mp3))
             },
         );
         let v0 = score(
-            &parsed(None, None),
+            &cider_parser::parse("Artist - Album VBR"),
             &profile,
             &ReleaseSignals {
                 seeders: Some(9_999),
-                ..music_signals(Some(QualityTier::Mp3_V0))
+                ..music_signals(Some(AudioCodec::Mp3))
             },
         );
         assert!(
@@ -863,7 +867,7 @@ mod test {
         let scored = score(
             &flac_title,
             &music_profile(),
-            &music_signals(Some(QualityTier::Mp3_320)),
+            &music_signals(Some(AudioCodec::Mp3)),
         );
         let tier = scored.components.get(super::COMPONENT_TIER).copied();
         let expected = score(&flac_title, &music_profile(), &music_signals(None))
@@ -873,6 +877,85 @@ mod test {
         assert_eq!(
             tier, expected,
             "a parsed FLAC codec must score the same with or without an MP3 hint",
+        );
+    }
+
+    #[test]
+    fn a_256kbps_title_in_an_mp3_category_ranks_below_a_320_one() {
+        let profile = QualityProfile {
+            allowed: BTreeSet::from([QualityTier::Flac, QualityTier::Mp3_320, QualityTier::Mp3_V0]),
+            preferred_order: vec![QualityTier::Flac, QualityTier::Mp3_320, QualityTier::Mp3_V0],
+            ..music_profile()
+        };
+        let mp3_category = TierSource::Title {
+            category_codec: Some(AudioCodec::Mp3),
+        };
+        let rate_256 = cider_parser::parse("Enter Shikari - Common Dreads [2009] [256kbps]");
+        let rate_320 = cider_parser::parse("Enter Shikari - Common Dreads [2009] [320kbps]");
+        let tier_component = |parsed: &ParsedRelease| {
+            score(
+                parsed,
+                &profile,
+                &ReleaseSignals {
+                    tier_source: mp3_category,
+                    ..music_signals(None)
+                },
+            )
+            .components
+            .get(super::COMPONENT_TIER)
+            .copied()
+        };
+        assert_eq!(
+            (Some(QualityTier::Mp3_V0), Some(QualityTier::Mp3_320)),
+            (
+                release_tier(&rate_256, mp3_category),
+                release_tier(&rate_320, mp3_category),
+            ),
+            "a title stating 256 kbps is the V0 rung, one stating 320 the 320 rung",
+        );
+        assert!(
+            tier_component(&rate_256) < tier_component(&rate_320),
+            "the 256 kbps copy ranks below the 320 one: {:?} vs {:?}",
+            tier_component(&rate_256),
+            tier_component(&rate_320),
+        );
+    }
+
+    #[test]
+    fn a_web_title_in_a_music_category_reads_its_own_codec_and_rate() {
+        let mp3_category = TierSource::Title {
+            category_codec: Some(AudioCodec::Mp3),
+        };
+        let lossless_category = TierSource::Title {
+            category_codec: Some(AudioCodec::Flac),
+        };
+        let no_category = TierSource::Title {
+            category_codec: None,
+        };
+        let web_flac = cider_parser::parse("Session Victim.The Disconnect.2026.WEB.FLAC");
+        assert_eq!(
+            [
+                Some(QualityTier::Mp3_V0),
+                Some(QualityTier::Flac),
+                None,
+                Some(QualityTier::Unknown),
+            ],
+            [
+                release_tier(
+                    &cider_parser::parse(
+                        "6th Borough Project - Find Your Rhythm - 2017 (WEB - MP3 - V0)"
+                    ),
+                    mp3_category,
+                ),
+                release_tier(&web_flac, mp3_category),
+                release_tier(
+                    &cider_parser::parse("Album (2001) [WEB, APE]"),
+                    lossless_category
+                ),
+                release_tier(&web_flac, no_category),
+            ],
+            "a WEB title in a music category ranks on the codec and rate it names, and on no \
+             tier when that codec is one cider never imports; outside one it has no tier",
         );
     }
 
@@ -1018,7 +1101,7 @@ mod test {
                 protocol: ReleaseProtocol::Soulseek,
                 seeders,
                 published_at: now - SignedDuration::from_hours(24 * days_old),
-                ..music_signals(Some(QualityTier::Flac))
+                ..music_signals(Some(AudioCodec::Flac))
             };
             score(&folder, &music_profile(), &signals)
                 .components
@@ -1148,7 +1231,7 @@ mod test {
                 preferred_groups: &no_groups,
                 before_home_release: false,
                 tier_source: TierSource::Title {
-                    audio_category: None,
+                    category_codec: None,
                 },
                 original_language: None,
             },
@@ -1166,7 +1249,7 @@ mod test {
                 preferred_groups: &no_groups,
                 before_home_release: false,
                 tier_source: TierSource::Title {
-                    audio_category: None,
+                    category_codec: None,
                 },
                 original_language: None,
             },
@@ -1227,7 +1310,7 @@ mod test {
             preferred_groups: &[],
             before_home_release: false,
             tier_source: TierSource::Title {
-                audio_category: None,
+                category_codec: None,
             },
             original_language: None,
         }
@@ -1398,7 +1481,7 @@ mod test {
                 &p,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             )
         );
@@ -1416,7 +1499,7 @@ mod test {
             preferred_groups,
             before_home_release: true,
             tier_source: TierSource::Title {
-                audio_category: None,
+                category_codec: None,
             },
             original_language: None,
         }
@@ -1546,7 +1629,7 @@ mod test {
                 &title,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
         );
@@ -1566,7 +1649,7 @@ mod test {
                 &title,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
         );
@@ -1586,7 +1669,7 @@ mod test {
                 &title,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             )
         );
@@ -1603,7 +1686,7 @@ mod test {
                 &title,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             )
         );
@@ -1629,7 +1712,7 @@ mod test {
                 &title,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
             "a recognised-but-disallowed tier is a healthy policy drop, not a parser gap",
@@ -1681,7 +1764,7 @@ mod test {
                 &title,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             )
         );
@@ -1695,7 +1778,7 @@ mod test {
         let scored = score(
             &codeless,
             &music_profile(),
-            &music_signals(Some(QualityTier::Flac)),
+            &music_signals(Some(AudioCodec::Flac)),
         );
         assert_eq!(
             None,
@@ -1703,7 +1786,7 @@ mod test {
                 &codeless,
                 &scored,
                 TierSource::Title {
-                    audio_category: Some(QualityTier::Flac)
+                    category_codec: Some(AudioCodec::Flac)
                 }
             ),
         );
@@ -1729,7 +1812,7 @@ mod test {
                 &scored.parsed,
                 &scored.score,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
             "the refusal reports as wrong_language",
@@ -1868,7 +1951,7 @@ mod test {
                 &scored.parsed,
                 &scored.score,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
             "a release the tier set also excludes reports nothing",
@@ -1894,7 +1977,7 @@ mod test {
                 &scored.parsed,
                 &scored.score,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
             "the promo reason wins over the language reason",
@@ -1911,7 +1994,7 @@ mod test {
             let signals = ReleaseSignals {
                 title,
                 marker_scope: MarkerScope::past_title(&run),
-                ..music_signals(Some(QualityTier::Flac))
+                ..music_signals(Some(AudioCodec::Flac))
             };
             let scored = score(&parsed, &music_profile(), &signals);
             let others: i32 = scored
@@ -1939,7 +2022,7 @@ mod test {
                     &parsed,
                     &scored,
                     TierSource::Title {
-                        audio_category: Some(QualityTier::Flac)
+                        category_codec: Some(AudioCodec::Flac)
                     }
                 ),
                 "{title} reports no unmatched reason",
@@ -2172,7 +2255,7 @@ mod test {
                 &parsed,
                 &scored,
                 TierSource::Title {
-                    audio_category: None
+                    category_codec: None
                 }
             ),
         );
@@ -2206,7 +2289,7 @@ mod test {
                     &parsed,
                     &scored,
                     TierSource::Title {
-                        audio_category: None
+                        category_codec: None
                     }
                 ),
                 "{title}: a tier drop is a silent policy drop",
