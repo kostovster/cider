@@ -10,6 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
+use cider_core::WatchQuorumRule;
 use cider_storage::{CleanupSettings, CleanupSettingsUpdate, Storage, WatchAccount};
 use jiff::{Timestamp, civil};
 use serde::{Deserialize, Serialize};
@@ -59,11 +60,11 @@ impl<'accounts> WatchAccounts<'accounts> {
         Self(accounts)
     }
 
-    /// How many of them must have watched an item before cleanup deletes it;
-    /// an account listed twice counts once.
+    /// How many of them must have watched an item before cleanup deletes it
+    /// under `rule`; an account listed twice counts once.
     #[must_use]
-    pub fn quorum(&self) -> u64 {
-        cider_core::watch_quorum(self.ids().len())
+    pub fn quorum(&self, rule: WatchQuorumRule) -> u64 {
+        rule.quorum(self.ids().len())
     }
 
     /// The distinct account ids among them.
@@ -314,7 +315,8 @@ fn to_view(settings: CleanupSettings) -> CleanupSettingsView {
         schedule_time: settings.schedule_time,
         weekday: settings.weekday.map(|day| u8::try_from(day).unwrap_or(0)),
         margin_hours: settings::effective_cleanup_margin_hours(settings.margin_hours),
-        watch_quorum: WatchAccounts::of(&settings.watch_accounts).quorum(),
+        watch_quorum: WatchAccounts::of(&settings.watch_accounts)
+            .quorum(settings.watch_quorum_rule),
         watch_accounts: settings
             .watch_accounts
             .into_iter()
@@ -463,6 +465,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
+    use cider_core::WatchQuorumRule;
     use cider_storage::WatchAccount;
 
     use super::{CleanupAccount, UpdateCleanupSettingsRequest, WatchAccounts, validate_update};
@@ -570,7 +573,7 @@ mod tests {
         let watch = WatchAccounts::of(&stored);
         assert_eq!(
             (1, BTreeSet::from([1])),
-            (watch.quorum(), watch.ids()),
+            (watch.quorum(WatchQuorumRule::AtLeastHalf), watch.ids()),
             "one account stored twice is one account: a quorum of one, not two",
         );
     }

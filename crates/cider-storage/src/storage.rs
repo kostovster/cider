@@ -680,6 +680,8 @@ mod test {
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
         let TestStorage { storage, dir } = storage().await;
         for statement in [
+            "ALTER TABLE cleanup_settings DROP COLUMN watch_quorum_rule",
+            "DELETE FROM _sqlx_migrations WHERE version = 131",
             "DELETE FROM _sqlx_migrations WHERE version = 130",
             "DROP TABLE soulseek_match_folders",
             "DELETE FROM _sqlx_migrations WHERE version = 129",
@@ -704,7 +706,7 @@ mod test {
             .expect("the copy's newest migration");
         copy.close().await;
 
-        assert_eq!(130, newest, "the copy is migrated");
+        assert_eq!(131, newest, "the copy is migrated");
         assert!(
             before == files_in(dir.path()),
             "no file beside the original is changed, added or gone: {:?}",

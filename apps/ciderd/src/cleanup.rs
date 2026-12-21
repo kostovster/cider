@@ -3,8 +3,9 @@
 //! Each firing cleans, or in report-only mode only reports, every item that
 //! **all** of these hold for:
 //!
-//! - at least half the *included* Plex accounts, rounded up and never fewer
-//!   than two unless only one is included, watched it,
+//! - as many of the *included* Plex accounts as the operator's quorum rule
+//!   asks for watched it: at least half of them, rounded up and never fewer
+//!   than two unless only one is included, or any two of them,
 //! - those watches are of the item in its current form, and
 //! - the most recent watch is at least `margin_hours` in the past.
 //!
@@ -69,7 +70,7 @@ fn resolve_policy(settings: &CleanupSettings, report_only_override: Option<bool>
     let watch = WatchAccounts::of(&settings.watch_accounts);
     CleanupPolicy {
         report_only: report_only_override.unwrap_or(settings.report_only),
-        required_watchers: watch.quorum(),
+        required_watchers: watch.quorum(settings.watch_quorum_rule),
         included: watch.ids(),
         margin_hours: clamped_margin_hours(settings.margin_hours),
     }
@@ -1182,7 +1183,9 @@ mod tests {
     use cider_api::{CleanupAccount, CleanupEpisode, CleanupReport};
     use cider_common::base_url::BaseUrl;
     use cider_common::config::SecretString;
-    use cider_core::{EpisodeHistoryKind, MediaType, MovieHistoryKind, QualityTier};
+    use cider_core::{
+        EpisodeHistoryKind, MediaType, MovieHistoryKind, QualityTier, WatchQuorumRule,
+    };
     use cider_events::{
         BusConfig, EventBus, LibraryChange, LibraryChangeAction, NoopLibraryPublisher,
     };
@@ -1224,6 +1227,7 @@ mod tests {
                 (FRIEND, "friend"),
                 (OTHER, "other"),
             ]),
+            watch_quorum_rule: WatchQuorumRule::AtLeastHalf,
             updated_at: None,
         }
     }
@@ -2892,6 +2896,58 @@ mod tests {
             "excluding an account drops it below quorum",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn any_two_of_five_accounts_deletes_what_two_watched_and_at_least_half_keeps_it() {
+        let five = watch_accounts(&[
+            (OWNER, "owner"),
+            (FRIEND, "friend"),
+            (OTHER, "other"),
+            (4, "alex"),
+            (5, "jo"),
+        ]);
+        let mut kept = Vec::new();
+        for rule in [WatchQuorumRule::AtLeastHalf, WatchQuorumRule::AnyTwo] {
+            let TestStorage { storage, dir } = storage().await;
+            let (movie_id, _movie_path) = seed_movie(&storage, &dir).await;
+            let server = MockServer::start().await;
+            mount_plex(&server, watched_by_quorum()).await;
+            let execute = resolve_policy(
+                &CleanupSettings {
+                    report_only: false,
+                    watch_accounts: five.clone(),
+                    watch_quorum_rule: rule,
+                    ..settings_row()
+                },
+                None,
+            );
+
+            run_once(
+                &storage,
+                &event_bus(),
+                &NoopLibraryPublisher,
+                &plex_for(&server),
+                &execute,
+            )
+            .await;
+
+            kept.push(
+                storage
+                    .movies()
+                    .by_id(movie_id)
+                    .await
+                    .expect("by_id")
+                    .is_some(),
+            );
+            storage.close().await;
+        }
+
+        assert_eq!(
+            vec![true, false],
+            kept,
+            "two of five watched: at least half keeps the movie, any two deletes it",
+        );
     }
 
     #[tokio::test]
