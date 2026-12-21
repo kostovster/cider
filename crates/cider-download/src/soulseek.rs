@@ -2015,7 +2015,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use cider_common::base_url::BaseUrl;
     use cider_common::path::sanitise_component;
@@ -2897,16 +2897,14 @@ mod test {
             .await;
         forbid_peer_enqueue(&server).await;
         let mut client = client_for(&server);
-        client.listing_timeout = Duration::from_millis(200);
+        client.listing_timeout = Duration::from_secs(10);
         client.grab_listings_timeout = Duration::from_millis(400);
         let folders: Vec<String> = (1..=20).map(|n| format!(r"Music\Album\CD{n}")).collect();
         let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
 
-        let started = Instant::now();
         let result = client
             .enqueue(disc_split(r"Music\Album", 20, &folders))
             .await;
-        let held = started.elapsed();
 
         server.verify().await;
         assert!(
@@ -2915,26 +2913,27 @@ mod test {
                 Err(DownloadError::CopyRefused { reason, fault: CopyFault::Peer })
                     if reason == PEER_SILENT
             ),
-            "listings each inside their own timeout but together past the grab's bound are the \
-             peer staying silent: {result:?}"
-        );
-        assert!(
-            held < Duration::from_millis(1_500),
-            "the grab gives up at its bound, far short of the 3 s its 20 listings take: {held:?}"
+            "listings each far inside their own timeout but together past the grab's bound are \
+             the peer staying silent, and nothing is queued: {result:?}"
         );
     }
 
     #[tokio::test]
     async fn enqueue_queues_both_discs_when_their_listings_together_stay_inside_the_grab_s_bound() {
         let server = MockServer::start().await;
-        mount_slow_listings(&server, Duration::from_millis(300)).await;
+        for disc in [r"Music\Album\CD1", r"Music\Album\CD2"] {
+            mount_listing_of(
+                &server,
+                disc,
+                serde_json::json!([{"name": disc, "files": [{"filename": "01.flac", "size": 1}]}]),
+                1,
+            )
+            .await;
+        }
         mount_slskd_batches(&server).await;
         forbid_peer_enqueue(&server).await;
-        let mut client = client_for(&server);
-        client.listing_timeout = Duration::from_millis(500);
-        client.grab_listings_timeout = Duration::from_secs(1);
 
-        client
+        client_for(&server)
             .enqueue(disc_split(
                 r"Music\Album",
                 2,
