@@ -13,6 +13,10 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## Unreleased
+
+- The notices that confirm an action, such as approving a request, follow the chosen theme; in the dark theme they used to be light.
+
 ## v0.69.0
 
 - cider is open source, under the GNU General Public License, version 3.
