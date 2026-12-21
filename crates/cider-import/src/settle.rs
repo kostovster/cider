@@ -81,8 +81,8 @@ impl SlotCopy {
 
     pub(crate) fn may_be_heard(&self, other: &Self, profile: &QualityProfile) -> bool {
         matches!(profile.media_type, MediaType::Music)
-            && self.is_ranked(profile)
-            && other.is_ranked(profile)
+            && profile.ranks(self.tier)
+            && profile.ranks(other.tier)
             && self.length.is_some()
             && other.length.is_some()
             && self.recording_agrees(other)
@@ -120,8 +120,8 @@ impl SlotCopy {
 
     // `self` is the slot's winner: the video bar is a share of its length.
     fn shares_content_with(&self, other: &Self, profile: &QualityProfile) -> bool {
-        self.is_ranked(profile)
-            && other.is_ranked(profile)
+        profile.ranks(self.tier)
+            && profile.ranks(other.tier)
             && match self.heard_against(other) {
                 Some(Heard::Payload) => true,
                 Some(Heard::Holds) => self.contains(other),
@@ -152,10 +152,6 @@ impl SlotCopy {
             .get(&other.path)
             .copied()
             .or_else(|| other.heard.get(&self.path).copied().map(Heard::reversed))
-    }
-
-    fn is_ranked(&self, profile: &QualityProfile) -> bool {
-        self.tier.is_classified() && profile.preference_rank(self.tier).is_some()
     }
 
     fn may_share_content(&self, profile: &QualityProfile) -> bool {
