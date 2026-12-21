@@ -354,7 +354,7 @@ async fn a_better_tier_copy_replaces_the_adopted_file() {
         .any(|row| row.event == MovieHistoryKind::Upgraded);
     assert_eq!(
         (
-            Some((text(&landed), QualityTier::Unknown)),
+            Some((text(&landed), QualityTier::WebDl720p)),
             vec![(text(&landed), QualityTier::BluRay1080p)],
             (true, false, false, false),
             true,
@@ -412,7 +412,7 @@ async fn a_2160p_copy_outside_the_profile_is_kept() {
         (
             true,
             vec![
-                (text(&held), QualityTier::Unknown),
+                (text(&held), QualityTier::WebDl1080p),
                 (text(&moved), QualityTier::WebDl2160p),
             ],
             (true, true, false),
@@ -459,7 +459,7 @@ async fn an_extended_cut_is_kept_and_moves_into_the_movie_folder() {
         (
             true,
             vec![
-                (text(&held), QualityTier::Unknown),
+                (text(&held), QualityTier::WebDl1080p),
                 (text(&moved), QualityTier::BluRay1080p),
             ],
             (true, true, false, false),

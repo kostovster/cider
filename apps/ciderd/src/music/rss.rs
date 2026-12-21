@@ -435,7 +435,7 @@ impl MediaAcquisition for MusicAcquisition<'_> {
         let mut found = self
             .collaborators
             .album_candidates(
-                &sub.artist.name,
+                &sub.artist,
                 &sub.album,
                 &album_query(&sub.artist.name, &sub.album.title),
                 &sub.profile,

@@ -10,7 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use cider_core::{GrabStatus, GrabTargetKind, QualityTier, ReleaseType, TrackHistoryKind};
 use cider_download::DownloadClientKind;
-use cider_search::{ExpectedAlbum, SearchService, SearchTarget};
+use cider_search::{Credit, ExpectedAlbum, SearchService, SearchTarget, SoulseekQuery};
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
     BlocklistKind, CoveredFile, GrabRecord, GrabTarget, MatcherVersion, NewAlbum, NewGrab,
@@ -243,12 +243,21 @@ fn handle_of(folder: &str) -> String {
 }
 
 pub async fn folder_release_id(storage: &Storage, titles: &[&str], folder: &str) -> String {
+    let pink_floyd = storage
+        .artists()
+        .list()
+        .await
+        .expect("the artists read")
+        .into_iter()
+        .find(|artist| artist.name == "Pink Floyd")
+        .expect("the album's artist");
     SearchService::new(storage, dialling_cache())
         .search_soulseek_albums(
-            folder,
+            &SoulseekQuery::of("Pink Floyd", folder),
             &ExpectedAlbum {
                 track_titles: titles.iter().map(|title| (*title).to_owned()).collect(),
             },
+            &Credit::of(&pink_floyd),
             &music_profile(),
             &SearchTarget::free_text(),
             None,
@@ -307,10 +316,10 @@ async fn animals_in_flac_and_mp3(lib: &Library) -> TwoTierAlbum {
     let (album_id, _tracks) =
         partly_filled(&lib.storage, lib.root.path(), &["Dogs", "Pigs"], 0).await;
     let slskd = slskd_answering(&[
-        row("Music/Animals [FLAC]", "01 - Dogs.flac"),
-        row("Music/Animals [FLAC]", "02 - Pigs.flac"),
-        row("Music/Animals [MP3 320]", "01 - Dogs.mp3"),
-        row("Music/Animals [MP3 320]", "02 - Pigs.mp3"),
+        row("Music/Pink Floyd/Animals [FLAC]", "01 - Dogs.flac"),
+        row("Music/Pink Floyd/Animals [FLAC]", "02 - Pigs.flac"),
+        row("Music/Pink Floyd/Animals [MP3 320]", "01 - Dogs.mp3"),
+        row("Music/Pink Floyd/Animals [MP3 320]", "02 - Pigs.mp3"),
     ])
     .await;
     seed_soulseek_indexer(&lib.storage, &slskd).await;
@@ -668,6 +677,40 @@ async fn item_searches_run_after_every_album_search_of_the_tick() {
         ],
         searched(&slskd).await,
         "both albums are searched before the missing track is",
+    );
+    lib.storage.close().await;
+}
+
+#[tokio::test]
+async fn an_item_search_sends_soulseek_its_own_spelling() {
+    let lib = library().await;
+    let (album_id, _tracks) = partly_filled(
+        &lib.storage,
+        lib.root.path(),
+        &["Dogs", "Don't Leave Me Now"],
+        1,
+    )
+    .await;
+    empty_twice(&lib.storage, album_id).await;
+    let slskd = slskd_answering(&[]).await;
+    seed_soulseek_indexer(&lib.storage, &slskd).await;
+    let collaborators = quiet_collaborators(&lib.storage);
+
+    music_search_once(
+        &collaborators,
+        &soulseek_fake(&FakeDownloadClient::new()),
+        no_throttle(),
+        || at(10_000),
+    )
+    .await;
+
+    assert_eq!(
+        vec![
+            "Pink Floyd Animals".to_owned(),
+            "Pink Floyd Leave Me Now".to_owned(),
+        ],
+        searched(&slskd).await,
+        "the missing track is asked of Soulseek without its word holding an apostrophe",
     );
     lib.storage.close().await;
 }

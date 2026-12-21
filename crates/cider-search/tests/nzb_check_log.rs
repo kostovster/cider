@@ -7,15 +7,36 @@ use std::collections::{BTreeSet, HashSet};
 use cider_common::log_capture::LogCapture;
 use cider_common::settings_validation::EgressPolicy;
 use cider_core::{
-    ApiKeyCredential, IndexerAuth, IndexerCategory, MediaType, QualityProfile, QualityTier,
+    ApiKeyCredential, Artist, IndexerAuth, IndexerCategory, MediaType, QualityProfile, QualityTier,
     TrackerKind,
 };
-use cider_search::{AdapterCache, SearchService, SearchTarget, TrackRequest, WantedTrack};
+use cider_search::{AdapterCache, Credit, SearchService, SearchTarget, TrackRequest, WantedTrack};
 use cider_storage::NewIndexer;
 use cider_storage::test_util::{self, TestStorage, storage};
 use jiff::Timestamp;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn pink_floyd() -> Artist {
+    Artist {
+        id: 1,
+        mb_id: None,
+        name: "Pink Floyd".to_owned(),
+        sort_name: "Pink Floyd".to_owned(),
+        country: None,
+        genres: Vec::new(),
+        monitored: true,
+        metadata_profile_id: 1,
+        quality_profile_id: 1,
+        root_folder_id: 1,
+        path: None,
+        added_at: Timestamp::UNIX_EPOCH,
+        last_search_at: None,
+        image_url: None,
+        bio: None,
+        bio_source_url: None,
+    }
+}
 
 #[tokio::test]
 async fn an_nzb_check_failure_logs_the_link_by_its_origin_only() {
@@ -80,6 +101,7 @@ async fn an_nzb_check_failure_logs_the_link_by_its_origin_only() {
                 title: "Pigs".to_owned(),
                 album: "Animals".to_owned(),
                 artist: "Pink Floyd".to_owned(),
+                credit: Credit::of(&pink_floyd()),
                 length: None,
             },
             profile: &music,
