@@ -25,9 +25,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_core::{AudioAttributes, AudioFormat, MbId, QualityTier};
+use lofty::config::{ParseOptions, ParsingMode};
+use lofty::error::{ErrorKind, LoftyError};
 use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt as _};
 use lofty::id3::v2::Id3v2Tag;
 use lofty::prelude::{Accessor as _, ItemKey};
+use lofty::probe::Probe;
 use lofty::tag::TagType;
 
 use crate::fs::{self, FileOpError};
@@ -203,7 +206,7 @@ fn stream_audio(tagged: &TaggedFile) -> AudioAttributes {
 }
 
 fn read_tags_blocking(path: &Path) -> MusicTags {
-    let Ok(mut tagged) = lofty::read_from_path(path) else {
+    let Ok(mut tagged) = read_tagged_blocking(path) else {
         return MusicTags::default();
     };
     let quality = Some(stream_tier(&tagged));
@@ -241,6 +244,23 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
         tags.recording_mbid = id3_user_text_recording(&mut tagged);
     }
     tags
+}
+
+// lofty's default read refuses a whole file over a date tag that does not
+// parse (`2019`, NUL, `2019`), so only that failure is read again leniently,
+// which drops the bad tag alone. A lenient read of every file would also take
+// a cut-off download for a readable one, and the twin rule deletes only an
+// unreadable file.
+fn read_tagged_blocking(path: &Path) -> Result<TaggedFile, LoftyError> {
+    lofty::read_from_path(path).or_else(|err| {
+        if matches!(err.kind(), ErrorKind::BadTimestamp(_)) {
+            Probe::open(path)?
+                .options(ParseOptions::new().parsing_mode(ParsingMode::Relaxed))
+                .read()
+        } else {
+            Err(err)
+        }
+    })
 }
 
 // Cut to the whole millisecond, the grain every 2 s length comparison has
@@ -730,6 +750,53 @@ mod test {
             Some(QualityTier::Mp3_V0),
             read_tags(&path).await.expect("read").quality,
             "an MPEG stream under 320 kbps is never recorded as 320",
+        );
+    }
+
+    // An ID3v2.4 tag holding each `(id, text)` frame as UTF-8 text.
+    fn id3v24(frames: &[(&str, &[u8])]) -> Vec<u8> {
+        let synchsafe = |len: usize| {
+            let len = u32::try_from(len).expect("a short tag");
+            [21, 14, 7, 0].map(|shift| u8::try_from((len >> shift) & 0x7f).expect("seven bits"))
+        };
+        let body: Vec<u8> = frames
+            .iter()
+            .flat_map(|(id, text)| {
+                let content = [&[3_u8][..], text].concat();
+                [id.as_bytes(), &synchsafe(content.len()), &[0, 0], &content].concat()
+            })
+            .collect();
+        [b"ID3".as_slice(), &[4, 0, 0], &synchsafe(body.len()), &body].concat()
+    }
+
+    #[tokio::test]
+    async fn an_mp3_whose_date_tag_does_not_parse_still_reads() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let tag = id3v24(&[("TIT2", b"Rising"), ("TDRC", b"2019\x002019")]);
+        let whole = dir.path().join("01 Rising.mp3");
+        let stream = media_files::mp3(Duration::from_secs(200), 320, 0).expect("an MP3 stream");
+        std::fs::write(&whole, [tag.as_slice(), &stream].concat()).expect("write the mp3");
+        let cut = dir.path().join("02 Rising.mp3");
+        std::fs::write(&cut, &tag).expect("write the tag alone");
+
+        let whole_tags = read_tags(&whole).await.expect("read");
+        let cut_tags = read_tags(&cut).await.expect("read");
+
+        assert_eq!(
+            (
+                (Some("Rising"), Some(QualityTier::Mp3_320), true),
+                MusicTags::default(),
+            ),
+            (
+                (
+                    whole_tags.title.as_deref(),
+                    whole_tags.quality,
+                    whole_tags.duration.is_some(),
+                ),
+                cut_tags,
+            ),
+            "a date tag holding the year twice drops only that tag, while a tag with no stream \
+             after it still reads as nothing",
         );
     }
 
