@@ -16,6 +16,7 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 ## Unreleased
 
 - The notices that confirm an action, such as approving a request, follow the chosen theme; in the dark theme they used to be light.
+- Movie and TV copies with the same score are no longer picked in the order of their names. The copy higher in the quality profile comes first, so a movie profile that lists 2160p first now gets 4K copies, which are large downloads (often 18 to 40 GB). Among those, an original web copy (WEB-DL) goes before a re-encode (WEBRip), and a copy that names no second language before one that does (MULTi, DUAL, two languages). Nothing that was accepted before is refused, and music keeps its order.
 
 ## v0.69.0
 

@@ -16,7 +16,7 @@ pub enum ReleaseProtocol {
 }
 
 impl ReleaseProtocol {
-    /// The rank of a release of this protocol among releases of equal score,
+    /// The rank of a release of this protocol among otherwise equal releases,
     /// lowest first: Usenet, then torrent, then Soulseek.
     #[must_use]
     pub const fn tie_order(self) -> u8 {

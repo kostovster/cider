@@ -37,7 +37,7 @@ use cider_common::settings_validation::{
 use cider_common::slsk::{self, SEPARATORS, SlskAddress};
 use cider_core::{
     GrabStatus, GrabTargetKind, ImdbId, IndexerTimeout, MediaType, ProfileLanguage, QualityProfile,
-    QualityTier, ReleaseProtocol, SourceSignals, TrackerKind,
+    QualityTier, ReleaseLanguages, ReleaseProtocol, Source, SourceSignals, TrackerKind,
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
@@ -728,6 +728,13 @@ pub struct ReleaseView {
     /// the OpenAPI schema.
     #[serde(skip)]
     pub imdb_id: Option<ImdbId>,
+    /// The source the release name states, if any. Never serialized.
+    #[serde(skip)]
+    pub source: Option<Source>,
+    /// The audio languages and markers the release name states, if any. Never
+    /// serialized.
+    #[serde(skip)]
+    pub languages: Option<ReleaseLanguages>,
     /// The album's expected audio-file count for a Soulseek candidate.
     /// `None` for torrents. Informational search output: the grab-time
     /// count gate no longer reads a client-echoed value — the server persists this
@@ -834,6 +841,7 @@ impl ReleaseView {
             expected_audio_count,
             blocklisted,
         } = parts;
+        let parsed = cider_parser::parse(&title);
         Self {
             release_id,
             title,
@@ -850,6 +858,8 @@ impl ReleaseView {
             score,
             source_signals,
             imdb_id: None,
+            source: parsed.source,
+            languages: parsed.language,
             expected_audio_count,
             // In-process grab-planning field; a fixture models search output, not a
             // grab plan, so it is never a pack candidate.
@@ -919,6 +929,8 @@ impl ReleaseView {
             score: ScoreView::from(&ranked.score),
             source_signals: ranked.release.source_signals,
             imdb_id: ranked.release.imdb_id.clone(),
+            source: ranked.parsed.source,
+            languages: ranked.parsed.language.clone(),
             expected_audio_count: None,
             pack_files: None,
             track_file: None,
@@ -1137,10 +1149,8 @@ fn folder_display_name(remote_dir: &str) -> String {
         .collect()
 }
 
-/// Drop every later copy of a `release_id`, then order the rest best first.
-///
-/// The order is the higher score, then Usenet, torrent, Soulseek, then the
-/// Soulseek peer that can start sooner; releases that tie keep their order.
+/// Drop every later copy of a `release_id`, then order the rest best first,
+/// in the order every ranked list takes; releases that tie keep their order.
 pub fn rank_releases(views: &mut Vec<ReleaseView>) {
     let mut seen = HashSet::new();
     views.retain(|view| seen.insert(view.release_id.clone()));
@@ -4720,7 +4730,7 @@ mod test {
         FinishedOutput, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-    use cider_indexers::{IndexerError, Session, TvSearch};
+    use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
     use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
     use cider_storage::{
         DownloadClientUpdate, GrabTarget, IndexerRecord, IndexerSearchOutcome, IndexerUpdate,
@@ -9226,6 +9236,73 @@ mod test {
         );
     }
 
+    #[tokio::test]
+    async fn rank_releases_puts_a_clean_copy_before_a_multi_one_of_equal_score() {
+        const MULTI: &str = "Dune.2021.MULTi.2160p.WEB-DL.DDP5.1-DDD";
+        const CLEAN: &str = "Dune.2021.2160p.WEB-DL.DDP5.1-CCC";
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let blocklist = storage
+            .blocklist()
+            .release_ids()
+            .await
+            .expect("the blocklist reads");
+        let names = HashMap::new();
+        let view = |title: &str| {
+            super::ReleaseView::from_ranked(
+                &usenet_4k(title),
+                &names,
+                &blocklist,
+                super::Barred::AnyEntry,
+            )
+        };
+        let mut views = vec![view(MULTI), view(CLEAN)];
+
+        super::rank_releases(&mut views);
+
+        assert_eq!(
+            vec![CLEAN, MULTI],
+            views
+                .iter()
+                .map(|view| view.title.as_str())
+                .collect::<Vec<_>>(),
+            "a picker lists a clean copy before a MULTi one of equal score and quality",
+        );
+        storage.close().await;
+    }
+
+    // Scored as a 4K web copy at the top of a movie profile, on Usenet.
+    fn usenet_4k(title: &str) -> super::RankedRelease {
+        super::RankedRelease {
+            release: Release {
+                title: title.to_owned(),
+                download_url: Url::parse(&format!("https://indexer.invalid/{title}.nzb"))
+                    .expect("the fixture link parses"),
+                protocol: ReleaseProtocol::Usenet,
+                size_bytes: 1,
+                seeders: None,
+                leechers: None,
+                published_at: Timestamp::UNIX_EPOCH,
+                categories: BTreeSet::new(),
+                source_signals: None,
+                audio: None,
+                imdb_id: None,
+            },
+            parsed: cider_parser::parse(title),
+            score: super::MatchScore {
+                total: 1040,
+                components: std::collections::BTreeMap::from([
+                    ("availability", 20),
+                    ("source", 20),
+                    ("tier", 1000),
+                ]),
+            },
+            tier: Some(QualityTier::WebDl2160p),
+            served_by: IndexerId::new(1),
+            indexers: BTreeSet::from([IndexerId::new(1)]),
+            unmatched_reason: None,
+        }
+    }
+
     fn album_candidate(id: &str, url: &str) -> super::ReleaseView {
         super::ReleaseView {
             release_id: id.to_owned(),
@@ -9246,6 +9323,8 @@ mod test {
             },
             source_signals: None,
             imdb_id: None,
+            source: None,
+            languages: None,
             expected_audio_count: None,
             pack_files: None,
             track_file: None,
@@ -10906,6 +10985,8 @@ mod test {
             },
             source_signals: None,
             imdb_id: None,
+            source: None,
+            languages: None,
             expected_audio_count,
             pack_files: None,
             track_file: None,
