@@ -741,7 +741,7 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_common::rfc3339;
 
-    use cider_core::{LibraryState, SearchCadence, SearchedItem};
+    use cider_core::{LibraryState, SearchCadence, SearchedItem, Sought};
     use cider_storage::ConsecutiveFailures;
     use cider_storage::test_util::at;
     use jiff::{SignedDuration, Timestamp};
@@ -768,7 +768,7 @@ mod tests {
             failures: ConsecutiveFailures::none(),
             searched: SearchedItem {
                 last_search_at: Some(at(10 * HOUR)),
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
             scope_last_search_at: Some(at(10 * HOUR)),
@@ -823,7 +823,7 @@ mod tests {
         let facts = AcquisitionFacts {
             searched: SearchedItem {
                 last_search_at: Some(at(40 * day)),
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
             scope_last_search_at: Some(at(40 * day + HOUR)),
@@ -867,7 +867,7 @@ mod tests {
         let facts = AcquisitionFacts {
             searched: SearchedItem {
                 last_search_at: None,
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
             cadence: SearchCadence::new(SignedDuration::from_secs(i64::MAX)),
@@ -889,7 +889,7 @@ mod tests {
         let facts = AcquisitionFacts {
             searched: SearchedItem {
                 last_search_at: None,
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
             ..wanted()
@@ -910,7 +910,7 @@ mod tests {
         let facts = AcquisitionFacts {
             searched: SearchedItem {
                 last_search_at: None,
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
             scope_last_search_at: None,

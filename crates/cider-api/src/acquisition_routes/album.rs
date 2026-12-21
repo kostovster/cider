@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, SearchedItem};
+use cider_core::{GrabTargetKind, SearchedItem, Sought};
 use cider_search::AdapterCache;
 use cider_storage::{
     ActivitySubject, AlbumFileCounts, GrabRecord, JudgedRelease, MatcherVersion, RetryScope,
@@ -89,7 +89,9 @@ async fn album_status(
         failures: storage.track_history().album_failures(id).await?,
         searched: SearchedItem {
             last_search_at: storage.albums().last_search_at(id).await?,
-            missing_since: album.missing_since(artist.added_at),
+            sought: Sought::Missing {
+                since: album.missing_since(artist.added_at),
+            },
             owes_retry: retries.contains(&id),
         },
         scope_last_search_at: artist.last_search_at,

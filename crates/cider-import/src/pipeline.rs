@@ -122,11 +122,7 @@ struct Arrival<'a> {
 
 impl Arrival<'_> {
     fn refusal(&self) -> Option<landing::RejectImport> {
-        landing::upgrade_decision(
-            self.quality,
-            video::effective_tiers(&self.held),
-            &self.profile,
-        )
+        landing::upgrade_decision(self.quality, video::held_tiers(&self.held), &self.profile)
     }
 
     fn beside_held(self, passed_over: &[String], grab_id: Option<i64>) -> Landing<'_> {
