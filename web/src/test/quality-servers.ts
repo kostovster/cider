@@ -121,6 +121,7 @@ export const CLEANUP_MOCKUP: CleanupSettingsView = {
   margin_hours: 48,
   watch_accounts: [],
   watch_quorum: 1,
+  watch_quorum_rule: "half",
   updated_at: CREATED,
 };
 

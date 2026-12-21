@@ -2,6 +2,7 @@
 //!
 //! All timestamps are i64 Unix seconds supplied by the caller.
 
+use cider_core::WatchQuorumRule;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
@@ -38,6 +39,8 @@ pub struct CleanupSettings {
     pub margin_hours: i64,
     /// The Plex accounts that count toward the quorum.
     pub watch_accounts: Vec<WatchAccount>,
+    /// How many of those accounts must have watched an item.
+    pub watch_quorum_rule: WatchQuorumRule,
     /// Last write time, Unix seconds, or `None` when never edited.
     pub updated_at: Option<i64>,
 }
@@ -61,6 +64,8 @@ pub struct CleanupSettingsUpdate {
     pub margin_hours: i64,
     /// The accounts that count.
     pub watch_accounts: Vec<WatchAccount>,
+    /// How many of those accounts must have watched an item.
+    pub watch_quorum_rule: WatchQuorumRule,
 }
 
 /// One persisted cleanup run — the row `GET /api/cleanup/runs` reads.
@@ -107,13 +112,15 @@ impl<'a> CleanupSettingsRepo<'a> {
     /// so this always returns a value.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure, or
+    /// Returns [`StorageError::Query`] on a query failure,
     /// [`StorageError::Json`] when the stored accounts are not a JSON list of
-    /// `{id, name}`.
+    /// `{id, name}`, or [`StorageError::MalformedData`] on an unknown stored
+    /// quorum rule.
     pub async fn get(&self) -> Result<CleanupSettings, StorageError> {
         sqlx::query_as::<_, CleanupSettingsRow>(
             "SELECT enabled, report_only, cadence, schedule_time, weekday,
-                    margin_hours, watch_accounts AS watch_accounts_json, updated_at
+                    margin_hours, watch_accounts AS watch_accounts_json, watch_quorum_rule,
+                    updated_at
              FROM cleanup_settings WHERE id = 1",
         )
         .fetch_one(self.pool.read())
@@ -136,10 +143,11 @@ impl<'a> CleanupSettingsRepo<'a> {
             "UPDATE cleanup_settings
              SET enabled = ?1, report_only = ?2, cadence = ?3, schedule_time = ?4,
                  weekday = ?5, margin_hours = ?6, watch_accounts = ?7,
-                 updated_at = ?8
+                 watch_quorum_rule = ?8, updated_at = ?9
              WHERE id = 1
              RETURNING enabled, report_only, cadence, schedule_time, weekday,
-                       margin_hours, watch_accounts AS watch_accounts_json, updated_at",
+                       margin_hours, watch_accounts AS watch_accounts_json, watch_quorum_rule,
+                       updated_at",
         )
         .bind(update.enabled)
         .bind(update.report_only)
@@ -148,6 +156,7 @@ impl<'a> CleanupSettingsRepo<'a> {
         .bind(update.weekday)
         .bind(update.margin_hours)
         .bind(serde_json::to_string(&update.watch_accounts)?)
+        .bind(update.watch_quorum_rule.as_str())
         .bind(updated_at)
         .fetch_one(self.pool.write())
         .await?
@@ -219,11 +228,19 @@ struct CleanupSettingsRow {
     weekday: Option<i64>,
     margin_hours: i64,
     watch_accounts_json: String,
+    watch_quorum_rule: String,
     updated_at: Option<i64>,
 }
 
 impl CleanupSettingsRow {
     fn decode(self) -> Result<CleanupSettings, StorageError> {
+        let watch_quorum_rule =
+            WatchQuorumRule::parse(&self.watch_quorum_rule).ok_or_else(|| {
+                StorageError::MalformedData(format!(
+                    "cleanup_settings holds unknown watch_quorum_rule {:?}",
+                    self.watch_quorum_rule
+                ))
+            })?;
         Ok(CleanupSettings {
             enabled: self.enabled,
             report_only: self.report_only,
@@ -232,6 +249,7 @@ impl CleanupSettingsRow {
             weekday: self.weekday,
             margin_hours: self.margin_hours,
             watch_accounts: serde_json::from_str(&self.watch_accounts_json)?,
+            watch_quorum_rule,
             updated_at: self.updated_at,
         })
     }
@@ -240,6 +258,8 @@ impl CleanupSettingsRow {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+    use cider_core::WatchQuorumRule;
 
     use crate::error::StorageError;
     use crate::test_util::{TestStorage, storage, store_raw_watch_accounts};
@@ -258,7 +278,66 @@ mod tests {
                 id: 1,
                 name: "kostovster".to_owned(),
             }],
+            watch_quorum_rule: WatchQuorumRule::AtLeastHalf,
         }
+    }
+
+    #[tokio::test]
+    async fn put_and_get_round_trip_the_quorum_rule() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let fresh = storage.cleanup_settings().get().await.expect("get");
+        storage
+            .cleanup_settings()
+            .put(
+                &CleanupSettingsUpdate {
+                    watch_quorum_rule: WatchQuorumRule::AnyTwo,
+                    ..update()
+                },
+                1_700_000_000,
+            )
+            .await
+            .expect("put");
+        let reread = storage.cleanup_settings().get().await.expect("get");
+        assert_eq!(
+            (WatchQuorumRule::AtLeastHalf, WatchQuorumRule::AnyTwo),
+            (fresh.watch_quorum_rule, reread.watch_quorum_rule),
+            "a fresh policy is at least half, and the operator's any two is read back",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stored_quorum_rule_outside_the_check_reads_as_malformed_data() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let pool = storage.pool();
+        sqlx::query("PRAGMA ignore_check_constraints = ON")
+            .execute(pool.write())
+            .await
+            .expect("the CHECK is lifted");
+        sqlx::query("UPDATE cleanup_settings SET watch_quorum_rule = 'three' WHERE id = 1")
+            .execute(pool.write())
+            .await
+            .expect("a rule outside the CHECK is written");
+        sqlx::query("PRAGMA ignore_check_constraints = OFF")
+            .execute(pool.write())
+            .await
+            .expect("the CHECK is restored");
+
+        let read = storage
+            .cleanup_settings()
+            .get()
+            .await
+            .map_err(|err| err.to_string());
+
+        assert_eq!(
+            Err(
+                "malformed stored data: cleanup_settings holds unknown watch_quorum_rule \"three\""
+                    .to_owned()
+            ),
+            read,
+            "a stored rule is decoded once, and an unknown one fails the read",
+        );
+        storage.close().await;
     }
 
     #[tokio::test]
@@ -272,6 +351,7 @@ mod tests {
         assert_eq!(None, settings.weekday);
         assert_eq!(48, settings.margin_hours);
         assert_eq!(Vec::<WatchAccount>::new(), settings.watch_accounts);
+        assert_eq!(WatchQuorumRule::AtLeastHalf, settings.watch_quorum_rule);
         assert_eq!(None, settings.updated_at);
         storage.close().await;
     }

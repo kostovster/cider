@@ -50,7 +50,7 @@ pub use audio_codec::AudioCodec;
 pub use audio_format::AudioFormat;
 pub use availability::{MovieRelease, ReleaseDate, ReleaseDates, SearchOpening};
 pub use candidate_ref::{CandidateRef, CandidateRefError, MusicRef};
-pub use cleanup::watch_quorum;
+pub use cleanup::WatchQuorumRule;
 pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 pub use episode_title::{EpisodeIndex, NamedEpisode};

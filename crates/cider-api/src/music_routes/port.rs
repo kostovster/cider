@@ -134,6 +134,15 @@ pub enum TrackWantOutcome {
     NotFound,
 }
 
+/// What [`ArtistLibrary::add_to_artist`] did with the release group it named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlbumAddition {
+    /// A new album of the artist, monitored.
+    Added(Album),
+    /// The artist's album already holding the release group, now monitored.
+    Monitored(Album),
+}
+
 /// The artist-library operations the REST surface drives.
 #[async_trait]
 pub trait ArtistLibrary: Send + Sync {
@@ -163,6 +172,19 @@ pub trait ArtistLibrary: Send + Sync {
     /// Returns [`ImportError`] on a provider, validation, or persistence
     /// failure.
     async fn add(&self, request: &AddArtist, now: Timestamp) -> Result<Artist, ImportError>;
+
+    /// Add release group `release_group` to artist `artist_id` as a monitored album, or monitor
+    /// the artist's album already holding it; `None` when no artist has `artist_id`.
+    ///
+    /// # Errors
+    /// [`ImportError::ReleaseGroupHeldByAnotherArtist`] when another artist's album holds it,
+    /// [`ImportError::ReleaseGroupNotListed`] when MusicBrainz does not credit the artist with it,
+    /// or [`ImportError`] on a provider or persistence failure.
+    async fn add_to_artist(
+        &self,
+        artist_id: i64,
+        release_group: &MbId,
+    ) -> Result<Option<AlbumAddition>, ImportError>;
 
     /// List tracked artists matching `filter`, sort-name then id.
     ///

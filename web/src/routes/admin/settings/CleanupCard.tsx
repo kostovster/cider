@@ -58,6 +58,18 @@ const PHONE_MODES = MODES.map((option) =>
   option.value === "delete" ? { ...option, label: "Delete" } : option,
 );
 
+type QuorumRule = CleanupSettingsView["watch_quorum_rule"];
+
+const QUORUM_RULES = [
+  { value: "half", label: "At least half" },
+  { value: "any_two", label: "Any two" },
+] as const satisfies readonly { value: QuorumRule; label: string }[];
+
+const QUORUM_RULE_CAPTIONS = {
+  half: "The bar is half the ticked accounts, rounded up, and never fewer than 2 unless you tick only one.",
+  any_two: "Any 2 of the ticked accounts are enough, or the one account when you tick only one.",
+} as const satisfies Record<QuorumRule, string>;
+
 // The full report lists at most this many items; the rest are counted.
 const REPORT_CAP = 50;
 
@@ -71,6 +83,7 @@ const schema = z.object({
   scheduleTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM (24-hour)"),
   marginHours: z.string().regex(/^[1-9]\d*$/, "At least 1 hour"),
   accountIds: z.array(z.string()),
+  quorumRule: z.enum(["half", "any_two"]),
 });
 
 type FormValues = z.input<typeof schema>;
@@ -98,6 +111,7 @@ function toValues(settings: CleanupSettingsView): FormValues {
     scheduleTime: settings.schedule_time,
     marginHours: String(settings.margin_hours),
     accountIds: settings.watch_accounts.map((account) => String(account.id)),
+    quorumRule: settings.watch_quorum_rule,
   };
 }
 
@@ -163,19 +177,28 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && [...a].sort().join() === [...b].sort().join();
 }
 
-function quorumOf(settings: CleanupSettingsView, ticked: readonly string[]): number | null {
+// The server's bar, only while the form holds the accounts and the rule it was derived from.
+function quorumOf(
+  settings: CleanupSettingsView,
+  ticked: readonly string[],
+  rule: QuorumRule,
+): number | null {
   const saved = settings.watch_accounts.map((account) => String(account.id));
-  return sameIds(saved, ticked) ? settings.watch_quorum : null;
+  return sameIds(saved, ticked) && rule === settings.watch_quorum_rule
+    ? settings.watch_quorum
+    : null;
 }
 
 function QuorumBox({
   quorum,
   ticked,
   margin,
+  rule,
 }: {
   quorum: number | null;
   ticked: number;
   margin: string;
+  rule: QuorumRule;
 }) {
   const accounts = formatCountOf(ticked, { one: "account", many: "accounts" });
   const sentence =
@@ -189,10 +212,7 @@ function QuorumBox({
       <p className="text-body-m font-medium lg:text-body" aria-live="polite">
         {sentence}
       </p>
-      <p className="mt-1 text-small text-muted-foreground">
-        The bar is half the ticked accounts, rounded up, and never fewer than 2 unless you tick only
-        one.
-      </p>
+      <p className="mt-1 text-small text-muted-foreground">{QUORUM_RULE_CAPTIONS[rule]}</p>
     </div>
   );
 }
@@ -449,6 +469,7 @@ function useCleanupForm(
           id: Number(id),
           name: nameFor.get(id) ?? id,
         })),
+        watch_quorum_rule: values.quorumRule,
       });
     },
     invalidate: [queryKeys.cleanupSettings()],
@@ -573,6 +594,8 @@ interface CleanupParts {
   accounts: ReactNode;
   ticked: number;
   known: number;
+  quorumRule: ReactNode;
+  ruleCaption: string;
   quorumBox: ReactNode;
   timeError: ReactNode;
   marginError: ReactNode;
@@ -620,6 +643,9 @@ function PhoneCleanup({ parts }: { parts: CleanupParts }) {
       </PhoneGroup>
       <PhoneGroup label="Accounts that count" count={`${parts.ticked} of ${parts.known}`}>
         {parts.accounts}
+      </PhoneGroup>
+      <PhoneGroup label="How many">
+        {parts.quorumRule}
         {parts.quorumBox}
       </PhoneGroup>
       <PhoneGroup label="Last run">
@@ -655,6 +681,10 @@ function DesktopCleanup({ parts }: { parts: CleanupParts }) {
       <KvRow label="Accounts that count" labelOffset="xl:pt-3">
         {parts.accounts}
       </KvRow>
+      <KvRow label="How many" labelOffset="xl:pt-2">
+        {parts.quorumRule}
+        <p className="mt-2 text-small text-muted-foreground">{parts.ruleCaption}</p>
+      </KvRow>
     </div>
   );
 }
@@ -674,9 +704,9 @@ function CleanupForm({
   const { confirm, dialog } = useConfirmDialog();
   const settings = settingsQuery.data;
   const { form } = cleanupForm;
-  const [mode, scheduleTime, marginHours, accountIds] = useWatch({
+  const [mode, scheduleTime, marginHours, accountIds, quorumRule] = useWatch({
     control: form.control,
-    name: ["mode", "scheduleTime", "marginHours", "accountIds"],
+    name: ["mode", "scheduleTime", "marginHours", "accountIds", "quorumRule"],
   });
   const [confirmError, setConfirmError] = useState<unknown>(null);
 
@@ -687,7 +717,7 @@ function CleanupForm({
     return <Skeleton aria-hidden className="h-64 w-full rounded-lg" />;
   }
 
-  const quorum = quorumOf(settings, accountIds);
+  const quorum = quorumOf(settings, accountIds, quorumRule);
   const errors = form.formState.errors;
 
   const chooseDelete = async (choose: (mode: CleanupMode) => void) => {
@@ -773,7 +803,30 @@ function CleanupForm({
     accounts: <AccountsPicker control={form.control} accounts={knownAccounts} phone={phone} />,
     ticked: accountIds.length,
     known: knownAccounts.length,
-    quorumBox: <QuorumBox quorum={quorum} ticked={accountIds.length} margin={marginHours} />,
+    quorumRule: (
+      <Controller
+        control={form.control}
+        name="quorumRule"
+        render={({ field }) => (
+          <Segment
+            label="How many"
+            options={QUORUM_RULES}
+            value={field.value}
+            fill={phone}
+            onChange={field.onChange}
+          />
+        )}
+      />
+    ),
+    ruleCaption: QUORUM_RULE_CAPTIONS[quorumRule],
+    quorumBox: (
+      <QuorumBox
+        quorum={quorum}
+        ticked={accountIds.length}
+        margin={marginHours}
+        rule={quorumRule}
+      />
+    ),
     timeError: fieldError(errors.scheduleTime?.message),
     marginError: fieldError(errors.marginHours?.message),
   };

@@ -493,6 +493,20 @@
         ],
         "type": "object"
       },
+      "AddArtistAlbumRequest": {
+        "additionalProperties": false,
+        "description": "Body for `POST /api/artists/{id}/albums` — add one release group to an\nartist the library holds.",
+        "properties": {
+          "release_group_mb_id": {
+            "description": "MusicBrainz release group (release-group MBID) to add. Unless the\nartist's album already holds it, MusicBrainz must credit the artist with\nit (else `422`), and another artist's album must not hold it (else `409`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "release_group_mb_id"
+        ],
+        "type": "object"
+      },
       "AddArtistRequest": {
         "description": "Body for `POST /api/artists` — add an artist from a MusicBrainz id.",
         "properties": {
@@ -2450,10 +2464,14 @@
             "type": "array"
           },
           "watch_quorum": {
-            "description": "How many of those accounts must have watched an item before cleanup\ndeletes it.",
+            "description": "How many of those accounts must have watched an item before cleanup\ndeletes it, by that rule.",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "watch_quorum_rule": {
+            "$ref": "#/components/schemas/QuorumRuleView",
+            "description": "The operator's rule for how many of those accounts must have watched."
           },
           "weekday": {
             "description": "Weekday (0 = Monday … 6 = Sunday) for a weekly cadence; `None` otherwise.",
@@ -2472,6 +2490,7 @@
           "schedule_time",
           "margin_hours",
           "watch_accounts",
+          "watch_quorum_rule",
           "watch_quorum"
         ],
         "type": "object"
@@ -6275,6 +6294,14 @@
           }
         ]
       },
+      "QuorumRuleView": {
+        "description": "How many of the ticked accounts must have watched an item before cleanup\ndeletes it.",
+        "enum": [
+          "half",
+          "any_two"
+        ],
+        "type": "string"
+      },
       "ReadyResponse": {
         "description": "Wire-format payload of `/ready`.",
         "properties": {
@@ -9627,6 +9654,10 @@
             },
             "type": "array"
           },
+          "watch_quorum_rule": {
+            "$ref": "#/components/schemas/QuorumRuleView",
+            "description": "How many of those accounts must have watched an item."
+          },
           "weekday": {
             "description": "Weekday (0 = Monday … 6 = Sunday); required for `weekly`, ignored for\n`daily`.",
             "format": "int32",
@@ -9643,7 +9674,8 @@
           "cadence",
           "schedule_time",
           "margin_hours",
-          "watch_accounts"
+          "watch_accounts",
+          "watch_quorum_rule"
         ],
         "type": "object"
       },
@@ -11352,7 +11384,7 @@
             "description": "Invalid id or placement"
           },
           "409": {
-            "description": "Artist already tracked"
+            "description": "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"
           },
           "422": {
             "description": "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"
@@ -11572,6 +11604,86 @@
           }
         ],
         "summary": "`PATCH /api/artists/{id}` — partial update of an artist's editable placement.",
+        "tags": [
+          "artists"
+        ]
+      }
+    },
+    "/api/artists/{id}/albums": {
+      "post": {
+        "description": "The release group is stored as a monitored album, or the artist's album\nalready holding it is monitored; then the artist's tracklists are filled and\nthat album searched on a task of its own, which the answer does not wait for.",
+        "operationId": "add_to_artist",
+        "parameters": [
+          {
+            "description": "Artist id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddArtistAlbumRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumView"
+                }
+              }
+            },
+            "description": "The artist already held the album, now monitored"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlbumView"
+                }
+              }
+            },
+            "description": "Album added, monitored"
+          },
+          "400": {
+            "description": "Malformed release-group id or an unknown field"
+          },
+          "404": {
+            "description": "No such artist"
+          },
+          "409": {
+            "description": "Another artist's album holds the release group; nothing was added"
+          },
+          "422": {
+            "description": "MusicBrainz does not credit the artist with the release group, or does not know it; nothing was added"
+          },
+          "429": {
+            "description": "Metadata provider rate limited; retry later"
+          },
+          "502": {
+            "description": "Metadata provider failure"
+          },
+          "503": {
+            "description": "Music library disabled"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`POST /api/artists/{id}/albums` — add one album to an artist the library\nholds.",
         "tags": [
           "artists"
         ]

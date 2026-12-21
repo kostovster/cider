@@ -20,15 +20,15 @@ use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_state::{LibraryStateView, downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
-use crate::music_routes::port::{ArtistLibrary, TrackWantOutcome};
+use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
 use crate::music_routes::view::album_library_state;
 use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::music_routes::request::{
-    AddArtistRequest, AlbumListParams, AlbumLookupParams, ArtistListParams, ArtistLookupParams,
-    GrabAlbumRequest, MetadataProfileRequest, SetAlbumMonitoredRequest, SetTrackMonitoredRequest,
-    UpdateArtistRequest,
+    AddArtistAlbumRequest, AddArtistRequest, AlbumListParams, AlbumLookupParams, ArtistListParams,
+    ArtistLookupParams, GrabAlbumRequest, MetadataProfileRequest, SetAlbumMonitoredRequest,
+    SetTrackMonitoredRequest, UpdateArtistRequest,
 };
 use crate::music_routes::view::{
     AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
@@ -478,7 +478,7 @@ pub async fn list_albums(
     responses(
         (status = 201, description = "Added artist", body = ArtistView),
         (status = 400, description = "Invalid id or placement"),
-        (status = 409, description = "Artist already tracked"),
+        (status = 409, description = "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"),
         (status = 422, description = "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"),
         (status = 429, description = "Metadata provider rate limited; retry later"),
         (status = 502, description = "Metadata provider failure"),
@@ -508,6 +508,70 @@ pub async fn add_artist(
         library.search_missing(id, time::now_whole_second()).await
     });
     Ok((StatusCode::CREATED, Json(ArtistView::from(artist))))
+}
+
+/// `POST /api/artists/{id}/albums` — add one album to an artist the library
+/// holds.
+///
+/// The release group is stored as a monitored album, or the artist's album
+/// already holding it is monitored; then the artist's tracklists are filled and
+/// that album searched on a task of its own, which the answer does not wait for.
+#[utoipa::path(
+    post,
+    path = "/api/artists/{id}/albums",
+    tag = "artists",
+    params(("id" = i64, Path, description = "Artist id")),
+    request_body = AddArtistAlbumRequest,
+    responses(
+        (status = 201, description = "Album added, monitored", body = AlbumView),
+        (status = 200, description = "The artist already held the album, now monitored", body = AlbumView),
+        (status = 400, description = "Malformed release-group id or an unknown field"),
+        (status = 404, description = "No such artist"),
+        (status = 409, description = "Another artist's album holds the release group; nothing was added"),
+        (status = 422, description = "MusicBrainz does not credit the artist with the release group, or does not know it; nothing was added"),
+        (status = 429, description = "Metadata provider rate limited; retry later"),
+        (status = 502, description = "Metadata provider failure"),
+        (status = 503, description = "Music library disabled")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn add_to_artist(
+    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(hub): State<EventHub>,
+    Path(id): Path<i64>,
+    body: AppJson<AddArtistAlbumRequest>,
+) -> Result<(StatusCode, Json<AlbumView>), CiderError> {
+    let library = require(library)?;
+    let release_group = body.into_inner().into_domain()?;
+    let addition = library
+        .add_to_artist(id, &release_group)
+        .await
+        .map_err(map_import_error)?
+        .ok_or(CiderError::NotFound)?;
+    let (status, album) = match addition {
+        AlbumAddition::Added(album) => {
+            hub.publish_library(LibraryChange::new(
+                MediaType::Music,
+                LibraryAction::Added,
+                id,
+            ));
+            (StatusCode::CREATED, album)
+        }
+        AlbumAddition::Monitored(album) => (StatusCode::OK, album),
+    };
+    search_after_album_add(library, id, album.id);
+    Ok((status, Json(AlbumView::from(album))))
+}
+
+// Only the album is searched, never the artist's other missing albums.
+fn search_after_album_add(library: Arc<dyn ArtistLibrary>, artist_id: i64, album_id: i64) {
+    let now = time::now_whole_second();
+    search_missing::start_after_add(MediaType::Music, album_id, async move {
+        library.fill_tracklists(artist_id, now).await?;
+        library
+            .search_album_missing(album_id, time::now_whole_second())
+            .await
+    });
 }
 
 /// `PATCH /api/artists/{id}` — partial update of an artist's editable placement.

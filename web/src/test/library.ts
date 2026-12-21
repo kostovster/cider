@@ -171,6 +171,7 @@ export function makeCleanupPolicy(): CleanupSettingsView {
     updated_at: ADDED,
     watch_accounts: CLEANUP_ACCOUNTS,
     watch_quorum: 3,
+    watch_quorum_rule: "half",
     weekday: null,
   };
 }
