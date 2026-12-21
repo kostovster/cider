@@ -40,10 +40,7 @@ pub mod sidecar;
 pub mod tv;
 
 pub use error::{CopyRefusal, ImportError};
-pub use fs::{
-    FileOpError, HardlinkProbe, OrphanSweepReport, cleanup_orphan_tmps, delete_within_roots,
-    probe_hardlink,
-};
+pub use fs::{FileOpError, HardlinkProbe, OrphanSweepReport, cleanup_orphan_tmps, probe_hardlink};
 pub use music::{
     AlbumIdentity, AlbumMatchHint, AlbumRescanSummary, LandedTrack, MATCHER_VERSION,
     MusicImportOutcome, MusicImportPipeline, RefusalReason, TrackRefusal, UnitFiles, rescan_album,

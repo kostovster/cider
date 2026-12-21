@@ -22,8 +22,8 @@ use cider_core::{
     QualityProfile, Season, SeasonNumbers, Series, SeriesAlias, SeriesCandidate,
     SeriesDetail as MetadataSeriesDetail, SeriesFull, SeriesStatus, TvdbId,
 };
-use cider_import::ImportError;
 use cider_import::reference;
+use cider_import::{ImportError, TitleLevel};
 use cider_metadata::{Freshness, SeriesMetadataProviderExt as _};
 use cider_search::{
     AdapterCache, GrabRelease, IndexerFailures, ReleaseSearchView, ReleaseView, SearchService,
@@ -539,7 +539,7 @@ impl TvCollaborators {
             files = paths.len(),
             "deleting series episode files from disk"
         );
-        cider_import::delete_within_roots(roots, paths)
+        cider_import::delete_from_library(TitleLevel::Series, roots, paths)
             .await
             .map_err(ImportError::from)
     }
@@ -3420,6 +3420,58 @@ mod test {
                     series_row(&storage, seeded.series_id).await
                 ),
                 "a series deleted with \"Also delete files\" leaves no episode file and no row behind",
+            );
+            storage.close().await;
+        }
+
+        #[tokio::test]
+        async fn deleting_a_series_with_its_files_removes_its_emptied_season_and_series_folders() {
+            let seeded = seed(1, true).await;
+            let storage = seeded.collaborators.storage().clone();
+            let series_dir = seeded.library.path().join("Breaking Bad");
+            let season_dir = series_dir.join("Season 01");
+            std::fs::create_dir_all(&season_dir).expect("season dir");
+            let on_disk = season_dir.join("Breaking.Bad.S01E01.1080p.WEB-DL.mkv");
+            std::fs::write(&on_disk, b"episode bytes").expect("episode file");
+            record_file(&storage, &seeded.episode_ids, &on_disk).await;
+
+            seeded
+                .collaborators
+                .delete(seeded.series_id, true)
+                .await
+                .expect("delete");
+
+            assert_eq!(
+                (false, true),
+                (series_dir.exists(), seeded.library.path().is_dir()),
+                "the season and series folders the delete emptied go, and the tv root stays",
+            );
+            storage.close().await;
+        }
+
+        #[tokio::test]
+        async fn deleting_a_series_with_its_files_keeps_its_folder_while_a_plexmatch_holds_it() {
+            let seeded = seed(1, true).await;
+            let storage = seeded.collaborators.storage().clone();
+            let series_dir = seeded.library.path().join("Breaking Bad");
+            let season_dir = series_dir.join("Season 01");
+            std::fs::create_dir_all(&season_dir).expect("season dir");
+            let plexmatch = series_dir.join(".plexmatch");
+            std::fs::write(&plexmatch, b"tvdbid: 81189").expect("plexmatch");
+            let on_disk = season_dir.join("Breaking.Bad.S01E01.1080p.WEB-DL.mkv");
+            std::fs::write(&on_disk, b"episode bytes").expect("episode file");
+            record_file(&storage, &seeded.episode_ids, &on_disk).await;
+
+            seeded
+                .collaborators
+                .delete(seeded.series_id, true)
+                .await
+                .expect("delete");
+
+            assert_eq!(
+                (false, true),
+                (season_dir.exists(), plexmatch.is_file()),
+                "the emptied season folder goes; the series folder stays with its .plexmatch",
             );
             storage.close().await;
         }

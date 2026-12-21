@@ -212,7 +212,8 @@ pub trait ArtistLibrary: Send + Sync {
 
     /// Delete an artist and its albums / tracks / files / history (FKs cascade).
     /// With `delete_from_disk` every album's files are removed first, only when
-    /// every one of them lies in a music root folder; otherwise none is.
+    /// every one of them lies in a music root folder (otherwise none is), with
+    /// each folder they leave empty up to the artist folder.
     ///
     /// # Errors
     /// Returns [`ImportError::ArtistNotFound`] when absent, [`ImportError::File`]
@@ -222,7 +223,8 @@ pub trait ArtistLibrary: Send + Sync {
 
     /// Delete one album and its tracks / files / history, leaving its artist.
     /// With `delete_files` its track files are removed first, only when every
-    /// one lies in a music root folder; the album folder stays.
+    /// one lies in a music root folder, with each folder they leave empty up to
+    /// the album folder.
     ///
     /// # Errors
     /// Returns [`ImportError::AlbumNotFound`] when no album has `album_id`,
