@@ -20,7 +20,7 @@ use url::Url;
 
 use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, JobName, QueueItem, QueueState,
+    DownloadHandle, EnqueueRequest, JobName, NetworkSession, QueueItem, QueueState,
 };
 use crate::factory::CategoryWrites;
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
@@ -560,6 +560,10 @@ impl DownloadClient for SabnzbdClient {
 
     async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {
         self.complete_dir().await
+    }
+
+    fn network_session(&self) -> Option<&dyn NetworkSession> {
+        None
     }
 }
 
