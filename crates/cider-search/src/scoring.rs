@@ -338,9 +338,6 @@ pub fn release_tier(parsed: &ParsedRelease, source: TierSource) -> Option<Qualit
     }
 }
 
-// A title naming no tier of its own (`Artist - Album (2008)`, `Album WEB FLAC`)
-// in a music category ranks on its audio rung, its own codec before the
-// category's; a title naming a tier keeps it.
 fn effective_tier(parsed: &ParsedRelease, category_codec: Option<AudioCodec>) -> QualityTier {
     match parsed.quality_tier() {
         QualityTier::Unknown => {

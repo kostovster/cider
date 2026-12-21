@@ -26,8 +26,6 @@ const HYPHEN: char = '-';
 // The shorter tags (`TS`, `TC`, `WP`, `BD`, `CAM`, `DVD`, `WEB`, `AVC`, `UHD`) double as ordinary title words (`Cam` in `Cam-Girl-Diaries`), and the extractors keep their first hit, so a glued piece that short counts only when it carries a digit (`4K`, `AV1`).
 const MIN_LETTERS_ONLY_TAG_LEN: usize = 4;
 
-// What joins the parts of a scene word (`Car-24BIT-WEB-FLAC-2022-YumYum`,
-// `MP3@320kbps`, `(1994)(flac`).
 const GLUE_SEPARATORS: &[char] = &['-', '@', ',', '(', ')', '[', ']', '{', '}'];
 
 /// Run the full normalisation pipeline. Pure — no allocations beyond
