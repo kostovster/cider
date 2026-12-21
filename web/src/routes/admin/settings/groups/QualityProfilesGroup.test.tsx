@@ -158,6 +158,17 @@ describe("QualityProfilesGroup", () => {
     );
   });
 
+  it("says what switching on upgrades does to a video profile's titles", async () => {
+    const user = userEvent.setup();
+    quality([HD_MOVIES]);
+    renderGroup();
+    const dialog = await editDialog(user, "Edit HD English, Movies");
+
+    expect(dialog.getByRole("switch", { name: "Allow upgrades" })).toHaveAccessibleDescription(
+      "Switched on, cider searches daily for a copy ranked higher, up to this quality, and deletes the file it replaces once the better copy is recorded.",
+    );
+  });
+
   it("saves MP3-V0 below every other music tier, as the last resort", async () => {
     const user = userEvent.setup();
     let body: QualityProfileRequest | null = null;
