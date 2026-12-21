@@ -38,7 +38,7 @@ use cider_events::{AlbumGrabbed, Event, EventBus, LibraryPublisher};
 use cider_import::music::MusicImportPipeline;
 use cider_import::music::rejudge::RejudgeSources;
 use cider_import::settle::fingerprint::Program;
-use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError, reference};
+use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError, TitleLevel, reference};
 use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
 use cider_metadata::{MetadataError, MusicMetadataProviderCore};
@@ -732,7 +732,11 @@ impl MusicCollaborators {
             .map_err(acquire::map_search_error)
     }
 
-    async fn remove_album_files_from_disk(&self, album_ids: &[i64]) -> Result<(), ImportError> {
+    async fn remove_album_files_from_disk(
+        &self,
+        level: TitleLevel,
+        album_ids: &[i64],
+    ) -> Result<(), ImportError> {
         let roots = self
             .storage
             .root_folders()
@@ -751,7 +755,7 @@ impl MusicCollaborators {
             files = paths.len(),
             "deleting album track files from disk"
         );
-        cider_import::delete_within_roots(roots, paths)
+        cider_import::delete_from_library(level, roots, paths)
             .await
             .map_err(ImportError::from)
     }
@@ -923,7 +927,8 @@ impl ArtistLibrary for MusicCollaborators {
                 .iter()
                 .map(|album| album.id)
                 .collect();
-            self.remove_album_files_from_disk(&album_ids).await?;
+            self.remove_album_files_from_disk(TitleLevel::Artist, &album_ids)
+                .await?;
         }
         self.storage
             .artists()
@@ -937,7 +942,8 @@ impl ArtistLibrary for MusicCollaborators {
             return Err(ImportError::AlbumNotFound { id: album_id });
         }
         if delete_files {
-            self.remove_album_files_from_disk(&[album_id]).await?;
+            self.remove_album_files_from_disk(TitleLevel::Album, &[album_id])
+                .await?;
         }
         self.storage
             .albums()
@@ -3480,6 +3486,70 @@ mod test {
                 .expect("by_id")
                 .is_some(),
             "the owning artist row is untouched (cascade is downward only)",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn deleting_an_album_with_its_files_removes_its_emptied_folder_and_keeps_the_artist_folder()
+     {
+        let TestStorage {
+            storage,
+            dir: _db_dir,
+        } = storage().await;
+        let lib = TempDir::new().expect("library dir");
+        let artist_folder = lib.path().join("Pink Floyd");
+        let album_folder = artist_folder.join("Animals (1977)");
+        let disc_folder = album_folder.join("CD1");
+        std::fs::create_dir_all(&disc_folder).expect("disc folder");
+        let file_path = disc_folder.join("01 - Dogs.flac");
+        std::fs::write(&file_path, b"audio").expect("write fixture");
+        let artist_id = seed_artist_rooted(&storage, &lib.path().to_string_lossy()).await;
+        let album_id = add_album_with_file(&storage, artist_id, "Animals", &file_path).await;
+
+        let (collaborators, _disp) = delete_collaborators(&storage);
+        collaborators
+            .delete_album(album_id, true)
+            .await
+            .expect("delete album");
+
+        assert_eq!(
+            (false, true),
+            (album_folder.exists(), artist_folder.is_dir()),
+            "the album folder and its disc folder go; the artist folder stays, even empty",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn deleting_an_artist_with_its_files_removes_the_artist_folder_it_emptied() {
+        let TestStorage {
+            storage,
+            dir: _db_dir,
+        } = storage().await;
+        let lib = TempDir::new().expect("library dir");
+        let artist_folder = lib.path().join("Pink Floyd");
+        let animals = artist_folder.join("Animals (1977)").join("01 - Dogs.flac");
+        let wall = artist_folder
+            .join("The Wall (1979)")
+            .join("01 - In the Flesh.flac");
+        for path in [&animals, &wall] {
+            std::fs::create_dir_all(path.parent().expect("album folder")).expect("album folder");
+            std::fs::write(path, b"audio").expect("write fixture");
+        }
+        let artist_id = seed_artist_rooted(&storage, &lib.path().to_string_lossy()).await;
+        add_album_with_file(&storage, artist_id, "Animals", &animals).await;
+        add_album_with_file(&storage, artist_id, "The Wall", &wall).await;
+
+        let (collaborators, _disp) = delete_collaborators(&storage);
+        ArtistLibrary::delete(&collaborators, artist_id, true)
+            .await
+            .expect("delete artist");
+
+        assert_eq!(
+            (false, true),
+            (artist_folder.exists(), lib.path().is_dir()),
+            "every album folder and the artist folder go; the music root stays",
         );
         storage.close().await;
     }

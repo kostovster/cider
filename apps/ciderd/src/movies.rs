@@ -41,6 +41,7 @@ use cider_storage::{
     ActivitySubject, ConsecutiveFailures, GrabTarget, MovieFilter, NewMovieHistory, RetryScope,
     SearchEnd, Storage, TrackedMovie, WebhooksSettings,
 };
+use tokio::sync::Notify;
 
 use crate::acquire;
 use crate::acquire::query::{self, SearchCategories};
@@ -694,16 +695,18 @@ const JELLYFIN_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZe
 };
 const JELLYFIN_RATE_LIMIT_REFILL_SECS: u64 = 60;
 
-/// Run the movie search/grab loop forever.
+/// Run the movie search/grab loop forever, a cycle at once whenever `wake` is
+/// notified.
 ///
 /// Each cycle re-reads its cadence and per-series re-search floor from the
 /// `webhooks_settings` row (`rss_sync_secs` / `rss_min_recheck_secs`), so a
 /// change applies without a restart.
-pub async fn run_search_loop(collaborators: Arc<MovieCollaborators>) {
+pub async fn run_search_loop(collaborators: Arc<MovieCollaborators>, wake: Arc<Notify>) {
     let collaborators = &collaborators;
-    crate::reload::every(
+    crate::reload::every_or_woken(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
+        &wake,
         (),
         move |settings: WebhooksSettings, ()| async move {
             let min_recheck = crate::reload::window(settings.rss_min_recheck_secs);
@@ -2005,7 +2008,7 @@ mod search_loop_test {
     }
 
     #[tokio::test]
-    async fn the_fourth_dead_post_of_a_movie_in_a_day_backs_it_off() {
+    async fn the_eighth_dead_post_of_a_movie_in_a_day_backs_it_off() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = seed_movie(&storage).await;
         let indexer = tv_newznab_mock(
@@ -2019,7 +2022,7 @@ mod search_loop_test {
         let mut searched = Vec::new();
         let mut failures = Vec::new();
 
-        for job in 0..4 {
+        for job in 0..8 {
             posts.retire(&storage, job, movie_target(id), &[]).await;
             let now = Timestamp::now();
             let tick =
@@ -2034,9 +2037,12 @@ mod search_loop_test {
         }
 
         assert_eq!(
-            (vec![1, 1, 1, 0], vec![None, None, None, Some(1)]),
+            (
+                vec![1, 1, 1, 1, 1, 1, 1, 0],
+                vec![None, None, None, None, None, None, None, Some(1)]
+            ),
             (searched, failures),
-            "three dead posts are each followed by a search, the fourth by a backoff",
+            "seven dead posts are each followed by a search, the eighth by a backoff",
         );
         storage.close().await;
     }

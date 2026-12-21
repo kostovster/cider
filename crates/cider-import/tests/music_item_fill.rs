@@ -15,7 +15,8 @@ use cider_import::music::{
 use cider_import::{AdoptionLock, ImportError};
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
 use cider_storage::{GrabTarget, NewAlbum, NewGrab, NewGrabTrack, NewTrack, Storage};
-use cider_test_support::{FakeDownloadClient, media_files};
+use cider_test_support::fake_music_metadata::MusicCall;
+use cider_test_support::{FakeDownloadClient, FakeFailure, FakeMusicMetadataProvider, media_files};
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile as _, TaggedFileExt as _};
 use lofty::flac::FlacFile;
@@ -342,9 +343,24 @@ async fn import_on(
     download: &ItemDownload,
     handle: &str,
 ) -> Result<Vec<MusicImportOutcome>, ImportError> {
+    import_asking(storage, download, handle, Listings::StoredOnly).await
+}
+
+async fn import_asking(
+    storage: &Storage,
+    download: &ItemDownload,
+    handle: &str,
+    listings: Listings<'_>,
+) -> Result<Vec<MusicImportOutcome>, ImportError> {
     let (bus, _dispatch) = common::quiet_bus();
     MusicImportPipeline::new(storage, &bus, &[], AdoptionLock::default())
-        .on_item_download_complete(&download.client, handle, &download.hint, at(5_000))
+        .on_item_download_complete(
+            &download.client,
+            handle,
+            &download.hint,
+            listings,
+            at(5_000),
+        )
         .await
 }
 
@@ -645,6 +661,86 @@ async fn an_untagged_item_file_lands_by_title_and_length() {
 }
 
 #[tokio::test]
+async fn an_item_file_with_a_harmless_note_lands_by_its_title() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let download = item_download(
+        &storage,
+        &library,
+        library.paranoid,
+        "Paranoid Android [Bandcamp bonus track].flac",
+    )
+    .await;
+    flac(
+        &download.file("Paranoid Android [Bandcamp bonus track].flac"),
+        &Fixture::compilation(Some("Paranoid Android [Bandcamp bonus track]"), None),
+    );
+
+    let outcomes = import(&storage, &download).await.expect("the import");
+
+    assert_eq!(
+        library.home("02 - Paranoid Android.flac"),
+        landed_path(&outcomes),
+        "a note naming no version is set aside, as the single-song search sets it aside",
+    );
+}
+
+#[tokio::test]
+async fn an_item_file_whose_title_tag_is_cut_at_thirty_characters_lands_by_its_name() {
+    const NAME: &str = "02-radiohead--paranoid_android-grp.flac";
+    const CUT: &str = "Paranoid Android (2017 Remaste";
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let download = item_download(&storage, &library, library.paranoid, NAME).await;
+    flac(&download.file(NAME), &Fixture::compilation(Some(CUT), None));
+
+    let outcomes = import(&storage, &download).await.expect("the import");
+
+    let landed = landed_path(&outcomes);
+    assert_eq!(
+        (
+            30,
+            library.home("02 - Paranoid Android.flac"),
+            Some("Paranoid Android"),
+        ),
+        (
+            CUT.chars().count(),
+            landed.clone(),
+            tag_of(&landed).title().as_deref(),
+        ),
+        "a title tag filling the old 30-character field gives way to the file's name, and \
+         the copy is retagged with the track's title",
+    );
+}
+
+#[tokio::test]
+async fn an_item_file_whose_cut_title_names_a_live_version_never_lands_by_its_name() {
+    const NAME: &str = "05 Paranoid Android.flac";
+    const CUT: &str = "Paranoid Android (Live at Glas";
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let download = item_download(&storage, &library, library.paranoid, NAME).await;
+    let file = download.file(NAME);
+    flac(
+        &file,
+        &Fixture::compilation(Some(CUT), None).lasting(Some(LENGTH_MS)),
+    );
+
+    let outcomes = import(&storage, &download).await.expect("the import");
+
+    assert_eq!(
+        (30, vec![unmatched(&file)], Vec::new()),
+        (
+            CUT.chars().count(),
+            outcomes,
+            recorded(&storage, library.paranoid).await
+        ),
+        "a title tag cut inside a group naming a version the track lacks lands nothing, \
+         though the file's name agrees and its length is the track's",
+    );
+}
+
+#[tokio::test]
 async fn an_item_file_two_point_five_seconds_off_does_not_land() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = library(&storage).await;
@@ -667,6 +763,64 @@ async fn an_item_file_two_point_five_seconds_off_does_not_land() {
         (vec![unmatched(&file)], Vec::new()),
         (outcomes, recorded(&storage, library.paranoid).await),
         "a title-claimed file 2.5 s from the track's length lands nothing",
+    );
+}
+
+// The file runs 202,414 ms against the stored 200,000 ms.
+const LISTED_MS: u64 = 202_414;
+
+async fn listed_copy(storage: &Storage, library: &Library) -> (ItemDownload, PathBuf) {
+    let download = item_download(storage, library, library.paranoid, "Paranoid Android.flac").await;
+    let file = download.file("Paranoid Android.flac");
+    flac(
+        &file,
+        &Fixture::compilation(Some("Paranoid Android"), None).lasting(Some(LISTED_MS)),
+    );
+    (download, file)
+}
+
+#[tokio::test]
+async fn an_item_file_at_a_length_musicbrainz_lists_for_its_recording_lands() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let (download, file) = listed_copy(&storage, &library).await;
+    let listings = FakeMusicMetadataProvider::new()
+        .with_recording_listed_lengths(&mbid(PARANOID), vec![202_400, 202_440]);
+
+    let stored_only = import(&storage, &download).await.expect("the import");
+    let asked = import_asking(&storage, &download, DOWNLOAD, Listings::Ask(&listings))
+        .await
+        .expect("the import");
+
+    assert_eq!(
+        (
+            vec![unmatched(&file)],
+            library.home("02 - Paranoid Android.flac")
+        ),
+        (stored_only, landed_path(&asked)),
+        "2.4 s off the stored length lands nothing on it alone, and lands once MusicBrainz \
+         lists a length of the track's recording within 2 s",
+    );
+}
+
+#[tokio::test]
+async fn an_item_file_waits_while_musicbrainz_does_not_answer() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let (download, _file) = listed_copy(&storage, &library).await;
+    let listings = FakeMusicMetadataProvider::new()
+        .failing(MusicCall::RecordingListedLengths, FakeFailure::RateLimited);
+
+    let imported = import_asking(&storage, &download, DOWNLOAD, Listings::Ask(&listings)).await;
+
+    assert_eq!(
+        (true, Vec::new()),
+        (
+            matches!(imported, Err(ImportError::Metadata(_))),
+            recorded(&storage, library.paranoid).await,
+        ),
+        "a busy MusicBrainz fails the import with nothing landed, so the download waits: \
+         {imported:?}",
     );
 }
 

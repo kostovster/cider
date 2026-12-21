@@ -23,6 +23,7 @@ use cider_storage::{
     ActivitySubject, ConsecutiveFailures, EpisodeWithFile, GrabRecord, GrabTarget, IndexerRecord,
     NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage, StorageError, WebhooksSettings,
 };
+use tokio::sync::Notify;
 
 use super::TvCollaborators;
 use super::acquisition::{self, TvMatch, TvQueryForm, episode_query, matches, season_pack_query};
@@ -74,19 +75,18 @@ pub async fn search_series_missing_now(
     }
 }
 
-/// Run the TV RSS sync loop forever. Each cycle re-reads its cadence and
-/// per-series re-search floor from the `webhooks_settings` row (`rss_sync_secs` /
-/// `rss_min_recheck_secs`), so a change applies without a
-/// restart.
+/// Run the TV RSS sync loop forever, a cycle at once whenever `wake` is
+/// notified. Each cycle re-reads its cadence and per-series re-search floor
+/// from the `webhooks_settings` row, so a change applies without a restart.
 ///
 /// Each tick routes its grabs over the download-client rows stored at that
-/// tick, so a runtime client change applies from the next tick. Per-series /
-/// per-indexer failures are counted inside the tick and never abort it.
-pub async fn run_rss_sync_loop(collaborators: Arc<TvCollaborators>) {
+/// tick; a per-series or per-indexer failure never aborts it.
+pub async fn run_rss_sync_loop(collaborators: Arc<TvCollaborators>, wake: Arc<Notify>) {
     let collaborators = &collaborators;
-    crate::reload::every(
+    crate::reload::every_or_woken(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
+        &wake,
         (),
         move |settings: WebhooksSettings, ()| async move {
             let min_recheck = crate::reload::window(settings.rss_min_recheck_secs);
@@ -5167,12 +5167,12 @@ mod test {
             id: series_id,
         };
         let posts = DeadPosts::serve(&storage).await;
-        for job in 0..3 {
+        for job in 0..7 {
             posts.retire(&storage, job, target, &episodes[..1]).await;
         }
         let within = failed_rows(&storage, episodes[0]).await;
 
-        posts.retire(&storage, 3, target, &episodes).await;
+        posts.retire(&storage, 7, target, &episodes).await;
 
         assert_eq!(
             (0, 1, 1),
@@ -5181,7 +5181,7 @@ mod test {
                 failed_rows(&storage, episodes[0]).await,
                 failed_rows(&storage, episodes[1]).await,
             ),
-            "three dead posts of one episode write no failure, and a pack covering it then writes one per episode",
+            "seven dead posts of one episode write no failure, and a pack covering it then writes one per episode",
         );
     }
 

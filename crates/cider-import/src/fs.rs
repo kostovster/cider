@@ -781,7 +781,7 @@ pub(crate) async fn exists(path: &Path) -> Result<bool, FileOpError> {
 /// [`FileOpError::OutsideLibrary`] for the first file not in a root, before any
 /// file is removed; [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] for
 /// the first removal that fails, the files already removed staying gone.
-pub async fn delete_within_roots(
+pub(crate) async fn delete_within_roots(
     roots: Vec<PathBuf>,
     paths: Vec<PathBuf>,
 ) -> Result<(), FileOpError> {

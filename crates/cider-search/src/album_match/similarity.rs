@@ -1,7 +1,5 @@
 use cider_core::SlotTitle;
 
-use super::name;
-
 /// The similarity floor a title/filename pair must clear to count as a match.
 /// 0.85 is the ecosystem-converged Jaro-Winkler threshold prior art settled on
 /// for filename↔title matching; below it, wrong-edition false positives creep in.
@@ -143,7 +141,7 @@ impl<'name> Taking<'name> {
     fn by_title_rule(&mut self, title: &Wanted) -> bool {
         let agreed = self
             .free_for(title)
-            .find(|idx| name::names_the_track(&title.slot, self.names[*idx].raw));
+            .find(|idx| title.slot.named_by_file_name(self.names[*idx].raw));
         agreed.map(|idx| self.take(idx)).is_some()
     }
 

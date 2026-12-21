@@ -21,7 +21,7 @@ use crate::error::ImportError;
 use crate::fs::{self, Duplicate, FileIdentity, FileOpError, Move, PendingReplacement};
 use crate::landing;
 use crate::naming::{self, TrackNameRequest};
-use crate::place::{self, Destination, TitleFolder};
+use crate::place::{self, Destination, TitleFolder, TitleLevel};
 use crate::reference;
 
 /// One unit's settled files and how they are recorded on its album.
@@ -1036,7 +1036,7 @@ async fn standing_target(
 /// Prune the folders the files `gone` from them emptied, up to their title
 /// folders, never `home`; a failure is only logged.
 pub async fn prune_emptied(album_id: i64, roots: &[PathBuf], home: &TitleFolder, gone: &[PathBuf]) {
-    let emptied = place::emptied_folders(MediaType::Music, roots, gone);
+    let emptied = place::emptied_folders(TitleLevel::Album, roots, gone);
     if let Err(err) =
         fs::prune_emptied_folders(roots.to_vec(), home.path().to_path_buf(), emptied).await
     {
@@ -1047,7 +1047,7 @@ pub async fn prune_emptied(album_id: i64, roots: &[PathBuf], home: &TitleFolder,
 // Like `prune_emptied`, but a folder goes only once it holds nothing: its
 // other files never move into another title's folder.
 pub(super) async fn prune_empty(album_id: i64, roots: &[PathBuf], gone: &[PathBuf]) {
-    let emptied = place::emptied_folders(MediaType::Music, roots, gone);
+    let emptied = place::emptied_folders(TitleLevel::Album, roots, gone);
     if let Err(err) = fs::prune_empty_folders(roots.to_vec(), emptied).await {
         tracing::warn!(album_id, error = %err, "a folder the settle emptied stays");
     }

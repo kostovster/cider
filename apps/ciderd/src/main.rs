@@ -51,6 +51,7 @@ use cider_common::{config::load_toml, signal::shutdown_signal, tracing as cider_
 use cider_metadata::tmdb::TmdbProvider;
 use cider_storage::Storage;
 
+use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
@@ -589,7 +590,12 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // It re-reads the `reconcile_settings` row each tick, so the cadence,
     // policy, and enabled flag all apply without a restart — always spawned, idle while the row is disabled, like the
     // cleanup loop. The write boundary rejects a zero interval.
-    tokio::spawn(reconcile::run(storage.clone(), adapter_cache.clone()));
+    let search_wakes = SearchWakes::default();
+    tokio::spawn(reconcile::run(
+        storage.clone(),
+        adapter_cache.clone(),
+        search_wakes.clone(),
+    ));
     // Orphan `.tmp` sweep: reclaims staged temp files an
     // interrupted or SIGKILLed import stranded under a library root. The loop's
     // first tick is the startup sweep; it then re-reads the sweep cadence and the
@@ -714,13 +720,13 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // A leg with no bundle here gets its loops when a metadata save restarts
     // cider.
     if let Some(collaborators) = &collaborators {
-        library_loops::start_movie(collaborators, &loop_publisher);
+        library_loops::start_movie(collaborators, &loop_publisher, &search_wakes);
     }
     if let Some(tv_collaborators) = &tv_collaborators {
-        library_loops::start_tv(tv_collaborators, &loop_publisher);
+        library_loops::start_tv(tv_collaborators, &loop_publisher, &search_wakes);
     }
     if let Some(music_collaborators) = &music_collaborators {
-        library_loops::start_music(music_collaborators, &loop_publisher);
+        library_loops::start_music(music_collaborators, &loop_publisher, &search_wakes);
     }
     let listener = tokio::net::TcpListener::bind(cfg.server.bind_address())
         .await

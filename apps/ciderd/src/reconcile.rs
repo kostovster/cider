@@ -17,6 +17,8 @@ use cider_storage::{
 };
 use jiff::Timestamp;
 
+use crate::acquire::SearchWakes;
+
 #[cfg(test)]
 pub mod dead_post;
 
@@ -201,6 +203,16 @@ impl ChildHistory {
             },
         )
     }
+
+    fn owed_search(self, grab: &GrabRecord) -> Option<GrabTargetKind> {
+        debug_assert!(
+            self != Self::RetryAtOnce || grab.media_target.is_some(),
+            "a grab owing a search at once names its title",
+        );
+        grab.media_target
+            .filter(|_target| self == Self::RetryAtOnce)
+            .map(|target| target.kind)
+    }
 }
 
 /// The reconciler's decision for one open grab.
@@ -228,6 +240,12 @@ struct PassClock<'a> {
 #[derive(Debug, Default)]
 struct MissingSince(HashMap<i64, i64>);
 
+#[derive(Debug)]
+struct PassOutcome {
+    missing_since: MissingSince,
+    owed_at_once: Vec<GrabTargetKind>,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Sighting<'a> {
     InQueue(&'a QueueItemView),
@@ -235,19 +253,20 @@ enum Sighting<'a> {
 }
 
 /// Reconcile open grabs against the live queue forever, ticking on the
-/// configured interval.
+/// configured interval. A tick that left a title owed a search at once wakes
+/// that title's media in `wakes`.
 ///
 /// A read failure is fail-closed, retiring nothing
 /// rather than acting on a partial view. The loop never exits, so a transient
 /// error does not stop reconciliation.
-pub async fn run(storage: Storage, adapter_cache: AdapterCache) {
+pub async fn run(storage: Storage, adapter_cache: AdapterCache, wakes: SearchWakes) {
     // Process-start anchor for the stall clock. The stall predicate takes the
     // LATER of a grab's progress timestamp and this, so every torrent gets a full
     // `stall_ttl` grace after a restart — a stale persisted `last_progress_at`
     // (whose `queue_poll` byte baseline resets on restart) cannot trigger a
     // destructive false-stall on the first tick.
     let started_at = Timestamp::now().as_second();
-    let (storage, adapter_cache) = (&storage, &adapter_cache);
+    let (storage, adapter_cache, wakes) = (&storage, &adapter_cache, &wakes);
     tracing::info!("reconcile loop started");
     // Re-read the `reconcile_settings` row every cycle: the
     // cadence, the policy (stall/grace/remove), and the enabled flag all apply
@@ -271,6 +290,7 @@ pub async fn run(storage: Storage, adapter_cache: AdapterCache) {
                     &config,
                     started_at,
                     &mut missing_since,
+                    wakes,
                 )
                 .await;
             }
@@ -287,6 +307,7 @@ async fn reconcile_tick(
     config: &ReconcileConfig,
     started_at: i64,
     missing_since: &mut MissingSince,
+    wakes: &SearchWakes,
 ) {
     // Before the queue fetch, so entries expire whether or not a download
     // client answers.
@@ -312,7 +333,7 @@ async fn reconcile_tick(
     };
     match storage.grab_history().open_grabs().await {
         Ok(grabs) => {
-            *missing_since = reconcile_queue(
+            let outcome = reconcile_queue(
                 storage,
                 &search,
                 &items,
@@ -326,6 +347,10 @@ async fn reconcile_tick(
                 },
             )
             .await;
+            *missing_since = outcome.missing_since;
+            for kind in outcome.owed_at_once {
+                wakes.wake(kind);
+            }
         }
         Err(err) => {
             tracing::warn!(error = %err, "reconcile: open-grabs read failed; skipping tick");
@@ -380,12 +405,12 @@ async fn reconcile_queue(
     clients: &ClientIndex,
     config: &ReconcileConfig,
     clock: PassClock<'_>,
-) -> MissingSince {
-    let missing = reconcile_open_grabs(storage, search, items, grabs, clients, config, clock).await;
+) -> PassOutcome {
+    let outcome = reconcile_open_grabs(storage, search, items, grabs, clients, config, clock).await;
     for sweep in [RetiredSweep::SoulseekErrors, RetiredSweep::VideoDownloads] {
         sweep_retired(storage, search, items, grabs, &clients.kinds, config, sweep).await;
     }
-    missing
+    outcome
 }
 
 // A row cider cannot build could not have produced a live grab, so it never
@@ -419,7 +444,7 @@ async fn reconcile_open_grabs(
     clients: &ClientIndex,
     config: &ReconcileConfig,
     clock: PassClock<'_>,
-) -> MissingSince {
+) -> PassOutcome {
     let PassClock {
         now: now_dt,
         started_at,
@@ -427,6 +452,7 @@ async fn reconcile_open_grabs(
     } = clock;
     let now = now_dt.as_second();
     let mut missing = HashMap::new();
+    let mut owed_at_once = Vec::new();
     // Index the aggregated multi-client queue by the `(client_id, handle)` pair,
     // not the handle alone: two enabled clients of the same kind can each
     // report the same info-hash for a separate physical download, so keying on the
@@ -489,11 +515,12 @@ async fn reconcile_open_grabs(
                 }
                 match retire_grab(storage, search, grab, &reason, client_kind, now_dt, config).await
                 {
-                    Ok(()) => {
+                    Ok(history) => {
                         retired += 1;
                         if let Some(external_id) = grab.external_id.as_deref() {
                             retired_handles.insert((grab.download_client, external_id));
                         }
+                        owed_at_once.extend(history.owed_search(grab));
                     }
                     Err(err) => {
                         left += 1;
@@ -521,7 +548,10 @@ async fn reconcile_open_grabs(
         left,
         "reconcile: tick complete",
     );
-    MissingSince(missing)
+    PassOutcome {
+        missing_since: MissingSince(missing),
+        owed_at_once,
+    }
 }
 
 fn transfer_failures(item: &QueueItemView) -> Option<TransferFailures> {
@@ -846,7 +876,7 @@ async fn retire_grab(
     client_kind: Option<DownloadClientKind>,
     now_dt: Timestamp,
     config: &ReconcileConfig,
-) -> Result<(), StorageError> {
+) -> Result<ChildHistory, StorageError> {
     let history = ChildHistory::of(storage, grab, reason, client_kind, now_dt).await?;
     retire_in_storage(storage, grab, reason, history, now_dt).await?;
     tracing::info!(
@@ -867,7 +897,7 @@ async fn retire_grab(
     {
         tracing::warn!(grab_id = grab.id, error = %err, "reconcile: could not remove failed download from client");
     }
-    Ok(())
+    Ok(history)
 }
 
 async fn retire_in_storage(
@@ -1035,11 +1065,13 @@ async fn fail_covered_episodes_once(
 pub mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::Sighting::InQueue as Seen;
+    use super::dead_post::DeadPosts;
     use super::{
         ChildHistory, DownloadClientKind, FailReason, MissingSince, PassClock, ReconcileConfig,
         Sighting, UnusableContent, Verdict, classify, client_index, reconcile_open_grabs,
         reconcile_queue, reconcile_tick, retire_in_storage, within_stall_window,
     };
+    use crate::acquire::SearchWakes;
     use crate::acquire::shared::test::ALWAYS_BLOCKED_CLIENT_URL;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
@@ -1060,6 +1092,7 @@ pub mod test {
         nzbget_mock_serving, sabnzbd_capture, sabnzbd_client_row, sabnzbd_deletes,
         sabnzbd_mock_serving,
     };
+    use futures_util::FutureExt as _;
     use jiff::{SignedDuration, Timestamp};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -4222,6 +4255,7 @@ pub mod test {
             &config(),
             STARTED_LONG_AGO,
             &mut missing,
+            &SearchWakes::default(),
         )
         .await;
 
@@ -4379,12 +4413,17 @@ pub mod test {
     }
 
     async fn tick(storage: &Storage, started_at: i64) {
+        tick_waking(storage, started_at, &SearchWakes::default()).await;
+    }
+
+    async fn tick_waking(storage: &Storage, started_at: i64, wakes: &SearchWakes) {
         reconcile_tick(
             storage,
             &AdapterCache::with_policy(EgressPolicy::new(true)),
             &config(),
             started_at,
             &mut MissingSince::default(),
+            wakes,
         )
         .await;
     }
@@ -4401,6 +4440,7 @@ pub mod test {
             &config(),
             STARTED_LONG_AGO,
             &mut missing_since_grabbed(&grabs),
+            &SearchWakes::default(),
         )
         .await;
     }
@@ -4569,6 +4609,71 @@ pub mod test {
              deleted with its files",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_dead_post_within_its_bound_wakes_its_media_search_loop() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie = GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id: seed_movie(&storage).await,
+        };
+        let posts = DeadPosts::serve(&storage).await;
+        let bound =
+            usize::try_from(cider_core::MAX_RETRIES_AT_ONCE).expect("the bound counts posts");
+        let mut woken = Vec::new();
+
+        for job in 0..=bound {
+            posts.retire(&storage, job, movie, &[]).await;
+            woken.push(woken_loops(posts.wakes()));
+        }
+
+        let mut expected = vec![[true, false, false]; bound];
+        expected.push([false, false, false]);
+        assert_eq!(
+            expected, woken,
+            "each dead post within the bound wakes the movie loop alone, the one past it none",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stalled_grab_wakes_no_search_loop() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let nzbget = nzbget_mock_serving(
+            nzbget_capture("status-downloading.json"),
+            nzbget_capture("listgroups-dead-provider.json"),
+            nzbget_capture("history-success.json"),
+        )
+        .await;
+        seed_usenet_client(&storage, &nzbget, nzbget_client_row).await;
+        let movie = GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id: seed_movie(&storage).await,
+        };
+        open_grab_of(&storage, movie, NZBGET_DEAD_PROVIDER_JOB).await;
+        let wakes = SearchWakes::default();
+
+        tick_waking(&storage, STARTED_LONG_AGO, &wakes).await;
+
+        assert_eq!(
+            (GrabStatus::Failed, [false, false, false]),
+            (
+                grab_state(&storage, NZBGET_DEAD_PROVIDER_JOB).await.status,
+                woken_loops(&wakes),
+            ),
+            "a stalled grab retires and wakes no search loop",
+        );
+        storage.close().await;
+    }
+
+    fn woken_loops(wakes: &SearchWakes) -> [bool; 3] {
+        [
+            GrabTargetKind::Movie,
+            GrabTargetKind::Series,
+            GrabTargetKind::Album,
+        ]
+        .map(|kind| wakes.of(kind).notified().now_or_never().is_some())
     }
 
     #[tokio::test]
@@ -5139,7 +5244,8 @@ pub mod test {
                     &config(),
                     long_running(at(*secs), &missing_since),
                 )
-                .await;
+                .await
+                .missing_since;
                 statuses.push(grab_state(storage, handle).await.status);
             }
             statuses

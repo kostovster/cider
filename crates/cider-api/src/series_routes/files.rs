@@ -579,6 +579,40 @@ mod test {
     }
 
     #[tokio::test]
+    async fn an_episode_file_deleted_from_disk_takes_the_season_and_series_folders_it_emptied() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (series, e1, _e2) = seeded_series(&storage).await;
+        let series_folder = dir.path().join("Series");
+        std::fs::create_dir_all(series_folder.join("Season 01")).expect("season folder");
+        let (file_id, path) =
+            seeded_file(&storage, &dir, "Series/Season 01/Series.S01E01.mkv", &[e1]).await;
+
+        let outcome = delete_episode_file(
+            State(storage),
+            Path((series, e1, file_id)),
+            AppQuery::new(DeleteFileParams {
+                path: path.to_string_lossy().into_owned(),
+                delete_from_disk: true,
+                blocklist_release: false,
+            }),
+        )
+        .await
+        .map(|outcome| outcome.0);
+
+        assert_eq!(
+            (Ok(NOT_OPTED_IN), false, true),
+            (
+                outcome.map_err(|err| err.status()),
+                series_folder.exists(),
+                dir.path().is_dir(),
+            ),
+            "the series' only file goes with the season and series folders it emptied; the tv \
+             root stays",
+        );
+    }
+
+    #[tokio::test]
     async fn a_file_outside_every_tv_root_is_refused_and_kept() {
         let TestStorage { storage, dir } = storage().await;
         let (series, e1, _e2) = seeded_series(&storage).await;
