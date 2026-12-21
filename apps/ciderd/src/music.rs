@@ -31,8 +31,8 @@ use cider_api::music_routes::port::{
 };
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
-    ArtistMetadataSearchResult, EditionExtra, MbId, MediaType, MetadataProfile, QualityProfile,
-    TitledAlbum, TrackHistory, TrackHistoryKind,
+    ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
+    QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind,
 };
 use cider_events::{AlbumGrabbed, Event, EventBus, LibraryPublisher};
 use cider_import::music::MusicImportPipeline;
@@ -48,8 +48,8 @@ use cider_search::{
     ReleaseView, SearchService, SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AlbumCounts, ArtistUpdate, ArtistWrite, NewAlbum, NewArtist, NewTrackHistory, Storage,
-    StorageError,
+    AlbumCounts, ArtistUpdate, ArtistWrite, GrabTarget, NewAlbum, NewArtist, NewTrackHistory,
+    Storage, StorageError,
 };
 
 use crate::acquire::query::SearchCategories;
@@ -1028,6 +1028,12 @@ impl ArtistLibrary for MusicCollaborators {
         let Some(album) = self.album_of(artist_id, album_id).await? else {
             return Ok(None);
         };
+        let title = GrabTarget {
+            kind: GrabTargetKind::Album,
+            id: album.id,
+        };
+        acquire::shared::refuse_a_copy_downloading(&self.storage, &release.release_id, title)
+            .await?;
         let external_id = self
             .search()
             .grab_album(release, album.id, origin, now.as_second())
@@ -2807,6 +2813,80 @@ mod test {
         assert!(
             matches!(&err, ImportError::NoCapableClient { detail } if *detail == expected),
             "the album grab names the client a magnet needs, got {err:?}",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn one_copy_grabs_for_two_albums_but_not_twice_for_one() {
+        const RELEASE_TITLE: &str = "Pink Floyd - Animals (1977) [FLAC]";
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let album_id = seed_artist_and_album(&storage, "/music").await;
+        let artist_id = storage
+            .albums()
+            .by_id(album_id)
+            .await
+            .expect("album")
+            .expect("the seeded album")
+            .artist_id;
+        let other_album_id = storage
+            .albums()
+            .create(&NewAlbum {
+                artist_id,
+                mb_id: Some(
+                    MbId::try_from("b84ee12a-09ef-421b-82de-0441a926375b").expect("rg mbid"),
+                ),
+                title: "Wish You Were Here".to_owned(),
+                release_type: ReleaseType::Album,
+                released_at: Some(at(year_secs(1975))),
+                monitored: true,
+            })
+            .await
+            .expect("album")
+            .id;
+        let qbit = cider_test_support::mocks::qbittorrent_mock("cider", RELEASE_TITLE, "/dl").await;
+        seed_client(&storage, DownloadClientKind::Qbittorrent, &qbit.uri()).await;
+        let (bus, _disp) = quiet_bus();
+        let collaborators = collaborators_with(
+            &storage,
+            FakeMusicMetadataProvider::new(),
+            bus,
+            AdapterCache::with_policy(EgressPolicy::new(true)),
+        );
+        let release = GrabRelease {
+            release_id: "rid".to_owned(),
+            title: RELEASE_TITLE.to_owned(),
+            download_url: "magnet:?xt=urn:btih:animalsdeadbeef".to_owned(),
+            indexer: None,
+        };
+        let grab = |album| {
+            collaborators.grab_album(
+                artist_id,
+                album,
+                &release,
+                ReleaseOrigin::AlbumSearch,
+                at(10_000),
+            )
+        };
+
+        let first = grab(album_id).await;
+        let other = grab(other_album_id).await;
+        let again = grab(album_id).await;
+
+        assert_eq!(
+            (true, true, true),
+            (
+                first.is_ok(),
+                other.is_ok(),
+                matches!(again, Err(ImportError::AlreadyDownloading)),
+            ),
+            "one copy grabs for each of two albums and is refused a second time for one, got \
+             {first:?}, {other:?}, {again:?}",
+        );
+        assert_eq!(
+            2,
+            storage.grab_history().list().await.expect("grabs").len(),
+            "one grab row per album",
         );
         storage.close().await;
     }
