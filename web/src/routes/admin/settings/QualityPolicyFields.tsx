@@ -38,6 +38,9 @@ const OTHER_TIERS = ["Unknown", "Sdtv"] as const;
 
 const CELL = "h-12 px-4 text-left align-middle";
 
+const UPGRADE_HELP =
+  "Switched on, cider searches daily for a copy ranked higher, up to this quality, and deletes the file it replaces once the better copy is recorded.";
+
 function TierGrid({
   ladder,
   allowed,
@@ -161,6 +164,7 @@ export function QualityPolicyFields({
 }: QualityPolicyFieldsProps) {
   const cutoffOptions = cutoffOptionsFor(ladder, allowed);
   const cutoffHelpId = `${idPrefix}-cutoff-help`;
+  const upgradeHelpId = `${idPrefix}-upgrade-help`;
   const cutoffSelect = (
     <Select value={cutoff} onValueChange={onCutoffChange} disabled={cutoffOptions.length === 0}>
       <SelectTrigger
@@ -219,10 +223,14 @@ export function QualityPolicyFields({
                 checked={upgrade.allowed}
                 onCheckedChange={upgrade.onChange}
                 aria-label="Allow upgrades"
+                aria-describedby={upgradeHelpId}
               />
             </label>
           </div>
           {cutoffErrorLine}
+          <p id={upgradeHelpId} className="text-small text-muted-foreground">
+            {UPGRADE_HELP}
+          </p>
         </div>
       )}
     </>

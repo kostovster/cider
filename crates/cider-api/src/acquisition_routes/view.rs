@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use cider_core::{
-    EpisodeAiring, LibraryState, Movie, MovieRelease, NextSearch, SearchCadence, SearchTier,
-    SearchedItem,
+    BetterCopy, EpisodeAiring, LeafWant, LibraryState, Movie, MovieRelease, NextSearch,
+    SearchCadence, SearchTier, SearchedItem,
 };
 use cider_search::{MovieAvailability, MovieSearch, SourceCauseView};
 use cider_storage::{
@@ -28,13 +28,19 @@ use cider_storage::{
 pub enum AcquisitionVerdict {
     /// The item is not monitored, so cider is not looking for it.
     NotMonitored,
-    /// Every wanted file is present; nothing is left to download.
+    /// Every wanted file is present and no better copy is sought; nothing is
+    /// left to download.
     Complete,
-    /// The item is wanted and missing, but at least one gate holds it back.
+    /// The item is wanted and missing, or sought for a better copy, but at
+    /// least one gate holds it back.
     Waiting,
     /// The item is wanted, missing and clear of every gate; cider searches for it
     /// at `next_search_at`.
     Searching,
+    /// The item holds a file below its quality profile's cutoff and is clear of
+    /// every gate; cider searches for a copy the profile ranks higher at
+    /// `next_search_at`.
+    Upgrading,
 }
 
 /// How often the automatic search tries a missing item.
@@ -44,7 +50,8 @@ pub enum SearchTierView {
     /// Every re-search interval: the item has been missing for less than 30
     /// days.
     Regular,
-    /// Once a day: the item has been missing for 30 days or more.
+    /// Once a day: the item has been missing for 30 days or more, or it is
+    /// sought for a better copy.
     Daily,
 }
 
@@ -331,7 +338,7 @@ pub enum SearchResultView {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         missed_sources: Vec<String>,
     },
-    /// Every acceptable release was already tried for this album.
+    /// Every acceptable release was already tried for this item.
     AllJudged {
         /// Releases the search found.
         candidates: u32,
@@ -401,9 +408,10 @@ pub struct AcquisitionStatusView {
     /// complete album; empty when nothing holds it.
     pub gates: Vec<AcquisitionGate>,
     /// When the automatic search last searched the item (RFC3339). `null` when
-    /// it never did, and unless the item is wanted, missing and held by
-    /// nothing but the failure backoff: the loop stamps a movie not out yet
-    /// without asking any indexer, so that stamp is not shown.
+    /// it never did, and unless the item is wanted and missing, or sought for
+    /// a better copy, and held by nothing but the failure backoff: the loop
+    /// stamps a movie not out yet without asking any indexer, so that stamp is
+    /// not shown.
     #[schema(required = true)]
     pub last_search_at: Option<String>,
     /// When the automatic search next tries the item (RFC3339): the latest of
@@ -411,7 +419,8 @@ pub struct AcquisitionStatusView {
     /// artist after the re-search interval, and the failure backoff's end, or
     /// now when none applies. Only the backoff applies while the item is owed a
     /// search at once, after a dead Usenet post. `null` unless the item is
-    /// wanted, missing and held by nothing but the failure backoff.
+    /// wanted and missing, or sought for a better copy, and held by nothing
+    /// but the failure backoff.
     #[schema(required = true)]
     pub next_search_at: Option<String>,
     /// How often the automatic search tries the item; `null` when
@@ -452,10 +461,17 @@ pub struct AcquisitionFacts {
     /// fact as `is_downloading` — the same predicate the acquisition loop gates
     /// on, so `Missing` is exactly "the loop wants it".
     pub state: LibraryState,
-    /// The gates an `Upcoming` state stands for on this kind of item.
+    /// The gates holding the item's search before any grab: an `Upcoming`
+    /// state's, an album's track-list gates and a held item's release gate.
     pub upcoming: Vec<AcquisitionGate>,
-    /// Whether the item's open grab is downloading in the client.
+    /// Whether a grab of the item is open.
+    pub open_grab: bool,
+    /// Whether the item's open grab is downloading in the client; never
+    /// without `open_grab`.
     pub in_flight: bool,
+    /// The copy better than its held files the item's profile takes, whatever
+    /// grab is open; `None` when it holds no file or its profile takes none.
+    pub better_copy: Option<BetterCopy>,
     /// File-less tracks off the standard edition (albums only; zero otherwise).
     pub optional_missing: u32,
     /// The item's failures since its last import.
@@ -500,15 +516,16 @@ impl AcquisitionStatusView {
         season: Option<EpisodeSeasonView>,
         now: Timestamp,
     ) -> Self {
+        debug_assert!(facts.open_grab || !facts.in_flight);
         let held = if facts.monitored {
             state_gates(facts)
         } else {
             Vec::new()
         };
-        let backoff = (facts.monitored
-            && matches!(facts.state, LibraryState::Missing | LibraryState::Upcoming))
-        .then(|| backoff_gate(facts.failures, now))
-        .flatten();
+        let backoff = facts
+            .backs_off()
+            .then(|| backoff_gate(facts.failures, now))
+            .flatten();
         let schedule = facts.next_search(now);
         let verdict = verdict(facts, !held.is_empty(), backoff.is_some());
         Self {
@@ -534,25 +551,72 @@ impl AcquisitionStatusView {
 
 impl AcquisitionFacts {
     /// When the automatic search next tries the item, and on which tier; `None`
-    /// unless it is monitored and missing.
+    /// unless it is monitored and missing, or sought for a better copy with no
+    /// grab open.
     pub(crate) fn next_search(&self, now: Timestamp) -> Option<NextSearch> {
-        let wanted = self.monitored && matches!(self.state, LibraryState::Missing);
-        wanted.then(|| schedule(self, now))
+        self.searched_now().then(|| schedule(self, now))
+    }
+
+    /// Whether the automatic search seeks a copy better than the file the
+    /// monitored item holds, also while a grab of one is open; never while a
+    /// release or air gate holds the item.
+    pub(crate) fn seeks_better_copy(&self) -> bool {
+        self.better_copy_wanted() && self.upcoming.is_empty()
+    }
+
+    fn want(&self) -> Option<LeafWant> {
+        cider_core::leaf_want(self.state, self.better_copy.clone())
+    }
+
+    // Whatever gate or grab holds the search of it.
+    fn better_copy_wanted(&self) -> bool {
+        self.monitored && matches!(self.want(), Some(LeafWant::BetterCopy(_)))
+    }
+
+    fn searched_now(&self) -> bool {
+        self.monitored
+            && match self.want() {
+                Some(LeafWant::File) => true,
+                Some(LeafWant::BetterCopy(_)) => !self.open_grab && self.upcoming.is_empty(),
+                None => false,
+            }
+    }
+
+    fn backs_off(&self) -> bool {
+        self.monitored
+            && match self.want() {
+                Some(LeafWant::File) => true,
+                Some(LeafWant::BetterCopy(_)) => !self.open_grab,
+                None => matches!(self.state, LibraryState::Upcoming),
+            }
     }
 }
 
 fn state_gates(facts: &AcquisitionFacts) -> Vec<AcquisitionGate> {
     match facts.state {
+        LibraryState::Available if facts.better_copy_wanted() => facts
+            .upcoming
+            .iter()
+            .cloned()
+            .chain(facts.open_grab.then(|| grab_gate(facts.in_flight)))
+            .collect(),
         LibraryState::Available => (0 < facts.optional_missing)
             .then_some(AcquisitionGate::OnlyOptionalMissing {
                 optional_tracks: facts.optional_missing,
             })
             .into_iter()
             .collect(),
-        LibraryState::Downloading if facts.in_flight => vec![AcquisitionGate::Downloading],
-        LibraryState::Downloading => vec![AcquisitionGate::OpenGrab],
+        LibraryState::Downloading => vec![grab_gate(facts.in_flight)],
         LibraryState::Upcoming => facts.upcoming.clone(),
         LibraryState::Missing => Vec::new(),
+    }
+}
+
+const fn grab_gate(in_flight: bool) -> AcquisitionGate {
+    if in_flight {
+        AcquisitionGate::Downloading
+    } else {
+        AcquisitionGate::OpenGrab
     }
 }
 
@@ -588,13 +652,15 @@ fn schedule(facts: &AcquisitionFacts, now: Timestamp) -> NextSearch {
     }
 }
 
-const fn verdict(facts: &AcquisitionFacts, held: bool, backed_off: bool) -> AcquisitionVerdict {
+fn verdict(facts: &AcquisitionFacts, held: bool, backed_off: bool) -> AcquisitionVerdict {
     if !facts.monitored {
         AcquisitionVerdict::NotMonitored
-    } else if matches!(facts.state, LibraryState::Available) {
+    } else if matches!(facts.state, LibraryState::Available) && !facts.better_copy_wanted() {
         AcquisitionVerdict::Complete
     } else if held || backed_off {
         AcquisitionVerdict::Waiting
+    } else if facts.seeks_better_copy() {
+        AcquisitionVerdict::Upgrading
     } else {
         AcquisitionVerdict::Searching
     }
@@ -741,9 +807,9 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_common::rfc3339;
 
-    use cider_core::{LibraryState, SearchCadence, SearchedItem, Sought};
+    use cider_core::{LibraryState, MediaType, QualityTier, SearchCadence, SearchedItem, Sought};
     use cider_storage::ConsecutiveFailures;
-    use cider_storage::test_util::at;
+    use cider_storage::test_util::{self, at};
     use jiff::{SignedDuration, Timestamp};
 
     use super::{
@@ -763,7 +829,9 @@ mod tests {
             monitored: true,
             state: LibraryState::Missing,
             upcoming: Vec::new(),
+            open_grab: false,
             in_flight: false,
+            better_copy: None,
             optional_missing: 0,
             failures: ConsecutiveFailures::none(),
             searched: SearchedItem {
@@ -1021,6 +1089,7 @@ mod tests {
     fn an_open_grab_in_flight_reads_downloading() {
         let facts = AcquisitionFacts {
             state: LibraryState::Downloading,
+            open_grab: true,
             in_flight: true,
             ..wanted()
         };
@@ -1039,6 +1108,7 @@ mod tests {
     fn an_open_grab_not_in_flight_reads_open_grab() {
         let facts = AcquisitionFacts {
             state: LibraryState::Downloading,
+            open_grab: true,
             in_flight: false,
             failures: ConsecutiveFailures::since(1, at(10 * HOUR)),
             ..wanted()
@@ -1082,6 +1152,167 @@ mod tests {
         assert_eq!(
             status(AcquisitionVerdict::Complete, Vec::new(), None, None),
             assemble(&facts, at(11 * HOUR)),
+        );
+    }
+
+    // A monitored item holding a Blu-ray 1080p file under a profile that upgrades to 4K, sought for a better copy and last searched at hour 10.
+    fn upgrading() -> AcquisitionFacts {
+        let profile = test_util::quality_profile(
+            "4K",
+            MediaType::Movies,
+            &[QualityTier::WebDl2160p, QualityTier::BluRay1080p],
+            QualityTier::WebDl2160p,
+        );
+        AcquisitionFacts {
+            state: LibraryState::Available,
+            better_copy: profile.better_copy(QualityTier::BluRay1080p).ok(),
+            searched: SearchedItem {
+                last_search_at: Some(at(10 * HOUR)),
+                sought: Sought::BetterCopy,
+                owes_retry: false,
+            },
+            ..wanted()
+        }
+    }
+
+    #[test]
+    fn an_item_sought_for_a_better_copy_is_upgrading_once_a_day() {
+        let mut expected = status(
+            AcquisitionVerdict::Upgrading,
+            Vec::new(),
+            Some(rfc(10 * HOUR)),
+            Some(rfc(34 * HOUR)),
+        );
+        expected.search_tier = Some(SearchTierView::Daily);
+        assert_eq!(
+            (expected, true),
+            (
+                assemble(&upgrading(), at(11 * HOUR)),
+                upgrading().seeks_better_copy()
+            ),
+        );
+    }
+
+    #[test]
+    fn an_item_whose_better_copy_downloads_waits_on_its_grab() {
+        let downloading = AcquisitionFacts {
+            open_grab: true,
+            in_flight: true,
+            ..upgrading()
+        };
+        let finished = AcquisitionFacts {
+            in_flight: false,
+            ..downloading.clone()
+        };
+        assert_eq!(
+            [
+                (
+                    status(
+                        AcquisitionVerdict::Waiting,
+                        vec![AcquisitionGate::Downloading],
+                        None,
+                        None
+                    ),
+                    true
+                ),
+                (
+                    status(
+                        AcquisitionVerdict::Waiting,
+                        vec![AcquisitionGate::OpenGrab],
+                        None,
+                        None
+                    ),
+                    true
+                ),
+            ],
+            [downloading, finished]
+                .map(|facts| (assemble(&facts, at(11 * HOUR)), facts.seeks_better_copy())),
+            "the search waits on the grab and still seeks the better copy",
+        );
+    }
+
+    #[test]
+    fn an_upgrading_item_in_backoff_waits_for_it() {
+        let facts = AcquisitionFacts {
+            failures: ConsecutiveFailures::since(1, at(12 * HOUR)),
+            ..upgrading()
+        };
+        let mut expected = status(
+            AcquisitionVerdict::Waiting,
+            vec![AcquisitionGate::FailureBackoff {
+                consecutive_failures: 1,
+                last_failed_at: rfc(12 * HOUR),
+                until: rfc(16 * HOUR),
+            }],
+            Some(rfc(10 * HOUR)),
+            Some(rfc(34 * HOUR)),
+        );
+        expected.search_tier = Some(SearchTierView::Daily);
+        assert_eq!(expected, assemble(&facts, at(13 * HOUR)));
+    }
+
+    #[test]
+    fn a_held_item_its_release_gate_holds_waits_on_it_and_seeks_nothing() {
+        let gate = AcquisitionGate::WaitingForRelease(ReleaseGateView {
+            release: None,
+            opens_at: None,
+        });
+        let facts = AcquisitionFacts {
+            upcoming: vec![gate.clone()],
+            failures: ConsecutiveFailures::since(1, at(10 * HOUR)),
+            ..upgrading()
+        };
+        assert_eq!(
+            (
+                status(
+                    AcquisitionVerdict::Waiting,
+                    vec![
+                        gate,
+                        AcquisitionGate::FailureBackoff {
+                            consecutive_failures: 1,
+                            last_failed_at: rfc(10 * HOUR),
+                            until: rfc(14 * HOUR),
+                        },
+                    ],
+                    None,
+                    None,
+                ),
+                false,
+            ),
+            (assemble(&facts, at(11 * HOUR)), facts.seeks_better_copy()),
+        );
+    }
+
+    #[test]
+    fn an_item_its_profile_takes_no_better_copy_of_is_complete() {
+        let facts = AcquisitionFacts {
+            better_copy: None,
+            open_grab: true,
+            in_flight: true,
+            ..upgrading()
+        };
+        assert_eq!(
+            (
+                status(AcquisitionVerdict::Complete, Vec::new(), None, None),
+                false
+            ),
+            (assemble(&facts, at(11 * HOUR)), facts.seeks_better_copy()),
+            "a grab of a copy the search does not seek holds nothing back",
+        );
+    }
+
+    #[test]
+    fn an_unmonitored_item_seeks_no_better_copy() {
+        let facts = AcquisitionFacts {
+            monitored: false,
+            ..upgrading()
+        };
+        assert_eq!(
+            (
+                status(AcquisitionVerdict::NotMonitored, Vec::new(), None, None),
+                false
+            ),
+            (assemble(&facts, at(11 * HOUR)), facts.seeks_better_copy()),
         );
     }
 

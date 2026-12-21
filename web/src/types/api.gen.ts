@@ -2980,9 +2980,10 @@ export interface components {
             last_outcome: null | components["schemas"]["LastSearchOutcomeView"];
             /**
              * @description When the automatic search last searched the item (RFC3339). `null` when
-             *     it never did, and unless the item is wanted, missing and held by
-             *     nothing but the failure backoff: the loop stamps a movie not out yet
-             *     without asking any indexer, so that stamp is not shown.
+             *     it never did, and unless the item is wanted and missing, or sought for
+             *     a better copy, and held by nothing but the failure backoff: the loop
+             *     stamps a movie not out yet without asking any indexer, so that stamp is
+             *     not shown.
              */
             last_search_at: string | null;
             /**
@@ -2991,7 +2992,8 @@ export interface components {
              *     artist after the re-search interval, and the failure backoff's end, or
              *     now when none applies. Only the backoff applies while the item is owed a
              *     search at once, after a dead Usenet post. `null` unless the item is
-             *     wanted, missing and held by nothing but the failure backoff.
+             *     wanted and missing, or sought for a better copy, and held by nothing
+             *     but the failure backoff.
              */
             next_search_at: string | null;
             /** @description The item's most recent failed grabs, newest first; at most five. */
@@ -3007,7 +3009,7 @@ export interface components {
          * @description Whether cider is trying to download an item right now, in one word.
          * @enum {string}
          */
-        AcquisitionVerdict: "not_monitored" | "complete" | "waiting" | "searching";
+        AcquisitionVerdict: "not_monitored" | "complete" | "waiting" | "searching" | "upgrading";
         /**
          * @description One activity timeline entry. Track rows of one album, and episode rows of
          *     one series, written in the same second for the same kind are one entry with
@@ -5550,7 +5552,8 @@ export interface components {
             monitored: boolean;
             /**
              * @description When the automatic search next tries the movie (RFC3339), as its
-             *     acquisition read gives it; `null` unless it is monitored and missing.
+             *     acquisition read gives it; `null` unless it is monitored and missing,
+             *     or sought for a better copy with no grab open.
              */
             next_search_at: string | null;
             /** @description Original-language title, when it differs. */
@@ -5583,6 +5586,12 @@ export interface components {
              */
             runtime_minutes?: number | null;
             search_tier: null | components["schemas"]["SearchTierView"];
+            /**
+             * @description Whether the automatic search seeks a copy the movie's quality profile
+             *     ranks above the file it holds, also while one downloads, as its
+             *     acquisition read says; `false` on the add response and in the calendar.
+             */
+            seeks_better_copy: boolean;
             /**
              * Format: int64
              * @description Total on-disk size of the movie's files in bytes, or `null` when it has
@@ -5849,7 +5858,11 @@ export interface components {
             name: string;
             /** @description Preference order, best → worst. */
             preferred_order: string[];
-            /** @description Whether a better-tier release re-grabs an existing one. */
+            /**
+             * @description Whether cider searches daily for a copy this profile ranks above a
+             *     movie's or episode's best file, until a file meets `cutoff`, and
+             *     replaces the held files with one; never on for a music profile.
+             */
             upgrade_allowed: boolean;
         };
         /**
@@ -5897,7 +5910,11 @@ export interface components {
              * @description How many movies, series and artists use this profile.
              */
             title_count: number;
-            /** @description Whether a better-tier release re-grabs an existing one. */
+            /**
+             * @description Whether cider searches daily for a copy this profile ranks above a
+             *     movie's or episode's best file, until a file meets `cutoff`, and
+             *     replaces the held files with one; never on for a music profile.
+             */
             upgrade_allowed: boolean;
         };
         /** @description One queue item in a wire shape. */

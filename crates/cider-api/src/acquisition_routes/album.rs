@@ -83,8 +83,10 @@ async fn album_status(
             open,
         ),
         upcoming,
+        open_grab: open,
         in_flight: open
             && shared::target_in_flight(storage, clients, hub, GrabTargetKind::Album, id).await?,
+        better_copy: None,
         optional_missing: files.optional_missing,
         failures: storage.track_history().album_failures(id).await?,
         searched: SearchedItem {
