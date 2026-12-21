@@ -13,8 +13,9 @@ use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{EventHub, RouterDeps, build_router};
 use cider_common::rfc3339;
 use cider_core::{
-    Episode, EpisodeHistory, EpisodeHistoryKind, GrabStatus, ImdbId, MediaType, QualityTier,
-    ReleaseProtocol, Season, Series, SeriesAlias, SeriesCandidate, SeriesStatus, TmdbId, TvdbId,
+    Episode, EpisodeHistory, EpisodeHistoryKind, GrabStatus, GrabTargetKind, ImdbId, MediaType,
+    QualityTier, ReleaseProtocol, Season, Series, SeriesAlias, SeriesCandidate, SeriesStatus,
+    TmdbId, TvdbId,
 };
 use cider_search::{
     IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseView,
@@ -23,7 +24,7 @@ use cider_search::{
 use cider_storage::AliasRefusal;
 use cider_storage::EpisodeWithFile;
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
-use cider_storage::{NewEpisode, NewSeason, Storage};
+use cider_storage::{GrabTarget, NewEpisode, NewEpisodeHistory, NewGrab, NewSeason, Storage};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -722,10 +723,8 @@ async fn list_episodes_returns_rows_with_has_file_in_season_episode_order() {
     h.close().await;
 }
 
-#[tokio::test]
-async fn a_monitored_episode_below_its_cutoff_says_cider_looks_for_a_better_copy() {
-    let seeded = storage().await;
-    let store = &seeded.storage;
+// A series on a profile listing 2160p first, its cutoff 2160p, with season 1.
+async fn four_k_series(store: &Storage) -> (Series, Season) {
     let placement = Placement::seed(
         store,
         "/data/tv",
@@ -751,47 +750,98 @@ async fn a_monitored_episode_below_its_cutoff_says_cider_looks_for_a_better_copy
         })
         .await
         .expect("season");
+    (series, season)
+}
+
+// `episode`, holding one file of `tier`, as the episode list reads it.
+async fn held_episode(store: &Storage, episode: &NewEpisode, tier: QualityTier) -> EpisodeWithFile {
+    let episode = store.episodes().create(episode).await.expect("episode");
+    let file = store
+        .episode_files()
+        .create(&test_util::episode_file(
+            format!("/data/tv/Show/Season 01/Show - S01E0{}.mkv", episode.number),
+            900_000_000,
+            Some(tier),
+            None,
+            at(5_000),
+        ))
+        .await
+        .expect("episode file");
+    store
+        .episode_files()
+        .attach(file.id, &[episode.id])
+        .await
+        .expect("the file backs its episode");
+    EpisodeWithFile {
+        episode,
+        has_file: true,
+        size_bytes: Some(900_000_000),
+        quality: Some(tier),
+    }
+}
+
+#[tokio::test]
+async fn a_monitored_episode_below_its_cutoff_says_cider_looks_for_a_better_copy() {
+    let seeded = storage().await;
+    let store = &seeded.storage;
+    let (series, season) = four_k_series(store).await;
+    let now = Timestamp::now();
     let mut rows = Vec::new();
-    for (number, monitored, tier) in [
-        (1, true, QualityTier::WebDl1080p),
-        (2, true, QualityTier::WebDl2160p),
-        (3, false, QualityTier::WebDl1080p),
+    // E4 airs later (a picker grab brought its file), E5's better copy is
+    // downloading, E6's last grab just failed.
+    for (number, monitored, tier, aired_at) in [
+        (1, true, QualityTier::WebDl1080p, at(1_000)),
+        (2, true, QualityTier::WebDl2160p, at(1_000)),
+        (3, false, QualityTier::WebDl1080p, at(1_000)),
+        (
+            4,
+            true,
+            QualityTier::WebDl1080p,
+            now + SignedDuration::from_hours(48),
+        ),
+        (5, true, QualityTier::WebDl1080p, at(1_000)),
+        (6, true, QualityTier::WebDl1080p, at(1_000)),
     ] {
-        let episode = store
-            .episodes()
-            .create(&NewEpisode {
-                series_id: series.id,
-                season_id: season.id,
-                number,
-                absolute_number: None,
-                title: None,
-                aired_at: Some(at(1_000)),
-                monitored,
+        let episode = NewEpisode {
+            series_id: series.id,
+            season_id: season.id,
+            number,
+            absolute_number: None,
+            title: None,
+            aired_at: Some(aired_at),
+            monitored,
+        };
+        rows.push(held_episode(store, &episode, tier).await);
+    }
+    let grab = store
+        .grab_history()
+        .insert(&NewGrab {
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: series.id,
+            }),
+            ..test_util::new_grab("rid-better", "Show.S01E05.2160p.WEB-DL", now.as_second())
+        })
+        .await
+        .expect("the better copy's open grab")
+        .id;
+    for (episode_id, kind, grab_id) in [
+        (rows[4].episode.id, EpisodeHistoryKind::Grabbed, Some(grab)),
+        (rows[5].episode.id, EpisodeHistoryKind::Failed, None),
+    ] {
+        store
+            .episode_history()
+            .record(&NewEpisodeHistory {
+                episode_id,
+                kind,
+                release_title: Some("Show.S01E05.2160p.WEB-DL".to_owned()),
+                quality: None,
+                error: None,
+                grab_id,
+                created_at: now,
             })
             .await
-            .expect("episode");
-        let file = store
-            .episode_files()
-            .create(&test_util::episode_file(
-                format!("/data/tv/Show/Season 01/Show - S01E0{number}.mkv"),
-                900_000_000,
-                Some(tier),
-                None,
-                at(5_000),
-            ))
-            .await
-            .expect("episode file");
-        store
-            .episode_files()
-            .attach(file.id, &[episode.id])
-            .await
-            .expect("the file backs its episode");
-        rows.push(EpisodeWithFile {
-            episode,
-            has_file: true,
-            size_bytes: Some(900_000_000),
-            quality: Some(tier),
-        });
+            .expect("the history row");
     }
     let library = Arc::new(FakeSeriesLibrary::default().seed_episode_list(series.id, rows));
     let h = harness_on(seeded, library).await;
@@ -807,10 +857,21 @@ async fn a_monitored_episode_below_its_cutoff_says_cider_looks_for_a_better_copy
         .map(|row| row["seeks_better_copy"].as_bool())
         .collect();
     assert_eq!(
-        (StatusCode::OK, vec![Some(true), Some(false), Some(false)]),
+        (
+            StatusCode::OK,
+            vec![
+                Some(true),
+                Some(false),
+                Some(false),
+                Some(false),
+                Some(false),
+                Some(false),
+            ],
+        ),
         (status, seeks),
-        "the monitored episode below its 4K cutoff is sought for a better copy; the one at its \
-         cutoff and the unmonitored one are not",
+        "only the monitored, aired episode below its 4K cutoff that nothing holds back is sought \
+         for a better copy: not the one at its cutoff, the unmonitored one, the one still to \
+         air, the one whose better copy downloads, nor the one its failure backs off",
     );
     h.close().await;
 }

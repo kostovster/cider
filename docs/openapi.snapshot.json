@@ -3266,7 +3266,7 @@
             "type": "integer"
           },
           "seeks_better_copy": {
-            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and its best file is below its profile's cutoff, under a\nprofile with upgrades on. `false` on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.\n`false` on the monitor-toggle response and in calendar entries.",
             "type": "boolean"
           },
           "series_id": {

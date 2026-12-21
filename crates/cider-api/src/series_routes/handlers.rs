@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    BetterCopy, GrabTargetKind, LeafWant, LibraryState, MediaType, MonitoredChild, SeasonAirDates,
+    GrabTargetKind, LeafWant, LibraryState, MediaType, MonitoredChild, SeasonAirDates,
     episode_state, rollup,
 };
 use cider_import::{reference, settle};
@@ -22,6 +22,7 @@ use cider_search::ReleaseSearchView;
 use cider_storage::{
     ActivitySubjectKind, AliasWrite, EpisodeWithFile, SeriesMonitoredCounts, Storage,
 };
+use jiff::Timestamp;
 
 use crate::calendar_routes::items;
 use crate::calendar_routes::view::CalendarItemView;
@@ -604,9 +605,9 @@ pub async fn list_episodes(
         .episode_history()
         .removed_after_watching(&file_less)
         .await?;
-    let mut better = better_copies(&storage, id, &episodes).await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
+    let seeking = seeking_better_copies(&storage, id, &episodes, &air_dates, now).await?;
     Ok(Json(
         episodes
             .into_iter()
@@ -616,35 +617,42 @@ pub async fn list_episodes(
                     downloading.contains(&row.episode.id),
                     air_dates.airing(row.episode.season_id, row.episode.aired_at),
                     now,
-                );
-                let seeks_better_copy = row.episode.monitored
-                    && matches!(
-                        cider_core::leaf_want(state, better.remove(&row.episode.id)),
-                        Some(LeafWant::BetterCopy(_))
-                    );
+                )
+                .into();
+                let seeks_better_copy = seeking.contains(&row.episode.id);
                 let note = notes.get(&row.episode.id).copied();
                 let removal = removals.remove(&row.episode.id);
-                EpisodeView::from_with_file(row, state.into(), note, removal, seeks_better_copy)
+                EpisodeView::from_with_file(row, state, note, removal, seeks_better_copy)
             })
             .collect(),
     ))
 }
 
-// The better copy each monitored episode holding a file may take, by episode
-// id, its files weighed as the loop weighs them.
-async fn better_copies(
+// The episodes the loop's better-copy search searches when their daily turn
+// comes: monitored, aired and holding files below their profile's cutoff, its
+// files weighed as the loop weighs them, with no open grab and no failure
+// backoff holding them.
+async fn seeking_better_copies(
     storage: &Storage,
     series_id: i64,
     episodes: &[EpisodeWithFile],
-) -> Result<HashMap<i64, BetterCopy>, CiderError> {
+    air_dates: &SeasonAirDates,
+    now: Timestamp,
+) -> Result<HashSet<i64>, CiderError> {
     let held: Vec<i64> = episodes
         .iter()
-        .filter(|row| row.episode.monitored && row.has_file)
+        .filter(|row| {
+            row.episode.monitored
+                && row.has_file
+                && air_dates
+                    .airing(row.episode.season_id, row.episode.aired_at)
+                    .has_aired(now)
+        })
         .map(|row| row.episode.id)
         .collect();
     let files = storage.episode_files().held_by_episodes(&held).await?;
     if files.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(HashSet::new());
     }
     let series = storage
         .series()
@@ -654,12 +662,34 @@ async fn better_copies(
     let profile = reference::quality_profile(storage, series.quality_profile_id)
         .await
         .map_err(map_import_error)?;
-    Ok(held
+    let open: HashSet<i64> = storage
+        .episode_history()
+        .open_grabbed_episode_ids(series_id)
+        .await?
         .into_iter()
-        .filter_map(|episode| {
-            settle::episode_better_copy(&profile, &files, episode).map(|better| (episode, better))
-        })
-        .collect())
+        .collect();
+    let mut seeking = HashSet::new();
+    for episode in held {
+        // An open grab, a better copy's included, is never joined by another.
+        let better = (!open.contains(&episode))
+            .then(|| settle::episode_better_copy(&profile, &files, episode))
+            .flatten();
+        let sought = matches!(
+            cider_core::leaf_want(LibraryState::Available, better),
+            Some(LeafWant::BetterCopy(_))
+        );
+        if sought
+            && storage
+                .episode_history()
+                .consecutive_failures(episode)
+                .await?
+                .backoff_until()
+                .is_none_or(|until| until <= now)
+        {
+            seeking.insert(episode);
+        }
+    }
+    Ok(seeking)
 }
 
 /// `POST /api/series/{id}/search` — manual search at series scope (ranked

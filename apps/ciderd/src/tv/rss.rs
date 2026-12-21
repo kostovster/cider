@@ -305,11 +305,12 @@ async fn load_better_copies(
         .filter(|row| row.episode.monitored)
         .filter_map(|row| {
             let downloading = open.contains(&row.episode.id);
-            // An open grab, a better copy's included, is never joined by another.
-            let better = (!downloading)
+            let airing = air_dates.airing(row.episode.season_id, row.episode.aired_at);
+            // An open grab, a better copy's included, is never joined by another,
+            // and an episode that has not aired is never searched.
+            let better = (!downloading && airing.has_aired(now))
                 .then(|| settle::episode_better_copy(&profile, &files, row.episode.id))
                 .flatten();
-            let airing = air_dates.airing(row.episode.season_id, row.episode.aired_at);
             let state = cider_core::episode_state(row.has_file, downloading, airing, now);
             match cider_core::leaf_want(state, better) {
                 Some(LeafWant::BetterCopy(better)) => Some((row.episode, better)),
@@ -5812,6 +5813,38 @@ mod test {
             (0, 0),
             (metrics.considered, client.enqueued_count()),
             "a held file whose quality the profile does not rank is not searched for a better copy",
+        );
+    }
+
+    // An episode a picker grab brought before it aired holds a file below its
+    // cutoff; TV never searches an episode that has not aired.
+    #[tokio::test]
+    async fn a_held_episode_that_has_not_aired_is_not_searched_for_a_better_copy() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        storage
+            .episodes()
+            .update(
+                episodes[0],
+                &EpisodeUpdate {
+                    title: None,
+                    aired_at: Some(at(50_000)),
+                    monitored: None,
+                },
+            )
+            .await
+            .expect("the episode airs later");
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let before = tick_at(&storage, &client, no_throttle(), 10_000).await;
+        let aired = tick_at(&storage, &client, no_throttle(), 50_100).await;
+
+        assert_eq!(
+            (0, 1),
+            (before.considered, aired.considered),
+            "the held episode is searched for a better copy only once it has aired",
         );
     }
 
