@@ -2008,7 +2008,7 @@ mod search_loop_test {
     }
 
     #[tokio::test]
-    async fn the_fourth_dead_post_of_a_movie_in_a_day_backs_it_off() {
+    async fn the_ninth_dead_post_of_a_movie_in_a_day_backs_it_off() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = seed_movie(&storage).await;
         let indexer = tv_newznab_mock(
@@ -2022,7 +2022,7 @@ mod search_loop_test {
         let mut searched = Vec::new();
         let mut failures = Vec::new();
 
-        for job in 0..4 {
+        for job in 0..9 {
             posts.retire(&storage, job, movie_target(id), &[]).await;
             let now = Timestamp::now();
             let tick =
@@ -2037,9 +2037,12 @@ mod search_loop_test {
         }
 
         assert_eq!(
-            (vec![1, 1, 1, 0], vec![None, None, None, Some(1)]),
+            (
+                vec![1, 1, 1, 1, 1, 1, 1, 1, 0],
+                vec![None, None, None, None, None, None, None, None, Some(1)]
+            ),
             (searched, failures),
-            "three dead posts are each followed by a search, the fourth by a backoff",
+            "eight dead posts are each followed by a search, the ninth by a backoff",
         );
         storage.close().await;
     }

@@ -5170,12 +5170,12 @@ mod test {
             id: series_id,
         };
         let posts = DeadPosts::serve(&storage).await;
-        for job in 0..3 {
+        for job in 0..8 {
             posts.retire(&storage, job, target, &episodes[..1]).await;
         }
         let within = failed_rows(&storage, episodes[0]).await;
 
-        posts.retire(&storage, 3, target, &episodes).await;
+        posts.retire(&storage, 8, target, &episodes).await;
 
         assert_eq!(
             (0, 1, 1),
@@ -5184,7 +5184,7 @@ mod test {
                 failed_rows(&storage, episodes[0]).await,
                 failed_rows(&storage, episodes[1]).await,
             ),
-            "three dead posts of one episode write no failure, and a pack covering it then writes one per episode",
+            "eight dead posts of one episode write no failure, and a pack covering it then writes one per episode",
         );
     }
 
