@@ -1,67 +1,88 @@
 use std::cmp::Reverse;
 
-use cider_core::{QualityTier, ReleaseProtocol, SourceSignals};
+use cider_core::{QualityTier, ReleaseLanguages, ReleaseProtocol, Source, SourceSignals};
 
 use crate::orchestrator::RankedRelease;
 use crate::scoring;
 use crate::service::ReleaseView;
 
 /// A release's place in a ranked list, best first: the better audio tier,
-/// then the higher score, then Usenet, torrent, Soulseek, then a release
-/// without peer signals, then the peer with a free upload slot, a shorter
-/// queue and a faster upload. A video or disqualified release has no audio
-/// tier, so a video list orders by score first.
+/// then the higher score; at one score a video release on the tier its
+/// profile lists first, then an original web copy before a re-encode, then a
+/// copy naming no second language; then Usenet, torrent, Soulseek, then a
+/// release without peer signals, then the peer with a free upload slot, a
+/// shorter queue and a faster upload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ReleaseOrder {
     band: Reverse<i32>,
     score: Reverse<i32>,
+    copy: Option<CopyRank>,
     tie_order: u8,
     peer: Option<PeerRank>,
 }
 
 impl ReleaseOrder {
     pub fn of_ranked(ranked: &RankedRelease) -> Self {
+        let tier = TierScore {
+            tier: ranked.tier,
+            component: ranked
+                .score
+                .components
+                .get(scoring::COMPONENT_TIER)
+                .copied(),
+            total: ranked.score.total,
+        };
         Self::new(
-            AudioBand::of(
-                ranked.tier,
-                ranked
-                    .score
-                    .components
-                    .get(scoring::COMPONENT_TIER)
-                    .copied(),
-                ranked.score.total,
-            ),
-            ranked.score.total,
+            tier,
+            CopyRank::of(tier, ranked.parsed.source, ranked.parsed.language.as_ref()),
             ranked.release.protocol,
             ranked.release.source_signals,
         )
     }
 
     pub fn of_view(view: &ReleaseView) -> Self {
+        let tier = TierScore {
+            tier: QualityTier::parse(&view.quality),
+            component: view.score.components.get(scoring::COMPONENT_TIER).copied(),
+            total: view.score.total,
+        };
         Self::new(
-            AudioBand::of(
-                QualityTier::parse(&view.quality),
-                view.score.components.get(scoring::COMPONENT_TIER).copied(),
-                view.score.total,
-            ),
-            view.score.total,
+            tier,
+            CopyRank::of(tier, view.source, view.languages.as_ref()),
             view.protocol,
             view.source_signals,
         )
     }
 
     fn new(
-        band: AudioBand,
-        total: i32,
+        tier: TierScore,
+        copy: Option<CopyRank>,
         protocol: ReleaseProtocol,
         signals: Option<SourceSignals>,
     ) -> Self {
         Self {
-            band: Reverse(band.0),
-            score: Reverse(total),
+            band: Reverse(AudioBand::of(tier).0),
+            score: Reverse(tier.total),
+            copy,
             tie_order: protocol.tie_order(),
             peer: signals.map(PeerRank::of),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TierScore {
+    tier: Option<QualityTier>,
+    component: Option<i32>,
+    total: i32,
+}
+
+impl TierScore {
+    fn kept_on(self, ladder: &[QualityTier]) -> Option<i32> {
+        self.tier
+            .zip(self.component)
+            .filter(|&(tier, _)| ladder.contains(&tier) && !scoring::disqualifies(self.total))
+            .map(|(_, component)| component)
     }
 }
 
@@ -72,15 +93,33 @@ struct AudioBand(i32);
 impl AudioBand {
     const NONE: Self = Self(0);
 
-    fn of(tier: Option<QualityTier>, tier_component: Option<i32>, total: i32) -> Self {
-        match (tier, tier_component) {
-            (Some(tier), Some(component))
-                if QualityTier::audio_ladder().contains(&tier) && !scoring::disqualifies(total) =>
-            {
-                Self(component)
-            }
-            _ => Self::NONE,
-        }
+    fn of(tier: TierScore) -> Self {
+        tier.kept_on(QualityTier::audio_ladder())
+            .map_or(Self::NONE, Self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct CopyRank {
+    place: Reverse<i32>,
+    reencode: bool,
+    second_language: bool,
+}
+
+impl CopyRank {
+    // `None` for a release not kept on a video tier, so audio, music and
+    // disqualified releases keep their order.
+    fn of(
+        tier: TierScore,
+        source: Option<Source>,
+        languages: Option<&ReleaseLanguages>,
+    ) -> Option<Self> {
+        tier.kept_on(QualityTier::video_ladder())
+            .map(|component| Self {
+                place: Reverse(component),
+                reencode: matches!(source, Some(Source::WebRip)),
+                second_language: languages.is_some_and(ReleaseLanguages::names_a_second_language),
+            })
     }
 }
 
@@ -105,11 +144,19 @@ impl PeerRank {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, reason = "tests may panic to signal failure")]
     use std::cmp::{Ordering, Reverse};
+    use std::collections::{BTreeMap, BTreeSet};
 
     use cider_core::{QualityTier, ReleaseProtocol, SourceSignals};
+    use cider_indexers::{IndexerId, Release};
+    use jiff::Timestamp;
+    use url::Url;
 
-    use super::{AudioBand, ReleaseOrder};
+    use crate::orchestrator::RankedRelease;
+    use crate::scoring::{self, MatchScore};
+
+    use super::{CopyRank, ReleaseOrder, TierScore};
 
     type Row = (
         &'static str,
@@ -127,6 +174,129 @@ mod tests {
     // The score's tier components of a profile ranking FLAC first and MP3 320 second.
     const FLAC_RANK: i32 = 1000;
     const MP3_320_RANK: i32 = 990;
+    const WEB_2160P_RANK: i32 = 1000;
+    const BLURAY_1080P_RANK: i32 = 990;
+    const CLEAN_4K: &str = "Dune.2021.2160p.WEB-DL.DDP5.1-CCC";
+
+    #[test]
+    fn at_equal_score_the_tier_earlier_in_the_profile_leads() {
+        let ranked = sorted(vec![
+            video(
+                "Dune.2021.1080p.BluRay.x264-AAA",
+                QualityTier::BluRay1080p,
+                BLURAY_1080P_RANK,
+                1040,
+                USENET,
+            ),
+            video(
+                CLEAN_4K,
+                QualityTier::WebDl2160p,
+                WEB_2160P_RANK,
+                1040,
+                USENET,
+            ),
+        ]);
+
+        assert_eq!(
+            vec![CLEAN_4K, "Dune.2021.1080p.BluRay.x264-AAA"],
+            ranked,
+            "at an equal score the tier the profile lists first leads, whatever the names",
+        );
+    }
+
+    #[test]
+    fn an_original_web_copy_leads_a_reencode_of_equal_score_and_place() {
+        let ranked = sorted(vec![
+            web_4k("Dune.2021.2160p.WEBRip.x265-PSA", 1040, USENET),
+            web_4k(CLEAN_4K, 1040, USENET),
+        ]);
+
+        assert_eq!(
+            vec![CLEAN_4K, "Dune.2021.2160p.WEBRip.x265-PSA"],
+            ranked,
+            "a WEB-DL leads a WEBRip of the same tier and score",
+        );
+    }
+
+    #[test]
+    fn a_copy_naming_no_second_language_leads_at_equal_score() {
+        let ranked = sorted(vec![
+            web_4k(
+                "Dune.2021.2160p.WEB-DL.DDP5.1.Hindi.English-BBB",
+                1040,
+                USENET,
+            ),
+            web_4k("Dune.2021.MULTi.2160p.WEB-DL.DDP5.1-DDD", 1040, USENET),
+            web_4k(CLEAN_4K, 1040, USENET),
+        ]);
+
+        assert_eq!(
+            vec![
+                CLEAN_4K,
+                "Dune.2021.2160p.WEB-DL.DDP5.1.Hindi.English-BBB",
+                "Dune.2021.MULTi.2160p.WEB-DL.DDP5.1-DDD",
+            ],
+            ranked,
+            "a copy naming two languages or MULTi goes behind a clean one of equal score, \
+             and the two keep their order",
+        );
+    }
+
+    #[test]
+    fn the_copy_keys_settle_a_tie_before_the_protocol() {
+        let ranked = sorted(vec![
+            web_4k("Dune.2021.MULTi.2160p.WEB-DL.DDP5.1-DDD", 1040, USENET),
+            web_4k(CLEAN_4K, 1040, TORRENT),
+        ]);
+
+        assert_eq!(
+            vec![CLEAN_4K, "Dune.2021.MULTi.2160p.WEB-DL.DDP5.1-DDD"],
+            ranked,
+            "a clean torrent copy leads a MULTi Usenet copy of equal score and tier",
+        );
+    }
+
+    #[test]
+    fn the_score_still_leads_the_copy_keys() {
+        let ranked = sorted(vec![
+            video(
+                "Dune.2021.1080p.BluRay.x264-AAA",
+                QualityTier::BluRay1080p,
+                BLURAY_1080P_RANK,
+                1030,
+                TORRENT,
+            ),
+            web_4k("Dune.2021.DUAL.2160p.WEBRip.x265-EEE", 1040, USENET),
+        ]);
+
+        assert_eq!(
+            vec![
+                "Dune.2021.DUAL.2160p.WEBRip.x265-EEE",
+                "Dune.2021.1080p.BluRay.x264-AAA",
+            ],
+            ranked,
+            "quality first: a higher-scoring DUAL re-encode leads a clean copy scoring lower",
+        );
+    }
+
+    #[test]
+    fn audio_releases_ignore_the_copy_keys() {
+        let flac = |title: &str| video(title, FLAC, FLAC_RANK, 1010, TORRENT);
+        let ranked = sorted(vec![
+            flac("Artist.Album.2020.MULTi.WEBRip.FLAC-GRP"),
+            flac("Artist.Album.2020.FLAC-GRP"),
+        ]);
+
+        assert_eq!(
+            vec![
+                "Artist.Album.2020.MULTi.WEBRip.FLAC-GRP",
+                "Artist.Album.2020.FLAC-GRP",
+            ],
+            ranked,
+            "a release ranked on an audio tier keeps its order whatever its name says of \
+             source or language",
+        );
+    }
 
     #[test]
     fn a_better_audio_tier_outranks_a_higher_total() {
@@ -175,12 +345,8 @@ mod tests {
     #[test]
     fn video_lists_keep_their_order() {
         let video = |tier: QualityTier, component: i32, total: i32| {
-            ReleaseOrder::new(
-                AudioBand::of(Some(tier), Some(component), total),
-                total,
-                TORRENT,
-                None,
-            )
+            let tier = tier_score(tier, component, total);
+            ReleaseOrder::new(tier, CopyRank::of(tier, None, None), TORRENT, None)
         };
         let mut releases = [
             ("720p", video(QualityTier::WebDl720p, 990, 1040)),
@@ -192,7 +358,7 @@ mod tests {
         assert_eq!(
             ["720p", "2160p", "1080p"],
             releases.map(|(label, _)| label),
-            "a video release has no audio tier band, so the total alone orders them, as before",
+            "a video release has no audio tier band, so the higher total leads whatever its tier",
         );
     }
 
@@ -356,7 +522,12 @@ mod tests {
         protocol: ReleaseProtocol,
         signals: Option<SourceSignals>,
     ) -> ReleaseOrder {
-        ReleaseOrder::new(AudioBand::NONE, total, protocol, signals)
+        let untiered = TierScore {
+            tier: None,
+            component: None,
+            total,
+        };
+        ReleaseOrder::new(untiered, None, protocol, signals)
     }
 
     fn order_ranked(
@@ -365,12 +536,7 @@ mod tests {
         total: i32,
         protocol: ReleaseProtocol,
     ) -> ReleaseOrder {
-        ReleaseOrder::new(
-            AudioBand::of(Some(tier), Some(component), total),
-            total,
-            protocol,
-            None,
-        )
+        ReleaseOrder::new(tier_score(tier, component, total), None, protocol, None)
     }
 
     fn tiered(
@@ -384,12 +550,67 @@ mod tests {
         } else {
             MP3_320_RANK
         };
-        ReleaseOrder::new(
-            AudioBand::of(Some(tier), Some(component), total),
+        ReleaseOrder::new(tier_score(tier, component, total), None, protocol, signals)
+    }
+
+    const fn tier_score(tier: QualityTier, component: i32, total: i32) -> TierScore {
+        TierScore {
+            tier: Some(tier),
+            component: Some(component),
+            total,
+        }
+    }
+
+    fn sorted(mut releases: Vec<RankedRelease>) -> Vec<String> {
+        releases.sort_by_key(ReleaseOrder::of_ranked);
+        releases
+            .into_iter()
+            .map(|ranked| ranked.release.title)
+            .collect()
+    }
+
+    fn web_4k(title: &str, total: i32, protocol: ReleaseProtocol) -> RankedRelease {
+        video(
+            title,
+            QualityTier::WebDl2160p,
+            WEB_2160P_RANK,
             total,
             protocol,
-            signals,
         )
+    }
+
+    // Only the tier component is set: the order reads the total and that one.
+    fn video(
+        title: &str,
+        tier: QualityTier,
+        component: i32,
+        total: i32,
+        protocol: ReleaseProtocol,
+    ) -> RankedRelease {
+        RankedRelease {
+            release: Release {
+                title: title.to_owned(),
+                download_url: Url::parse("https://indexer.invalid/1").expect("static URL parses"),
+                protocol,
+                size_bytes: 1,
+                seeders: None,
+                leechers: None,
+                published_at: Timestamp::UNIX_EPOCH,
+                categories: BTreeSet::new(),
+                source_signals: None,
+                audio: None,
+                imdb_id: None,
+            },
+            parsed: cider_parser::parse(title),
+            score: MatchScore {
+                total,
+                components: BTreeMap::from([(scoring::COMPONENT_TIER, component)]),
+            },
+            tier: Some(tier),
+            served_by: IndexerId::new(1),
+            indexers: BTreeSet::new(),
+            unmatched_reason: None,
+        }
     }
 
     fn sig(free_slot: bool, avg_speed_bps: u32, queue_len: u32) -> SourceSignals {
