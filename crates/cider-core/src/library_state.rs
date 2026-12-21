@@ -421,11 +421,14 @@ pub const SPAN_FALLBACK_EMPTY_CYCLES: u32 = PACK_FALLBACK_EMPTY_CYCLES + 2;
 // track its file, before the album's missing tracks are searched one by one.
 const ITEM_FILL_EMPTY_CYCLES: u32 = 2;
 
+// The wanted tracks of a one-song album.
+const ONE_SONG: usize = 1;
+
 /// Whether an album's missing tracks are searched for one by one.
 ///
 /// True when its own searches found nothing `empty_cycles` times, at least two,
-/// and `tracks`, the state of each of its tracks, holds one available and one
-/// missing and none downloading.
+/// and `tracks`, the state of each of its tracks, holds a missing one and none
+/// downloading, and an available one or no other wanted one.
 #[must_use]
 pub fn takes_item_fill<I>(empty_cycles: u32, tracks: I) -> bool
 where
@@ -436,13 +439,13 @@ where
     }
     tracks
         .into_iter()
-        .try_fold((false, false), |(held, missing), state| match state {
+        .try_fold((false, 0_usize), |(held, missing), state| match state {
             TrackState::Available => Some((true, missing)),
-            TrackState::Missing => Some((held, true)),
+            TrackState::Missing => Some((held, missing + 1)),
             TrackState::Optional => Some((held, missing)),
             TrackState::Downloading => None,
         })
-        .is_some_and(|(held, missing)| held && missing)
+        .is_some_and(|(held, missing)| 0 < missing && (held || missing == ONE_SONG))
 }
 
 /// The container state: the worst state among its **monitored** children.
@@ -1010,7 +1013,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_item_fill_needs_two_empty_cycles_a_held_track_and_a_missing_one() {
+    fn takes_item_fill_needs_two_empty_cycles_a_missing_track_and_a_held_one_or_no_other_wanted() {
         use super::{TrackState as T, takes_item_fill};
         let cases = [
             (1, vec![T::Available, T::Missing]),
@@ -1020,15 +1023,22 @@ mod tests {
             (2, vec![T::Missing, T::Missing]),
             (2, vec![T::Available, T::Missing, T::Downloading]),
             (0, vec![]),
+            (2, vec![T::Missing]),
+            (1, vec![T::Missing]),
+            (2, vec![T::Missing, T::Optional]),
+            (2, vec![T::Downloading]),
+            (2, vec![T::Optional]),
         ];
         assert_eq!(
-            vec![false, true, true, false, false, false, false],
+            vec![
+                false, true, true, false, false, false, false, true, false, true, false, false
+            ],
             cases
                 .into_iter()
                 .map(|(cycles, tracks)| takes_item_fill(cycles, tracks))
                 .collect::<Vec<_>>(),
-            "two empty cycles over an album holding a file and missing a wanted track, none \
-             downloading, and nothing else",
+            "two empty cycles over an album missing a wanted track, none downloading, that holds \
+             a file or wants that track alone, and nothing else",
         );
     }
 }

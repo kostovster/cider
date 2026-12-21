@@ -1,7 +1,7 @@
 //! Item fill: the music search loop's second pass, which searches a partly
-//! filled album's missing tracks one by one once the album's own searches
-//! found nothing, and grabs a copy of just that track from whatever release
-//! holds it.
+//! filled album's missing tracks, and a one-song album's song, one by one once
+//! the album's own searches found nothing, and grabs a copy of just that track
+//! from whatever release holds it.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -316,7 +316,7 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
     async fn scopes(&self, now: Timestamp) -> Result<Vec<ItemAlbum>, ImportError> {
         let storage = self.collaborators.storage();
         let mut albums = Vec::new();
-        for album_id in storage.albums().partly_filled().await? {
+        for album_id in storage.albums().item_fill_candidates().await? {
             if let Some(album) = item_album(storage, album_id, now).await? {
                 albums.push(album);
             }

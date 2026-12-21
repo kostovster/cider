@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use cider_core::{TrackHistoryKind, TrackerKind};
+use cider_core::{GrabTargetKind, TrackHistoryKind, TrackerKind};
 use cider_download::DownloadClientKind;
 use cider_storage::test_util::{self, at};
 use cider_storage::{NewDownloadClient, NewIndexer, Storage};
@@ -24,6 +24,7 @@ use super::{
 };
 use crate::acquire::import_loop::ImportLeg as _;
 use crate::acquire::{ClientList, ClientRouter};
+use crate::music::MusicCollaborators;
 
 #[tokio::test]
 async fn an_item_grab_s_failure_never_reaches_the_album_s_blocklist_or_backoff() {
@@ -382,21 +383,7 @@ async fn a_partly_filled_album_gets_its_missing_track_from_a_compilation_folder_
         .empty_search_cycles(album_id)
         .await
         .expect("the count reads");
-    let built = crate::acquire::enabled_download_clients(&lib.storage, &dialling_cache())
-        .await
-        .expect("the clients build");
-    let slsk = built
-        .iter()
-        .find(|client| client.kind == DownloadClientKind::Soulseek)
-        .expect("the slskd client");
-    collaborators
-        .import_client(
-            1,
-            slsk.client.as_ref(),
-            &mut crate::music::import::ZeroProgressTracker::default(),
-        )
-        .await
-        .expect("the import tick");
+    import_soulseek(&collaborators, &lib.storage).await;
     let landed = lib
         .storage
         .track_files()
@@ -405,15 +392,7 @@ async fn a_partly_filled_album_gets_its_missing_track_from_a_compilation_folder_
         .expect("the track's files");
     let tags = landed
         .first()
-        .map(|file| {
-            use lofty::prelude::{Accessor as _, TaggedFileExt as _};
-            let tagged = lofty::read_from_path(&file.path).expect("the landed file reads");
-            let tag = tagged.primary_tag().expect("the landed file's tag");
-            (
-                tag.album().map(Cow::into_owned),
-                tag.title().map(Cow::into_owned),
-            )
-        })
+        .map(|file| album_and_title(&file.path))
         .expect("a landed file");
 
     assert_eq!(
@@ -440,6 +419,148 @@ async fn a_partly_filled_album_gets_its_missing_track_from_a_compilation_folder_
          renamed and retagged in the album's folder, and the album holds every track",
     );
     lib.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_one_song_album_gets_its_song_out_of_a_bigger_folder_end_to_end() {
+    const FILE: &str = "05 - Pink Floyd - Pigs.flac";
+    let lib = library().await;
+    let (album_id, tracks) = partly_filled(&lib.storage, lib.root.path(), &["Pigs"], 0).await;
+    empty_twice(&lib.storage, album_id).await;
+    let slskd = slskd_answering(&[row(COMPILATION, FILE)]).await;
+    seed_soulseek_indexer(&lib.storage, &slskd).await;
+    let downloads = TempDir::new().expect("slskd downloads");
+    let transfers = slskd_transfers(FILE).await;
+    seed_slskd_client(&lib.storage, &transfers, downloads.path()).await;
+    write_compilation_flac(
+        &downloads.path().join("Drum and Bass Warfare").join(FILE),
+        "Pigs",
+    );
+    let collaborators = quiet_collaborators(&lib.storage);
+    let clients = stored_clients(&lib.storage);
+
+    let tick = music_search_once(&collaborators, &clients, no_throttle(), || at(10_000)).await;
+    let refused_for: Vec<i64> = lib
+        .storage
+        .grab_refusals()
+        .newest_by_target(GrabTargetKind::Album)
+        .await
+        .expect("the album refusals read")
+        .into_iter()
+        .map(|refusal| refusal.target.id)
+        .collect();
+    import_soulseek(&collaborators, &lib.storage).await;
+    let landed: Vec<String> = lib
+        .storage
+        .track_files()
+        .by_track(tracks[0])
+        .await
+        .expect("the track's files")
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+
+    assert_eq!(
+        (
+            1,
+            vec![album_id],
+            vec![
+                lib.root
+                    .path()
+                    .join("Pink Floyd")
+                    .join("Animals (1970)")
+                    .join("01 - Pigs.flac")
+            ],
+            vec![(Some("Animals".to_owned()), Some("Pigs".to_owned()))],
+            true,
+        ),
+        (
+            tick.grabbed,
+            refused_for,
+            landed.iter().map(PathBuf::from).collect::<Vec<_>>(),
+            landed
+                .iter()
+                .map(|path| album_and_title(path))
+                .collect::<Vec<_>>(),
+            lib.storage
+                .tracks()
+                .wanted_without_file(album_id)
+                .await
+                .expect("the missing tracks read")
+                .is_empty(),
+        ),
+        "the folder search still starts the bigger folder, which is refused as changed, and \
+         the song alone comes out of it, landed renamed and retagged in the album's folder",
+    );
+    lib.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_one_song_album_s_item_search_passes_over_another_artist_s_copy_of_its_song() {
+    const FILE: &str = "05 - Pink Floyd - Pigs.flac";
+    let lib = library().await;
+    let (album_id, tracks) = partly_filled(&lib.storage, lib.root.path(), &["Pigs"], 0).await;
+    empty_twice(&lib.storage, album_id).await;
+    let slskd = slskd_answering(&[
+        row("Music/A Singles Box", "01 - Pigs.flac"),
+        row(COMPILATION, FILE),
+    ])
+    .await;
+    seed_soulseek_indexer(&lib.storage, &slskd).await;
+    let downloads = TempDir::new().expect("slskd downloads");
+    let transfers = slskd_transfers(FILE).await;
+    seed_slskd_client(&lib.storage, &transfers, downloads.path()).await;
+    let collaborators = quiet_collaborators(&lib.storage);
+    let clients = stored_clients(&lib.storage);
+
+    music_search_once(&collaborators, &clients, no_throttle(), || at(10_000)).await;
+    let mut covered = Vec::new();
+    for grab in lib.storage.grab_history().list().await.expect("the grabs") {
+        for row in lib
+            .storage
+            .grab_tracks()
+            .for_grab(grab.id)
+            .await
+            .expect("the coverage reads")
+        {
+            covered.push((row.track_id, row.file));
+        }
+    }
+
+    assert_eq!(
+        vec![(Some(tracks[0]), FILE.to_owned())],
+        covered,
+        "the one item grab takes the file whose folder or name names the album artist",
+    );
+    lib.storage.close().await;
+}
+
+async fn import_soulseek(collaborators: &Arc<MusicCollaborators>, storage: &Storage) {
+    let built = crate::acquire::enabled_download_clients(storage, &dialling_cache())
+        .await
+        .expect("the clients build");
+    let slsk = built
+        .iter()
+        .find(|client| client.kind == DownloadClientKind::Soulseek)
+        .expect("the slskd client");
+    collaborators
+        .import_client(
+            1,
+            slsk.client.as_ref(),
+            &mut crate::music::import::ZeroProgressTracker::default(),
+        )
+        .await
+        .expect("the import tick");
+}
+
+fn album_and_title(path: &str) -> (Option<String>, Option<String>) {
+    use lofty::prelude::{Accessor as _, TaggedFileExt as _};
+    let tagged = lofty::read_from_path(path).expect("the landed file reads");
+    let tag = tagged.primary_tag().expect("the landed file's tag");
+    (
+        tag.album().map(Cow::into_owned),
+        tag.title().map(Cow::into_owned),
+    )
 }
 
 // slskd's transfer side for the e2e: the compilation folder's listing, a batch
