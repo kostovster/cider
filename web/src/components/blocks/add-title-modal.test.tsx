@@ -27,6 +27,8 @@ import {
   LIBRARY_MOVIES,
   ROOT_FOLDER,
   apiError,
+  makeAlbum,
+  makeArtist,
   makeOdysseyCandidates,
 } from "@/test/fixtures";
 import { AddTitleModal, type AddTitleModalProps } from "@/components/blocks/add-title-modal";
@@ -177,6 +179,40 @@ function stubConfig() {
     // The music add-search is blended: every artist-kind open also
     // queries the album lookup, so it needs a default (empty) stub.
     http.get("/api/albums/lookup", () => HttpResponse.json([])),
+    // An album pick reads the library's artists to tell whether it holds the album's artist.
+    http.get("/api/artists", () => HttpResponse.json([])),
+  );
+}
+
+const HELD_RADIOHEAD = makeArtist({ id: 77, mb_id: ALBUM_CANDIDATE.artist_mb_id ?? "" });
+
+function renderAlbumPick() {
+  return renderWithProviders(
+    <>
+      <ControlledModal
+        opening={{ step: "search", kind: "artist", query: "" }}
+        detailPath="/admin/albums/:id"
+      />
+      <Toaster />
+    </>,
+    ["/admin/artists"],
+  );
+}
+
+async function pickOkComputer() {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("MusicBrainz search"), "ok computer");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.click(await screen.findByRole("button", { name: /OK Computer/ }));
+  return user;
+}
+
+function stubAlbumOfHeldArtist() {
+  stubConfig();
+  server.use(
+    http.get("/api/artists/lookup", () => HttpResponse.json([])),
+    http.get("/api/albums/lookup", () => HttpResponse.json([ALBUM_CANDIDATE])),
+    http.get("/api/artists", () => HttpResponse.json([HELD_RADIOHEAD])),
   );
 }
 
@@ -1005,34 +1041,103 @@ describe("AddTitleModal", () => {
     expect(postCalled).toBe(false);
   });
 
-  it("opens the existing artist when an album add hits a 409", async () => {
+  it("opens the existing artist when an artist add hits a 409", async () => {
     const user = userEvent.setup();
     stubConfig();
     server.use(
-      http.get("/api/artists/lookup", () => HttpResponse.json([])),
-      http.get("/api/albums/lookup", () => HttpResponse.json([ALBUM_CANDIDATE])),
+      http.get("/api/artists/lookup", () => HttpResponse.json([ARTIST_CANDIDATE])),
       http.post("/api/artists", () => apiError(409, "conflict", "artist already exists")),
-      http.get("/api/artists", () =>
-        HttpResponse.json([
-          {
-            id: 77,
-            mb_id: "a74b1b7f-71a5-4011-9441-d0b5e4122711",
-            name: "Radiohead",
-            sort_name: "Radiohead",
-          },
-        ]),
-      ),
+      http.get("/api/artists", () => HttpResponse.json([HELD_RADIOHEAD])),
     );
 
     renderModal("artist");
-    await user.type(screen.getByLabelText("MusicBrainz search"), "ok computer");
+    await user.type(screen.getByLabelText("MusicBrainz search"), "radiohead");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    await user.click(await screen.findByRole("button", { name: /OK Computer/ }));
+    await user.click(await screen.findByRole("button", { name: /Radiohead/ }));
     await user.click(await screen.findByRole("button", { name: "Add artist" }));
 
     // Instead of dead-ending on the conflict, the modal resolves the existing
     // artist by mbid and navigates to it.
     expect(await screen.findByText("Detail page")).toBeInTheDocument();
+  });
+
+  it("adds just the album to an artist already in the library and opens its page", async () => {
+    stubAlbumOfHeldArtist();
+    let posted: { path: string; body: unknown } | null = null;
+    server.use(
+      http.post("/api/artists/:id/albums", async ({ request, params }) => {
+        posted = { path: `/api/artists/${String(params.id)}/albums`, body: await request.json() };
+        return HttpResponse.json(makeAlbum({ id: 31, artist_id: 77 }), { status: 201 });
+      }),
+    );
+
+    renderAlbumPick();
+    const user = await pickOkComputer();
+
+    const dialog = await screen.findByRole("dialog", { name: "OK Computer" });
+    expect(
+      await within(dialog).findByText("Radiohead is in your library; this adds the album to it."),
+    ).toBeInTheDocument();
+    for (const field of ["Root folder", "Quality profile", "Metadata profile"]) {
+      expect(within(dialog).queryByRole("combobox", { name: field })).toBeNull();
+    }
+    expect(within(dialog).queryByRole("switch")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Add artist" })).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Add album" }));
+
+    expect(await screen.findByText("Detail page")).toBeInTheDocument();
+    expect(await screen.findByText("Added “OK Computer”, searching now")).toBeInTheDocument();
+    expect(posted).toEqual({
+      path: "/api/artists/77/albums",
+      body: { release_group_mb_id: "b1392450-e666-3926-a536-22c65f834433" },
+    });
+  });
+
+  it("shows a refused album add in the dialog and stays open", async () => {
+    stubAlbumOfHeldArtist();
+    server.use(
+      http.post("/api/artists/:id/albums", () =>
+        apiError(
+          409,
+          "conflict",
+          "release group b1392450-e666-3926-a536-22c65f834433 is another artist's album in the library; nothing was added",
+        ),
+      ),
+    );
+
+    renderAlbumPick();
+    const user = await pickOkComputer();
+    const dialog = await screen.findByRole("dialog", { name: "OK Computer" });
+    await user.click(await within(dialog).findByRole("button", { name: "Add album" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /is another artist's album in the library; nothing was added/,
+    );
+    expect(screen.queryByText("Detail page")).toBeNull();
+  });
+
+  it("shows a failed read of the library's artists with Retry, never the artist add", async () => {
+    stubAlbumOfHeldArtist();
+    let reads = 0;
+    server.use(
+      http.get("/api/artists", () => {
+        reads += 1;
+        return reads === 1
+          ? apiError(500, "internal", "The library could not be read.")
+          : HttpResponse.json([HELD_RADIOHEAD]);
+      }),
+    );
+
+    renderAlbumPick();
+    const user = await pickOkComputer();
+
+    expect(await screen.findByText("The library could not be read.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add artist" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("Radiohead is in your library; this adds the album to it."),
+    ).toBeInTheDocument();
   });
 
   it("shows partial results with a notice when only the album leg fails", async () => {

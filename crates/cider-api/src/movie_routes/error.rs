@@ -54,6 +54,7 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::EgressBlocked { .. }
         | ImportError::NoCapableClient { .. } => CiderError::BadRequest(err.to_string()),
         ImportError::ProfileAllowsNoRelease { .. }
+        | ImportError::ReleaseGroupHeldByAnotherArtist { .. }
         | ImportError::NotAnUpgrade { .. }
         | ImportError::CutoffSatisfied { .. }
         | ImportError::AlreadyDownloading => CiderError::Conflict(err.to_string()),

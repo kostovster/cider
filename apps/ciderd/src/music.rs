@@ -26,8 +26,8 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use cider_api::music_routes::port::{
-    AddArtist, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter, ArtistPatch,
-    ManualImportDownload, TrackWantOutcome,
+    AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
+    ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
@@ -48,8 +48,8 @@ use cider_search::{
     ReleaseView, SearchService, SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AlbumCounts, ArtistUpdate, ArtistWrite, GrabTarget, NewAlbum, NewArtist, NewTrackHistory,
-    Storage, StorageError,
+    AlbumCounts, AlbumUpdate, ArtistUpdate, ArtistWrite, GrabTarget, NewAlbum, NewArtist,
+    NewTrackHistory, Storage, StorageError,
 };
 
 use crate::acquire::query::SearchCategories;
@@ -82,7 +82,7 @@ pub use rss::run_music_search_loop;
 
 /// The album [`MusicCollaborators::add_album`] resolved a release group to.
 pub enum AlbumAdd {
-    /// A new album row, unmonitored.
+    /// A new album row.
     Created(Album),
     /// The artist's album already stored under the release-group id the provider
     /// answered with: the one a merged release group lives on as.
@@ -520,7 +520,7 @@ impl MusicCollaborators {
         release_group: &MbId,
     ) -> Result<Result<AlbumAdd, Unanswered>, ImportError> {
         match self.metadata.release_group(release_group).await {
-            Ok(album) => self.store_album(artist, album).await.map(Ok),
+            Ok(album) => self.store_album(artist, album, false).await.map(Ok),
             Err(err) => {
                 tracing::warn!(
                     release_group = release_group.as_str(),
@@ -536,6 +536,7 @@ impl MusicCollaborators {
         &self,
         artist: &Artist,
         album: AlbumMetadata,
+        monitored: bool,
     ) -> Result<AlbumAdd, ImportError> {
         // MusicBrainz answers a merged release group's lookup with the group it
         // survives as, which may already be in the library or have been merged
@@ -550,11 +551,64 @@ impl MusicCollaborators {
         };
         match albums.holding(&answered).await? {
             Some(held) => Ok(stored(Some(held))),
-            None => match albums.create(&new_album(artist.id, album, false)).await {
+            None => match albums.create(&new_album(artist.id, album, monitored)).await {
                 Ok(created) => Ok(AlbumAdd::Created(created)),
                 Err(StorageError::AlreadyExists(_)) => Ok(stored(albums.holding(&answered).await?)),
                 Err(err) => Err(ImportError::from(err)),
             },
+        }
+    }
+
+    // Monitored as the album page's switch monitors it; another artist's album is never moved.
+    async fn monitor_artists_album(
+        &self,
+        artist: &Artist,
+        album: Album,
+        release_group: &MbId,
+    ) -> Result<AlbumAddition, ImportError> {
+        if album.artist_id != artist.id {
+            return Err(held_by_another_artist(release_group));
+        }
+        let monitor = AlbumUpdate {
+            monitored: Some(true),
+            ..AlbumUpdate::default()
+        };
+        self.storage
+            .albums()
+            .update(album.id, &monitor)
+            .await?
+            .map(AlbumAddition::Monitored)
+            .ok_or(ImportError::AlbumNotFound { id: album.id })
+    }
+
+    // The credit check is one MusicBrainz request; the artist's discography is never read, so an
+    // artist too big to list can still gain an album.
+    async fn add_credited_album(
+        &self,
+        artist: &Artist,
+        release_group: &MbId,
+    ) -> Result<AlbumAddition, ImportError> {
+        let not_listed = || ImportError::ReleaseGroupNotListed {
+            release_group: release_group.as_str().to_owned(),
+        };
+        let Some(artist_mb_id) = artist.mb_id.as_ref() else {
+            return Err(not_listed());
+        };
+        match self
+            .metadata
+            .credited_release_group(artist_mb_id, release_group)
+            .await
+        {
+            Ok(Some(album)) => match self.store_album(artist, album, true).await? {
+                AlbumAdd::Created(album) => Ok(AlbumAddition::Added(album)),
+                AlbumAdd::Stored(album) => {
+                    self.monitor_artists_album(artist, album, release_group)
+                        .await
+                }
+                AlbumAdd::Unknown => Err(held_by_another_artist(release_group)),
+            },
+            Ok(None) | Err(MetadataError::NotFound) => Err(not_listed()),
+            Err(err) => Err(map_metadata_error(err)),
         }
     }
 
@@ -783,6 +837,25 @@ impl ArtistLibrary for MusicCollaborators {
 
     async fn add(&self, request: &AddArtist, now: Timestamp) -> Result<Artist, ImportError> {
         self.add_artist(request, now).await
+    }
+
+    async fn add_to_artist(
+        &self,
+        artist_id: i64,
+        release_group: &MbId,
+    ) -> Result<Option<AlbumAddition>, ImportError> {
+        let Some(artist) = self.storage.artists().by_id(artist_id).await? else {
+            return Ok(None);
+        };
+        // Follows merges, so a held album is monitored with no MusicBrainz request.
+        let addition = match self.storage.albums().holding(release_group).await? {
+            Some(held) => {
+                self.monitor_artists_album(&artist, held, release_group)
+                    .await
+            }
+            None => self.add_credited_album(&artist, release_group).await,
+        };
+        addition.map(Some)
     }
 
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError> {
@@ -1200,6 +1273,12 @@ fn new_artist(request: &AddArtist, metadata: ArtistMetadata, now: Timestamp) -> 
     }
 }
 
+fn held_by_another_artist(release_group: &MbId) -> ImportError {
+    ImportError::ReleaseGroupHeldByAnotherArtist {
+        release_group: release_group.as_str().to_owned(),
+    }
+}
+
 fn new_album(artist_id: i64, album: AlbumMetadata, monitored: bool) -> NewAlbum {
     NewAlbum {
         artist_id,
@@ -1360,7 +1439,7 @@ mod test {
     use cider_common::base_url::BaseUrl;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
-        AlbumMetadata, ArtistMetadata, GrabStatus, MbId, MediaType, MetadataProfileKind,
+        Album, AlbumMetadata, ArtistMetadata, GrabStatus, MbId, MediaType, MetadataProfileKind,
         QualityProfile, QualityTier, ReleaseType,
     };
     use cider_download::DownloadClientKind;
@@ -1383,8 +1462,9 @@ mod test {
     use super::{MusicCollaborators, map_metadata_error};
     use crate::acquire::shared::test::{SOULSEEK_URL, seed_client};
     use crate::library_publisher::test::RecordingLibrary;
-    use cider_api::music_routes::port::{AddArtist, ArtistLibrary, ArtistPatch};
+    use cider_api::music_routes::port::{AddArtist, AlbumAddition, ArtistLibrary, ArtistPatch};
     use cider_import::ImportError;
+    use cider_test_support::fake_music_metadata::MusicCall;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -2691,6 +2771,288 @@ mod test {
             storage.artists().list().await.expect("artists").is_empty(),
             "nothing is added",
         );
+        storage.close().await;
+    }
+
+    const MERGED_AWAY: &str = "00000000-0000-0000-0000-0000000000f1";
+
+    async fn the_providers_artist(storage: &Storage, root_id: i64, quality_id: i64) -> i64 {
+        let profile = default_profile(storage).await;
+        storage
+            .artists()
+            .create(&NewArtist {
+                mb_id: Some(MbId::try_from(ARTIST_MBID).expect("mbid")),
+                ..test_util::new_artist(
+                    "Pink Floyd",
+                    Placement {
+                        root_folder_id: root_id,
+                        quality_profile_id: quality_id,
+                    },
+                    profile,
+                )
+            })
+            .await
+            .expect("the artist the library holds")
+            .id
+    }
+
+    async fn held_album(storage: &Storage, artist_id: i64, album: AlbumMetadata) -> Album {
+        storage
+            .albums()
+            .create(&super::new_album(artist_id, album, false))
+            .await
+            .expect("the artist's unmonitored album")
+    }
+
+    async fn albums_of(storage: &Storage, artist_id: i64) -> Vec<Album> {
+        storage
+            .albums()
+            .by_artist(artist_id)
+            .await
+            .expect("the artist's albums")
+    }
+
+    fn adding(storage: &Storage, provider: FakeMusicMetadataProvider) -> MusicCollaborators {
+        let (bus, _disp) = quiet_bus();
+        collaborators_with(storage, provider, bus, AdapterCache::default())
+    }
+
+    #[tokio::test]
+    async fn an_album_added_to_a_held_artist_is_stored_monitored() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        let animals = album_meta("01", "Animals", ReleaseType::Album);
+        let collaborators = adding(
+            &storage,
+            fake_provider().with_release_group(&animals.mb_id, animals.clone()),
+        );
+
+        let added = collaborators
+            .add_to_artist(artist_id, &animals.mb_id)
+            .await
+            .expect("an album MusicBrainz credits the artist with is added");
+
+        let stored = storage.albums().by_artist(artist_id).await.expect("albums");
+        assert_eq!(
+            (
+                stored.first().cloned().map(AlbumAddition::Added),
+                vec![(Some(animals.mb_id), true)],
+            ),
+            (
+                added,
+                stored
+                    .into_iter()
+                    .map(|album| (album.mb_id, album.monitored))
+                    .collect::<Vec<_>>(),
+            ),
+            "the album is stored once under the artist, monitored, and answered as added",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn adding_an_album_the_artist_holds_monitors_that_one_row_and_asks_musicbrainz_nothing() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        let animals = album_meta("01", "Animals", ReleaseType::Album);
+        let held = held_album(&storage, artist_id, animals.clone()).await;
+        let provider = fake_provider();
+        let asked = provider.clone();
+        let collaborators = adding(&storage, provider);
+
+        let added = collaborators
+            .add_to_artist(artist_id, &animals.mb_id)
+            .await
+            .expect("the held album is monitored");
+
+        let monitored = Album {
+            monitored: true,
+            ..held
+        };
+        assert_eq!(
+            (
+                Some(AlbumAddition::Monitored(monitored.clone())),
+                vec![monitored],
+                0,
+            ),
+            (
+                added,
+                storage.albums().by_artist(artist_id).await.expect("albums"),
+                asked.calls(MusicCall::CreditedReleaseGroup),
+            ),
+            "the artist's album is monitored in place, with no MusicBrainz request",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_album_the_operator_deleted_can_be_added_back() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        let animals = album_meta("01", "Animals", ReleaseType::Album);
+        let held = held_album(&storage, artist_id, animals.clone()).await;
+        storage
+            .albums()
+            .delete_by_operator(held.id)
+            .await
+            .expect("the operator's delete");
+        let collaborators = adding(
+            &storage,
+            fake_provider().with_release_group(&animals.mb_id, animals.clone()),
+        );
+
+        let added = collaborators
+            .add_to_artist(artist_id, &animals.mb_id)
+            .await
+            .expect("the deleted album is added back");
+
+        assert_eq!(
+            (true, false),
+            (
+                matches!(added, Some(AlbumAddition::Added(_))),
+                storage
+                    .albums()
+                    .is_removed(&MbId::try_from(ARTIST_MBID).expect("mbid"), &animals.mb_id)
+                    .await
+                    .expect("is removed"),
+            ),
+            "the album is created again and no longer reads as removed",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_merged_release_group_lands_on_the_album_it_survives_as() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        let animals = album_meta("01", "Animals", ReleaseType::Album);
+        let held = held_album(&storage, artist_id, animals.clone()).await;
+        let merged_away = MbId::try_from(MERGED_AWAY).expect("mbid");
+        let collaborators = adding(
+            &storage,
+            fake_provider().with_release_group(&merged_away, animals),
+        );
+
+        let added = collaborators
+            .add_to_artist(artist_id, &merged_away)
+            .await
+            .expect("a merged id lands on its survivor");
+
+        let monitored = Album {
+            monitored: true,
+            ..held
+        };
+        assert_eq!(
+            (
+                Some(AlbumAddition::Monitored(monitored.clone())),
+                vec![monitored],
+            ),
+            (
+                added,
+                storage.albums().by_artist(artist_id).await.expect("albums"),
+            ),
+            "the survivor the artist holds is monitored, with no second row",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_album_another_artist_holds_or_musicbrainz_does_not_credit_adds_nothing() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        let placement = Placement {
+            root_folder_id: root_id,
+            quality_profile_id: quality_id,
+        };
+        let profile = default_profile(&storage).await;
+        let other = storage
+            .artists()
+            .create(&NewArtist {
+                mb_id: Some(MbId::try_from("a0000000-0000-4000-8000-0000000000ff").expect("mbid")),
+                ..test_util::new_artist("Another Artist", placement, profile)
+            })
+            .await
+            .expect("the other artist")
+            .id;
+        let without_id = storage
+            .artists()
+            .create(&test_util::new_artist(
+                "No MusicBrainz id",
+                placement,
+                profile,
+            ))
+            .await
+            .expect("an artist with no MusicBrainz id")
+            .id;
+        let ep = album_meta("02", "An EP", ReleaseType::Ep);
+        held_album(&storage, other, ep.clone()).await;
+        let uncredited = album_meta("98", "Not theirs", ReleaseType::Album);
+        let survives_as_the_ep = MbId::try_from(MERGED_AWAY).expect("mbid");
+        let unknown = album_meta("97", "Unknown", ReleaseType::Album).mb_id;
+        let animals = album_meta("01", "Animals", ReleaseType::Album);
+        let collaborators = adding(
+            &storage,
+            fake_provider()
+                .with_release_group(&uncredited.mb_id, uncredited.clone())
+                .with_release_group(&survives_as_the_ep, ep.clone())
+                .with_release_group(&animals.mb_id, animals.clone()),
+        );
+        let before = (
+            albums_of(&storage, artist_id).await,
+            albums_of(&storage, other).await,
+        );
+
+        let mut outcomes = Vec::new();
+        for (artist, group) in [
+            (artist_id, &ep.mb_id),
+            (artist_id, &survives_as_the_ep),
+            (artist_id, &uncredited.mb_id),
+            (artist_id, &unknown),
+            (without_id, &animals.mb_id),
+        ] {
+            outcomes.push(match collaborators.add_to_artist(artist, group).await {
+                Err(ImportError::ReleaseGroupHeldByAnotherArtist { .. }) => "another artist's",
+                Err(ImportError::ReleaseGroupNotListed { .. }) => "not credited",
+                other => panic!("an add that must add nothing answered {other:?}"),
+            });
+        }
+
+        assert_eq!(
+            (
+                vec![
+                    "another artist's",
+                    "another artist's",
+                    "not credited",
+                    "not credited",
+                    "not credited",
+                ],
+                before,
+            ),
+            (
+                outcomes,
+                (
+                    albums_of(&storage, artist_id).await,
+                    albums_of(&storage, other).await,
+                ),
+            ),
+            "a group another artist's album holds, by id or as the group it survives as, is \
+             refused; an uncredited or unknown group, or an artist with no id, is not listed; \
+             no album changes",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn adding_an_album_to_no_artist_answers_none() {
+        let (storage, _root_id, _quality_id, _dir) = seeded_storage().await;
+        let collaborators = adding(&storage, fake_provider());
+
+        let added = collaborators
+            .add_to_artist(404, &album_meta("01", "Animals", ReleaseType::Album).mb_id)
+            .await
+            .expect("no artist is no error");
+
+        assert_eq!(None, added, "an artist id the library lacks answers none");
         storage.close().await;
     }
 

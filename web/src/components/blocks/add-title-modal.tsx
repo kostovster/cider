@@ -14,6 +14,7 @@ import type {
   AddSeriesRequest,
   AlbumCandidateView,
   ArtistCandidateView,
+  ArtistView,
   MetadataProfileView,
   QualityProfileView,
   RootFolderView,
@@ -26,6 +27,7 @@ import { profileWantsLabel, searchStartPhrase } from "@/lib/movieMeta";
 import { artistInitial, releaseTypeSingularLabel } from "@/lib/musicMeta";
 import { titlePath } from "@/lib/titlePath";
 import { cn, unreachable } from "@/lib/utils";
+import { invalidateLibrary } from "@/lib/ws";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { RowThumb } from "@/components/blocks/list-row";
 import { Artwork, type Thumb } from "@/components/primitives/artwork";
@@ -125,6 +127,18 @@ function isAlbumCandidate(candidate: Candidate): candidate is AlbumCandidateView
 
 function isArtistCandidate(candidate: Candidate): candidate is ArtistCandidateView {
   return "mb_id" in candidate && !("release_type" in candidate);
+}
+
+// The library's artist an album pick credits, matched by MusicBrainz id as the ⌘K palette matches one.
+function heldArtistOf(
+  album: AlbumCandidateView | null,
+  artists: readonly ArtistView[] | undefined,
+): ArtistView | null {
+  const credited = album?.artist_mb_id;
+  if (!credited) {
+    return null;
+  }
+  return (artists ?? []).find((artist) => artist.mb_id === credited) ?? null;
 }
 
 function candidateTitle(candidate: Candidate): string {
@@ -265,6 +279,17 @@ export function AddTitleModal({ opening, open, onOpenChange }: AddTitleModalProp
     setQuery(draft.trim());
   };
 
+  // An album pick whose artist the library holds adds just the album, so it
+  // waits for the library's artists before it shows either way.
+  const albumPick =
+    selected?.kind === "artist" && isAlbumCandidate(selected.candidate) ? selected.candidate : null;
+  const libraryArtists = useQuery({
+    queryKey: queryKeys.artists({}),
+    queryFn: ({ signal }) => api.listArtists({}, signal),
+    enabled: open && albumPick !== null,
+  });
+  const heldArtist = heldArtistOf(albumPick, libraryArtists.data);
+
   // The Add dialog waits for the lists it defaults from, so its selects never
   // seed on an empty list.
   const listsReady =
@@ -272,11 +297,41 @@ export function AddTitleModal({ opening, open, onOpenChange }: AddTitleModalProp
     profiles.isSuccess &&
     (kind !== "artist" || metadataProfiles.isSuccess);
   const listsError = rootFolders.error ?? profiles.error ?? metadataProfiles.error;
-  const body = selected ? (
-    listsError ? (
-      <div className="p-6">
-        <DialogTitle className="sr-only">{candidateTitle(selected.candidate)}</DialogTitle>
-        <ErrorState
+  const onBack = initialPick === null ? () => setSelected(null) : null;
+  const pickBody = (pick: AddPick) => {
+    const title = candidateTitle(pick.candidate);
+    if (albumPick !== null && libraryArtists.error) {
+      return (
+        <PickError
+          title={title}
+          message={errorMessage(libraryArtists.error, "Couldn't read the library's artists.")}
+          onRetry={() => {
+            // refetch never rejects; a failure renders this error state again.
+            void libraryArtists.refetch();
+          }}
+        />
+      );
+    }
+    if (albumPick !== null && !libraryArtists.isSuccess) {
+      return <PickLoading title={title} />;
+    }
+    if (albumPick !== null && heldArtist !== null) {
+      return (
+        <HeldArtistStep
+          layout={layout}
+          pick={pick}
+          album={albumPick}
+          artist={heldArtist}
+          onBack={onBack}
+          onCancel={() => onOpenChange(false)}
+          onAdded={() => onOpenChange(false)}
+        />
+      );
+    }
+    if (listsError) {
+      return (
+        <PickError
+          title={title}
           message={errorMessage(listsError, "Couldn't load the settings.")}
           onRetry={() => {
             // refetch never rejects; a failure renders this error state again.
@@ -285,26 +340,26 @@ export function AddTitleModal({ opening, open, onOpenChange }: AddTitleModalProp
             void metadataProfiles.refetch();
           }}
         />
-      </div>
-    ) : listsReady ? (
+      );
+    }
+    if (!listsReady) {
+      return <PickLoading title={title} />;
+    }
+    return (
       <ConfigureStep
         layout={layout}
-        pick={selected}
+        pick={pick}
         rootFolders={kindRootFolders}
         profiles={kindProfiles}
         metadataProfiles={metadataProfiles.data ?? []}
-        onBack={initialPick === null ? () => setSelected(null) : null}
+        onBack={onBack}
         onCancel={() => onOpenChange(false)}
         onAdded={() => onOpenChange(false)}
       />
-    ) : (
-      <div className="flex flex-col gap-4 p-6" aria-busy>
-        <DialogTitle className="sr-only">{candidateTitle(selected.candidate)}</DialogTitle>
-        <Skeleton className="h-21 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-      </div>
-    )
+    );
+  };
+  const body = selected ? (
+    pickBody(selected)
   ) : (
     <>
       <DialogHeader
@@ -350,6 +405,34 @@ export function AddTitleModal({ opening, open, onOpenChange }: AddTitleModalProp
         {body}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function PickError({
+  title,
+  message,
+  onRetry,
+}: {
+  title: string;
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="p-6">
+      <DialogTitle className="sr-only">{title}</DialogTitle>
+      <ErrorState message={message} onRetry={onRetry} />
+    </div>
+  );
+}
+
+function PickLoading({ title }: { title: string }) {
+  return (
+    <div className="flex flex-col gap-4 p-6" aria-busy>
+      <DialogTitle className="sr-only">{title}</DialogTitle>
+      <Skeleton className="h-21 w-full rounded-md" />
+      <Skeleton className="h-9 w-full rounded-md" />
+      <Skeleton className="h-9 w-full rounded-md" />
+    </div>
   );
 }
 
@@ -643,8 +726,9 @@ function useAddTitle(pick: AddPick, onAdded: () => void) {
     onSuccess: (artist) =>
       added(searchedNow(artist.name, artist.monitored), titlePath("artist", artist.id)),
     onError: (err: unknown, body) => {
-      // A 409 means the artist is already tracked — "adding" from an album of
-      // an existing artist opens that artist instead of dead-ending.
+      // A 409 means the artist is already tracked: an artist pick of a held
+      // artist, or an album pick while the library's artist list did not yet
+      // show it, opens that artist instead of dead-ending.
       if (err instanceof ApiError && err.status === 409) {
         // Fire-and-forget is safe: a failed lookup leaves the 409 shown in the dialog.
         void api.listArtists().then((artists) => {
@@ -962,19 +1046,6 @@ function ConfigureStep({
   const { add, unaddable, pending, failure } = useAddTitle(pick, onAdded);
   const profileId = form.watch("profileId");
   const profile = profiles.find((p) => String(p.id) === profileId);
-  const addButton = (
-    <Button
-      // handleSubmit catches nothing: add's mutations report their own failures.
-      onClick={() => void form.handleSubmit(add)()}
-      disabled={!form.formState.isValid || unaddable || pending}
-      className={
-        phone ? "h-11 w-full text-body-m" : cn(DESKTOP_ROW_ACTION, "border border-transparent")
-      }
-    >
-      <Plus aria-hidden />
-      {pending ? "Adding…" : copy.title}
-    </Button>
-  );
 
   return (
     <>
@@ -1025,29 +1096,143 @@ function ConfigureStep({
           />
         ) : null}
 
-        {failure ? (
-          <p
-            role="alert"
-            className="rounded-md bg-status-failed-soft px-3 py-2 text-small text-status-failed"
-          >
-            {errorMessage(failure, `Couldn't add ${candidateTitle(candidate)}.`)}
-          </p>
-        ) : null}
+        <AddFailure failure={failure} title={candidateTitle(candidate)} />
       </DialogBody>
 
-      {phone ? (
-        <div className="border-t border-border px-4 pt-2 pb-[max(1rem,var(--inset-bottom))]">
-          {addButton}
-        </div>
-      ) : (
-        <div className="flex justify-end gap-2 border-t border-border px-6 py-4">
-          <Button variant="outline" className={DESKTOP_ROW_ACTION} onClick={onCancel}>
-            Cancel
-          </Button>
-          {addButton}
-        </div>
-      )}
+      <AddFooter phone={phone} onCancel={onCancel}>
+        <AddButton
+          phone={phone}
+          label={copy.title}
+          pending={pending}
+          disabled={!form.formState.isValid || unaddable}
+          // handleSubmit catches nothing: add's mutations report their own failures.
+          onClick={() => void form.handleSubmit(add)()}
+        />
+      </AddFooter>
     </>
+  );
+}
+
+// An album of an artist the library holds adds just that album: there is no
+// placement to choose, so no form either.
+function HeldArtistStep({
+  layout,
+  pick,
+  album,
+  artist,
+  onBack,
+  onCancel,
+  onAdded,
+}: {
+  layout: Layout;
+  pick: AddPick;
+  album: AlbumCandidateView;
+  artist: ArtistView;
+  onBack: (() => void) | null;
+  onCancel: () => void;
+  onAdded: () => void;
+}) {
+  const phone = layout === "phone";
+  const addAlbum = useAddAlbum(artist.id, album.mb_id, onAdded);
+  return (
+    <>
+      <ConfigureHeader pick={pick} phone={phone} onBack={onBack} />
+
+      <DialogBody
+        className={cn("mx-0 my-0 flex flex-col gap-4", phone ? "px-4 py-4" : "px-6 py-4")}
+      >
+        <p className="text-small text-muted-foreground">
+          {artist.name} is in your library; this adds the album to it.
+        </p>
+        <AddFailure failure={addAlbum.error} title={album.title} />
+      </DialogBody>
+
+      <AddFooter phone={phone} onCancel={onCancel}>
+        <AddButton
+          phone={phone}
+          label="Add album"
+          pending={addAlbum.isPending}
+          disabled={false}
+          onClick={() => addAlbum.mutate()}
+        />
+      </AddFooter>
+    </>
+  );
+}
+
+// The album route starts the album's search itself, so the toast says it is searched now.
+function useAddAlbum(artistId: number, releaseGroupMbId: string, onAdded: () => void) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.addArtistAlbum(artistId, { release_group_mb_id: releaseGroupMbId }),
+    onSuccess: (album) => {
+      void invalidateLibrary(queryClient, "music");
+      toast.success(`Added “${album.title}”, searching now`);
+      onAdded();
+      navigate(titlePath("album", album.id));
+    },
+  });
+}
+
+function AddButton({
+  phone,
+  label,
+  pending,
+  disabled,
+  onClick,
+}: {
+  phone: boolean;
+  label: string;
+  pending: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      onClick={onClick}
+      disabled={disabled || pending}
+      className={
+        phone ? "h-11 w-full text-body-m" : cn(DESKTOP_ROW_ACTION, "border border-transparent")
+      }
+    >
+      <Plus aria-hidden />
+      {pending ? "Adding…" : label}
+    </Button>
+  );
+}
+
+function AddFailure({ failure, title }: { failure: unknown; title: string }) {
+  return failure ? (
+    <p
+      role="alert"
+      className="rounded-md bg-status-failed-soft px-3 py-2 text-small text-status-failed"
+    >
+      {errorMessage(failure, `Couldn't add ${title}.`)}
+    </p>
+  ) : null;
+}
+
+function AddFooter({
+  phone,
+  onCancel,
+  children,
+}: {
+  phone: boolean;
+  onCancel: () => void;
+  children: React.ReactNode;
+}) {
+  return phone ? (
+    <div className="border-t border-border px-4 pt-2 pb-[max(1rem,var(--inset-bottom))]">
+      {children}
+    </div>
+  ) : (
+    <div className="flex justify-end gap-2 border-t border-border px-6 py-4">
+      <Button variant="outline" className={DESKTOP_ROW_ACTION} onClick={onCancel}>
+        Cancel
+      </Button>
+      {children}
+    </div>
   );
 }
 

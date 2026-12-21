@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use cider_core::{
-    Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra,
+    Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra, MbId,
     TrackHistory,
 };
 use cider_import::music::{DownloadFile, FileMapping, MappedFile, MappedOutcome};
@@ -22,8 +22,8 @@ use cider_search::{
 use cider_storage::AlbumCounts;
 
 use crate::music_routes::port::{
-    AddArtist, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter, ArtistPatch,
-    ManualImportDownload, TrackWantOutcome,
+    AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
+    ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 
 #[derive(Default)]
@@ -34,6 +34,10 @@ pub struct FakeArtistLibrary {
     candidates: Mutex<Vec<ArtistMetadataSearchResult>>,
     album_candidates: Mutex<Vec<AlbumMetadataSearchResult>>,
     add_result: Mutex<Option<Artist>>,
+    // What an album add to a seeded artist answers; `None` when unset.
+    album_addition: Mutex<Option<AlbumAddition>>,
+    // Each album add, as `(artist id, release group)`.
+    albums_added: Mutex<Vec<(i64, String)>>,
     last_delete_artist: Mutex<Option<(i64, bool)>>,
     last_delete_album: Mutex<Option<(i64, bool)>>,
     last_refresh_album: Mutex<Option<i64>>,
@@ -56,7 +60,8 @@ pub struct FakeArtistLibrary {
     missing_calls: Mutex<Vec<i64>>,
     missing_failing: Mutex<HashSet<i64>>,
     missing_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
-    // Each tracklist fill, search start and search end, as `fill 1`, `search 1`, `done 1`.
+    // Each tracklist fill, search start and search end, as `fill 1`, `search 1`, `done 1`,
+    // and each album's search, as `album 1`.
     steps: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
 }
 
@@ -137,6 +142,14 @@ impl FakeArtistLibrary {
     pub fn seed_add_result(self, artist: Artist) -> Self {
         *self.add_result.lock().expect("lock") = Some(artist);
         self
+    }
+    #[must_use]
+    pub fn seed_album_addition(self, addition: AlbumAddition) -> Self {
+        *self.album_addition.lock().expect("lock") = Some(addition);
+        self
+    }
+    pub fn albums_added_to_artists(&self) -> Vec<(i64, String)> {
+        self.albums_added.lock().expect("lock").clone()
     }
     #[must_use]
     pub fn seed_history(self, artist_id: i64, rows: Vec<TrackHistory>) -> Self {
@@ -274,6 +287,24 @@ impl ArtistLibrary for FakeArtistLibrary {
             .ok_or_else(|| ImportError::MetadataNotFound {
                 query: request.mb_id.as_str().to_owned(),
             })
+    }
+
+    async fn add_to_artist(
+        &self,
+        artist_id: i64,
+        release_group: &MbId,
+    ) -> Result<Option<AlbumAddition>, ImportError> {
+        self.albums_added
+            .lock()
+            .expect("lock")
+            .push((artist_id, release_group.as_str().to_owned()));
+        if let Some(err) = self.take_error() {
+            return Err(err);
+        }
+        let held = self.artists.lock().expect("lock").contains_key(&artist_id);
+        Ok(held
+            .then(|| self.album_addition.lock().expect("lock").clone())
+            .flatten())
     }
 
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError> {
@@ -567,6 +598,7 @@ impl ArtistLibrary for FakeArtistLibrary {
         album_id: i64,
         _now: Timestamp,
     ) -> Result<Option<crate::search_missing::SearchMissingSummary>, ImportError> {
+        self.step(format!("album {album_id}"));
         let known = self
             .albums
             .lock()
