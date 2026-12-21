@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use cider_core::{MediaType, QualityProfile, QualityTier};
+use cider_core::{HeldStays, MediaType, QualityProfile, QualityTier};
 use cider_download::{DownloadClient, QueueItem};
 use cider_storage::Storage;
 
@@ -136,10 +136,10 @@ pub fn extension_lossy(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-// `None` proceeds: no existing file, or an upgrade the profile allows over the
-// best existing tier, the one its preferred order ranks first (a tier it does
-// not rank comes last, so the gate, the reported tier and the replaced file
-// agree however the order diverges from the ladder).
+// `None` proceeds: no existing file, or a better copy the profile admits over
+// the best existing tier, the one its preferred order ranks first (a tier it
+// does not rank comes last, so the gate, the reported tier and the replaced
+// file agree however the order diverges from the ladder).
 pub fn upgrade_decision<I>(
     candidate: QualityTier,
     existing: I,
@@ -148,30 +148,19 @@ pub fn upgrade_decision<I>(
 where
     I: IntoIterator<Item = QualityTier>,
 {
-    let best = existing
-        .into_iter()
-        .min_by_key(|tier| preference_rank(*tier, profile))?;
-    if !profile.upgrade_allowed {
-        return Some(RejectImport::NotAnUpgrade {
-            candidate,
+    let best = profile.best_held(existing)?;
+    match profile.better_copy(best) {
+        Ok(better) if better.admits(candidate) => None,
+        Ok(_) | Err(HeldStays::UpgradesOff | HeldStays::NothingRanksAbove) => {
+            Some(RejectImport::NotAnUpgrade {
+                candidate,
+                existing: best,
+            })
+        }
+        Err(HeldStays::CutoffMet { cutoff }) => Some(RejectImport::CutoffSatisfied {
             existing: best,
-        });
-    }
-    if profile.cutoff_met(best) {
-        return Some(RejectImport::CutoffSatisfied {
-            existing: best,
-            cutoff: profile.cutoff,
-        });
-    }
-    if candidate.is_classified()
-        && preference_rank(candidate, profile) < preference_rank(best, profile)
-    {
-        None
-    } else {
-        Some(RejectImport::NotAnUpgrade {
-            candidate,
-            existing: best,
-        })
+            cutoff,
+        }),
     }
 }
 
@@ -333,12 +322,16 @@ mod test {
     use cider_storage::test_util::{TestStorage, storage};
     use cider_storage::{NewEpisodeFile, NewRootFolder};
     use jiff::Timestamp;
+    use proptest::prelude::{ProptestConfig, any, prop_assert_eq, proptest};
+    use proptest::sample::select;
     use tempfile::TempDir;
 
     use super::{
         CollisionVerdict, DestinationRecord, RejectImport, delete_superseded,
         is_companion_file_name, locate_video_files, upgrade_decision,
     };
+
+    const GATE_CASES: u32 = 4_096;
 
     #[tokio::test]
     async fn a_destination_the_target_records_already_landed_only_with_the_sources_inode_or_bytes()
@@ -505,6 +498,35 @@ mod test {
             "against an order that inverts the ladder, a candidate worse than the \
              most-preferred existing tier is not an upgrade",
         );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(GATE_CASES))]
+
+        #[test]
+        fn the_upgrade_gate_accepts_exactly_what_the_better_copy_rule_admits(
+            order in proptest::collection::vec(select(every_tier()), 0..8),
+            unlisted in proptest::collection::btree_set(select(every_tier()), 0..4),
+            cutoff in select(every_tier()),
+            upgrade_allowed in any::<bool>(),
+            held in proptest::collection::vec(select(every_tier()), 0..4),
+            candidate in select(every_tier()),
+        ) {
+            let profile = QualityProfile {
+                name: "generated".to_owned(),
+                media_type: MediaType::Movies,
+                allowed: order.iter().copied().chain(unlisted).collect(),
+                preferred_order: order,
+                upgrade_allowed,
+                cutoff,
+                language: ProfileLanguage::Any,
+            };
+            prop_assert_eq!(
+                reference_decision(candidate, held.clone(), &profile).as_ref().map(verdict),
+                upgrade_decision(candidate, held, &profile).as_ref().map(verdict),
+                "the gate refuses or accepts as the formula it replaced did",
+            );
+        }
     }
 
     #[tokio::test]
@@ -810,6 +832,63 @@ mod test {
         QualityProfile {
             cutoff,
             ..profile(true)
+        }
+    }
+
+    fn every_tier() -> Vec<QualityTier> {
+        QualityTier::video_ladder()
+            .iter()
+            .chain(QualityTier::audio_ladder())
+            .copied()
+            .collect()
+    }
+
+    // The reference formula the generated cases are held to.
+    fn reference_decision<I>(
+        candidate: QualityTier,
+        existing: I,
+        profile: &QualityProfile,
+    ) -> Option<RejectImport>
+    where
+        I: IntoIterator<Item = QualityTier>,
+    {
+        let rank = |tier| {
+            profile
+                .preference_rank(tier)
+                .unwrap_or(profile.preferred_order.len())
+        };
+        let best = existing.into_iter().min_by_key(|tier| rank(*tier))?;
+        if !profile.upgrade_allowed {
+            return Some(RejectImport::NotAnUpgrade {
+                candidate,
+                existing: best,
+            });
+        }
+        if profile.cutoff_met(best) {
+            return Some(RejectImport::CutoffSatisfied {
+                existing: best,
+                cutoff: profile.cutoff,
+            });
+        }
+        if candidate.is_classified() && rank(candidate) < rank(best) {
+            None
+        } else {
+            Some(RejectImport::NotAnUpgrade {
+                candidate,
+                existing: best,
+            })
+        }
+    }
+
+    fn verdict(refusal: &RejectImport) -> (&'static str, QualityTier, QualityTier) {
+        match *refusal {
+            RejectImport::NotAnUpgrade {
+                candidate,
+                existing,
+            } => ("not an upgrade", candidate, existing),
+            RejectImport::CutoffSatisfied { existing, cutoff } => {
+                ("cutoff satisfied", existing, cutoff)
+            }
         }
     }
 }

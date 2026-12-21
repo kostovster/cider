@@ -16,7 +16,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
     GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
-    MovieHistoryKind, SearchTurn, SearchedItem, TargetSummary, TitledWork, TmdbId,
+    MovieHistoryKind, SearchTurn, SearchedItem, Sought, TargetSummary, TitledWork, TmdbId,
 };
 use cider_download::{DownloadClient, FileSelection, QueueState, ReleaseUrlKind};
 use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
@@ -825,7 +825,9 @@ impl MediaAcquisition for MovieAcquisition<'_> {
     fn searched_items(&self, sub: &MovieSub, now: Timestamp) -> Vec<SearchedItem> {
         vec![SearchedItem {
             last_search_at: sub.movie.last_search_at,
-            missing_since: sub.movie.missing_since(now),
+            sought: Sought::Missing {
+                since: sub.movie.missing_since(now),
+            },
             owes_retry: sub.owes_retry,
         }]
     }

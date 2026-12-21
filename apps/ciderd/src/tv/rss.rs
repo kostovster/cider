@@ -10,7 +10,7 @@ use jiff::{SignedDuration, Timestamp};
 use cider_core::{
     Episode, EpisodeHistoryKind, EpisodeIndex, GrabTargetKind, LibraryState, QualityProfile,
     SEASON_PACK_MIN_EPISODES, SPAN_FALLBACK_EMPTY_CYCLES, SearchTurn, SearchedItem, SeasonAirDates,
-    SeasonNumbers, Series,
+    SeasonNumbers, Series, Sought,
 };
 use cider_download::{FileSelection, ReleaseUrlKind};
 use cider_events::{EpisodeGrabbed, Event, EventBus};
@@ -1014,9 +1014,11 @@ impl MediaAcquisition for TvAcquisition<'_> {
             .await?;
         let searched = |episode: &Episode| SearchedItem {
             last_search_at: stamps.get(&episode.id).copied(),
-            missing_since: air_dates
-                .airing(episode.season_id, episode.aired_at)
-                .missing_since(scope.added_at),
+            sought: Sought::Missing {
+                since: air_dates
+                    .airing(episode.season_id, episode.aired_at)
+                    .missing_since(scope.added_at),
+            },
             owes_retry: owed.contains(&episode.id),
         };
         let series = Arc::new(scope.clone());
@@ -1434,8 +1436,8 @@ mod test {
     use cider_core::{
         Episode, EpisodeHistoryKind, GrabStatus, GrabTargetKind, IndexerAuth, Language,
         LanguageCode, MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol,
-        SearchTurn, SearchedItem, Series, SeriesAlias, SeriesStatus, TitledSeries, TrackerKind,
-        TvdbId,
+        SearchTurn, SearchedItem, Series, SeriesAlias, SeriesStatus, Sought, TitledSeries,
+        TrackerKind, TvdbId,
     };
     use cider_download::{
         DownloadClientAuthKind, DownloadClientKind, FileSelection, ReleaseUrl, ReleaseUrlKind,
@@ -4238,7 +4240,7 @@ mod test {
             profile: hd_profile(),
             searched: SearchedItem {
                 last_search_at: None,
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
         };
@@ -4317,7 +4319,7 @@ mod test {
             profile: hd_profile(),
             searched: SearchedItem {
                 last_search_at: None,
-                missing_since: at(0),
+                sought: Sought::Missing { since: at(0) },
                 owes_retry: false,
             },
         };

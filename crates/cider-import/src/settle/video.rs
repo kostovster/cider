@@ -248,12 +248,14 @@ impl VideoRow for EpisodeFile {
     }
 }
 
-/// The tiers an import's upgrade gate reads `held` at.
-pub fn effective_tiers<Row>(held: &[Row]) -> impl Iterator<Item = QualityTier> + use<'_, Row>
+/// The tiers an import's upgrade gate reads `held` at, the rows in an extras
+/// folder left out.
+pub fn held_tiers<Row>(held: &[Row]) -> impl Iterator<Item = QualityTier> + use<'_, Row>
 where
     Row: VideoRow,
 {
     held.iter()
+        .filter(|row| !is_extra(Path::new(row.path())))
         .map(|row| settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path())))
 }
 

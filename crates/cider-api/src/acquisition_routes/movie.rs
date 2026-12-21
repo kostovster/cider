@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, Movie, NextSearch, SearchCadence, SearchedItem};
+use cider_core::{GrabTargetKind, Movie, NextSearch, SearchCadence, SearchedItem, Sought};
 use cider_search::AdapterCache;
 use cider_storage::{ActivitySubject, ConsecutiveFailures, RetryScope, Storage, TrackedMovie};
 use jiff::Timestamp;
@@ -117,7 +117,9 @@ async fn searched_item(
         .await?;
     Ok(SearchedItem {
         last_search_at: movie.last_search_at,
-        missing_since: movie.missing_since(now),
+        sought: Sought::Missing {
+            since: movie.missing_since(now),
+        },
         owes_retry: !owed.is_empty(),
     })
 }
