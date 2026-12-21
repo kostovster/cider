@@ -1,6 +1,5 @@
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
 
 use cider_core::{Album, Artist, AudioFormat, FileTitle, QualityTier, SlotTitle, Track, TrackFile};
 use cider_download::QueueItem;
@@ -13,7 +12,7 @@ use crate::landing;
 use crate::place::{self, Destination, Origin, Placed, Placement};
 use crate::reference;
 
-use super::own_length::Asked;
+use super::own_length::{self, Asked};
 use super::parse::{self, MusicTags};
 use super::partial::{self, TookTrack};
 use super::settling::{Naming, TitlePlacement};
@@ -670,13 +669,7 @@ async fn listed_length<'file>(
         (Listings::Ask(source), Some(recording), Some(length)) => asked
             .recording_lengths(source, recording)
             .await
-            .map(|listed| {
-                listed.iter().any(|&listed_ms| {
-                    u64::try_from(listed_ms).is_ok_and(|listed_ms| {
-                        length.abs_diff(Duration::from_millis(listed_ms)) <= LENGTH_TOLERANCE
-                    })
-                })
-            })
+            .map(|listed| own_length::near_any(length, listed, LENGTH_TOLERANCE))
             .map_err(ImportError::Metadata),
         _ => Ok(false),
     }
