@@ -45,6 +45,7 @@ impl SoulseekMatch {
 
 #[cfg(test)]
 mod test {
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
     use super::SoulseekMatch;
