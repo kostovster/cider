@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use cider_core::{
     Album, GrabStatus, GrabTargetKind, MediaType, QualityProfile, QualityTier, ReleaseType,
+    VARIOUS_ARTISTS_MBID,
 };
 use cider_import::music::{
     AlbumMatchHint, CopyNames, CoveredTrack, ItemHint, Listings, MusicImportOutcome,
-    MusicImportPipeline, NameRule, VARIOUS_ARTISTS_MBID,
+    MusicImportPipeline, NameRule,
 };
 use cider_import::{AdoptionLock, ImportError};
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};

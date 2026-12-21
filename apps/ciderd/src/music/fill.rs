@@ -19,8 +19,8 @@ use cider_import::ImportError;
 use cider_import::music::{CopyNames, NameRule};
 use cider_import::reference;
 use cider_search::{
-    ClientRouter, Diagnosed, PeerFolder, PushTarget, ReleaseView, SearchService, TrackRequest,
-    WantedTrack,
+    ClientRouter, Credit, Diagnosed, PeerFolder, PushTarget, ReleaseView, SearchService,
+    TrackRequest, WantedTrack,
 };
 use cider_storage::{
     ConsecutiveFailures, GrabTarget, MatcherVersion, NewGrabRefusal, SearchEnd, Storage,
@@ -371,6 +371,7 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
                     title: track.title.clone(),
                     album: scope.album.title.clone(),
                     artist: scope.artist.name.clone(),
+                    credit: Credit::of(&scope.artist),
                     length: track
                         .duration_ms
                         .and_then(|ms| u64::try_from(ms).ok())

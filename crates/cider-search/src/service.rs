@@ -37,7 +37,7 @@ use cider_common::settings_validation::{
 use cider_common::slsk::{self, SEPARATORS, SlskAddress};
 use cider_core::{
     GrabStatus, GrabTargetKind, ImdbId, IndexerTimeout, MediaType, ProfileLanguage, QualityProfile,
-    QualityTier, ReleaseProtocol, SourceSignals, TrackerKind,
+    QualityTier, ReleaseLanguages, ReleaseProtocol, Source, SourceSignals, TrackerKind,
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
@@ -57,7 +57,9 @@ use cider_storage::{
 };
 
 use crate::AdapterCache;
-use crate::album_match::{self, AlbumCandidate, ExpectedAlbum, match_albums, seen_folders};
+use crate::album_match::{
+    self, AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, match_albums, seen_folders,
+};
 use crate::orchestrator::{
     self, DialDeadline, DialOutcome, DialRun, DialledIndexer, RankedRelease, SearchContext,
     SearchOrchestrator, SearchOutcome, SearchQuery, SearchTarget, fanout_deadline,
@@ -728,6 +730,13 @@ pub struct ReleaseView {
     /// the OpenAPI schema.
     #[serde(skip)]
     pub imdb_id: Option<ImdbId>,
+    /// The source the release name states, if any. Never serialized.
+    #[serde(skip)]
+    pub source: Option<Source>,
+    /// The audio languages and markers the release name states, if any. Never
+    /// serialized.
+    #[serde(skip)]
+    pub languages: Option<ReleaseLanguages>,
     /// The album's expected audio-file count for a Soulseek candidate.
     /// `None` for torrents. Informational search output: the grab-time
     /// count gate no longer reads a client-echoed value — the server persists this
@@ -834,6 +843,7 @@ impl ReleaseView {
             expected_audio_count,
             blocklisted,
         } = parts;
+        let parsed = cider_parser::parse(&title);
         Self {
             release_id,
             title,
@@ -850,6 +860,8 @@ impl ReleaseView {
             score,
             source_signals,
             imdb_id: None,
+            source: parsed.source,
+            languages: parsed.language,
             expected_audio_count,
             // In-process grab-planning field; a fixture models search output, not a
             // grab plan, so it is never a pack candidate.
@@ -919,6 +931,8 @@ impl ReleaseView {
             score: ScoreView::from(&ranked.score),
             source_signals: ranked.release.source_signals,
             imdb_id: ranked.release.imdb_id.clone(),
+            source: ranked.parsed.source,
+            languages: ranked.parsed.language.clone(),
             expected_audio_count: None,
             pack_files: None,
             track_file: None,
@@ -1137,10 +1151,8 @@ fn folder_display_name(remote_dir: &str) -> String {
         .collect()
 }
 
-/// Drop every later copy of a `release_id`, then order the rest best first.
-///
-/// The order is the higher score, then Usenet, torrent, Soulseek, then the
-/// Soulseek peer that can start sooner; releases that tie keep their order.
+/// Drop every later copy of a `release_id`, then order the rest best first,
+/// in the order every ranked list takes; releases that tie keep their order.
 pub fn rank_releases(views: &mut Vec<ReleaseView>) {
     let mut seen = HashSet::new();
     views.retain(|view| seen.insert(view.release_id.clone()));
@@ -2104,8 +2116,9 @@ impl<'a> SearchService<'a> {
     /// Returns [`SearchServiceError::Storage`] when the indexers or the blocklist cannot be read.
     pub async fn search_soulseek_albums(
         &self,
-        query: &str,
+        query: &SoulseekQuery,
         expected: &ExpectedAlbum,
+        credit: &Credit,
         profile: &QualityProfile,
         target: &SearchTarget,
         deadline: Option<Duration>,
@@ -2114,7 +2127,7 @@ impl<'a> SearchService<'a> {
             .soulseek_leg(
                 query,
                 deadline,
-                |releases| match_albums(releases, expected, &profile.ranked_tiers()),
+                |releases| match_albums(releases, expected, credit, &profile.ranked_tiers()),
                 |candidate, views| album_candidate_view(candidate, profile, target, views),
             )
             .await?;
@@ -2129,7 +2142,7 @@ impl<'a> SearchService<'a> {
     // `matched` takes from them and each one's view.
     async fn soulseek_leg<C, M, V>(
         &self,
-        query: &str,
+        query: &SoulseekQuery,
         deadline: Option<Duration>,
         matched: M,
         view: V,
@@ -2149,7 +2162,9 @@ impl<'a> SearchService<'a> {
             });
         };
         let budget = soulseek_leg_budget(&soulseek.indexers, deadline);
-        let answers = self.ask_soulseek_indexers(&soulseek, query, budget).await;
+        let answers = self
+            .ask_soulseek_indexers(&soulseek, query.as_str(), budget)
+            .await;
         let SoulseekIndexers {
             names, indexers, ..
         } = &soulseek;
@@ -4710,17 +4725,17 @@ mod test {
     use cider_common::error::CiderError;
     use cider_common::path::percent_decode;
     use cider_core::{
-        ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind,
-        IndexerAuth, IndexerCategory, IndexerTimeout, Language, LanguageCode, MediaType,
-        ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, ReleaseType, TitledAlbum,
-        TrackerKind,
+        ApiKeyCredential, Artist, DownloadClientAuthKind, DownloadClientKind, GrabStatus,
+        GrabTargetKind, IndexerAuth, IndexerCategory, IndexerTimeout, Language, LanguageCode,
+        MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, ReleaseType,
+        TitledAlbum, TrackerKind,
     };
     use cider_download::{
         CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
         FinishedOutput, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-    use cider_indexers::{IndexerError, Session, TvSearch};
+    use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
     use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
     use cider_storage::{
         DownloadClientUpdate, GrabTarget, IndexerRecord, IndexerSearchOutcome, IndexerUpdate,
@@ -4737,7 +4752,7 @@ mod test {
     };
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-    use crate::{AdapterCache, WantedTrack};
+    use crate::{AdapterCache, Credit, SoulseekQuery, WantedTrack};
 
     use super::{
         AlbumRequest, CandidatesFor, ClientRouter as _, DialOutcome, DialledIndexer, DownloadError,
@@ -5112,6 +5127,35 @@ mod test {
             ],
             ids,
         );
+    }
+
+    fn some_album() -> SoulseekQuery {
+        SoulseekQuery::of("some", "album")
+    }
+
+    fn someone() -> Credit {
+        credited("some")
+    }
+
+    fn credited(name: &str) -> Credit {
+        Credit::of(&Artist {
+            id: 1,
+            mb_id: None,
+            name: name.to_owned(),
+            sort_name: name.to_owned(),
+            country: None,
+            genres: Vec::new(),
+            monitored: true,
+            metadata_profile_id: 1,
+            quality_profile_id: 1,
+            root_folder_id: 1,
+            path: None,
+            added_at: Timestamp::UNIX_EPOCH,
+            last_search_at: None,
+            image_url: None,
+            bio: None,
+            bio_source_url: None,
+        })
     }
 
     fn profile() -> QualityProfile {
@@ -6791,7 +6835,14 @@ mod test {
         let target = SearchTarget::for_library(["Some Album".to_owned()]);
 
         let album = service
-            .search_soulseek_albums("some album", &expected, &profile(), &target, None)
+            .search_soulseek_albums(
+                &some_album(),
+                &expected,
+                &someone(),
+                &profile(),
+                &target,
+                None,
+            )
             .await
             .expect("the soulseek leg");
         let movie = service
@@ -6878,6 +6929,7 @@ mod test {
                     title: "Track 1".to_owned(),
                     album: "Some Album".to_owned(),
                     artist: "Artist".to_owned(),
+                    credit: credited("Artist"),
                     length: None,
                 },
                 profile: &profile(),
@@ -6955,6 +7007,7 @@ mod test {
                     title: "Pigs".to_owned(),
                     album: "Animals".to_owned(),
                     artist: "Pink Floyd".to_owned(),
+                    credit: credited("Pink Floyd"),
                     length: None,
                 },
                 profile: &music,
@@ -9226,6 +9279,72 @@ mod test {
         );
     }
 
+    #[tokio::test]
+    async fn rank_releases_puts_a_clean_copy_before_a_multi_one_of_equal_score() {
+        const MULTI: &str = "Dune.2021.MULTi.2160p.WEB-DL.DDP5.1-DDD";
+        const CLEAN: &str = "Dune.2021.2160p.WEB-DL.DDP5.1-CCC";
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let blocklist = storage
+            .blocklist()
+            .release_ids()
+            .await
+            .expect("the blocklist reads");
+        let names = HashMap::new();
+        let view = |title: &str| {
+            super::ReleaseView::from_ranked(
+                &usenet_4k(title),
+                &names,
+                &blocklist,
+                super::Barred::AnyEntry,
+            )
+        };
+        let mut views = vec![view(MULTI), view(CLEAN)];
+
+        super::rank_releases(&mut views);
+
+        assert_eq!(
+            vec![CLEAN, MULTI],
+            views
+                .iter()
+                .map(|view| view.title.as_str())
+                .collect::<Vec<_>>(),
+            "a picker lists a clean copy before a MULTi one of equal score and quality",
+        );
+        storage.close().await;
+    }
+
+    fn usenet_4k(title: &str) -> super::RankedRelease {
+        super::RankedRelease {
+            release: Release {
+                title: title.to_owned(),
+                download_url: Url::parse(&format!("https://indexer.invalid/{title}.nzb"))
+                    .expect("the fixture link parses"),
+                protocol: ReleaseProtocol::Usenet,
+                size_bytes: 1,
+                seeders: None,
+                leechers: None,
+                published_at: Timestamp::UNIX_EPOCH,
+                categories: BTreeSet::new(),
+                source_signals: None,
+                audio: None,
+                imdb_id: None,
+            },
+            parsed: cider_parser::parse(title),
+            score: super::MatchScore {
+                total: 1040,
+                components: std::collections::BTreeMap::from([
+                    ("availability", 20),
+                    ("source", 20),
+                    ("tier", 1000),
+                ]),
+            },
+            tier: Some(QualityTier::WebDl2160p),
+            served_by: IndexerId::new(1),
+            indexers: BTreeSet::from([IndexerId::new(1)]),
+            unmatched_reason: None,
+        }
+    }
+
     fn album_candidate(id: &str, url: &str) -> super::ReleaseView {
         super::ReleaseView {
             release_id: id.to_owned(),
@@ -9246,6 +9365,8 @@ mod test {
             },
             source_signals: None,
             imdb_id: None,
+            source: None,
+            languages: None,
             expected_audio_count: None,
             pack_files: None,
             track_file: None,
@@ -9765,6 +9886,7 @@ mod test {
                         release_type: ReleaseType::Album,
                     },
                     album_id,
+                    credit: &credited("Pink Floyd"),
                     album_query: ANIMALS_QUERY,
                     album_target: &target,
                     artist_query: PINK_FLOYD_QUERY,
@@ -9823,6 +9945,103 @@ mod test {
                     )
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn the_album_search_sends_soulseek_its_own_spelling_and_torrents_the_scene_one() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let album_id = seed_album_two_tracks(&storage).await;
+        let slskd = settled_slskd_mock().await;
+        seed_soulseek_indexer_with(&storage, &slskd, Vec::new()).await;
+        let torznab = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(r#"<?xml version="1.0"?><rss><channel></channel></rss>"#),
+            )
+            .mount(&torznab)
+            .await;
+        storage
+            .indexers()
+            .create(&test_util::new_indexer(
+                "torznab",
+                TrackerKind::Torznab,
+                &format!("{}/api", torznab.uri()),
+                &[3040],
+            ))
+            .await
+            .expect("create the torznab indexer");
+        let target = SearchTarget::for_library([
+            "Brock Berrigan".to_owned(),
+            "April's Neck Brace".to_owned(),
+        ]);
+
+        SearchService::new(&storage, dialling_cache())
+            .album_candidates(
+                &AlbumRequest {
+                    album: TitledAlbum {
+                        artist: "Brock Berrigan",
+                        title: "April's Neck Brace",
+                        release_type: ReleaseType::Album,
+                    },
+                    album_id,
+                    credit: &credited("Brock Berrigan"),
+                    album_query: "Brock Berrigan Aprils Neck Brace",
+                    album_target: &target,
+                    artist_query: "Brock Berrigan",
+                    artist_target: &target,
+                    categories: &BTreeSet::from([IndexerCategory::MusicLossless]),
+                    profile: &profile(),
+                    held: &HashSet::new(),
+                    purpose: CandidatesFor::Grab {
+                        judged: &JudgedReleases::new(Vec::new()),
+                        deadline: None,
+                    },
+                },
+                verified_at(),
+            )
+            .await
+            .expect("the album search");
+
+        let soulseek_texts: Vec<String> = slskd
+            .received_requests()
+            .await
+            .expect("the slskd mock records requests")
+            .iter()
+            .filter(|request| request.method.as_str() == "POST")
+            .filter_map(|request| {
+                serde_json::from_slice::<serde_json::Value>(&request.body)
+                    .ok()
+                    .and_then(|body| body["searchText"].as_str().map(str::to_owned))
+            })
+            .collect();
+        let torrent_queries: Vec<String> = torznab
+            .received_requests()
+            .await
+            .expect("the torznab mock records requests")
+            .iter()
+            .filter_map(|request| {
+                request
+                    .url
+                    .query_pairs()
+                    .find(|(name, _value)| name == "q")
+                    .map(|(_name, query)| query.into_owned())
+            })
+            .collect();
+        assert_eq!(
+            (
+                vec!["Brock Berrigan Neck Brace".to_owned()],
+                vec![
+                    "Brock Berrigan Aprils Neck Brace".to_owned(),
+                    "Brock Berrigan".to_owned(),
+                ],
+            ),
+            (soulseek_texts, torrent_queries),
+            "slskd is asked without the word holding an apostrophe; the torrent search keeps \
+             the scene spelling, then falls back to the artist",
+        );
+        storage.close().await;
     }
 
     #[test]
@@ -10906,6 +11125,8 @@ mod test {
             },
             source_signals: None,
             imdb_id: None,
+            source: None,
+            languages: None,
             expected_audio_count,
             pack_files: None,
             track_file: None,
@@ -13572,8 +13793,9 @@ mod test {
 
         let result = service
             .search_soulseek_albums(
-                "some album",
+                &some_album(),
                 &expected,
+                &someone(),
                 &profile(),
                 &SearchTarget::for_library(["Some Album".to_owned()]),
                 Some(Duration::from_millis(100)),
@@ -13635,10 +13857,11 @@ mod test {
             SoulseekLeg::Album => {
                 service
                     .search_soulseek_albums(
-                        "some album",
+                        &some_album(),
                         &super::ExpectedAlbum {
                             track_titles: vec!["Track 1".to_owned()],
                         },
+                        &someone(),
                         &profile(),
                         &target,
                         deadline,
@@ -13655,6 +13878,7 @@ mod test {
                             title: "Track 1".to_owned(),
                             album: "Some Album".to_owned(),
                             artist: "Artist".to_owned(),
+                            credit: credited("Artist"),
                             length: None,
                         },
                         profile: &profile(),
@@ -13731,7 +13955,14 @@ mod test {
 
         for _ in 0..SLSKD_WINDOW_SEARCHES {
             SearchService::new(&storage, cache.clone())
-                .search_soulseek_albums("some album", &expected, &profile(), &target, None)
+                .search_soulseek_albums(
+                    &some_album(),
+                    &expected,
+                    &someone(),
+                    &profile(),
+                    &target,
+                    None,
+                )
                 .await
                 .expect("soulseek leg");
         }
@@ -13743,8 +13974,9 @@ mod test {
 
         SearchService::new(&storage, cache.clone())
             .search_soulseek_albums(
-                "some album",
+                &some_album(),
                 &expected,
+                &someone(),
                 &profile(),
                 &target,
                 Some(Duration::from_millis(500)),
@@ -13806,7 +14038,14 @@ mod test {
         let target = SearchTarget::for_library(["Some Album".to_owned()]);
         for _ in 0..SLSKD_WINDOW_SEARCHES {
             SearchService::new(&storage, cache.clone())
-                .search_soulseek_albums("some album", &expected, &profile(), &target, None)
+                .search_soulseek_albums(
+                    &some_album(),
+                    &expected,
+                    &someone(),
+                    &profile(),
+                    &target,
+                    None,
+                )
                 .await
                 .expect("soulseek leg");
         }
@@ -13818,8 +14057,9 @@ mod test {
             .expect("edit the indexer");
         SearchService::new(&storage, cache.clone())
             .search_soulseek_albums(
-                "some album",
+                &some_album(),
                 &expected,
+                &someone(),
                 &profile(),
                 &target,
                 Some(Duration::from_millis(500)),

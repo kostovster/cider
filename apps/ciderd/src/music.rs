@@ -43,7 +43,7 @@ use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
 use cider_metadata::{MetadataError, MusicMetadataProviderCore};
 use cider_search::{
-    AdapterCache, AlbumCandidates, AlbumRequest, CandidatesFor, FailedLeg, GrabRelease,
+    AdapterCache, AlbumCandidates, AlbumRequest, CandidatesFor, Credit, FailedLeg, GrabRelease,
     IndexerFailureView, IndexerFailures, PushRequest, PushTarget, ReleaseOrigin, ReleaseSearchView,
     ReleaseView, SearchService, SearchTarget, TargetedSearch,
 };
@@ -661,7 +661,7 @@ impl MusicCollaborators {
         let profile = reference::quality_profile(&self.storage, artist.quality_profile_id).await?;
         let found = self
             .album_candidates(
-                &artist.name,
+                &artist,
                 &album,
                 &album_query(&artist.name, &album.title),
                 &profile,
@@ -699,7 +699,7 @@ impl MusicCollaborators {
 
     async fn album_candidates(
         &self,
-        artist_name: &str,
+        artist: &Artist,
         album: &Album,
         album_query: &str,
         profile: &QualityProfile,
@@ -707,19 +707,20 @@ impl MusicCollaborators {
         now: Timestamp,
     ) -> Result<AlbumCandidates, ImportError> {
         let open = OpenGrabs::read(&self.storage).await?;
-        let artist_query = artist_query(artist_name);
+        let artist_query = artist_query(&artist.name);
         let categories = SearchCategories::MUSIC.set();
         let request = AlbumRequest {
             album: TitledAlbum {
-                artist: artist_name,
+                artist: &artist.name,
                 title: &album.title,
                 release_type: album.release_type,
             },
             album_id: album.id,
+            credit: &Credit::of(artist),
             album_query,
-            album_target: &album_target(artist_name, &album.title),
+            album_target: &album_target(&artist.name, &album.title),
             artist_query: &artist_query,
-            artist_target: &artist_target(artist_name),
+            artist_target: &artist_target(&artist.name),
             categories: &categories,
             profile,
             held: open.folders(),
@@ -1155,7 +1156,7 @@ fn artist_target(artist: &str) -> SearchTarget {
     SearchTarget::for_library([artist.to_owned()])
 }
 
-// Each folded to its scene form so a library artist/album carrying scene-hostile punctuation becomes the form the indexers key on.
+// Each folded to its scene form so a library artist/album carrying scene-hostile punctuation becomes the form the torrent and Usenet indexers key on; Soulseek is asked in its own spelling.
 fn album_query(artist_name: &str, album_title: &str) -> String {
     format!(
         "{} {}",

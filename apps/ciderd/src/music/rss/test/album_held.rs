@@ -15,7 +15,7 @@ use super::{
     seed_download_client, seed_indexer, seed_soulseek_indexer,
 };
 
-const FLAC_FOLDER: &str = "Music/Animals [FLAC]";
+const FLAC_FOLDER: &str = "Music/Pink Floyd/Animals [FLAC]";
 
 async fn last_outcome(storage: &Storage, album_id: i64) -> Option<&'static str> {
     storage
@@ -67,8 +67,8 @@ async fn a_folder_whose_missing_track_s_name_another_album_s_file_holds_is_not_g
     let slskd = slskd_answering(&[
         row(FLAC_FOLDER, "01 - Dogs.flac"),
         row(FLAC_FOLDER, "02 - Pigs.flac"),
-        row("Music/Animals [CD]", "01 - Dogs.flac"),
-        row("Music/Animals [CD]", "02 - Pigs.flac"),
+        row("Music/Pink Floyd/Animals [CD]", "01 - Dogs.flac"),
+        row("Music/Pink Floyd/Animals [CD]", "02 - Pigs.flac"),
     ])
     .await;
     seed_soulseek_indexer(&lib.storage, &slskd).await;
@@ -183,8 +183,8 @@ async fn a_folder_in_a_format_whose_name_is_free_is_grabbed() {
         partly_filled(&lib.storage, lib.root.path(), &["Dogs", "Pigs"], 1).await;
     held_by_another_album(&lib, album_id).await;
     let slskd = slskd_answering(&[
-        row("Music/Animals [MP3 320]", "01 - Dogs.mp3"),
-        row("Music/Animals [MP3 320]", "02 - Pigs.mp3"),
+        row("Music/Pink Floyd/Animals [MP3 320]", "01 - Dogs.mp3"),
+        row("Music/Pink Floyd/Animals [MP3 320]", "02 - Pigs.mp3"),
     ])
     .await;
     seed_soulseek_indexer(&lib.storage, &slskd).await;

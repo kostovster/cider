@@ -67,13 +67,6 @@ use crate::place::{Destination, TitleFolder};
 use crate::reference;
 use crate::settle::fingerprint::{Listener, Program};
 
-/// The MusicBrainz "Various Artists" special-purpose artist mbid.
-///
-/// An album whose cider artist row carries this `mb_id` is a compilation: it
-/// routes to `Compilations/` and uses the per-track artist only in the file
-/// name.
-pub const VARIOUS_ARTISTS_MBID: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
-
 /// The version of the rules that match a music file to a track of its album.
 ///
 /// Bump it in the change that alters what any file matches. The music import
@@ -2543,7 +2536,7 @@ struct AlbumContext {
 
 impl AlbumContext {
     fn compilation(&self) -> bool {
-        is_various_artists(&self.artist)
+        self.artist.is_various_artists()
     }
 }
 
@@ -2921,14 +2914,6 @@ fn agrees_closer_elsewhere(
             .any(|other| other < decorations)
 }
 
-// Branches on the artist's `mb_id`, not its name, so a band literally named "Various Artists" is not mis-flagged.
-fn is_various_artists(artist: &Artist) -> bool {
-    artist
-        .mb_id
-        .as_ref()
-        .is_some_and(|id| id.as_str() == VARIOUS_ARTISTS_MBID)
-}
-
 fn destination_for(
     landing: &Landing<'_>,
     placement: &TitlePlacement<'_>,
@@ -2957,7 +2942,7 @@ async fn scheme_folder(
         &artist.name,
         &album.title,
         album.released_at.map(naming::year_of),
-        is_various_artists(artist),
+        artist.is_various_artists(),
         FolderMark::of(album, &artist_albums).as_ref(),
     ))
 }
@@ -3112,8 +3097,8 @@ mod test {
     use super::{
         AlbumClaim, AlbumContext, AlbumHomes, AlbumIdentity, CandidateTrack, Claim, FileSite,
         FoundBy, LandedTrack, LandingFolder, MATCHER_VERSION, MusicImportOutcome, SlotAgreement,
-        SlotMatch, VARIOUS_ARTISTS_MBID, contested_tracks, is_various_artists, length_matches,
-        locate_audio_files, match_rescan_track, match_track_in_album, prune_vanished,
+        SlotMatch, contested_tracks, length_matches, locate_audio_files, match_rescan_track,
+        match_track_in_album, prune_vanished,
     };
     use crate::music::parse::MusicTags;
 
@@ -3435,24 +3420,6 @@ mod test {
             "a sibling added mid-pass moves no later file of the pass; the next pass reads it",
         );
         storage.close().await;
-    }
-
-    #[test]
-    fn various_artists_sentinel_is_detected_by_mbid_not_name() {
-        assert!(
-            is_various_artists(&artist(Some(VARIOUS_ARTISTS_MBID))),
-            "the sentinel mbid marks a compilation",
-        );
-        // A band literally named "Various Artists" but with a DIFFERENT mbid is
-        // NOT a compilation — the branch is on the mbid, never the name.
-        assert!(
-            !is_various_artists(&artist(Some("11111111-1111-4111-8111-111111111111"))),
-            "a non-sentinel mbid is not a compilation even if named V/A",
-        );
-        assert!(
-            !is_various_artists(&artist(None)),
-            "an artist with no mbid is not a compilation",
-        );
     }
 
     #[tokio::test]
