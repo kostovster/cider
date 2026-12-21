@@ -7734,7 +7734,7 @@ async fn a_matcher_entry_bars_no_other_title() {
 }
 
 #[tokio::test]
-async fn partly_filled_lists_the_monitored_albums_holding_one_file_and_missing_another() {
+async fn item_fill_candidates_miss_a_wanted_file_and_hold_one_or_want_one_track() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = listed_album(&storage).await;
     let artist = storage
@@ -7744,36 +7744,81 @@ async fn partly_filled_lists_the_monitored_albums_holding_one_file_and_missing_a
         .expect("the album reads")
         .expect("the album exists")
         .artist_id;
-    let empty = seed_album(&storage, artist, SECOND_ALBUM_MB, "Kid A").await;
+    let one_song = seed_album(&storage, artist, SECOND_ALBUM_MB, "Kid A").await;
     storage
         .tracks()
-        .create(&new_track(empty, None, 1, 1, "Idioteque"))
+        .create(&new_track(one_song, None, 1, 1, "Idioteque"))
         .await
-        .expect("the empty album's track");
+        .expect("the one-song album's track");
+    let two_songs = seed_album(&storage, artist, ALBUM_MB_2, "Amnesiac").await;
+    for (number, title) in [(1, "Pyramid Song"), (2, "Knives Out")] {
+        storage
+            .tracks()
+            .create(&new_track(two_songs, None, 1, number, title))
+            .await
+            .expect("the two-song album's track");
+    }
+    let one_wanted = populated(&storage, artist, ALBUM_MB_3, "In Rainbows", "Nude").await;
+    let held_optional = populated(&storage, artist, ALBUM_MB_4, "Pablo Honey", "Creep").await;
+    let creep = storage
+        .tracks()
+        .by_album(held_optional)
+        .await
+        .expect("the tracks read")[0]
+        .id;
+    storage
+        .track_files()
+        .insert(&new_track_file(
+            creep,
+            "/data/music/Radiohead/01 Creep.flac",
+        ))
+        .await
+        .expect("Creep's file");
+    let albums = [album.id, one_song, two_songs, one_wanted, held_optional];
 
     let monitored = storage
         .albums()
-        .partly_filled()
+        .item_fill_candidates()
         .await
-        .expect("the partly filled albums read");
-    storage
-        .albums()
-        .set_monitored(album.id, false)
-        .await
-        .expect("the album is unmonitored");
+        .expect("the candidates read");
+    for id in albums {
+        storage
+            .albums()
+            .set_monitored(id, false)
+            .await
+            .expect("the album is unmonitored");
+    }
 
     assert_eq!(
-        (vec![album.id], Vec::<i64>::new()),
+        (vec![album.id, one_song, one_wanted], Vec::<i64>::new()),
         (
             monitored,
             storage
                 .albums()
-                .partly_filled()
+                .item_fill_candidates()
                 .await
-                .expect("the partly filled albums read again"),
+                .expect("the candidates read again"),
         ),
-        "only a monitored album holding a file and missing one is partly filled",
+        "a monitored album missing a wanted track's file that holds a file or wants that \
+         track alone, never one wanting two tracks with no file, nor one missing only an \
+         optional track",
     );
+}
+
+// An album of `wanted` and an optional Bonus, neither holding a file.
+async fn populated(storage: &Storage, artist_id: i64, mb: &str, title: &str, wanted: &str) -> i64 {
+    let id = seed_album(storage, artist_id, mb, title).await;
+    storage
+        .tracks()
+        .populate_edition(
+            id,
+            &AlbumEdition::Standard,
+            &[edition_at(1, wanted, false), edition_at(2, "Bonus", true)],
+            at(1_000),
+        )
+        .await
+        .expect("the album is populated");
+    id
 }
 
 #[tokio::test]

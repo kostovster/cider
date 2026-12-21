@@ -26,6 +26,8 @@ const HYPHEN: char = '-';
 // The shorter tags (`TS`, `TC`, `WP`, `BD`, `CAM`, `DVD`, `WEB`, `AVC`, `UHD`) double as ordinary title words (`Cam` in `Cam-Girl-Diaries`), and the extractors keep their first hit, so a glued piece that short counts only when it carries a digit (`4K`, `AV1`).
 const MIN_LETTERS_ONLY_TAG_LEN: usize = 4;
 
+const GLUE_SEPARATORS: &[char] = &['-', '@', ',', '(', ')', '[', ']', '{', '}'];
+
 /// Run the full normalisation pipeline. Pure — no allocations beyond
 /// the returned `Vec`.
 #[must_use]
@@ -71,6 +73,16 @@ pub fn push_token(tokens: Vec<String>, word: &str) -> Vec<String> {
     } else {
         push_piece(tokens, word)
     }
+}
+
+/// The non-empty parts of the whitespace-free `token` between its dashes,
+/// `@`, commas and brackets, in order.
+pub fn glued_parts(token: &str) -> impl Iterator<Item = &str> + use<'_> {
+    debug_assert!(
+        !token.contains(char::is_whitespace),
+        "glued_parts takes one whitespace-free token"
+    );
+    token.split(GLUE_SEPARATORS).filter(|part| !part.is_empty())
 }
 
 fn strip_path(s: &str) -> &str {
@@ -200,7 +212,25 @@ fn push_piece(mut tokens: Vec<String>, piece: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod test {
-    use super::tokenise;
+    use super::{glued_parts, tokenise};
+
+    #[test]
+    fn a_glued_token_splits_at_dashes_at_signs_commas_and_brackets() {
+        for (token, parts) in [
+            (
+                "Car-24BIT-WEB-FLAC-2022-YumYum",
+                vec!["Car", "24BIT", "WEB", "FLAC", "2022", "YumYum"],
+            ),
+            ("MP3@320kbps", vec!["MP3", "320kbps"]),
+            ("(1994)(flac", vec!["1994", "flac"]),
+            ("[MP3,", vec!["MP3"]),
+            ("{x}-", vec!["x"]),
+            ("Title", vec!["Title"]),
+            ("--", Vec::new()),
+        ] {
+            assert_eq!(parts, glued_parts(token).collect::<Vec<_>>(), "{token}");
+        }
+    }
 
     #[test]
     fn empty_input_returns_empty() {

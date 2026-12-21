@@ -1245,6 +1245,33 @@ async fn no_accepting_client_is_a_400_on_every_grab_route() {
     h.close().await;
 }
 
+#[tokio::test]
+async fn a_copy_already_downloading_for_the_series_is_a_409_on_every_grab_route() {
+    let library = Arc::new(
+        FakeSeriesLibrary::default()
+            .seed_series(series(1, "Breaking Bad"))
+            .refuse_grabs_as_downloading(),
+    );
+    let h = harness(library).await;
+    for uri in [
+        "/api/series/1/grab",
+        "/api/series/1/seasons/1/grab",
+        "/api/series/1/episodes/1/grab",
+    ] {
+        let (status, body) = h.send("POST", uri, Some(grab_body())).await;
+        assert_eq!(
+            (
+                StatusCode::CONFLICT,
+                "this copy is already downloading for this title; search again once it has \
+                 finished or failed"
+            ),
+            (status, body["message"].as_str().expect("message")),
+            "a copy already downloading for the series answers 409 saying why on {uri}",
+        );
+    }
+    h.close().await;
+}
+
 fn no_accepting_client_detail() -> String {
     cider_search::unserviceable_release_message(
         &cider_search::parse_release_url("magnet:?xt=urn:btih:rid").expect("a magnet"),

@@ -13,6 +13,7 @@ ParsedRelease {
     audio_codec: Some(
         Ac3,
     ),
+    bitrate: None,
     release_group: Some(
         "GROUP",
     ),

@@ -15,7 +15,7 @@ use tokio::time::error::Elapsed;
 
 use cider_common::redact;
 use cider_common::redact::redact_url_for_display;
-use cider_core::{LanguageCode, QualityProfile, QualityTier, TargetTitles};
+use cider_core::{AudioCodec, LanguageCode, QualityProfile, QualityTier, TargetTitles};
 use cider_http::cache::CacheStatus;
 use cider_http::error::HttpError;
 use cider_indexers::{
@@ -713,7 +713,7 @@ impl MergedRelease {
             before_home_release: query.target.before_home_release(),
             marker_scope: MarkerScope::for_search(query.target.titles(), &title_run),
             tier_source: TierSource::Title {
-                audio_category: audio_category_tier(&self.release.categories),
+                category_codec: category_codec(&self.release.categories),
             },
             original_language: query.target.original_language(),
         };
@@ -732,10 +732,10 @@ impl MergedRelease {
 }
 
 // A release with no music category yields `None`, so a video release is never nudged onto an audio tier.
-fn audio_category_tier(categories: &BTreeSet<IndexerCategory>) -> Option<QualityTier> {
+fn category_codec(categories: &BTreeSet<IndexerCategory>) -> Option<AudioCodec> {
     categories.iter().find_map(|category| match category {
-        IndexerCategory::MusicLossless => Some(QualityTier::Flac),
-        IndexerCategory::MusicMP3 => Some(QualityTier::Mp3_320),
+        IndexerCategory::MusicLossless => Some(AudioCodec::Flac),
+        IndexerCategory::MusicMP3 => Some(AudioCodec::Mp3),
         _ => None,
     })
 }
@@ -1817,6 +1817,47 @@ mod test {
             !outcome.ranked[0].score.is_disqualified(),
             "a codec-less lossless release must survive the targeted-search filter: {:?}",
             outcome.ranked[0].score,
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_served_tier_of_an_mp3_v0_title_is_mp3_v0() {
+        let mp3_category = BTreeSet::from([IndexerCategory::MusicMP3]);
+        let indexer: Arc<dyn Indexer> = Arc::new(StubIndexer {
+            id: IndexerId::new(1),
+            name: "music".to_owned(),
+            categories: mp3_category.clone(),
+            outcome: StubOutcome::Releases(vec![Release {
+                categories: mp3_category.clone(),
+                ..music_release("Artist - Album (2012) [MP3 V0]", Some(14))
+            }]),
+            timeout: None,
+        });
+        let base = music_query();
+        let query = SearchQuery {
+            categories: mp3_category,
+            profile: QualityProfile {
+                allowed: BTreeSet::from([
+                    QualityTier::Flac,
+                    QualityTier::Mp3_320,
+                    QualityTier::Mp3_V0,
+                ]),
+                preferred_order: vec![QualityTier::Flac, QualityTier::Mp3_320, QualityTier::Mp3_V0],
+                ..base.profile
+            },
+            ..base
+        };
+
+        let outcome = SearchOrchestrator::new(vec![indexer]).search(query).await;
+
+        assert_eq!(
+            vec![Some(QualityTier::Mp3_V0)],
+            outcome
+                .ranked
+                .iter()
+                .map(|ranked| ranked.tier)
+                .collect::<Vec<_>>(),
+            "a title stating MP3 V0 is served on the V0 rung",
         );
     }
 

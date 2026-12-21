@@ -782,6 +782,7 @@ pub async fn search_album_missing(
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
         (status = 404, description = "No such artist or album"),
+        (status = 409, description = "The release is already downloading for this album"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "Music library disabled")
     ),

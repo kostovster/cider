@@ -248,6 +248,12 @@ impl cider_api::MovieLibrary for MovieCollaborators {
         release: &SearchResult,
         now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
+        let movie = GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id,
+        };
+        acquire::shared::refuse_a_copy_downloading(&self.storage, &release.release_id, movie)
+            .await?;
         self.grab_routed(&self.clients(), id, release, now).await
     }
 
@@ -4179,6 +4185,58 @@ mod search_loop_test {
                 .iter()
                 .all(|row| row.event != MovieHistoryKind::Grabbed),
             "nothing was recorded as grabbed",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_copy_already_downloading_for_its_movie_is_refused_at_a_second_grab() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = seed_movie(&storage).await;
+        let qbit =
+            cider_test_support::mocks::qbittorrent_mock("cider", ROUTED_RELEASE_TITLE, "/dl").await;
+        let qbit_id = seed_client(&storage, DownloadClientKind::Qbittorrent, &qbit.uri()).await;
+        let collaborators = quiet_collaborators(&storage);
+        manual_grab(&collaborators, movie_id, ROUTED_MAGNET)
+            .await
+            .expect("the first grab goes to qBittorrent");
+
+        let err = manual_grab(&collaborators, movie_id, ROUTED_MAGNET)
+            .await
+            .expect_err("the copy is already downloading for the movie");
+
+        assert!(
+            matches!(err, ImportError::AlreadyDownloading),
+            "the second grab is refused as already downloading, got {err:?}",
+        );
+        assert_eq!(
+            (1, vec![qbit_id]),
+            (qbit_adds(&qbit).await, recorded_clients(&storage).await),
+            "qBittorrent got one push and one grab row is recorded",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_grab_for_a_missing_movie_is_not_found_not_already_downloading() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = seed_movie(&storage).await;
+        let qbit =
+            cider_test_support::mocks::qbittorrent_mock("cider", ROUTED_RELEASE_TITLE, "/dl").await;
+        seed_client(&storage, DownloadClientKind::Qbittorrent, &qbit.uri()).await;
+        let collaborators = quiet_collaborators(&storage);
+        manual_grab(&collaborators, movie_id, ROUTED_MAGNET)
+            .await
+            .expect("the copy is open for the seeded movie");
+        let missing = movie_id + 999;
+
+        let err = manual_grab(&collaborators, missing, ROUTED_MAGNET)
+            .await
+            .expect_err("no movie has that id");
+
+        assert!(
+            matches!(err, ImportError::MovieNotFound { id } if id == missing),
+            "a grab for a missing movie answers not found, got {err:?}",
         );
         storage.close().await;
     }
