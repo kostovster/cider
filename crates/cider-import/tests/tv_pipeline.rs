@@ -2670,6 +2670,96 @@ async fn adopt_in_place_writes_imported_episode_history() {
 }
 
 #[tokio::test]
+async fn adopt_in_place_records_the_tier_an_episode_name_states() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let lib = TempDir::new().expect("library dir");
+    let root_path = lib.path().to_string_lossy().into_owned();
+    let seeded = seed_series(&storage, &root_path, 81189, "Breaking Bad", 1, &[1, 2]).await;
+    let series = load_series(&storage, seeded.series_id).await;
+    let named = place_episode_file(
+        lib.path(),
+        "Breaking Bad/Season 1",
+        "Breaking Bad - S01E01 - Pilot WEBDL-1080p.mkv",
+    );
+    let unnamed = place_episode_file(
+        lib.path(),
+        "Breaking Bad/Season 1",
+        "Breaking Bad - S01E02 - Second.mkv",
+    );
+
+    let (bus, _disp) = common::quiet_bus();
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    pipeline
+        .adopt_in_place(
+            &series,
+            &lib.path().join("Breaking Bad"),
+            &[named, unnamed],
+            at(5_000),
+        )
+        .await
+        .expect("adopt in place");
+
+    let mut qualities = Vec::new();
+    for number in [1, 2] {
+        let ep = episode_id(&storage, seeded.series_id, 1, number).await;
+        let files = storage
+            .episode_files()
+            .for_episode(ep)
+            .await
+            .expect("files");
+        qualities.extend(files.into_iter().map(|file| file.quality));
+    }
+    assert_eq!(
+        vec![Some(QualityTier::WebDl1080p), None],
+        qualities,
+        "an adopted episode file records the tier its name states, and none when it states none",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_adopted_episode_extra_records_no_tier_whatever_its_name_states() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let lib = TempDir::new().expect("library dir");
+    let root_path = lib.path().to_string_lossy().into_owned();
+    let seeded = seed_series(&storage, &root_path, 81189, "Breaking Bad", 1, &[1, 2]).await;
+    let series = load_series(&storage, seeded.series_id).await;
+    let ep = episode_id(&storage, seeded.series_id, 1, 1).await;
+    let extra = place_episode_file(
+        lib.path(),
+        "Breaking Bad/Featurettes",
+        "Breaking Bad - S01E01 - Making of WEBDL-1080p.mkv",
+    );
+
+    let (bus, _disp) = common::quiet_bus();
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    pipeline
+        .adopt_in_place(
+            &series,
+            &lib.path().join("Breaking Bad"),
+            std::slice::from_ref(&extra),
+            at(5_000),
+        )
+        .await
+        .expect("adopt in place");
+
+    let files = storage
+        .episode_files()
+        .for_episode(ep)
+        .await
+        .expect("files");
+    assert_eq!(
+        vec![None],
+        files
+            .into_iter()
+            .map(|file| file.quality)
+            .collect::<Vec<_>>(),
+        "a Plex extra never stands for its episode's quality",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
 async fn adopt_in_place_does_not_mutate_the_filesystem() {
     let TestStorage { storage, dir: _db } = storage().await;
     let lib = TempDir::new().expect("library dir");

@@ -795,7 +795,7 @@ impl<'a> TvImportPipeline<'a> {
                         episode_ids: &episode_ids,
                         source: file,
                         destination: file,
-                        quality: QualityTier::Unknown,
+                        quality: video::adopted_tier(file),
                         judged: &Judged::default(),
                         grab_id: None,
                         monitors_landed: true,

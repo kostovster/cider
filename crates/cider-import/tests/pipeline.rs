@@ -1850,6 +1850,77 @@ async fn adopted_movie_file_defaults_to_unknown_quality() {
     storage.close().await;
 }
 
+#[tokio::test]
+async fn adopt_in_place_records_the_tier_its_name_states() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let lib = TempDir::new().expect("library dir");
+    let root_path = lib.path().to_string_lossy().into_owned();
+    let movie_id = seed_movie(&storage, &root_path, 550, "Fight Club").await;
+    let movie = load_movie(&storage, movie_id).await;
+
+    let on_disk = lib
+        .path()
+        .join("Fight Club (1999)")
+        .join("Fight Club (1999) 1080p.BluRay.mkv");
+    std::fs::create_dir_all(on_disk.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&on_disk, b"bytes").expect("write");
+
+    let (bus, _disp) = common::quiet_bus();
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    pipeline
+        .adopt_in_place(&movie, &on_disk, at(5_000))
+        .await
+        .expect("adopt in place");
+
+    let files = storage
+        .movie_files()
+        .by_movie(movie_id)
+        .await
+        .expect("files");
+    assert_eq!(
+        vec![QualityTier::BluRay1080p],
+        files.iter().map(|file| file.quality).collect::<Vec<_>>(),
+        "an adopted file records the tier its name states, as an imported one does",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_adopted_extra_records_the_unknown_tier_whatever_its_name_states() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let lib = TempDir::new().expect("library dir");
+    let root_path = lib.path().to_string_lossy().into_owned();
+    let movie_id = seed_movie(&storage, &root_path, 550, "Fight Club").await;
+    let movie = load_movie(&storage, movie_id).await;
+
+    let on_disk = lib
+        .path()
+        .join("Fight Club (1999)")
+        .join("Extras")
+        .join("Making of 1080p.mkv");
+    std::fs::create_dir_all(on_disk.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&on_disk, b"bytes").expect("write");
+
+    let (bus, _disp) = common::quiet_bus();
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    pipeline
+        .adopt_in_place(&movie, &on_disk, at(5_000))
+        .await
+        .expect("adopt in place");
+
+    let files = storage
+        .movie_files()
+        .by_movie(movie_id)
+        .await
+        .expect("files");
+    assert_eq!(
+        vec![QualityTier::Unknown],
+        files.iter().map(|file| file.quality).collect::<Vec<_>>(),
+        "a Plex extra never stands for the movie's quality",
+    );
+    storage.close().await;
+}
+
 // Once the operator unmonitors it, re-adopting the recorded path leaves it unmonitored.
 #[tokio::test]
 async fn adopt_in_place_monitors_the_movie_it_records() {
