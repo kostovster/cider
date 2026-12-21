@@ -386,6 +386,29 @@ export interface paths {
         patch: operations["update_artist"];
         trace?: never;
     };
+    "/api/artists/{id}/albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/artists/{id}/albums` — add one album to an artist the library
+         *     holds.
+         * @description The release group is stored as a monitored album, or the artist's album
+         *     already holding it is monitored; then the artist's tracklists are filled and
+         *     that album searched on a task of its own, which the answer does not wait for.
+         */
+        post: operations["add_to_artist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artists/{id}/albums/{album_id}": {
         parameters: {
             query?: never;
@@ -3058,6 +3081,17 @@ export interface components {
             items: components["schemas"]["ActivityEntryView"][];
             /** @description Pass back as `cursor` for the next, older page; `null` on the last page. */
             nextCursor: string | null;
+        };
+        /**
+         * @description Body for `POST /api/artists/{id}/albums` — add one release group to an
+         *     artist the library holds.
+         */
+        AddArtistAlbumRequest: {
+            /**
+             * @description MusicBrainz release group (release-group MBID) to add. MusicBrainz must
+             *     credit the artist with it (else `422`, nothing added).
+             */
+            release_group_mb_id: string;
         };
         /** @description Body for `POST /api/artists` — add an artist from a MusicBrainz id. */
         AddArtistRequest: {
@@ -8850,7 +8884,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Artist already tracked */
+            /** @description Artist already tracked; add one of its albums with POST /api/artists/{id}/albums */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9057,6 +9091,91 @@ export interface operations {
             };
             /** @description Monitoring asked for while the artist's metadata profile allows none of the albums its discography lists; nothing changed */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Music library disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_to_artist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artist id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddArtistAlbumRequest"];
+            };
+        };
+        responses: {
+            /** @description The artist already held the album, now monitored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumView"];
+                };
+            };
+            /** @description Album added, monitored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumView"];
+                };
+            };
+            /** @description Malformed release-group id or an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such artist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another artist's album holds the release group; nothing was added */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description MusicBrainz does not credit the artist with the release group, or does not know it; nothing was added */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata provider rate limited; retry later */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata provider failure */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

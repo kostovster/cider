@@ -128,6 +128,26 @@ impl AddArtistRequest {
     }
 }
 
+/// Body for `POST /api/artists/{id}/albums` — add one release group to an
+/// artist the library holds.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddArtistAlbumRequest {
+    /// MusicBrainz release group (release-group MBID) to add. MusicBrainz must
+    /// credit the artist with it (else `422`, nothing added).
+    pub release_group_mb_id: String,
+}
+
+impl AddArtistAlbumRequest {
+    /// The release group the request names.
+    ///
+    /// # Errors
+    /// [`CiderError::BadRequest`] for a malformed MusicBrainz id.
+    pub fn into_domain(self) -> Result<MbId, CiderError> {
+        parse_mb_id(self.release_group_mb_id)
+    }
+}
+
 fn parse_mb_id(raw: String) -> Result<MbId, CiderError> {
     MbId::try_from(raw).map_err(|err| CiderError::BadRequest(err.to_string()))
 }

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cider_api::music_routes::port::{
-    AlbumDetail, ArtistDetail, ArtistLibrary, ManualImportDownload,
+    AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ManualImportDownload,
 };
 use cider_api::music_routes::test_fake::FakeArtistLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
@@ -1401,6 +1401,226 @@ async fn add_artist_naming_a_release_group_the_artist_does_not_list_is_422() {
         (status, body),
     );
     h.close().await;
+}
+
+const OK_COMPUTER: &str = "b1392450-e666-3926-a536-22c65f834433";
+
+fn album_add() -> Value {
+    json!({ "release_group_mb_id": OK_COMPUTER })
+}
+
+// A library holding artist 7, reporting each tracklist fill and search on `steps`.
+fn held_artist_library(
+    addition: AlbumAddition,
+    steps: tokio::sync::mpsc::UnboundedSender<String>,
+) -> FakeArtistLibrary {
+    FakeArtistLibrary::default()
+        .seed_artist(artist(7))
+        .seed_album_addition(addition)
+        .report_steps(steps)
+}
+
+// Whatever a spawned search sent once the runtime ran it.
+async fn steps_sent(steps: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<String> {
+    tokio::task::yield_now().await;
+    std::iter::from_fn(|| steps.try_recv().ok()).collect()
+}
+
+#[tokio::test]
+async fn adding_an_album_to_a_held_artist_answers_201_tells_open_lists_of_the_artist_and_searches_only_that_album()
+ {
+    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let library = Arc::new(held_artist_library(
+        AlbumAddition::Added(album(31, 7, ReleaseType::Album, true)),
+        steps_tx,
+    ));
+    let h = harness(Arc::clone(&library)).await;
+    let mut frames = h.hub.subscribe();
+
+    let (status, body) = h
+        .send("POST", "/api/artists/7/albums", Some(album_add()))
+        .await;
+
+    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
+        .map(|event| serde_json::to_value(event).expect("frame json"))
+        .collect();
+    let searched = vec![
+        steps.recv().await.expect("a step"),
+        steps.recv().await.expect("a step"),
+    ];
+    assert_eq!(
+        (
+            StatusCode::CREATED,
+            (Some(31), Some(true)),
+            vec![json!({
+                "type": "library.update",
+                "payload": {"media_type": "music", "action": "added", "id": 7},
+            })],
+            vec!["fill 7".to_owned(), "album 31".to_owned()],
+            Vec::<String>::new(),
+            vec![(7, OK_COMPUTER.to_owned())],
+        ),
+        (
+            status,
+            (body["id"].as_i64(), body["monitored"].as_bool()),
+            sent,
+            searched,
+            steps_sent(&mut steps).await,
+            library.albums_added_to_artists(),
+        ),
+        "the album is answered, the artist named in one added frame, and only that album \
+         searched once its artist's tracklists are filled",
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_nothing() {
+    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let library = Arc::new(held_artist_library(
+        AlbumAddition::Monitored(album(31, 7, ReleaseType::Album, true)),
+        steps_tx,
+    ));
+    let h = harness(library).await;
+    let mut frames = h.hub.subscribe();
+
+    let (status, body) = h
+        .send("POST", "/api/artists/7/albums", Some(album_add()))
+        .await;
+
+    let searched = vec![
+        steps.recv().await.expect("a step"),
+        steps.recv().await.expect("a step"),
+    ];
+    assert_eq!(
+        (
+            StatusCode::OK,
+            Some(true),
+            0,
+            vec!["fill 7".to_owned(), "album 31".to_owned()],
+        ),
+        (
+            status,
+            body["monitored"].as_bool(),
+            std::iter::from_fn(|| frames.try_recv().ok()).count(),
+            searched,
+        ),
+        "a held album is answered monitored with no frame, and still searched",
+    );
+    h.close().await;
+}
+
+fn held_by_another_artist() -> ImportError {
+    ImportError::ReleaseGroupHeldByAnotherArtist {
+        release_group: OK_COMPUTER.to_owned(),
+    }
+}
+
+fn not_credited() -> ImportError {
+    ImportError::ReleaseGroupNotListed {
+        release_group: OK_COMPUTER.to_owned(),
+    }
+}
+
+// What the library answers with, `None` when it is never asked or finds no artist.
+type AlbumAddCase = (
+    &'static str,
+    Option<fn() -> ImportError>,
+    i64,
+    Value,
+    StatusCode,
+);
+
+#[tokio::test]
+async fn adding_an_album_answers_400_404_409_422_and_503_as_it_must() {
+    let cases: [AlbumAddCase; 5] = [
+        (
+            "a malformed id",
+            None,
+            7,
+            json!({ "release_group_mb_id": "not-a-uuid" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "an unknown key",
+            None,
+            7,
+            json!({ "release_group_mb_id": OK_COMPUTER, "monitored": true }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "no such artist",
+            None,
+            8,
+            album_add(),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "another artist's album",
+            Some(held_by_another_artist),
+            7,
+            album_add(),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "an uncredited group",
+            Some(not_credited),
+            7,
+            album_add(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ];
+    let mut answered = Vec::new();
+    for (case, refusal, artist_id, body, _status) in &cases {
+        let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+        let library = held_artist_library(
+            AlbumAddition::Added(album(31, 7, ReleaseType::Album, true)),
+            steps_tx,
+        );
+        let library = match refusal {
+            Some(error) => library.seed_error(error()),
+            None => library,
+        };
+        let h = harness(Arc::new(library)).await;
+        let (status, reply) = h
+            .send(
+                "POST",
+                &format!("/api/artists/{artist_id}/albums"),
+                Some(body.clone()),
+            )
+            .await;
+        answered.push((*case, status, steps_sent(&mut steps).await.len()));
+        if status == StatusCode::CONFLICT {
+            assert_eq!(
+                json!({
+                    "code": "conflict",
+                    "message": format!(
+                        "release group {OK_COMPUTER} is another artist's album in the library; \
+                         nothing was added"
+                    ),
+                }),
+                reply,
+                "the 409 names the release group",
+            );
+        }
+        h.close().await;
+    }
+    let disabled = harness_disabled().await;
+    let (status, _reply) = disabled
+        .send("POST", "/api/artists/7/albums", Some(album_add()))
+        .await;
+    answered.push(("music disabled", status, 0));
+    disabled.close().await;
+
+    let expected: Vec<(&str, StatusCode, usize)> = cases
+        .iter()
+        .map(|(case, _error, _artist, _body, status)| (*case, *status, 0))
+        .chain([("music disabled", StatusCode::SERVICE_UNAVAILABLE, 0)])
+        .collect();
+    assert_eq!(
+        expected, answered,
+        "each refusal answers its status and starts no search",
+    );
 }
 
 #[tokio::test]
