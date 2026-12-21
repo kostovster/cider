@@ -149,6 +149,11 @@ enum ItemClaim {
     Title,
 }
 
+struct Claimed<'file> {
+    track: &'file Track,
+    claim: ItemClaim,
+}
+
 // How a file's title names its track: its tag as written or with decorations
 // set aside, or its name standing in for a tag that is missing or may be cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,16 +220,17 @@ impl ItemRead {
         compilation: bool,
         asked: &mut Asked<'file>,
         listings: Listings<'_>,
-    ) -> Result<Option<(&'file Track, ItemClaim)>, ImportError> {
+    ) -> Result<Option<Claimed<'file>>, ImportError> {
         let evidence = self
             .track
             .as_ref()
             .filter(|_track| self.retaggable)
             .and_then(|track| {
-                evidence_of(track, &self.tags, &self.name, compilation).map(|claim| (track, claim))
+                evidence_of(track, &self.tags, &self.name, compilation)
+                    .map(|claim| Claimed { track, claim })
             });
         let lands = match evidence {
-            Some((track, claim)) => match stored_length(claim, &self.tags, track) {
+            Some(Claimed { track, claim }) => match stored_length(claim, &self.tags, track) {
                 StoredLength::Lands => true,
                 StoredLength::Refused => false,
                 StoredLength::Far => listed_length(&self.tags, track, asked, listings).await?,
@@ -557,7 +563,7 @@ async fn land_selected(
     let mut outcomes = Vec::with_capacity(covered.len());
     for (covered, claim) in covered.iter().zip(claims) {
         outcomes.push(match (covered, claim) {
-            (Covered::Audio(read), Some((track, claim))) => {
+            (Covered::Audio(read), Some(Claimed { track, claim })) => {
                 let item = ItemFile {
                     pipeline,
                     album,
@@ -585,7 +591,7 @@ async fn claims_of<'file>(
     covered: &'file [Covered],
     compilation: bool,
     listings: Listings<'_>,
-) -> Result<Vec<Option<(&'file Track, ItemClaim)>>, ImportError> {
+) -> Result<Vec<Option<Claimed<'file>>>, ImportError> {
     let mut asked = Asked::default();
     let mut claims = Vec::with_capacity(covered.len());
     for file in covered {
