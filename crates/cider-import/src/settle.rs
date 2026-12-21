@@ -21,6 +21,8 @@ pub mod fingerprint;
 mod matroska;
 pub(crate) mod video;
 
+pub use video::{VideoRow, held_tiers};
+
 pub(crate) const AUDIO_LENGTH_BAR: Duration = Duration::from_secs(3);
 const VIDEO_LENGTH_BAR_DIVISOR: NonZeroU32 = match NonZeroU32::new(100) {
     Some(divisor) => divisor,
@@ -247,6 +249,13 @@ pub(crate) struct NamedTier {
     pub(crate) resolution: Option<Resolution>,
 }
 
+impl NamedTier {
+    pub(crate) const UNKNOWN: Self = Self {
+        tier: QualityTier::Unknown,
+        resolution: None,
+    };
+}
+
 // Where a copy stands among its slot's copies: the least wins.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Standing<'copy> {
@@ -325,10 +334,12 @@ pub(crate) fn named_tier(path: &Path) -> NamedTier {
                 .and_then(Path::file_name)
                 .and_then(|folder| name_reading(&folder.to_string_lossy(), None))
         })
-        .unwrap_or(NamedTier {
-            tier: QualityTier::Unknown,
-            resolution: None,
-        })
+        .unwrap_or(NamedTier::UNKNOWN)
+}
+
+// A release title read as a file's name is, for a file naming no tier.
+pub(crate) fn titled_tier(title: &str) -> NamedTier {
+    name_reading(title, None).unwrap_or(NamedTier::UNKNOWN)
 }
 
 fn judgement_against(candidate: &SlotCopy, held: &SlotCopy, profile: &QualityProfile) -> Judgement {

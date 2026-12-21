@@ -233,9 +233,9 @@ impl From<landing::RejectImport> for HeldFileKept {
                 candidate,
                 existing,
             },
-            landing::RejectImport::CutoffSatisfied { existing, cutoff } => {
-                Self::CutoffSatisfied { existing, cutoff }
-            }
+            landing::RejectImport::CutoffSatisfied {
+                existing, cutoff, ..
+            } => Self::CutoffSatisfied { existing, cutoff },
         }
     }
 }

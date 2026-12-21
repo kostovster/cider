@@ -106,11 +106,13 @@ pub enum ImportError {
     /// The best existing file already meets the profile's quality cutoff, so no
     /// further upgrade is imported even though the candidate may rank higher.
     #[error(
-        "release {release} not imported: the existing {existing:?} already meets the quality cutoff {cutoff:?}"
+        "release {release} ({candidate:?}) not imported: the existing {existing:?} already meets the quality cutoff {cutoff:?}"
     )]
     CutoffSatisfied {
         /// The release name considered.
         release: String,
+        /// The candidate release's quality tier.
+        candidate: QualityTier,
         /// The best existing file's quality tier.
         existing: QualityTier,
         /// The profile's cutoff tier.

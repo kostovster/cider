@@ -5,7 +5,7 @@
 //! `cider-mediaserver`) the movie collaborators come from, so the composition
 //! root holds them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -15,14 +15,16 @@ use jiff::{SignedDuration, Timestamp};
 use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
-    GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
-    MovieHistoryKind, SearchTurn, SearchedItem, Sought, TargetSummary, TitledWork, TmdbId,
+    BetterCopy, GrabTargetKind, ImdbId, LeafWant, MediaType, Movie, MovieCandidate, MovieDetail,
+    MovieHistory, MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought, TargetSummary,
+    TitledWork, TmdbId,
 };
 use cider_download::{DownloadClient, FileSelection, QueueState, ReleaseUrlKind};
 use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
 use cider_import::{
     AddMovie, AdoptionLock, GrabRequest, ImportError, ImportOutcome, ImportPipeline, MatchHint,
-    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult,
+    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, reference,
+    settle,
 };
 use cider_mediaserver::{
     JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
@@ -725,7 +727,7 @@ async fn movie_search_once<C>(
 where
     C: Fn() -> Timestamp + Send + Sync,
 {
-    let strategy = MovieAcquisition::new(collaborators);
+    let strategy = MovieAcquisition::for_the_loop(collaborators);
     engine::run_loop(&strategy, min_recheck, clock).await
 }
 
@@ -735,32 +737,107 @@ enum ReleaseGate {
     ByHand,
 }
 
+// Search-missing and the picker take only a missing movie; the loop also seeks
+// a better copy of a held one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seeking {
+    Missing,
+    MissingAndBetterCopies,
+}
+
 struct MovieAcquisition<'a> {
     collaborators: &'a MovieCollaborators,
     clients: Arc<dyn ClientRouter>,
     gate: ReleaseGate,
+    seeking: Seeking,
 }
 
 struct MovieSub {
     movie: Movie,
     owes_retry: bool,
+    want: MovieWant,
+}
+
+enum MovieWant {
+    File,
+    // `grabbed` holds the release ids of every grab of the movie.
+    BetterCopy {
+        better: BetterCopy,
+        grabbed: HashSet<String>,
+    },
+}
+
+impl MovieWant {
+    // A better-copy search keeps only the releases ranked above the held file;
+    // found releases none of which is leave every one refused.
+    fn narrowed(&self, releases: Vec<ReleaseView>) -> PlanOutcome {
+        match self {
+            Self::File => PlanOutcome::Releases(releases),
+            Self::BetterCopy { better, .. } => {
+                let candidates = releases.len();
+                let ranked_above: Vec<ReleaseView> = releases
+                    .into_iter()
+                    .filter(|release| {
+                        QualityTier::parse(&release.quality).is_some_and(|tier| better.admits(tier))
+                    })
+                    .collect();
+                if ranked_above.is_empty() && 0 < candidates {
+                    PlanOutcome::NoneAcceptable { candidates }
+                } else {
+                    PlanOutcome::Releases(ranked_above)
+                }
+            }
+        }
+    }
 }
 
 impl<'a> MovieAcquisition<'a> {
     fn new(collaborators: &'a MovieCollaborators) -> Self {
-        Self::gated(collaborators, ReleaseGate::Binding)
+        Self::gated(collaborators, ReleaseGate::Binding, Seeking::Missing)
+    }
+
+    fn for_the_loop(collaborators: &'a MovieCollaborators) -> Self {
+        Self::gated(
+            collaborators,
+            ReleaseGate::Binding,
+            Seeking::MissingAndBetterCopies,
+        )
     }
 
     fn by_hand(collaborators: &'a MovieCollaborators) -> Self {
-        Self::gated(collaborators, ReleaseGate::ByHand)
+        Self::gated(collaborators, ReleaseGate::ByHand, Seeking::Missing)
     }
 
-    fn gated(collaborators: &'a MovieCollaborators, gate: ReleaseGate) -> Self {
+    fn gated(collaborators: &'a MovieCollaborators, gate: ReleaseGate, seeking: Seeking) -> Self {
         Self {
             collaborators,
             clients: Arc::new(collaborators.clients()),
             gate,
+            seeking,
         }
+    }
+
+    // What this strategy seeks in the movie now, read afresh.
+    async fn sought_now(&self, movie_id: i64) -> Result<Option<LeafWant>, ImportError> {
+        movie_want(&self.collaborators.storage, movie_id)
+            .await
+            .map(|want| {
+                want.filter(|want| {
+                    self.seeking == Seeking::MissingAndBetterCopies || *want == LeafWant::File
+                })
+            })
+    }
+
+    async fn release_ids_grabbed(&self, movie_id: i64) -> Result<HashSet<String>, ImportError> {
+        Ok(self
+            .collaborators
+            .storage
+            .grab_history()
+            .for_target(GrabTargetKind::Movie, movie_id)
+            .await?
+            .into_iter()
+            .map(|grab| grab.release_id)
+            .collect())
     }
 }
 
@@ -789,22 +866,40 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         self.collaborators.storage()
     }
 
+    // Missing movies come first, so a source's allowance goes to them before
+    // any better copy.
     async fn scopes(&self, _now: Timestamp) -> Result<Vec<Movie>, ImportError> {
-        Ok(self.collaborators.storage.movies().list_monitored().await?)
+        let storage = &self.collaborators.storage;
+        let mut movies = storage.movies().list_monitored().await?;
+        let held: HashSet<i64> = storage
+            .movies()
+            .list(&MovieFilter {
+                monitored: Some(true),
+                ..MovieFilter::default()
+            })
+            .await?
+            .into_iter()
+            .filter(|tracked| tracked.last_imported_at.is_some())
+            .map(|tracked| tracked.movie.id)
+            .collect();
+        movies.sort_by_key(|movie| held.contains(&movie.id));
+        Ok(movies)
     }
 
     fn last_search_at(&self, scope: &Movie) -> Option<Timestamp> {
         scope.last_search_at
     }
 
+    // A movie holding a file is sought only for a better copy, which waits
+    // for its daily turn after a dead post.
     async fn owes_retry(&self, scope: &Movie, now: Timestamp) -> Result<bool, ImportError> {
-        self.collaborators
-            .storage
+        let storage = &self.collaborators.storage;
+        let owed = !storage
             .grab_history()
             .retries_owed(RetryScope::Movie(scope.id), now)
-            .await
-            .map(|owed| !owed.is_empty())
-            .map_err(ImportError::from)
+            .await?
+            .is_empty();
+        Ok(owed && storage.movie_files().by_movie(scope.id).await?.is_empty())
     }
 
     // A movie is the one item of its scope, so a search out of turn is its own too.
@@ -823,11 +918,15 @@ impl MediaAcquisition for MovieAcquisition<'_> {
     }
 
     fn searched_items(&self, sub: &MovieSub, now: Timestamp) -> Vec<SearchedItem> {
-        vec![SearchedItem {
-            last_search_at: sub.movie.last_search_at,
-            sought: Sought::Missing {
+        let sought = match sub.want {
+            MovieWant::File => Sought::Missing {
                 since: sub.movie.missing_since(now),
             },
+            MovieWant::BetterCopy { .. } => Sought::BetterCopy,
+        };
+        vec![SearchedItem {
+            last_search_at: sub.movie.last_search_at,
+            sought,
             owes_retry: sub.owes_retry,
         }]
     }
@@ -837,11 +936,21 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         Ok(())
     }
 
+    // A movie is a leaf: exactly one sub-scope, itself, planned for a file
+    // unless it is sought for a better copy; the wanted gate refuses it when
+    // nothing is.
     async fn plan(&self, scope: &Movie, now: Timestamp) -> Result<Vec<MovieSub>, ImportError> {
-        // A movie is a leaf: exactly one sub-scope, itself.
+        let want = match self.sought_now(scope.id).await? {
+            Some(LeafWant::BetterCopy(better)) => MovieWant::BetterCopy {
+                better,
+                grabbed: self.release_ids_grabbed(scope.id).await?,
+            },
+            Some(LeafWant::File) | None => MovieWant::File,
+        };
         Ok(vec![MovieSub {
             movie: scope.clone(),
             owes_retry: self.owes_retry(scope, now).await?,
+            want,
         }])
     }
 
@@ -871,8 +980,11 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         )
     }
 
-    fn already_judged(&self, _sub: &MovieSub, _release: &ReleaseView) -> bool {
-        false
+    fn already_judged(&self, sub: &MovieSub, release: &ReleaseView) -> bool {
+        match &sub.want {
+            MovieWant::File => false,
+            MovieWant::BetterCopy { grabbed, .. } => grabbed.contains(&release.release_id),
+        }
     }
 
     async fn accepts_any(&self, kind: ReleaseUrlKind) -> Result<bool, ImportError> {
@@ -882,8 +994,16 @@ impl MediaAcquisition for MovieAcquisition<'_> {
             .map_err(acquire::map_search_error)
     }
 
+    // Wanted only for what the sub-scope was planned for: a file that landed,
+    // or a better copy of a file that changed, leaves it.
     async fn is_wanted(&self, sub: &MovieSub, _now: Timestamp) -> Result<bool, ImportError> {
-        movie_is_wanted(&self.collaborators.storage, sub.movie.id).await
+        Ok(match (&sub.want, self.sought_now(sub.movie.id).await?) {
+            (MovieWant::File, Some(LeafWant::File)) => true,
+            (MovieWant::BetterCopy { better, .. }, Some(LeafWant::BetterCopy(now))) => {
+                *better == now
+            }
+            (MovieWant::File | MovieWant::BetterCopy { .. }, _) => false,
+        })
     }
 
     async fn failure_history(&self, sub: &MovieSub) -> Result<ConsecutiveFailures, ImportError> {
@@ -908,7 +1028,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
             .await
             .map_err(acquire::map_search_error)?;
         Ok(found.map(|value| match value {
-            MovieSearchOutcome::Searched { releases } => PlanOutcome::Releases(releases),
+            MovieSearchOutcome::Searched { releases } => sub.want.narrowed(releases),
             MovieSearchOutcome::Blocked => PlanOutcome::Blocked,
         }))
     }
@@ -1068,28 +1188,36 @@ fn disclaims_the_film(library_title: &str, candidate: Candidate<'_>) -> bool {
         })
 }
 
-// Read afresh at each ask, so a movie unmonitored or deleted during its search
-// is not grabbed.
-async fn movie_is_wanted(storage: &Storage, movie_id: i64) -> Result<bool, ImportError> {
-    let monitored = storage
-        .movies()
-        .by_id(movie_id)
-        .await?
-        .is_some_and(|tracked| tracked.movie.monitored);
-    let wanted = if monitored {
-        let has_file = !storage.movie_files().by_movie(movie_id).await?.is_empty();
-        let is_downloading = storage
-            .grab_history()
-            .has_open_grab(cider_core::GrabTargetKind::Movie, movie_id)
-            .await?;
-        // The availability gate runs downstream in `search_movie`, so the wanted
-        // check treats it as open (`gate_satisfied = true`): a file-less,
-        // not-in-flight movie is wanted here and the gate decides at search time.
-        cider_core::movie_state(has_file, is_downloading, true) == cider_core::LibraryState::Missing
-    } else {
-        false
+// Read afresh at each ask, so a movie unmonitored, deleted, filed or grabbed
+// during its search is not grabbed.
+async fn movie_want(storage: &Storage, movie_id: i64) -> Result<Option<LeafWant>, ImportError> {
+    let Some(tracked) = storage.movies().by_id(movie_id).await? else {
+        return Ok(None);
     };
-    Ok(wanted)
+    if !tracked.movie.monitored {
+        return Ok(None);
+    }
+    let files = storage.movie_files().by_movie(movie_id).await?;
+    let is_downloading = storage
+        .grab_history()
+        .has_open_grab(GrabTargetKind::Movie, movie_id)
+        .await?;
+    // An open grab, a better copy's included, is never joined by another.
+    let better = if files.is_empty() || is_downloading {
+        None
+    } else {
+        let profile = reference::quality_profile(storage, tracked.movie.quality_profile_id).await?;
+        profile
+            .best_held(settle::held_tiers(&files))
+            .and_then(|best| profile.better_copy(best).ok())
+    };
+    // The availability gate runs downstream in `search_movie`, so the wanted
+    // check treats it as open (`gate_satisfied = true`): a file-less,
+    // not-in-flight movie is wanted here and the gate decides at search time.
+    Ok(cider_core::leaf_want(
+        cider_core::movie_state(!files.is_empty(), is_downloading, true),
+        better,
+    ))
 }
 
 // A lookup failure is logged and skipped — the reconcile is best-effort and must not abort the import tick.
@@ -1233,6 +1361,8 @@ async fn import_completed_with_client(
             Err(err) => {
                 handle_failed_import(
                     &collaborators.storage,
+                    download_client,
+                    download_client_id,
                     claimed.as_deref(),
                     &external_id,
                     err,
@@ -1271,16 +1401,78 @@ fn landed_movie_ids(outcomes: &[ImportOutcome]) -> std::collections::BTreeSet<i6
         .collect()
 }
 
+// A claimed download no better than the movie's file brings the movie nothing,
+// so its grab ends as imported and the download leaves its client, as TV's
+// import does with a file its episode already holds.
+async fn end_no_better_grab(
+    storage: &Storage,
+    client: &dyn DownloadClient,
+    client_id: i64,
+    claimed: &ClaimedGrab,
+    candidate: QualityTier,
+    external_id: &str,
+    now: Timestamp,
+) {
+    match storage.movie_files().by_movie(claimed.target_id).await {
+        Ok(files) => tracing::info!(
+            external_id = %external_id,
+            grab_id = claimed.record.id,
+            movie_id = claimed.target_id,
+            release = %cider_common::redact::log_excerpt(&claimed.record.title),
+            candidate = candidate.as_str(),
+            held = ?settle::held_tiers(&files).map(QualityTier::as_str).collect::<Vec<_>>(),
+            "movie import loop ended a grab whose download is no better than the movie's file; the download leaves its client",
+        ),
+        Err(err) => tracing::warn!(
+            external_id = %external_id,
+            grab_id = claimed.record.id,
+            movie_id = claimed.target_id,
+            release = %cider_common::redact::log_excerpt(&claimed.record.title),
+            candidate = candidate.as_str(),
+            error = %err,
+            "movie import loop ended a grab whose download is no better than the movie's file, but could not read the files it holds",
+        ),
+    }
+    acquire::shared::finalize_imported(
+        storage,
+        LOOP_KIND,
+        client,
+        client_id,
+        external_id,
+        now,
+        std::future::ready(true),
+    )
+    .await;
+}
+
 // An untargeted download answering `NoMediaFile` or `NoMovieMatch` may be
 // another loop's, so only a claimed one retires.
 async fn handle_failed_import(
     storage: &Storage,
+    client: &dyn DownloadClient,
+    client_id: i64,
     claimed: Option<&ClaimedGrab>,
     external_id: &str,
     err: ImportError,
     now: Timestamp,
 ) {
     match (err, claimed) {
+        (
+            ImportError::NotAnUpgrade { candidate, .. }
+            | ImportError::CutoffSatisfied { candidate, .. },
+            Some(claimed),
+        ) => {
+            end_no_better_grab(
+                storage,
+                client,
+                client_id,
+                claimed,
+                candidate,
+                external_id,
+                now,
+            )
+            .await;
+        }
         (err @ ImportError::NoMediaFile { .. }, Some(claimed)) => {
             let content = UnusableContent::NoVideoFile;
             retire_unusable_movie_grab(storage, claimed, content, &err, external_id, now).await;
@@ -1718,8 +1910,8 @@ mod search_loop_test {
     use cider_common::base_url::BaseUrl;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
-        GrabStatus, GrabTargetKind, ImdbId, Language, LanguageCode, MediaType, MovieHistoryKind,
-        ProfileLanguage, QualityProfile, QualityTier, TmdbId, TrackerKind,
+        GrabStatus, GrabTargetKind, ImdbId, Language, LanguageCode, LeafWant, MediaType,
+        MovieHistoryKind, ProfileLanguage, QualityProfile, QualityTier, TmdbId, TrackerKind,
     };
     use cider_download::{
         CIDER_CATEGORY, DownloadClientAuthKind, DownloadClientKind, DownloadHandle, ReleaseUrl,
@@ -1747,7 +1939,7 @@ mod search_loop_test {
     use wiremock::matchers;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{MovieCollaborators, movie_is_wanted, movie_search_once};
+    use super::{MovieCollaborators, movie_search_once, movie_want};
     use crate::acquire::engine::due_for_recheck;
     use crate::acquire::shared::test::{
         ALWAYS_BLOCKED_CLIENT_URL, Held, SOULSEEK_URL, held_response, qbit_adds, recorded_clients,
@@ -1877,6 +2069,7 @@ mod search_loop_test {
         let sub = super::MovieSub {
             movie,
             owes_retry: false,
+            want: super::MovieWant::File,
         };
 
         strategy
@@ -1940,6 +2133,289 @@ mod search_loop_test {
             (1, 0),
             (first.considered, second.considered),
             "a movie missing since day 0 is searched on day 40, then not again five hours on",
+        );
+        storage.close().await;
+    }
+
+    const HD_COPY: &str = "Test.Movie.2024.1080p.WEB-DL.x264-GRP";
+    const HD_720_COPY: &str = "Test.Movie.2024.720p.WEB-DL.x264-GRP";
+    const UHD_COPY: &str = "Test.Movie.2024.2160p.WEB-DL.x265-GRP";
+    const UHD_OTHER_COPY: &str = "Test.Movie.2024.2160p.WEB-DL.DDP5.1.x265-OTHER";
+
+    // A torrent indexer offering each `(title, seeders)`, a 4K-sized copy on a
+    // magnet of its own.
+    async fn indexer_offering(storage: &Storage, releases: &[(&str, u32)]) -> MockServer {
+        let links: Vec<String> = (0..releases.len())
+            .map(|index| format!("magnet:?xt=urn:btih:testmovie{index}"))
+            .collect();
+        let items: Vec<FeedItem<'_>> = releases
+            .iter()
+            .zip(&links)
+            .map(|((title, seeders), link)| FeedItem {
+                length: 20_000_000_000,
+                seeders: Some(*seeders),
+                ..torznab_item(title, link, 2040)
+            })
+            .collect();
+        let server = MockServer::start().await;
+        mount_search(&server, None, &feed(&items), None).await;
+        seed_indexer(storage, &server).await;
+        server
+    }
+
+    // A qBittorrent taking a grab of `torrent`.
+    async fn qbit_taking(storage: &Storage, torrent: &str) -> MockServer {
+        let qbit = cider_test_support::mocks::qbittorrent_mock("cider", torrent, "/dl").await;
+        seed_client(storage, DownloadClientKind::Qbittorrent, &qbit.uri()).await;
+        qbit
+    }
+
+    async fn open_grab_titles(storage: &Storage) -> Vec<(String, Option<GrabTarget>)> {
+        storage
+            .grab_history()
+            .list()
+            .await
+            .expect("grab history")
+            .into_iter()
+            .filter(|grab| grab.status == GrabStatus::Grabbed)
+            .map(|grab| (grab.title, grab.media_target))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_below_its_cutoff_grabs_a_copy_its_profile_ranks_higher() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(HD_COPY, 80), (UHD_COPY, 80)]).await;
+        let _qbit = qbit_taking(&storage, UHD_COPY).await;
+
+        let metrics =
+            movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(10_000)).await;
+
+        assert_eq!(
+            (
+                TickMetrics {
+                    considered: 1,
+                    grabbed: 1,
+                    ..TickMetrics::default()
+                },
+                vec![(UHD_COPY.to_owned(), Some(movie_target(movie_id)))],
+            ),
+            (metrics, open_grab_titles(&storage).await),
+            "a movie holding a Blu-ray 1080p under a 4K-cutoff profile grabs the 2160p copy, \
+             not the 1080p web copy ranked below its file",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_whose_releases_rank_no_higher_records_every_release_refused() {
+        use cider_storage::{ActivitySubject, TargetSearchOutcome};
+
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(HD_COPY, 80), (HD_720_COPY, 80)]).await;
+        let _qbit = qbit_taking(&storage, UHD_COPY).await;
+
+        let metrics =
+            movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(10_000)).await;
+
+        let outcome = storage
+            .activity_events()
+            .latest_search_outcome(&[ActivitySubject::Movie(movie_id)])
+            .await
+            .expect("the outcome reads back")
+            .map(|stored| stored.outcome);
+        assert_eq!(
+            (
+                (1, 0),
+                Some(TargetSearchOutcome::AllRefused { candidates: 2 })
+            ),
+            ((metrics.considered, metrics.grabbed), outcome),
+            "a search offering only copies ranked no higher than the held file grabs nothing \
+             and records every release refused",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_better_copy_search_never_grabs_a_release_the_movie_was_grabbed_with_before() {
+        use cider_api::MovieLibrary as _;
+
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        // The copy grabbed before ranks first on its seeders.
+        let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80), (UHD_OTHER_COPY, 5)]).await;
+        let _qbit = qbit_taking(&storage, UHD_OTHER_COPY).await;
+        let collaborators = quiet_collaborators(&storage);
+        let grabbed_before = collaborators
+            .search(movie_id, at(9_000))
+            .await
+            .expect("the picker lists the copies")
+            .releases
+            .into_iter()
+            .find(|release| release.title == UHD_COPY)
+            .expect("the picker lists the copy grabbed before")
+            .release_id;
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                status: GrabStatus::Failed,
+                media_target: Some(movie_target(movie_id)),
+                ..test_util::new_grab(&grabbed_before, UHD_COPY, 5_000)
+            })
+            .await
+            .expect("the grab that failed");
+
+        let metrics = movie_search_once(&collaborators, no_throttle(), || at(10_000)).await;
+
+        assert_eq!(
+            (
+                1,
+                vec![(UHD_OTHER_COPY.to_owned(), Some(movie_target(movie_id)))]
+            ),
+            (metrics.grabbed, open_grab_titles(&storage).await),
+            "the search passes over the release the movie was grabbed with before and takes \
+             the other 2160p copy",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_below_its_cutoff_is_searched_again_after_a_day_not_four_hours() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
+        let collaborators = quiet_collaborators(&storage);
+        let four_hours = SignedDuration::from_hours(4);
+        let hour = 3_600;
+
+        let mut considered = Vec::new();
+        for second in [10_000, 10_000 + 5 * hour, 10_000 + 24 * hour] {
+            let tick = movie_search_once(&collaborators, four_hours, || at(second)).await;
+            considered.push(tick.considered);
+        }
+
+        assert_eq!(
+            vec![1, 0, 1],
+            considered,
+            "a movie sought for a better copy is searched at once, then not five hours on, \
+             then a day after its search",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_held_file_of_a_tier_the_profile_does_not_rank_is_never_searched_for_a_better_copy() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::Unknown).await;
+        let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80)]).await;
+        let _qbit = qbit_taking(&storage, UHD_COPY).await;
+
+        let metrics =
+            movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(10_000)).await;
+
+        assert_eq!(
+            (0, Vec::new()),
+            (metrics.considered, open_grab_titles(&storage).await),
+            "a held file whose quality the profile cannot place is not searched for a better copy",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_dead_post_on_a_better_copy_grab_waits_for_the_movie_s_daily_turn() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
+        let posts = DeadPosts::serve(&storage).await;
+        let collaborators = quiet_collaborators(&storage);
+        let started = Timestamp::now();
+        let minutes = |count| started + SignedDuration::from_mins(count);
+        storage
+            .movies()
+            .mark_searched(movie_id, minutes(-1))
+            .await
+            .expect("stamp the search that grabbed the dead post");
+
+        posts.retire(&storage, 0, movie_target(movie_id), &[]).await;
+        let four_hours = SignedDuration::from_hours(4);
+        let at_once = movie_search_once(&collaborators, four_hours, || minutes(5)).await;
+        let next_day = movie_search_once(&collaborators, four_hours, || minutes(24 * 60 + 5)).await;
+
+        assert_eq!(
+            (0, 1),
+            (at_once.considered, next_day.considered),
+            "a dead post on a better copy's grab owes no search at once; the movie is searched \
+             on its next daily turn",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_loop_takes_missing_movies_before_better_copy_ones() {
+        use crate::acquire::strategy::MediaAcquisition as _;
+
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let held = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), held, QualityTier::BluRay1080p).await;
+        let missing = seed_movie(&storage).await;
+        let collaborators = quiet_collaborators(&storage);
+
+        let walk: Vec<i64> = super::MovieAcquisition::new(&collaborators)
+            .scopes(at(10_000))
+            .await
+            .expect("the monitored movies")
+            .into_iter()
+            .map(|movie| movie.id)
+            .collect();
+
+        assert_eq!(
+            vec![missing, held],
+            walk,
+            "the missing movie is walked before the one sought for a better copy, though both \
+             were never searched and the held one was added first",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn search_missing_never_searches_a_held_movie_for_a_better_copy() {
+        use cider_api::MovieLibrary as _;
+
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80)]).await;
+        let _qbit = qbit_taking(&storage, UHD_COPY).await;
+
+        let summary = quiet_collaborators(&storage)
+            .search_missing(movie_id, at(10_000))
+            .await
+            .expect("search-missing")
+            .expect("the movie exists");
+
+        assert_eq!(
+            ((0, 0), Vec::new()),
+            (
+                (summary.considered, summary.grabbed),
+                open_grab_titles(&storage).await
+            ),
+            "Search missing takes only missing movies, never a better copy of a held one",
         );
         storage.close().await;
     }
@@ -2523,8 +2999,9 @@ mod search_loop_test {
     async fn fresh_monitored_movie_is_wanted() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = seed_movie(&storage).await;
-        assert!(
-            movie_is_wanted(&storage, id).await.expect("wanted check"),
+        assert_eq!(
+            Some(LeafWant::File),
+            movie_want(&storage, id).await.expect("wanted check"),
             "a monitored movie with no file and no grab is wanted",
         );
     }
@@ -2544,9 +3021,29 @@ mod search_loop_test {
             ))
             .await
             .expect("insert file");
-        assert!(
-            !movie_is_wanted(&storage, id).await.expect("wanted check"),
-            "a movie with a landed file is satisfied",
+        assert_eq!(
+            None,
+            movie_want(&storage, id).await.expect("wanted check"),
+            "a movie with a landed file at its cutoff is satisfied",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_whose_better_copy_downloads_is_not_wanted_again() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), id, QualityTier::BluRay1080p).await;
+        let sought = movie_want(&storage, id).await.expect("wanted check");
+        insert_open_movie_grab(&storage, id, "hash-open").await;
+
+        assert_eq!(
+            (true, None),
+            (
+                matches!(sought, Some(LeafWant::BetterCopy(_))),
+                movie_want(&storage, id).await.expect("wanted check"),
+            ),
+            "a movie below its cutoff is sought for a better copy until a grab of one is open",
         );
     }
 
@@ -2570,8 +3067,9 @@ mod search_loop_test {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = seed_movie(&storage).await;
         insert_open_movie_grab(&storage, id, "hash-open").await;
-        assert!(
-            !movie_is_wanted(&storage, id).await.expect("wanted check"),
+        assert_eq!(
+            None,
+            movie_want(&storage, id).await.expect("wanted check"),
             "a movie with an open grab awaiting import must not be re-grabbed",
         );
     }
@@ -2589,8 +3087,9 @@ mod search_loop_test {
             .mark_imported_by_client_handle(1, "hash-open", 300)
             .await
             .expect("flip imported");
-        assert!(
-            movie_is_wanted(&storage, id).await.expect("wanted check"),
+        assert_eq!(
+            Some(LeafWant::File),
+            movie_want(&storage, id).await.expect("wanted check"),
             "an imported grab with the file since gone is wanted again",
         );
     }
@@ -2607,8 +3106,9 @@ mod search_loop_test {
             .fail_by_client_handle(1, "hash-open", "stalled", 300)
             .await
             .expect("flip failed");
-        assert!(
-            movie_is_wanted(&storage, id).await.expect("wanted check"),
+        assert_eq!(
+            Some(LeafWant::File),
+            movie_want(&storage, id).await.expect("wanted check"),
             "a failed grab must re-open the movie for another attempt",
         );
     }
@@ -3650,6 +4150,174 @@ mod search_loop_test {
         storage.close().await;
     }
 
+    const FOUR_K_ORDER: [QualityTier; 4] = [
+        QualityTier::WebDl2160p,
+        QualityTier::BluRay1080p,
+        QualityTier::WebDl1080p,
+        QualityTier::WebDl720p,
+    ];
+
+    // Production's movie profile: upgrades on, up to its 4K cutoff.
+    async fn seed_four_k_movie(storage: &Storage, root_path: &str) -> i64 {
+        let placement = Placement::seed(
+            storage,
+            root_path,
+            test_util::quality_profile(
+                "4K",
+                MediaType::Movies,
+                &FOUR_K_ORDER,
+                QualityTier::WebDl2160p,
+            ),
+        )
+        .await;
+        storage
+            .movies()
+            .create(&NewMovie {
+                year: Some(2024),
+                digital_release_at: Some(at(1_000)),
+                added_at: at(2_000),
+                ..test_util::new_movie(603, "Test Movie", placement)
+            })
+            .await
+            .expect("create movie")
+            .id
+    }
+
+    // A file of `tier` the movie holds on disk, named as the import names it.
+    async fn hold_file(storage: &Storage, lib: &Path, movie_id: i64, tier: QualityTier) -> PathBuf {
+        let held = lib.join(format!("Test Movie (2024)/Test Movie (2024) {tier:?}.mkv"));
+        std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
+        std::fs::write(&held, b"the held copy").expect("write the held file");
+        storage
+            .movie_files()
+            .insert(&NewMovieFile {
+                movie_id,
+                path: held.display().to_string(),
+                size_bytes: 13,
+                quality: tier,
+                added_at: at(3_000),
+                grab_id: None,
+            })
+            .await
+            .expect("the held row");
+        held
+    }
+
+    async fn held_tiers(storage: &Storage, movie_id: i64) -> Vec<QualityTier> {
+        storage
+            .movie_files()
+            .by_movie(movie_id)
+            .await
+            .expect("files")
+            .into_iter()
+            .map(|file| file.quality)
+            .collect()
+    }
+
+    fn removed_handles(client: &FakeDownloadClient) -> Vec<(String, bool)> {
+        client
+            .removed()
+            .into_iter()
+            .map(|(handle, delete_files)| (handle.external_id, delete_files))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_claimed_movie_download_no_better_than_its_file_ends_imported_and_leaves_its_client()
+    {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        record_movie_grab(&storage, Some(movie_id), "hash-hd").await;
+        let (client, _dl) = stage_completed_download("hash-hd");
+
+        super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+            .await
+            .expect("the import tick");
+
+        assert_eq!(
+            (
+                GrabStatus::Imported,
+                vec![("hash-hd".to_owned(), true)],
+                vec![QualityTier::BluRay1080p],
+                true,
+            ),
+            (
+                removal_grab_status(&storage, "hash-hd").await,
+                removed_handles(&client),
+                held_tiers(&storage, movie_id).await,
+                held.exists(),
+            ),
+            "a WEB-DL 1080p download over a held Blu-ray 1080p ends its grab as imported and \
+             leaves its client, the held file and row as they were",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_hand_picked_copy_no_better_than_a_file_at_the_cutoff_ends_imported() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl2160p).await;
+        let client_id = storage
+            .download_clients()
+            .create(&test_util::new_download_client(
+                "qbit",
+                DownloadClientKind::Qbittorrent,
+                "http://192.168.1.10:8080",
+            ))
+            .await
+            .expect("seed the enabled download client")
+            .id;
+        // The fake hands its first enqueue the handle `hash-1`.
+        let (client, _dl) = stage_completed_download("hash-1");
+        let adapter_cache = dialling_cache();
+        let router = ClientList::qbittorrent(client_id, client.clone());
+        let port = super::SearchPortAdapter::new(&storage, &adapter_cache, &router);
+        let metadata =
+            TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+                .expect("provider");
+        let release = SearchResult {
+            release_id: "rid-picked".to_owned(),
+            title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
+            download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
+            size_bytes: 700 * 1024 * 1024,
+            seeders: Some(10),
+            score_total: 100,
+            quality: "WEBDL-1080p".to_owned(),
+            published_at: 1,
+            tracker: None,
+        };
+
+        cider_import::MovieService::new(&metadata, &storage, &port)
+            .grab(movie_id, &release, Timestamp::now())
+            .await
+            .expect("the operator's pick is grabbed");
+        super::import_completed_with_client(&removal_collaborators(&storage), client_id, &client)
+            .await
+            .expect("the import tick");
+
+        assert_eq!(
+            (
+                GrabStatus::Imported,
+                vec![("hash-1".to_owned(), true)],
+                vec![QualityTier::WebDl2160p],
+                true,
+            ),
+            (
+                removal_grab_status(&storage, "hash-1").await,
+                removed_handles(&client),
+                held_tiers(&storage, movie_id).await,
+                held.exists(),
+            ),
+            "a hand-picked 1080p copy of a movie holding a file at its cutoff ends its grab as \
+             imported and leaves its client, the held file as it was",
+        );
+        storage.close().await;
+    }
+
     fn stage_completed_download(handle: &str) -> (cider_test_support::FakeDownloadClient, TempDir) {
         let dl = TempDir::new().expect("download dir");
         let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
@@ -3684,6 +4352,8 @@ mod search_loop_test {
 
         super::handle_failed_import(
             &storage,
+            &FakeDownloadClient::new(),
+            1,
             Some(&claimed),
             "hash-gone",
             cider_import::ImportError::MovieNotFound { id: movie_id },
@@ -3759,6 +4429,8 @@ mod search_loop_test {
 
         super::handle_failed_import(
             &storage,
+            &FakeDownloadClient::new(),
+            1,
             Some(&claimed),
             "hash-stale",
             cider_import::ImportError::MovieNotFound { id: movie_id },
@@ -4784,6 +5456,72 @@ mod search_loop_test {
             (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
             grab_verdict(&storage, "hash-tiny").await,
             "a 1080p file far below the movie's two hours is not the movie: its grab retires and the release is blocklisted",
+        );
+        storage.close().await;
+    }
+
+    // A 700 MiB file holds two hours of 1080p but not of 2160p.
+    #[tokio::test]
+    async fn a_claimed_file_naming_no_tier_is_held_to_its_grab_title_s_runtime_floor() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let placement = Placement::seed(
+            &storage,
+            &lib.path().to_string_lossy(),
+            test_util::quality_profile(
+                "4K",
+                MediaType::Movies,
+                &FOUR_K_ORDER,
+                QualityTier::WebDl2160p,
+            ),
+        )
+        .await;
+        let movie_id = storage
+            .movies()
+            .create(&NewMovie {
+                year: Some(2024),
+                runtime_minutes: Some(120),
+                digital_release_at: Some(at(1_000)),
+                added_at: at(2_000),
+                ..test_util::new_movie(603, "Test Movie", placement)
+            })
+            .await
+            .expect("create movie")
+            .id;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some("hash-small".to_owned()),
+                media_target: Some(movie_target(movie_id)),
+                ..test_util::new_grab("rid-hash-small", UHD_COPY, 100)
+            })
+            .await
+            .expect("grab");
+        let dl = TempDir::new().expect("download dir");
+        let release = dl.path().join("a1b2c3d4");
+        std::fs::create_dir_all(&release).expect("mkdir release");
+        stage_feature_sized_media(&release.join("a1b2c3d4.mkv"));
+        let client = FakeDownloadClient::new();
+        client.add_completed("hash-small", "a1b2c3d4", release);
+
+        super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+            .await
+            .expect("import tick");
+
+        assert_eq!(
+            (
+                (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+                vec![QualityTier::BluRay1080p],
+                true,
+            ),
+            (
+                grab_verdict(&storage, "hash-small").await,
+                held_tiers(&storage, movie_id).await,
+                held.exists(),
+            ),
+            "a file too small for two hours of the 2160p its grab's title names is no copy of the \
+             movie: its grab retires as unusable and the held Blu-ray stays",
         );
         storage.close().await;
     }
