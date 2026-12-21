@@ -157,7 +157,17 @@ where
     let best = profile.best_held(existing)?;
     match profile.better_copy(best) {
         Ok(better) if better.admits(candidate) => None,
-        Ok(_) | Err(HeldStays::UpgradesOff | HeldStays::NothingRanksAbove) => {
+        // Held files the profile cannot place are never replaced, so a copy it
+        // ranks still lands beside them.
+        Err(HeldStays::Unranked)
+            if profile
+                .ranked_above(best)
+                .is_some_and(|beside| beside.admits(candidate)) =>
+        {
+            None
+        }
+        Ok(_)
+        | Err(HeldStays::UpgradesOff | HeldStays::Unranked | HeldStays::NothingRanksAbove) => {
             Some(RejectImport::NotAnUpgrade {
                 candidate,
                 existing: best,

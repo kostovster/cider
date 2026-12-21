@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 
-use crate::{EditionExtra, Episode};
+use crate::{BetterCopy, EditionExtra, Episode};
 
 /// The unified per-title library state.
 ///
@@ -286,6 +286,28 @@ pub const fn movie_state(
     }
 }
 
+/// What the automatic search looks for in a leaf: a file, or a copy better than
+/// the file it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeafWant {
+    /// A file, for a missing leaf.
+    File,
+    /// A copy better than the file an available leaf holds.
+    BetterCopy(BetterCopy),
+}
+
+/// What the automatic search looks for in a leaf of `state` whose held files
+/// may take `better`; `None` when it looks for nothing.
+#[must_use]
+pub fn leaf_want(state: LibraryState, better: Option<BetterCopy>) -> Option<LeafWant> {
+    match (state, better) {
+        (LibraryState::Missing, _) => Some(LeafWant::File),
+        (LibraryState::Available, Some(better)) => Some(LeafWant::BetterCopy(better)),
+        (LibraryState::Available, None)
+        | (LibraryState::Downloading | LibraryState::Upcoming, _) => None,
+    }
+}
+
 /// The state of an episode leaf (own-row, ignoring its monitored flag).
 ///
 /// `file → available`; else `in-flight grab → downloading`; else not aired
@@ -469,11 +491,14 @@ mod tests {
     use jiff::Timestamp;
 
     use super::{
-        EpisodeAiring, LibraryState, MonitoredChild, SeasonAirDates, SeasonDelivery, TrackState,
-        album_state, episode_accepts_import, episode_is_wanted, episode_state, movie_state, rollup,
-        track_state,
+        EpisodeAiring, LeafWant, LibraryState, MonitoredChild, SeasonAirDates, SeasonDelivery,
+        TrackState, album_state, episode_accepts_import, episode_is_wanted, episode_state,
+        leaf_want, movie_state, rollup, track_state,
     };
-    use crate::{EditionExtra, Episode, ReleaseDates};
+    use crate::{
+        EditionExtra, Episode, MediaType, ProfileLanguage, QualityProfile, QualityTier,
+        ReleaseDates,
+    };
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("fixed timestamp is valid")
@@ -584,6 +609,43 @@ mod tests {
     #[test]
     fn gated_file_less_movie_is_upcoming() {
         assert_eq!(LibraryState::Upcoming, movie_state(false, false, false));
+    }
+
+    #[test]
+    fn a_missing_leaf_wants_a_file_and_an_available_one_a_better_copy_it_may_take() {
+        let order = [QualityTier::WebDl2160p, QualityTier::BluRay1080p];
+        let profile = QualityProfile {
+            name: "4K".to_owned(),
+            media_type: MediaType::Movies,
+            allowed: order.iter().copied().collect(),
+            preferred_order: order.to_vec(),
+            upgrade_allowed: true,
+            cutoff: QualityTier::WebDl2160p,
+            language: ProfileLanguage::Any,
+        };
+        let better = profile
+            .better_copy(QualityTier::BluRay1080p)
+            .expect("a 4K copy is better than the held Blu-ray 1080p");
+        assert_eq!(
+            [
+                Some(LeafWant::File),
+                Some(LeafWant::File),
+                Some(LeafWant::BetterCopy(better.clone())),
+                None,
+                None,
+                None,
+            ],
+            [
+                leaf_want(LibraryState::Missing, None),
+                leaf_want(LibraryState::Missing, Some(better.clone())),
+                leaf_want(LibraryState::Available, Some(better.clone())),
+                leaf_want(LibraryState::Available, None),
+                leaf_want(LibraryState::Downloading, Some(better)),
+                leaf_want(LibraryState::Upcoming, None),
+            ],
+            "a missing leaf is searched for a file, an available one for the better copy it \
+             may take, and nothing else is searched",
+        );
     }
 
     #[test]

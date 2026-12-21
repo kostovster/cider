@@ -113,6 +113,9 @@ pub enum HeldStays {
     UpgradesOff,
     /// The held file meets the profile's cutoff.
     CutoffMet { cutoff: QualityTier },
+    /// The profile does not rank the held file's tier: it is `Unknown` or one
+    /// the profile does not list.
+    Unranked,
     /// The profile ranks no classified tier it allows above the held file.
     NothingRanksAbove,
 }
@@ -357,8 +360,7 @@ impl QualityProfile {
     }
 
     /// The better copy an item whose best held file is of tier `best` may take
-    /// under this profile, else why it keeps that file. A tier this profile
-    /// does not rank ranks below every ranked one.
+    /// under this profile, else why it keeps that file.
     pub fn better_copy(&self, best: QualityTier) -> Result<BetterCopy, HeldStays> {
         if !self.upgrade_allowed {
             return Err(HeldStays::UpgradesOff);
@@ -368,8 +370,19 @@ impl QualityProfile {
                 cutoff: self.cutoff,
             });
         }
+        if !self.ranks(best) {
+            return Err(HeldStays::Unranked);
+        }
+        self.ranked_above(best).ok_or(HeldStays::NothingRanksAbove)
+    }
+
+    /// The classified tiers this profile allows and ranks above `held`, a tier
+    /// it does not rank ranking below every ranked one, whatever its upgrade
+    /// switch and cutoff; `None` when there is none.
+    #[must_use]
+    pub fn ranked_above(&self, held: QualityTier) -> Option<BetterCopy> {
         let held_rank = self
-            .preference_rank(best)
+            .preference_rank(held)
             .unwrap_or(self.preferred_order.len());
         let above = self
             .preferred_order
@@ -378,7 +391,7 @@ impl QualityProfile {
             .copied()
             .filter(|tier| tier.is_classified() && self.allows(*tier))
             .collect();
-        BetterCopy::new(best, above).ok_or(HeldStays::NothingRanksAbove)
+        BetterCopy::new(held, above)
     }
 }
 
@@ -409,7 +422,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
-    use super::{HeldStays, QualityProfile, QualityTier};
+    use super::{BetterCopy, HeldStays, QualityProfile, QualityTier};
     use crate::{MediaType, ProfileLanguage, Resolution};
 
     #[test]
@@ -910,17 +923,18 @@ mod test {
     #[test]
     fn a_profile_that_allows_upgrades_wants_only_tiers_ranked_above_the_best_held_file() {
         let p = four_k_profile();
-        let admitted = |held: Vec<QualityTier>| {
-            let better = p
-                .best_held(held)
-                .map(|best| p.better_copy(best))
-                .expect("a held tier")
-                .expect("a better copy below the cutoff");
+        let admitted = |better: BetterCopy| {
             QualityTier::video_ladder()
                 .iter()
                 .copied()
                 .filter(|tier| better.admits(*tier))
                 .collect::<Vec<_>>()
+        };
+        let better_than = |held: Vec<QualityTier>| {
+            p.best_held(held)
+                .map(|best| p.better_copy(best))
+                .expect("a held tier")
+                .expect("a better copy below the cutoff")
         };
         assert_eq!(
             [
@@ -934,12 +948,18 @@ mod test {
                 ],
             ],
             [
-                admitted(vec![QualityTier::BluRay1080p, QualityTier::WebDl1080p]),
-                admitted(vec![QualityTier::WebDl1080p]),
-                admitted(vec![QualityTier::Unknown]),
+                admitted(better_than(vec![
+                    QualityTier::BluRay1080p,
+                    QualityTier::WebDl1080p,
+                ])),
+                admitted(better_than(vec![QualityTier::WebDl1080p])),
+                admitted(
+                    p.ranked_above(QualityTier::Unknown)
+                        .expect("every ranked tier is above an unranked one"),
+                ),
             ],
             "only the tiers the profile ranks above the best held file are a better copy; \
-             an unranked held tier ranks below every ranked one",
+             every ranked tier ranks above an unranked held tier",
         );
     }
 
@@ -980,6 +1000,20 @@ mod test {
             .map(|better| better.map(|_better| ())),
             "upgrades off, a held file at the cutoff and a held file the profile ranks first \
              each keep the held file",
+        );
+    }
+
+    #[test]
+    fn a_held_file_of_a_tier_the_profile_does_not_rank_takes_no_better_copy() {
+        let p = four_k_profile();
+        assert_eq!(
+            [Err(HeldStays::Unranked), Err(HeldStays::Unranked)],
+            [
+                p.better_copy(QualityTier::Unknown),
+                p.better_copy(QualityTier::WebDl480p)
+            ],
+            "neither an unclassified tier nor one the profile does not list is placed below \
+             a copy it ranks",
         );
     }
 
