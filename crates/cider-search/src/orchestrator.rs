@@ -334,8 +334,8 @@ impl SearchOrchestrator {
     /// de-duplicate, score, and rank the merged results.
     ///
     /// Copies of a release merge only within one protocol: a torrent and an NZB
-    /// of one title and size stay two results. Among equal scores a Usenet
-    /// release ranks first, then a torrent, then a Soulseek folder.
+    /// of one title and size stay two results. Equal scores rank as every
+    /// ranked list does, then by title.
     ///
     /// Category routing keeps only indexers whose `supported_categories()`
     /// intersect `query.categories`. Each routed indexer runs under its own
@@ -1946,24 +1946,6 @@ mod test {
             ],
         ),
         (
-            "Charlie.2024.720p.WEB-DL.x264-GRP",
-            100,
-            Some(50),
-            &[2],
-            1020,
-            [
-                ("age", 0),
-                ("disc_or_3d", 0),
-                ("group", 0),
-                ("language", 0),
-                ("prerelease", 0),
-                ("promo", 0),
-                ("seeders", 10),
-                ("source", 20),
-                ("tier", 990),
-            ],
-        ),
-        (
             "Echo.2024.1080p.WEB-DL.x264-GRP",
             100,
             None,
@@ -1997,6 +1979,24 @@ mod test {
                 ("seeders", 0),
                 ("source", 20),
                 ("tier", 1000),
+            ],
+        ),
+        (
+            "Charlie.2024.720p.WEB-DL.x264-GRP",
+            100,
+            Some(50),
+            &[2],
+            1020,
+            [
+                ("age", 0),
+                ("disc_or_3d", 0),
+                ("group", 0),
+                ("language", 0),
+                ("prerelease", 0),
+                ("promo", 0),
+                ("seeders", 10),
+                ("source", 20),
+                ("tier", 990),
             ],
         ),
         (
@@ -2110,6 +2110,48 @@ mod test {
         assert_eq!(
             expected, got,
             "a torrent-only search ranks exactly as pinned",
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_equal_score_puts_the_profiles_earlier_tier_then_the_original_clean_copy_first() {
+        let indexer = StubIndexer::healthy(
+            1,
+            vec![
+                usenet("Dune.2021.1080p.BluRay.x264-AAA", 100),
+                usenet("Dune.2021.2160p.WEB-DL.DDP5.1.Hindi.English-BBB", 100),
+                usenet("Dune.2021.2160p.WEBRip.x265-PSA", 100),
+                usenet("Dune.2021.2160p.WEB-DL.DDP5.1-CCC", 100),
+            ],
+        );
+        let four_k_first = vec![QualityTier::WebDl2160p, QualityTier::BluRay1080p];
+        let query = movies_query();
+        let query = SearchQuery {
+            profile: QualityProfile {
+                allowed: four_k_first.iter().copied().collect(),
+                preferred_order: four_k_first,
+                cutoff: QualityTier::WebDl2160p,
+                ..query.profile
+            },
+            ..query
+        };
+
+        let outcome = SearchOrchestrator::new(vec![indexer]).search(query).await;
+
+        assert_eq!(
+            vec![
+                ("Dune.2021.2160p.WEB-DL.DDP5.1-CCC", 1040),
+                ("Dune.2021.2160p.WEB-DL.DDP5.1.Hindi.English-BBB", 1040),
+                ("Dune.2021.2160p.WEBRip.x265-PSA", 1040),
+                ("Dune.2021.1080p.BluRay.x264-AAA", 1040),
+            ],
+            outcome
+                .ranked
+                .iter()
+                .map(|ranked| (ranked.release.title.as_str(), ranked.score.total))
+                .collect::<Vec<_>>(),
+            "at one score the profile's first tier leads, then a WEB-DL before a WEBRip, \
+             then a copy naming no second language",
         );
     }
 

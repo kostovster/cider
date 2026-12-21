@@ -611,6 +611,8 @@ mod tests {
             },
             source_signals: signals,
             imdb_id: None,
+            source: None,
+            languages: None,
             expected_audio_count: None,
             pack_files: None,
             track_file: None,

@@ -149,6 +149,15 @@ pub struct ReleaseLanguages {
     pub dubbed: bool,
 }
 
+impl ReleaseLanguages {
+    /// Whether the name states a second audio language: multiple or dual
+    /// audio, or two languages or more.
+    #[must_use]
+    pub fn names_a_second_language(&self) -> bool {
+        self.multi || 1 < self.audio.len()
+    }
+}
+
 /// The release language a quality profile admits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(
@@ -357,6 +366,33 @@ mod test {
         assert!(
             ENGLISH.admits(Some(&dub_with_english), None),
             "a dub that also lists an English track is admitted",
+        );
+    }
+
+    #[test]
+    fn a_name_stating_two_languages_or_multi_audio_states_a_second_language() {
+        let multi = ReleaseLanguages {
+            multi: true,
+            ..ReleaseLanguages::default()
+        };
+        let original = ReleaseLanguages {
+            original: true,
+            ..ReleaseLanguages::default()
+        };
+        assert_eq!(
+            [true, true, false, false, false, false],
+            [
+                audio(&[Language::English, Language::Hindi]),
+                multi,
+                ReleaseLanguages::default(),
+                audio(&[Language::English]),
+                audio(&[Language::Italian]),
+                original,
+            ]
+            .each_ref()
+            .map(ReleaseLanguages::names_a_second_language),
+            "two audio languages or a multi-audio marker state a second language; one \
+             language, an original-audio marker alone or no tag state none",
         );
     }
 
