@@ -19,6 +19,7 @@ use cider_core::{
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
 
+use crate::acquisition_routes::episode;
 use crate::calendar_routes::items;
 use crate::calendar_routes::view::CalendarItemView;
 use crate::config_routes::time::{self, parse_rfc3339};
@@ -602,6 +603,7 @@ pub async fn list_episodes(
         .await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
+    let seeking = episode::seeking_better_copies(&storage, id, &episodes, now).await?;
     Ok(Json(
         episodes
             .into_iter()
@@ -613,9 +615,10 @@ pub async fn list_episodes(
                     now,
                 )
                 .into();
+                let seeks_better_copy = seeking.contains(&row.episode.id);
                 let note = notes.get(&row.episode.id).copied();
                 let removal = removals.remove(&row.episode.id);
-                EpisodeView::from_with_file(row, state, note, removal)
+                EpisodeView::from_with_file(row, state, note, removal, seeks_better_copy)
             })
             .collect(),
     ))

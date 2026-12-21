@@ -358,6 +358,28 @@ describe("Series page", () => {
     expect(within(e5).getByRole("switch", { name: "Monitor E5" })).not.toBeChecked();
   });
 
+  it("notes an episode below its cutoff is looking for a better copy, on the desktop and the phone", async () => {
+    const seeking = MOBLAND.episodes.map((episode) =>
+      episode.id === 205
+        ? { ...episode, monitored: true, auto_unmonitored_at: null, seeks_better_copy: true }
+        : episode,
+    );
+    stubDesktop();
+    serveSeries({ episodes: seeking });
+    const desktop = renderAtRoute();
+    await screen.findByText("Birdland");
+    expect(within(episodeRow("E5")).getByText("Looking for a better copy")).toBeInTheDocument();
+    desktop.unmount();
+
+    vi.unstubAllGlobals();
+    serveSeries({ episodes: seeking });
+    renderAtRoute();
+    await screen.findByText("Birdland");
+    expect(episodeRow("E5")).toHaveTextContent(
+      /Available · \d{1,2} \w{3} · looking for a better copy · 2\.9 GB/,
+    );
+  });
+
   it("puts the state word, day and size on the second line of a phone episode row", async () => {
     serveSeries();
     renderAtRoute();

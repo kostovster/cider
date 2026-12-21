@@ -528,6 +528,10 @@ impl AcquisitionStatusView {
             .flatten();
         let schedule = facts.next_search(now);
         let verdict = verdict(facts, !held.is_empty(), backoff.is_some());
+        debug_assert_eq!(
+            verdict == AcquisitionVerdict::Upgrading,
+            facts.upgrading(now)
+        );
         Self {
             verdict,
             gates: held.into_iter().chain(backoff).collect(),
@@ -562,6 +566,13 @@ impl AcquisitionFacts {
     /// release or air gate holds the item.
     pub(crate) fn seeks_better_copy(&self) -> bool {
         self.better_copy_wanted() && self.upcoming.is_empty()
+    }
+
+    /// Whether the read answers `upgrading` as of `now`: the automatic search
+    /// takes up the search for a better copy when its turn comes, no gate,
+    /// open grab or failure backoff holding it.
+    pub(crate) fn upgrading(&self, now: Timestamp) -> bool {
+        self.seeks_better_copy() && !self.open_grab && backoff_gate(self.failures, now).is_none()
     }
 
     fn want(&self) -> Option<LeafWant> {

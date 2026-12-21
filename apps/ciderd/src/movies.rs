@@ -768,25 +768,11 @@ enum MovieWant {
 }
 
 impl MovieWant {
-    // A better-copy search keeps only the releases ranked above the held file;
-    // found releases none of which is leave every one refused.
+    // A better-copy search keeps only the releases ranked above the held file.
     fn narrowed(&self, releases: Vec<ReleaseView>) -> PlanOutcome {
         match self {
             Self::File => PlanOutcome::Releases(releases),
-            Self::BetterCopy { better, .. } => {
-                let candidates = releases.len();
-                let ranked_above: Vec<ReleaseView> = releases
-                    .into_iter()
-                    .filter(|release| {
-                        QualityTier::parse(&release.quality).is_some_and(|tier| better.admits(tier))
-                    })
-                    .collect();
-                if ranked_above.is_empty() && 0 < candidates {
-                    PlanOutcome::NoneAcceptable { candidates }
-                } else {
-                    PlanOutcome::Releases(ranked_above)
-                }
-            }
+            Self::BetterCopy { better, .. } => PlanOutcome::admitted_by(better, releases),
         }
     }
 }

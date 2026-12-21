@@ -49,11 +49,15 @@ export function isWanted(episode: Pick<EpisodeView, "monitored" | "state">): boo
 
 /**
  * The line under an episode's title on the wide layout: cleanup's removal after it was
- * watched ("Had WEB-DL 1080p · removed after watching"), or the cutoff its file
- * reached ("WEB-DL 1080p · cutoff reached, no longer monitored"); `null` otherwise.
+ * watched ("Had WEB-DL 1080p · removed after watching"), the cutoff its file
+ * reached ("WEB-DL 1080p · cutoff reached, no longer monitored"), or the search for a
+ * better copy ("Looking for a better copy"); `null` otherwise.
  */
 export function episodeNote(
-  episode: Pick<EpisodeView, "removed_after_watching" | "auto_unmonitored_at" | "quality">,
+  episode: Pick<
+    EpisodeView,
+    "removed_after_watching" | "auto_unmonitored_at" | "quality" | "seeks_better_copy"
+  >,
 ): string | null {
   const removal = episode.removed_after_watching;
   if (removal) {
@@ -66,7 +70,7 @@ export function episodeNote(
       ? `${qualityTierLabel(episode.quality)} · cutoff reached, no longer monitored`
       : "Cutoff reached, no longer monitored";
   }
-  return null;
+  return episode.seeks_better_copy ? "Looking for a better copy" : null;
 }
 
 /**

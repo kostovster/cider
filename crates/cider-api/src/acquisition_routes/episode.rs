@@ -6,9 +6,15 @@ use std::collections::HashSet;
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::error::CiderError;
-use cider_core::{EpisodeAiring, GrabTargetKind, SearchedItem, Sought};
+use cider_core::{
+    BetterCopy, Episode, EpisodeAiring, GrabTargetKind, QualityProfile, SearchCadence,
+    SearchedItem, SeasonAirDates, Series, Sought,
+};
+use cider_import::settle;
 use cider_search::AdapterCache;
-use cider_storage::{ActivitySubject, BlocklistEntry, RetryScope, Storage};
+use cider_storage::{
+    ActivitySubject, BlocklistEntry, ConsecutiveFailures, EpisodeWithFile, RetryScope, Storage,
+};
 use jiff::Timestamp;
 
 use crate::acquisition_routes::shared::{self, ItemRows};
@@ -58,7 +64,7 @@ async fn episode_status(
     let Some(series) = storage.series().by_id(series_id).await? else {
         return Err(CiderError::NotFound);
     };
-    let has_file = !storage.episode_files().for_episode(id).await?.is_empty();
+    let held = storage.episode_files().held_by_episodes(&[id]).await?;
     let open = storage
         .episode_history()
         .open_grabbed_episode_ids(series_id)
@@ -74,31 +80,37 @@ async fn episode_status(
         }
     };
     let airing = EpisodeAiring::new(episode.aired_at, season_first_aired);
-    let retries = storage
-        .grab_history()
-        .retries_owed(RetryScope::Series(series_id), now)
-        .await?;
-    let facts = AcquisitionFacts {
-        monitored: episode.monitored,
-        state: cider_core::episode_state(has_file, open, airing, now),
-        upcoming: AcquisitionGate::episode_airing(airing, now)
-            .into_iter()
-            .collect(),
-        open_grab: open,
-        in_flight: open && episode_in_flight(storage, clients, hub, series_id, id).await?,
-        better_copy: None,
-        optional_missing: 0,
-        failures: storage.episode_history().consecutive_failures(id).await?,
-        searched: SearchedItem {
-            last_search_at: storage.episodes().last_search_at(id).await?,
-            sought: Sought::Missing {
-                since: airing.missing_since(series.added_at),
-            },
-            owes_retry: retries.contains(&id),
-        },
-        scope_last_search_at: series.last_search_at,
-        cadence: shared::cadence(storage).await?,
+    let holding = if held.is_empty() {
+        Holding::Nothing {
+            owes_retry: storage
+                .grab_history()
+                .retries_owed(RetryScope::Series(series_id), now)
+                .await?
+                .contains(&id),
+        }
+    } else {
+        Holding::Files {
+            better_copy: settle::episode_better_copy(
+                &series_profile(storage, &series).await?,
+                &held,
+                id,
+            ),
+        }
     };
+    let facts = episode_facts(
+        &episode,
+        &series,
+        EpisodeRecords {
+            airing,
+            holding,
+            open,
+            in_flight: open && episode_in_flight(storage, clients, hub, series_id, id).await?,
+            failures: storage.episode_history().consecutive_failures(id).await?,
+            last_search_at: storage.episodes().last_search_at(id).await?,
+        },
+        shared::cadence(storage).await?,
+        now,
+    );
     let grabs = storage.grab_history().for_episode(id).await?;
     let covering: HashSet<&str> = grabs.iter().map(|grab| grab.release_id.as_str()).collect();
     let blocklisted: Vec<BlocklistEntry> = storage
@@ -152,25 +164,166 @@ async fn episode_in_flight(
     )
 }
 
+/// The monitored episodes of `episodes`, all of series `series_id`, whose
+/// search for a better copy the automatic search takes up when its daily turn
+/// comes: the ones whose acquisition read answers `upgrading`.
+///
+/// # Errors
+/// [`CiderError::NotFound`] when the series is gone while it holds files,
+/// [`CiderError::Internal`] when its quality profile is; a storage error
+/// otherwise.
+pub(crate) async fn seeking_better_copies(
+    storage: &Storage,
+    series_id: i64,
+    episodes: &[EpisodeWithFile],
+    now: Timestamp,
+) -> Result<HashSet<i64>, CiderError> {
+    let held_rows: Vec<&EpisodeWithFile> = episodes
+        .iter()
+        .filter(|row| row.episode.monitored && row.has_file)
+        .collect();
+    let held_ids: Vec<i64> = held_rows.iter().map(|row| row.episode.id).collect();
+    let held = storage.episode_files().held_by_episodes(&held_ids).await?;
+    if held.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let series = storage
+        .series()
+        .by_id(series_id)
+        .await?
+        .ok_or(CiderError::NotFound)?;
+    let profile = series_profile(storage, &series).await?;
+    let open: HashSet<i64> = storage
+        .episode_history()
+        .open_grabbed_episode_ids(series_id)
+        .await?
+        .into_iter()
+        .collect();
+    let stamps = storage.episodes().last_searched(series_id).await?;
+    let cadence = shared::cadence(storage).await?;
+    let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
+    let mut seeking = HashSet::new();
+    for row in held_rows {
+        let id = row.episode.id;
+        let facts = episode_facts(
+            &row.episode,
+            &series,
+            EpisodeRecords {
+                airing: air_dates.airing(row.episode.season_id, row.episode.aired_at),
+                holding: Holding::Files {
+                    better_copy: settle::episode_better_copy(&profile, &held, id),
+                },
+                open: open.contains(&id),
+                in_flight: false,
+                failures: storage.episode_history().consecutive_failures(id).await?,
+                last_search_at: stamps.get(&id).copied(),
+            },
+            cadence,
+            now,
+        );
+        if facts.upgrading(now) {
+            seeking.insert(id);
+        }
+    }
+    Ok(seeking)
+}
+
+// What the read knows of one episode beside its row and its series.
+struct EpisodeRecords {
+    airing: EpisodeAiring,
+    holding: Holding,
+    open: bool,
+    in_flight: bool,
+    failures: ConsecutiveFailures,
+    last_search_at: Option<Timestamp>,
+}
+
+// Files, with the better copy they may take, or none, owed a search at once
+// after a dead post or not.
+enum Holding {
+    Files { better_copy: Option<BetterCopy> },
+    Nothing { owes_retry: bool },
+}
+
+// An episode holding a file is sought only for a better copy, on the TV loop's
+// visit for better copies, which no series stamp holds back and no dead post
+// hurries.
+fn episode_facts(
+    episode: &Episode,
+    series: &Series,
+    records: EpisodeRecords,
+    cadence: SearchCadence,
+    now: Timestamp,
+) -> AcquisitionFacts {
+    let airing = records.airing;
+    let (has_file, better_copy, sought, owes_retry, scope_last_search_at) = match records.holding {
+        Holding::Files { better_copy } => (true, better_copy, Sought::BetterCopy, false, None),
+        Holding::Nothing { owes_retry } => (
+            false,
+            None,
+            Sought::Missing {
+                since: airing.missing_since(series.added_at),
+            },
+            owes_retry,
+            series.last_search_at,
+        ),
+    };
+    AcquisitionFacts {
+        monitored: episode.monitored,
+        state: cider_core::episode_state(has_file, records.open, airing, now),
+        upcoming: AcquisitionGate::episode_airing(airing, now)
+            .into_iter()
+            .collect(),
+        open_grab: records.open,
+        in_flight: records.in_flight,
+        better_copy,
+        optional_missing: 0,
+        failures: records.failures,
+        searched: SearchedItem {
+            last_search_at: records.last_search_at,
+            sought,
+            owes_retry,
+        },
+        scope_last_search_at,
+        cadence,
+    }
+}
+
+async fn series_profile(storage: &Storage, series: &Series) -> Result<QualityProfile, CiderError> {
+    storage
+        .quality_profiles()
+        .by_id(series.quality_profile_id)
+        .await?
+        .map(|record| record.profile)
+        .ok_or_else(|| {
+            CiderError::Internal(format!(
+                "series {} names quality profile {}, which does not exist",
+                series.id, series.quality_profile_id
+            ))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
     use cider_common::error::CiderError;
     use cider_common::rfc3339;
-    use cider_core::{EpisodeHistoryKind, GrabTargetKind, MediaType, SeriesStatus, TvdbId};
+    use cider_core::{
+        EpisodeHistoryKind, GrabTargetKind, MediaType, QualityTier, SeriesStatus, TvdbId,
+    };
     use cider_search::AdapterCache;
-    use cider_storage::test_util::{Placement, TestStorage, at, storage};
+    use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         ActivitySubject, GrabTarget, NewEpisode, NewEpisodeHistory, NewSeason, NewSeries, Storage,
         TargetSearchOutcome,
     };
 
     use super::episode_status;
-    use crate::acquisition_routes::fixtures::{HOUR, blocklist, grab};
+    use crate::acquisition_routes::fixtures::{HOUR, blocklist, dead_post, grab};
     use crate::acquisition_routes::view::{
         AcquisitionGate, AcquisitionStatusView, AcquisitionVerdict, BlocklistedReleaseView,
-        EpisodeSeasonView, FailedGrabView, LastSearchOutcomeView, SearchResultView,
+        EpisodeSeasonView, FailedGrabView, LastSearchOutcomeView, SearchResultView, SearchTierView,
     };
     use crate::ws::EventHub;
 
@@ -258,6 +411,148 @@ mod tests {
         )
         .await
         .expect("episode status")
+    }
+
+    // The episode holds a Blu-ray 1080p file, below the seeded TV profile's
+    // WEB-DL 1080p cutoff.
+    async fn hold_below_cutoff(storage: &Storage, episode_id: i64) {
+        let file = storage
+            .episode_files()
+            .create(&test_util::episode_file(
+                format!("/data/tv/Breaking Bad/Season 02/Breaking Bad - {episode_id}.mkv"),
+                900_000_000,
+                Some(QualityTier::BluRay1080p),
+                None,
+                at(HOUR),
+            ))
+            .await
+            .expect("the held file");
+        storage
+            .episode_files()
+            .attach(file.id, &[episode_id])
+            .await
+            .expect("the file backs the episode");
+    }
+
+    async fn schedule_of(
+        storage: &Storage,
+        id: i64,
+        now: i64,
+    ) -> (
+        AcquisitionVerdict,
+        Vec<AcquisitionGate>,
+        Option<String>,
+        Option<SearchTierView>,
+    ) {
+        let status = status_of(storage, id, now).await;
+        (
+            status.verdict,
+            status.gates,
+            status.next_search_at,
+            status.search_tier,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_below_its_cutoff_reads_upgrading() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (_series, _season, [episode, _sibling]) = series(&storage, HOUR).await;
+        hold_below_cutoff(&storage, episode).await;
+        storage
+            .episodes()
+            .mark_searched(&[episode], at(10 * HOUR))
+            .await
+            .expect("the better copy was searched at 10:00");
+
+        assert_eq!(
+            (
+                AcquisitionVerdict::Upgrading,
+                Vec::new(),
+                Some(rfc3339::print(at(34 * HOUR))),
+                Some(SearchTierView::Daily),
+            ),
+            schedule_of(&storage, episode, 13 * HOUR).await,
+            "an aired, monitored episode below its cutoff is upgrading, searched again a day \
+             after its last search",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_still_to_air_waits_for_its_air_date() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (_series, _season, [episode, _sibling]) = series(&storage, 100 * HOUR).await;
+        hold_below_cutoff(&storage, episode).await;
+
+        assert_eq!(
+            (
+                AcquisitionVerdict::Waiting,
+                vec![AcquisitionGate::NotAired {
+                    aired_at: rfc3339::print(at(100 * HOUR)),
+                }],
+                None,
+                None,
+            ),
+            schedule_of(&storage, episode, 13 * HOUR).await,
+            "a held episode a grab brought before it aired is not searched for a better copy \
+             until it airs",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_whose_better_copy_is_grabbed_waits_on_its_grab() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (series_id, _season, [episode, _sibling]) = series(&storage, HOUR).await;
+        hold_below_cutoff(&storage, episode).await;
+        let target = GrabTarget {
+            kind: GrabTargetKind::Series,
+            id: series_id,
+        };
+        let open = grab(&storage, "rid-better", target, 11 * HOUR, None).await;
+        covers(&storage, episode, open, 11 * HOUR).await;
+
+        assert_eq!(
+            (
+                AcquisitionVerdict::Waiting,
+                vec![AcquisitionGate::OpenGrab],
+                None,
+                None,
+            ),
+            schedule_of(&storage, episode, 13 * HOUR).await,
+            "an episode whose better copy is grabbed is not searched again while the grab is open",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dead_post_on_a_held_episodes_better_copy_owes_no_search_at_once() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (series_id, _season, [episode, _sibling]) = series(&storage, HOUR).await;
+        hold_below_cutoff(&storage, episode).await;
+        storage
+            .episodes()
+            .mark_searched(&[episode], at(10 * HOUR))
+            .await
+            .expect("the better copy was searched at 10:00");
+        dead_post(
+            &storage,
+            GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: series_id,
+            },
+            12 * HOUR,
+        )
+        .await;
+        covers(&storage, episode, 1, 10 * HOUR).await;
+
+        assert_eq!(
+            (
+                AcquisitionVerdict::Upgrading,
+                Vec::new(),
+                Some(rfc3339::print(at(34 * HOUR))),
+                Some(SearchTierView::Daily),
+            ),
+            schedule_of(&storage, episode, 13 * HOUR).await,
+            "a dead post on a held episode's better copy leaves it to its daily turn",
+        );
     }
 
     // A season pack's outcome is stored on the season, so an episode shows

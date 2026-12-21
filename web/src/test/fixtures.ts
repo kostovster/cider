@@ -530,6 +530,7 @@ export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeVi
     removed_after_watching: null,
     quality: null,
     season_id: 1,
+    seeks_better_copy: false,
     series_id: 1,
     size_bytes: null,
     title: "Good News About Hell",

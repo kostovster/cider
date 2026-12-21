@@ -10,7 +10,7 @@ use std::ops::Add;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use cider_core::{ImdbId, SearchTurn, SearchedItem};
+use cider_core::{BetterCopy, ImdbId, QualityTier, SearchTurn, SearchedItem};
 use cider_download::ReleaseUrlKind;
 use cider_parser::ParsedRelease;
 use cider_search::{Diagnosed, ReleaseView};
@@ -98,6 +98,23 @@ pub enum PlanOutcome {
         /// Releases the search found.
         candidates: usize,
     },
+}
+
+impl PlanOutcome {
+    /// The releases of `releases` whose tier `better` admits; every release
+    /// refused when some were found and `better` admits none.
+    pub fn admitted_by(better: &BetterCopy, releases: Vec<ReleaseView>) -> Self {
+        let candidates = releases.len();
+        let admitted: Vec<ReleaseView> = releases
+            .into_iter()
+            .filter(|release| is_better_copy(better, release))
+            .collect();
+        if admitted.is_empty() && 0 < candidates {
+            Self::NoneAcceptable { candidates }
+        } else {
+            Self::Releases(admitted)
+        }
+    }
 }
 
 /// One search tick's outcome, shared across every media leg.
@@ -331,6 +348,11 @@ pub trait MediaAcquisition: Send + Sync {
         end: &SearchEnd,
         at: Timestamp,
     ) -> Result<(), cider_import::ImportError>;
+}
+
+/// Whether `better` admits the tier `release` states.
+pub fn is_better_copy(better: &BetterCopy, release: &ReleaseView) -> bool {
+    QualityTier::parse(&release.quality).is_some_and(|tier| better.admits(tier))
 }
 
 // `n` as a stored count, saturating: no search returns `u32::MAX` releases, nor

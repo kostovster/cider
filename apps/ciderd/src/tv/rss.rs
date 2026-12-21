@@ -8,20 +8,21 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use cider_core::{
-    Episode, EpisodeHistoryKind, EpisodeIndex, GrabTargetKind, LibraryState, QualityProfile,
-    SEASON_PACK_MIN_EPISODES, SPAN_FALLBACK_EMPTY_CYCLES, SearchTurn, SearchedItem, SeasonAirDates,
-    SeasonNumbers, Series, Sought,
+    BetterCopy, Episode, EpisodeHistoryKind, EpisodeIndex, GrabTargetKind, LeafWant, LibraryState,
+    QualityProfile, SEASON_PACK_MIN_EPISODES, SPAN_FALLBACK_EMPTY_CYCLES, SearchTurn, SearchedItem,
+    SeasonAirDates, SeasonNumbers, Series, Sought,
 };
 use cider_download::{FileSelection, ReleaseUrlKind};
 use cider_events::{EpisodeGrabbed, Event, EventBus};
-use cider_import::ImportError;
+use cider_import::{ImportError, settle};
 use cider_search::{
     AdapterCache, Diagnosed, GrabRelease, IndexerFailures, PushRequest, PushTarget, ReleaseView,
     SearchService, SearchServiceError, SearchTarget,
 };
 use cider_storage::{
-    ActivitySubject, ConsecutiveFailures, EpisodeWithFile, GrabRecord, GrabTarget, IndexerRecord,
-    NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage, StorageError, WebhooksSettings,
+    ActivitySubject, ConsecutiveFailures, EpisodeWithFile, GrabClaim, GrabRecord, GrabTarget,
+    IndexerRecord, NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage, StorageError,
+    WebhooksSettings,
 };
 use tokio::sync::Notify;
 
@@ -31,7 +32,7 @@ use crate::acquire;
 use crate::acquire::engine;
 use crate::acquire::query::{self, AcquisitionQuery, SearchCategories};
 use crate::acquire::strategy::{
-    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    self, Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::acquire::{ClientRouter, StoredClients, VIDEO_TRANSPORTS};
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
@@ -59,9 +60,13 @@ pub async fn search_series_missing_now(
             return cider_api::SearchMissingSummary::errored();
         }
     };
+    let visit = SeriesVisit {
+        series: series.clone(),
+        seeking: Seeking::Missing,
+    };
     match engine::run_search_missing(
         &strategy,
-        series,
+        &visit,
         engine::advancing_from(now),
         SEARCH_MONITORED_BUDGET,
     )
@@ -213,13 +218,49 @@ impl SyncInputs {
     }
 }
 
-// `Ok(None)`: nothing to search, for want of a quality profile or of a wanted
-// episode; the manual picker and per-episode grab never come through here.
-async fn load_sync_inputs(
+// What one visit of a series seeks: its missing episodes, or copies better
+// than the files its held episodes keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seeking {
+    Missing,
+    BetterCopies,
+}
+
+#[derive(Debug)]
+struct SeriesVisit {
+    series: Series,
+    seeking: Seeking,
+}
+
+// The held episodes of a series the loop seeks a better copy of.
+struct HeldEpisodes {
+    profile: QualityProfile,
+    seasons: SeasonNumbers,
+    index: EpisodeIndex,
+    // Monitored, aired, holding a file and no open grab, each with the better
+    // copy the files backing it may take.
+    better: Vec<(Episode, BetterCopy)>,
+}
+
+impl HeldEpisodes {
+    fn improved_by(self, release: &ReleaseView) -> impl Iterator<Item = Episode> + use<'_> {
+        self.better
+            .into_iter()
+            .filter(|(_, better)| strategy::is_better_copy(better, release))
+            .map(|(episode, _)| episode)
+    }
+
+    fn seeks(&self, episode_id: i64, better: &BetterCopy) -> bool {
+        self.better
+            .iter()
+            .any(|(episode, sought)| episode.id == episode_id && sought == better)
+    }
+}
+
+async fn series_profile(
     storage: &Storage,
     series: &Series,
-    now: Timestamp,
-) -> Result<Option<SyncInputs>, ImportError> {
+) -> Result<Option<QualityProfile>, ImportError> {
     let Some(record) = storage
         .quality_profiles()
         .by_id(series.quality_profile_id)
@@ -232,7 +273,77 @@ async fn load_sync_inputs(
         );
         return Ok(None);
     };
-    let profile = record.profile;
+    Ok(Some(record.profile))
+}
+
+// `Ok(None)`: no better copy to seek, for want of a quality profile or of a
+// held episode that may take one.
+async fn load_better_copies(
+    storage: &Storage,
+    series: &Series,
+    now: Timestamp,
+) -> Result<Option<HeldEpisodes>, ImportError> {
+    let Some(profile) = series_profile(storage, series).await? else {
+        return Ok(None);
+    };
+    let episodes = storage
+        .episodes()
+        .by_series_with_file_presence(series.id)
+        .await?;
+    let held: Vec<i64> = episodes
+        .iter()
+        .filter(|row| row.episode.monitored && row.has_file)
+        .map(|row| row.episode.id)
+        .collect();
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let open: HashSet<i64> = storage
+        .episode_history()
+        .open_grabbed_episode_ids(series.id)
+        .await?
+        .into_iter()
+        .collect();
+    let files = storage.episode_files().held_by_episodes(&held).await?;
+    let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
+    let seasons = storage.seasons().numbers(series.id).await?;
+    let index = EpisodeIndex::of_series(&seasons, episodes.iter().map(|row| &row.episode));
+    let better: Vec<(Episode, BetterCopy)> = episodes
+        .into_iter()
+        .filter(|row| row.episode.monitored)
+        .filter_map(|row| {
+            let downloading = open.contains(&row.episode.id);
+            let airing = air_dates.airing(row.episode.season_id, row.episode.aired_at);
+            // An open grab, a better copy's included, is never joined by another,
+            // and an episode that has not aired is never searched.
+            let better = (!downloading && airing.has_aired(now))
+                .then(|| settle::episode_better_copy(&profile, &files, row.episode.id))
+                .flatten();
+            let state = cider_core::episode_state(row.has_file, downloading, airing, now);
+            match cider_core::leaf_want(state, better) {
+                Some(LeafWant::BetterCopy(better)) => Some((row.episode, better)),
+                Some(LeafWant::File) | None => None,
+            }
+        })
+        .collect();
+    Ok((!better.is_empty()).then_some(HeldEpisodes {
+        profile,
+        seasons,
+        index,
+        better,
+    }))
+}
+
+// `Ok(None)`: nothing to search, for want of a quality profile or of a wanted
+// episode; the manual picker and per-episode grab never come through here.
+async fn load_sync_inputs(
+    storage: &Storage,
+    series: &Series,
+    now: Timestamp,
+) -> Result<Option<SyncInputs>, ImportError> {
+    let Some(profile) = series_profile(storage, series).await? else {
+        return Ok(None);
+    };
     let episodes = storage
         .episodes()
         .by_series_with_file_presence(series.id)
@@ -362,27 +473,35 @@ fn episode_target(series: &Series, episode: &Episode) -> SearchTarget {
     acquisition::series_target(series, episode.title.clone())
 }
 
-async fn episode_coverage(
+// One rule for a missing episode's grab and a better copy's alike: the episode
+// and every sibling its release names (`is_sibling`) that is still missing, or
+// held and improved by this release. One left out would be searched on its own
+// and the same release pushed again for it.
+async fn episode_coverage<F>(
     storage: &Storage,
-    series_id: i64,
+    series: &Series,
     episode: Episode,
     season: u16,
-    index: &EpisodeIndex,
-    release_title: &str,
+    release: &ReleaseView,
     now: Timestamp,
-) -> Result<SeasonCoverage, StorageError> {
-    let named = acquisition::episodes_named(release_title, index);
-    let siblings = sibling_grab_coverage(storage, series_id, now, |sibling| {
-        sibling.id != episode.id
-            && sibling.season_id == episode.season_id
-            && named
-                .as_ref()
-                .is_some_and(|named| named.episodes().contains(&sibling.number))
-    })
-    .await?;
+    is_sibling: F,
+) -> Result<SeasonCoverage, ImportError>
+where
+    F: Fn(&Episode) -> bool + Copy + Send + Sync,
+{
+    let missing = sibling_grab_coverage(storage, series.id, now, is_sibling).await?;
+    let improved: Vec<Episode> = load_better_copies(storage, series, now)
+        .await?
+        .into_iter()
+        .flat_map(|held| held.improved_by(release))
+        .filter(is_sibling)
+        .collect();
     Ok(SeasonCoverage::one(
         season,
-        std::iter::once(episode).chain(siblings).collect(),
+        std::iter::once(episode)
+            .chain(missing)
+            .chain(improved)
+            .collect(),
     ))
 }
 
@@ -517,20 +636,25 @@ impl SeasonCoverage {
     }
 }
 
-async fn span_coverage(
+async fn span_coverage<F>(
     storage: &Storage,
     series_id: i64,
     release_title: &str,
     now: Timestamp,
-) -> Result<Option<SeasonCoverage>, StorageError> {
+    may_cover: F,
+) -> Result<Option<SeasonCoverage>, StorageError>
+where
+    F: Fn(&Episode) -> bool + Send + Sync,
+{
     match cider_parser::season_span_of(release_title) {
         None => Ok(None),
         Some(span) => {
             let numbers = storage.seasons().numbers(series_id).await?;
             let episodes = sibling_grab_coverage(storage, series_id, now, |episode| {
-                numbers
-                    .number_of(episode.season_id)
-                    .is_some_and(|season| span.covers(season))
+                may_cover(episode)
+                    && numbers
+                        .number_of(episode.season_id)
+                        .is_some_and(|season| span.covers(season))
             })
             .await?;
             Ok(Some(SeasonCoverage::by_season(&numbers, episodes)))
@@ -641,6 +765,35 @@ pub(in crate::tv) async fn release_coverage(
     }
 }
 
+// The claims on every episode `release_title` names but the `planned` ones, which
+// the engine claimed, and the episodes another run is grabbing, left to that run.
+// Taken before the grab's coverage reads the open grabs: a grab another run
+// recorded before giving up its claim is then always read.
+async fn claim_siblings<'storage>(
+    storage: &'storage Storage,
+    kind: &'static str,
+    series_id: i64,
+    release_title: &str,
+    planned: &[i64],
+) -> Result<(HashMap<i64, GrabClaim<'storage>>, HashSet<i64>), StorageError> {
+    let named = release_coverage(storage, series_id, release_title).await?;
+    let mut claims = HashMap::new();
+    let mut left = HashSet::new();
+    for id in named.iter().flat_map(SeasonCoverage::ids) {
+        if !planned.contains(&id) {
+            match storage.claim_grab(kind, &[id]) {
+                Some(claim) => {
+                    claims.insert(id, claim);
+                }
+                None => {
+                    left.insert(id);
+                }
+            }
+        }
+    }
+    Ok((claims, left))
+}
+
 struct TvAcquisition<'a> {
     storage: &'a Storage,
     adapter_cache: &'a AdapterCache,
@@ -652,6 +805,10 @@ struct TvAcquisition<'a> {
     // together weigh on its empty count, `None` once one neither found nothing
     // nor found no source. The end of the series' visit weighs them.
     season_searches: Mutex<HashMap<i64, Option<SearchCycle>>>,
+    // The episodes the latest grab's release names that another run was
+    // grabbing: a failure of that grab is not theirs. Shared with the grab's
+    // own task, which outlives the call that started it.
+    left_to_other_runs: Arc<Mutex<HashSet<i64>>>,
 }
 
 impl<'a> TvAcquisition<'a> {
@@ -669,6 +826,7 @@ impl<'a> TvAcquisition<'a> {
             router,
             indexers,
             season_searches: Mutex::new(HashMap::new()),
+            left_to_other_runs: Arc::default(),
         })
     }
 
@@ -810,189 +968,12 @@ impl<'a> TvAcquisition<'a> {
             failures: found.failures,
         })
     }
-}
 
-// One grabbable TV sub-scope: a season pack (planned first, covering the
-// season's missing episodes), the series' span search (planned next) or a
-// single missing episode.
-#[derive(Clone)]
-enum TvSub {
-    // A season searched as one pack; `covered` is every missing episode the
-    // one grab fans out onto.
-    Pack {
-        series: Arc<Series>,
-        season: u16,
-        covered: Vec<Episode>,
-        profile: QualityProfile,
-        searched: Vec<SearchedItem>,
-    },
-    // `covered` is the searched seasons' missing episodes; the grab covers
-    // every still-wanted episode of every season the chosen release spans.
-    Span {
-        series: Arc<Series>,
-        seasons: Vec<u16>,
-        covered: Vec<Episode>,
-        profile: QualityProfile,
-        searched: Vec<SearchedItem>,
-    },
-    Episode {
-        series: Arc<Series>,
-        index: Arc<EpisodeIndex>,
-        episode: Episode,
-        season: u16,
-        profile: QualityProfile,
-        searched: SearchedItem,
-    },
-}
-
-impl TvSub {
-    fn series(&self) -> &Series {
-        match self {
-            Self::Pack { series, .. }
-            | Self::Span { series, .. }
-            | Self::Episode { series, .. } => series,
-        }
-    }
-
-    fn query(&self) -> AcquisitionQuery {
-        match self {
-            Self::Pack { series, season, .. } => {
-                season_pack_query(&series.title, *season, TvQueryForm::Loop)
-            }
-            Self::Span { series, .. } => acquisition::bare_query(&series.title),
-            Self::Episode {
-                series,
-                episode,
-                season,
-                ..
-            } => episode_query(&series.title, *season, episode.number, TvQueryForm::Loop),
-        }
-    }
-
-    fn tv_match(&self) -> TvMatch<'_> {
-        match self {
-            Self::Pack { series, season, .. } => TvMatch::SeasonPack {
-                series: series.titled(),
-                season: *season,
-            },
-            Self::Span {
-                series, seasons, ..
-            } => TvMatch::Span {
-                series: series.titled(),
-                seasons,
-            },
-            Self::Episode {
-                series,
-                index,
-                episode,
-                season,
-                ..
-            } => TvMatch::Episode {
-                series: series.titled(),
-                index,
-                season: *season,
-                episode: episode.number,
-            },
-        }
-    }
-}
-
-#[async_trait]
-impl MediaAcquisition for TvAcquisition<'_> {
-    type Scope = Series;
-    type SubScope = TvSub;
-
-    fn loop_kind(&self) -> &'static str {
-        "tv"
-    }
-
-    fn tick_cap(&self) -> Option<NonZeroUsize> {
-        None
-    }
-
-    async fn asks_a_source(&self) -> Result<bool, ImportError> {
-        Ok(!self.indexers.is_empty())
-    }
-
-    fn storage(&self) -> &Storage {
-        self.storage
-    }
-
-    async fn scopes(&self, _now: Timestamp) -> Result<Vec<Series>, ImportError> {
-        Ok(self.storage.series().list_monitored().await?)
-    }
-
-    fn last_search_at(&self, scope: &Series) -> Option<Timestamp> {
-        scope.last_search_at
-    }
-
-    async fn owes_retry(&self, scope: &Series, now: Timestamp) -> Result<bool, ImportError> {
-        self.storage
-            .grab_history()
-            .retries_owed(RetryScope::Series(scope.id), now)
-            .await
-            .map(|owed| !owed.is_empty())
-            .map_err(ImportError::from)
-    }
-
-    async fn mark_searched(
+    async fn plan_missing(
         &self,
         scope: &Series,
-        turn: SearchTurn,
         now: Timestamp,
-    ) -> Result<(), ImportError> {
-        let mut weighed: BTreeMap<SearchCycle, Vec<i64>> = BTreeMap::new();
-        for (season_id, cycle) in self
-            .season_searches
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain()
-        {
-            if let Some(cycle) = cycle {
-                weighed.entry(cycle).or_default().push(season_id);
-            }
-        }
-        match turn {
-            SearchTurn::Scheduled => self.storage.series().mark_searched(scope.id, now).await?,
-            // A stamp here would hold back the episodes this visit did not search.
-            SearchTurn::OutOfTurn => {}
-        }
-        // The engine reads an error here as a failed `last_search_at` stamp, so
-        // a failed count is logged as what it is.
-        for (cycle, seasons) in weighed {
-            if let Err(err) = self
-                .storage
-                .seasons()
-                .note_search_cycle(&seasons, cycle)
-                .await
-            {
-                tracing::warn!(series_id = scope.id, seasons = ?seasons, error = %err, "tv acquisition could not count the series' empty season searches");
-            }
-        }
-        Ok(())
-    }
-
-    fn searched_items(&self, sub: &TvSub, _now: Timestamp) -> Vec<SearchedItem> {
-        match sub {
-            TvSub::Pack { searched, .. } | TvSub::Span { searched, .. } => searched.clone(),
-            TvSub::Episode { searched, .. } => vec![*searched],
-        }
-    }
-
-    async fn mark_sub_searched(&self, sub: &TvSub, now: Timestamp) -> Result<(), ImportError> {
-        self.storage
-            .episodes()
-            .mark_searched(&self.covered(sub), now)
-            .await?;
-        Ok(())
-    }
-
-    async fn plan(&self, scope: &Series, now: Timestamp) -> Result<Vec<TvSub>, ImportError> {
-        // No enabled TV indexer → nothing to search: an empty plan, so no episode
-        // is ever considered and the tick's `considered` stays 0.
-        if self.indexers.is_empty() {
-            return Ok(Vec::new());
-        }
+    ) -> Result<Vec<TvSub>, ImportError> {
         let Some(inputs) = load_sync_inputs(self.storage, scope, now).await? else {
             return Ok(Vec::new());
         };
@@ -1066,12 +1047,314 @@ impl MediaAcquisition for TvAcquisition<'_> {
         Ok(subs)
     }
 
+    // One sub-scope per held episode, each searched for its better copy alone:
+    // no season pack or span is built for a better copy.
+    async fn plan_better_copies(
+        &self,
+        scope: &Series,
+        now: Timestamp,
+    ) -> Result<Vec<TvSub>, ImportError> {
+        let Some(HeldEpisodes {
+            profile,
+            seasons,
+            index,
+            better,
+        }) = load_better_copies(self.storage, scope, now).await?
+        else {
+            return Ok(Vec::new());
+        };
+        let stamps = self.storage.episodes().last_searched(scope.id).await?;
+        let series = Arc::new(scope.clone());
+        let index = Arc::new(index);
+        let mut subs: Vec<TvSub> = Vec::new();
+        for (episode, better) in better {
+            let Some(season) = seasons.number_of(episode.season_id) else {
+                continue;
+            };
+            let grabbed = self
+                .storage
+                .grab_history()
+                .for_episode(episode.id)
+                .await?
+                .into_iter()
+                .map(|grab| grab.release_id)
+                .collect();
+            subs.push(TvSub::Upgrade {
+                series: Arc::clone(&series),
+                index: Arc::clone(&index),
+                // A held episode is owed no search at once, so a dead post on
+                // its better copy's grab leaves it to its daily turn.
+                searched: SearchedItem {
+                    last_search_at: stamps.get(&episode.id).copied(),
+                    sought: Sought::BetterCopy,
+                    owes_retry: false,
+                },
+                episode,
+                season,
+                profile: profile.clone(),
+                better,
+                grabbed,
+            });
+        }
+        Ok(subs)
+    }
+}
+
+// One grabbable TV sub-scope: a season pack (planned first, covering the
+// season's missing episodes), the series' span search (planned next), a
+// single missing episode, or, on a visit of its own, a held episode's better
+// copy.
+#[derive(Clone)]
+enum TvSub {
+    // A season searched as one pack; `covered` is every missing episode the
+    // one grab fans out onto.
+    Pack {
+        series: Arc<Series>,
+        season: u16,
+        covered: Vec<Episode>,
+        profile: QualityProfile,
+        searched: Vec<SearchedItem>,
+    },
+    // `covered` is the searched seasons' missing episodes; the grab covers
+    // every still-wanted episode of every season the chosen release spans.
+    Span {
+        series: Arc<Series>,
+        seasons: Vec<u16>,
+        covered: Vec<Episode>,
+        profile: QualityProfile,
+        searched: Vec<SearchedItem>,
+    },
+    Episode {
+        series: Arc<Series>,
+        index: Arc<EpisodeIndex>,
+        episode: Episode,
+        season: u16,
+        profile: QualityProfile,
+        searched: SearchedItem,
+    },
+    // `grabbed` holds the release ids of every grab that covered the episode.
+    Upgrade {
+        series: Arc<Series>,
+        index: Arc<EpisodeIndex>,
+        episode: Episode,
+        season: u16,
+        profile: QualityProfile,
+        better: BetterCopy,
+        grabbed: HashSet<String>,
+        searched: SearchedItem,
+    },
+}
+
+impl TvSub {
+    fn series(&self) -> &Series {
+        match self {
+            Self::Pack { series, .. }
+            | Self::Span { series, .. }
+            | Self::Episode { series, .. }
+            | Self::Upgrade { series, .. } => series,
+        }
+    }
+
+    fn query(&self) -> AcquisitionQuery {
+        match self {
+            Self::Pack { series, season, .. } => {
+                season_pack_query(&series.title, *season, TvQueryForm::Loop)
+            }
+            Self::Span { series, .. } => acquisition::bare_query(&series.title),
+            Self::Episode {
+                series,
+                episode,
+                season,
+                ..
+            }
+            | Self::Upgrade {
+                series,
+                episode,
+                season,
+                ..
+            } => episode_query(&series.title, *season, episode.number, TvQueryForm::Loop),
+        }
+    }
+
+    fn tv_match(&self) -> TvMatch<'_> {
+        match self {
+            Self::Pack { series, season, .. } => TvMatch::SeasonPack {
+                series: series.titled(),
+                season: *season,
+            },
+            Self::Span {
+                series, seasons, ..
+            } => TvMatch::Span {
+                series: series.titled(),
+                seasons,
+            },
+            Self::Episode {
+                series,
+                index,
+                episode,
+                season,
+                ..
+            }
+            | Self::Upgrade {
+                series,
+                index,
+                episode,
+                season,
+                ..
+            } => TvMatch::Episode {
+                series: series.titled(),
+                index,
+                season: *season,
+                episode: episode.number,
+            },
+        }
+    }
+}
+
+#[async_trait]
+impl MediaAcquisition for TvAcquisition<'_> {
+    type Scope = SeriesVisit;
+    type SubScope = TvSub;
+
+    fn loop_kind(&self) -> &'static str {
+        "tv"
+    }
+
+    fn tick_cap(&self) -> Option<NonZeroUsize> {
+        None
+    }
+
+    async fn asks_a_source(&self) -> Result<bool, ImportError> {
+        Ok(!self.indexers.is_empty())
+    }
+
+    fn storage(&self) -> &Storage {
+        self.storage
+    }
+
+    // Every series' missing episodes come before any better copy, so a
+    // source's allowance goes to them first.
+    async fn scopes(&self, _now: Timestamp) -> Result<Vec<SeriesVisit>, ImportError> {
+        let monitored = self.storage.series().list_monitored().await?;
+        Ok([Seeking::Missing, Seeking::BetterCopies]
+            .into_iter()
+            .flat_map(|seeking| {
+                monitored.iter().map(move |series| SeriesVisit {
+                    series: series.clone(),
+                    seeking,
+                })
+            })
+            .collect())
+    }
+
+    // Each held episode keeps its own daily turn, so the series' stamp holds no
+    // better copy back.
+    fn last_search_at(&self, scope: &SeriesVisit) -> Option<Timestamp> {
+        match scope.seeking {
+            Seeking::Missing => scope.series.last_search_at,
+            Seeking::BetterCopies => None,
+        }
+    }
+
+    // An episode holding a file is owed no search at once: a dead post on its
+    // better copy's grab leaves it to its daily turn.
+    async fn owes_retry(&self, scope: &SeriesVisit, now: Timestamp) -> Result<bool, ImportError> {
+        if scope.seeking == Seeking::BetterCopies {
+            return Ok(false);
+        }
+        let owed = self
+            .storage
+            .grab_history()
+            .retries_owed(RetryScope::Series(scope.series.id), now)
+            .await?;
+        let mut file_less = false;
+        for episode_id in owed {
+            file_less = file_less
+                || self
+                    .storage
+                    .episode_files()
+                    .for_episode(episode_id)
+                    .await?
+                    .is_empty();
+        }
+        Ok(file_less)
+    }
+
+    async fn mark_searched(
+        &self,
+        scope: &SeriesVisit,
+        turn: SearchTurn,
+        now: Timestamp,
+    ) -> Result<(), ImportError> {
+        let mut weighed: BTreeMap<SearchCycle, Vec<i64>> = BTreeMap::new();
+        for (season_id, cycle) in self
+            .season_searches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+        {
+            if let Some(cycle) = cycle {
+                weighed.entry(cycle).or_default().push(season_id);
+            }
+        }
+        let series_id = scope.series.id;
+        match (scope.seeking, turn) {
+            (Seeking::Missing, SearchTurn::Scheduled) => {
+                self.storage.series().mark_searched(series_id, now).await?;
+            }
+            // A stamp here would hold back the episodes this visit did not
+            // search: those owed no search at once, or, after a better-copy
+            // visit, one that aired since.
+            (Seeking::Missing, SearchTurn::OutOfTurn) | (Seeking::BetterCopies, _) => {}
+        }
+        // The engine reads an error here as a failed `last_search_at` stamp, so
+        // a failed count is logged as what it is.
+        for (cycle, seasons) in weighed {
+            if let Err(err) = self
+                .storage
+                .seasons()
+                .note_search_cycle(&seasons, cycle)
+                .await
+            {
+                tracing::warn!(series_id, seasons = ?seasons, error = %err, "tv acquisition could not count the series' empty season searches");
+            }
+        }
+        Ok(())
+    }
+
+    fn searched_items(&self, sub: &TvSub, _now: Timestamp) -> Vec<SearchedItem> {
+        match sub {
+            TvSub::Pack { searched, .. } | TvSub::Span { searched, .. } => searched.clone(),
+            TvSub::Episode { searched, .. } | TvSub::Upgrade { searched, .. } => vec![*searched],
+        }
+    }
+
+    async fn mark_sub_searched(&self, sub: &TvSub, now: Timestamp) -> Result<(), ImportError> {
+        self.storage
+            .episodes()
+            .mark_searched(&self.covered(sub), now)
+            .await?;
+        Ok(())
+    }
+
+    async fn plan(&self, scope: &SeriesVisit, now: Timestamp) -> Result<Vec<TvSub>, ImportError> {
+        // No enabled TV indexer → nothing to search: an empty plan, so no episode
+        // is ever considered and the tick's `considered` stays 0.
+        if self.indexers.is_empty() {
+            return Ok(Vec::new());
+        }
+        match scope.seeking {
+            Seeking::Missing => self.plan_missing(&scope.series, now).await,
+            Seeking::BetterCopies => self.plan_better_copies(&scope.series, now).await,
+        }
+    }
+
     fn covered(&self, sub: &TvSub) -> Vec<i64> {
         match sub {
             TvSub::Pack { covered, .. } | TvSub::Span { covered, .. } => {
                 covered.iter().map(|episode| episode.id).collect()
             }
-            TvSub::Episode { episode, .. } => vec![episode.id],
+            TvSub::Episode { episode, .. } | TvSub::Upgrade { episode, .. } => vec![episode.id],
         }
     }
 
@@ -1106,6 +1389,15 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 "{} S{season:02}E{:02} (series #{})",
                 series.title, episode.number, series.id
             ),
+            TvSub::Upgrade {
+                series,
+                episode,
+                season,
+                ..
+            } => format!(
+                "{} S{season:02}E{:02} better copy (series #{})",
+                series.title, episode.number, series.id
+            ),
         }
     }
 
@@ -1122,8 +1414,13 @@ impl MediaAcquisition for TvAcquisition<'_> {
         matches(&sub.tv_match(), candidate)
     }
 
-    fn already_judged(&self, _sub: &TvSub, _release: &ReleaseView) -> bool {
-        false
+    // A better copy's search never grabs a release the episode was grabbed with
+    // before, whatever became of that grab.
+    fn already_judged(&self, sub: &TvSub, release: &ReleaseView) -> bool {
+        match sub {
+            TvSub::Upgrade { grabbed, .. } => grabbed.contains(&release.release_id),
+            TvSub::Pack { .. } | TvSub::Span { .. } | TvSub::Episode { .. } => false,
+        }
     }
 
     async fn accepts_any(&self, kind: ReleaseUrlKind) -> Result<bool, ImportError> {
@@ -1137,25 +1434,41 @@ impl MediaAcquisition for TvAcquisition<'_> {
         // Re-read through the planner's own predicates, not a plan-time snapshot:
         // asked again right before the grab, so a season or episode unmonitored,
         // filed or grabbed during its search (an earlier sub-scope of this tick
-        // included) is left.
-        let inputs = load_sync_inputs(self.storage, sub.series(), now).await?;
-        Ok(inputs.is_some_and(|inputs| match sub {
-            TvSub::Pack { season, .. } => inputs
-                .pack_seasons(now)
-                .iter()
-                .any(|(number, _)| number == season),
-            TvSub::Span { seasons, .. } => inputs
-                .span_seasons(now)
-                .iter()
-                .any(|season| seasons.contains(&season.number)),
-            TvSub::Episode { episode, .. } => inputs.wants_episode(episode.id),
-        }))
+        // included) is left. A better copy is wanted while that same copy is
+        // still sought: a file that landed or a grab that started leaves it.
+        let series = sub.series();
+        Ok(match sub {
+            TvSub::Upgrade {
+                episode, better, ..
+            } => load_better_copies(self.storage, series, now)
+                .await?
+                .is_some_and(|held| held.seeks(episode.id, better)),
+            TvSub::Pack { season, .. } => load_sync_inputs(self.storage, series, now)
+                .await?
+                .is_some_and(|inputs| {
+                    inputs
+                        .pack_seasons(now)
+                        .iter()
+                        .any(|(number, _)| number == season)
+                }),
+            TvSub::Span { seasons, .. } => load_sync_inputs(self.storage, series, now)
+                .await?
+                .is_some_and(|inputs| {
+                    inputs
+                        .span_seasons(now)
+                        .iter()
+                        .any(|season| seasons.contains(&season.number))
+                }),
+            TvSub::Episode { episode, .. } => load_sync_inputs(self.storage, series, now)
+                .await?
+                .is_some_and(|inputs| inputs.wants_episode(episode.id)),
+        })
     }
 
     async fn failure_history(&self, sub: &TvSub) -> Result<ConsecutiveFailures, ImportError> {
         match sub {
             // A single episode reads its own consecutive-failure streak.
-            TvSub::Episode { episode, .. } => self
+            TvSub::Episode { episode, .. } | TvSub::Upgrade { episode, .. } => self
                 .storage
                 .episode_history()
                 .consecutive_failures(episode.id)
@@ -1225,6 +1538,12 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 episode,
                 profile,
                 ..
+            }
+            | TvSub::Upgrade {
+                series,
+                episode,
+                profile,
+                ..
             } => self
                 .search_episode_across_indexers(
                     &query,
@@ -1240,8 +1559,16 @@ impl MediaAcquisition for TvAcquisition<'_> {
             .sitting_out(&SearchCategories::TV.set())
             .await
             .map_err(acquire::map_search_error)?;
+        // A better copy's search keeps only the releases ranked above the held
+        // files.
+        let value = match sub {
+            TvSub::Upgrade { better, .. } => PlanOutcome::admitted_by(better, found.value),
+            TvSub::Pack { .. } | TvSub::Span { .. } | TvSub::Episode { .. } => {
+                PlanOutcome::Releases(found.value)
+            }
+        };
         Ok(Diagnosed {
-            value: PlanOutcome::Releases(found.value),
+            value,
             unmatched: found.unmatched,
             failures: found.failures.merge(sat_out),
         })
@@ -1257,11 +1584,23 @@ impl MediaAcquisition for TvAcquisition<'_> {
         let events = self.events.clone();
         let adapter_cache = self.adapter_cache.clone();
         let router = Arc::clone(&self.router);
+        let kind = self.loop_kind();
+        let planned = self.covered(sub);
+        let left_to_other_runs = Arc::clone(&self.left_to_other_runs);
         let sub = sub.clone();
         let release = release.clone();
         acquire::run_detached(async move {
+            let series_id = sub.series().id;
+            let (mut claims, left) =
+                claim_siblings(&storage, kind, series_id, &release.title, &planned).await?;
+            *left_to_other_runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = left;
             // A span covers every season it names whichever pass takes it, so no later pass grabs it again for one of them.
-            let spanned = span_coverage(&storage, sub.series().id, &release.title, now).await?;
+            let spanned = span_coverage(&storage, series_id, &release.title, now, |episode| {
+                planned.contains(&episode.id) || claims.contains_key(&episode.id)
+            })
+            .await?;
             let (series, coverage) = match (sub, spanned) {
                 (
                     TvSub::Pack { series, .. }
@@ -1281,21 +1620,29 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 (
                     TvSub::Episode {
                         series,
-                        index,
                         episode,
                         season,
                         ..
                     },
                     None,
+                )
+                | (
+                    TvSub::Upgrade {
+                        series,
+                        episode,
+                        season,
+                        ..
+                    },
+                    _,
                 ) => {
                     let coverage = episode_coverage(
                         &storage,
-                        series.id,
+                        &series,
                         episode,
                         season,
-                        &index,
-                        &release.title,
+                        &release,
                         now,
+                        |sibling| claims.contains_key(&sibling.id),
                     )
                     .await?;
                     (series, coverage)
@@ -1304,7 +1651,9 @@ impl MediaAcquisition for TvAcquisition<'_> {
                     unreachable!("invariant: the span pass accepts only a release reading a span")
                 }
             };
-            grab_series_release(
+            let covered = coverage.ids();
+            claims.retain(|id, _claim| covered.contains(id));
+            let grabbed = grab_series_release(
                 &storage,
                 &events,
                 &adapter_cache,
@@ -1315,7 +1664,9 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 Some(coverage),
             )
             .await
-            .map(drop)
+            .map(drop);
+            drop(claims);
+            grabbed
         })
         .await
     }
@@ -1327,14 +1678,32 @@ impl MediaAcquisition for TvAcquisition<'_> {
         now: Timestamp,
     ) -> Result<(), ImportError> {
         // Mirror the reconciler's series arm (`record_child_failures`): one
-        // `Failed` episode_history row per covered episode at `now`, so each
-        // episode's `consecutive_failures` (and the pack's aggregate over them)
-        // damps the target via the backoff. The rows go where the grab's
-        // coverage would have: for a release reading a season span, every
-        // still-wanted episode with no open grab of each season it spans.
-        let failed = span_coverage(self.storage, sub.series().id, &release.title, now)
-            .await?
-            .map_or_else(|| self.covered(sub), |coverage| coverage.ids());
+        // `Failed` episode_history row per episode at `now`, so each episode's
+        // `consecutive_failures` (and the pack's aggregate over them) damps the
+        // target via the backoff. For a release reading a season span they go to
+        // the episodes its grab covered: every still-wanted one with no open
+        // grab of each season it spans, but those left to another run. For any
+        // other they go to the search's own episodes alone, also when the grab
+        // would have covered a sibling the release names.
+        let failed = match sub {
+            TvSub::Upgrade { .. } => self.covered(sub),
+            TvSub::Pack { .. } | TvSub::Span { .. } | TvSub::Episode { .. } => {
+                let left = self
+                    .left_to_other_runs
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                span_coverage(
+                    self.storage,
+                    sub.series().id,
+                    &release.title,
+                    now,
+                    |episode| !left.contains(&episode.id),
+                )
+                .await?
+                .map_or_else(|| self.covered(sub), |coverage| coverage.ids())
+            }
+        };
         for episode_id in failed {
             self.storage
                 .episode_history()
@@ -1383,6 +1752,9 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 covered.iter().map(|episode| episode.season_id).collect()
             }
             TvSub::Episode { episode, .. } => BTreeSet::from([episode.season_id]),
+            // A better copy's search counts no empty cycle for its season, which
+            // weighs only the searches for its missing episodes.
+            TvSub::Upgrade { .. } => BTreeSet::new(),
         };
         {
             let mut searches = self
@@ -1406,7 +1778,9 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 .into_iter()
                 .map(ActivitySubject::Season)
                 .collect(),
-            TvSub::Episode { episode, .. } => vec![ActivitySubject::Episode(episode.id)],
+            TvSub::Episode { episode, .. } | TvSub::Upgrade { episode, .. } => {
+                vec![ActivitySubject::Episode(episode.id)]
+            }
         };
         for subject in subjects {
             self.storage
@@ -1433,6 +1807,9 @@ mod test {
     use jiff::tz::TimeZone;
     use jiff::{SignedDuration, Timestamp};
 
+    use cider_api::acquisition_routes::view::{
+        AcquisitionGate, AcquisitionStatusView, AcquisitionVerdict,
+    };
     use cider_core::{
         Episode, EpisodeHistoryKind, GrabStatus, GrabTargetKind, IndexerAuth, Language,
         LanguageCode, MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol,
@@ -1465,8 +1842,8 @@ mod test {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        SeasonCoverage, TvAcquisition, TvMatch, TvSub, episode_target, grab_series_release,
-        rss_sync_once, rss_sync_tick, season_target,
+        SeasonCoverage, Seeking, SeriesVisit, TvAcquisition, TvMatch, TvSub, episode_target,
+        grab_series_release, rss_sync_once, rss_sync_tick, season_target,
     };
     use crate::acquire::shared::test::{
         ALWAYS_BLOCKED_CLIENT_URL, Held, SOULSEEK_URL, held_response, qbit_adds, recorded_clients,
@@ -1485,6 +1862,12 @@ mod test {
     const RELEASE_MAGNET: &str = "magnet:?xt=urn:btih:bb03e07deadbeefcafef00dba5eba11feedfaced";
     const SEASON_PACK_TITLE: &str = "Breaking.Bad.S03.1080p.WEB-DL.x264-FLUX";
     const OTHER_MAGNET: &str = "magnet:?xt=urn:btih:0therdeadbeefcafef00dba5eba11feedfacedd";
+    const UHD_EPISODE: &str = "Breaking.Bad.S03E07.2160p.WEB-DL.x265-FLUX";
+    const UHD_MAGNET: &str = "magnet:?xt=urn:btih:4c03e07deadbeefcafef00dba5eba11feedface0";
+    const UHD_OTHER_EPISODE: &str = "Breaking.Bad.S03E07.2160p.WEB-DL.x265-NTB";
+    const UHD_OTHER_MAGNET: &str = "magnet:?xt=urn:btih:5c03e07deadbeefcafef00dba5eba11feedface1";
+    const HOUR: i64 = 3_600;
+    const DAY: i64 = 24 * HOUR;
     // Bounded so each case's own storage pool and mock server stay within the fd limit.
     const IDENTITY_CASES_IN_FLIGHT: usize = 16;
 
@@ -1503,6 +1886,13 @@ mod test {
             title: title.map(str::to_owned),
             aired_at: None,
             monitored: true,
+        }
+    }
+
+    fn missing_visit(series: &Series) -> SeriesVisit {
+        SeriesVisit {
+            series: series.clone(),
+            seeking: Seeking::Missing,
         }
     }
 
@@ -2544,6 +2934,7 @@ mod test {
             router: Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
+            left_to_other_runs: Arc::default(),
         };
         let series = storage
             .series()
@@ -2873,11 +3264,15 @@ mod test {
                     TvSub::Pack { .. } => "pack",
                     TvSub::Span { .. } => "span",
                     TvSub::Episode { .. } => "episode",
+                    TvSub::Upgrade { .. } => "better copy",
                 })
                 .collect()
         };
 
-        let at_three = strategy.plan(&series, at(10_000)).await.expect("plans");
+        let at_three = strategy
+            .plan(&missing_visit(&series), at(10_000))
+            .await
+            .expect("plans");
         let season_id = storage
             .episodes()
             .by_series(1)
@@ -2892,7 +3287,10 @@ mod test {
             .note_search_cycle(&[season_id], SearchCycle::Empty)
             .await
             .expect("a fourth empty cycle");
-        let at_four = strategy.plan(&series, at(10_000)).await.expect("plans");
+        let at_four = strategy
+            .plan(&missing_visit(&series), at(10_000))
+            .await
+            .expect("plans");
 
         assert_eq!(
             vec!["pack", "episode", "episode", "episode", "episode"],
@@ -3083,7 +3481,10 @@ mod test {
             .await
             .expect("by_id")
             .expect("series");
-        let subs = strategy.plan(&series, at(10_000)).await.expect("plans");
+        let subs = strategy
+            .plan(&missing_visit(&series), at(10_000))
+            .await
+            .expect("plans");
         let span = subs
             .iter()
             .find(|sub| matches!(sub, TvSub::Span { .. }))
@@ -3520,10 +3921,14 @@ mod test {
             .expect("the seeded series is derived-monitored");
 
         let started = std::time::Instant::now();
-        let metrics =
-            crate::acquire::engine::run_search_missing(&strategy, &series, || at(10_000), BUDGET)
-                .await
-                .expect("search-missing runs");
+        let metrics = crate::acquire::engine::run_search_missing(
+            &strategy,
+            &missing_visit(&series),
+            || at(10_000),
+            BUDGET,
+        )
+        .await
+        .expect("search-missing runs");
         let elapsed = started.elapsed();
 
         assert!(
@@ -3604,10 +4009,14 @@ mod test {
             .expect("the seeded series is derived-monitored");
 
         let started = std::time::Instant::now();
-        let metrics =
-            crate::acquire::engine::run_search_missing(&strategy, &series, || at(10_000), BUDGET)
-                .await
-                .expect("search-missing runs");
+        let metrics = crate::acquire::engine::run_search_missing(
+            &strategy,
+            &missing_visit(&series),
+            || at(10_000),
+            BUDGET,
+        )
+        .await
+        .expect("search-missing runs");
         let elapsed = started.elapsed();
 
         assert!(
@@ -3674,7 +4083,7 @@ mod test {
             .next()
             .expect("the seeded series is derived-monitored");
         let subs = strategy
-            .plan(&series, at(10_000))
+            .plan(&missing_visit(&series), at(10_000))
             .await
             .expect("the series plans");
         let pack = subs.first().expect("the missing season is planned");
@@ -4172,6 +4581,7 @@ mod test {
             router: Arc::new(ClientList::qbittorrent(1, client.clone())),
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
+            left_to_other_runs: Arc::default(),
         };
         let series = storage
             .series()
@@ -4212,6 +4622,7 @@ mod test {
             router: Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
+            left_to_other_runs: Arc::default(),
         };
         let series = Arc::new(
             storage
@@ -4294,6 +4705,7 @@ mod test {
             router: Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
+            left_to_other_runs: Arc::default(),
         };
         let series = storage
             .series()
@@ -4349,7 +4761,7 @@ mod test {
                     .expect("the outcome is recorded");
             }
             strategy
-                .mark_searched(&series, SearchTurn::Scheduled, at(10_000))
+                .mark_searched(&missing_visit(&series), SearchTurn::Scheduled, at(10_000))
                 .await
                 .expect("the series is stamped");
             counts.push(
@@ -4885,7 +5297,7 @@ mod test {
         );
     }
 
-    async fn next_search_of_episode(storage: &Storage, id: i64) -> Timestamp {
+    async fn status_of_episode(storage: &Storage, id: i64) -> AcquisitionStatusView {
         let axum::Json(status) = cider_api::acquisition_routes::episode::episode_acquisition(
             axum::extract::State(storage.clone()),
             axum::extract::State(cider_api::EventHub::new()),
@@ -4895,6 +5307,11 @@ mod test {
         .await
         .expect("the acquisition status answers");
         status
+    }
+
+    async fn next_search_of_episode(storage: &Storage, id: i64) -> Timestamp {
+        status_of_episode(storage, id)
+            .await
             .next_search_at
             .expect("a missing episode has a next search")
             .parse()
@@ -5196,13 +5613,14 @@ mod test {
         let episodes = seed_series(&storage, 81189, &[7]).await;
         let indexer = tv_newznab_mock(RELEASE_TITLE, RELEASE_MAGNET).await;
         seed_indexer(&storage, "primary", &indexer).await;
-        // Attach a file to the episode so it drops out of `missing`.
+        // Attach a file at the profile's cutoff to the episode so it drops out
+        // of `missing` and is sought for no better copy.
         let file = storage
             .episode_files()
             .create(&cider_storage::test_util::episode_file(
                 "/data/tv-81189/Breaking Bad/Season 03/Breaking Bad - S03E07.mkv".to_owned(),
                 900_000_000,
-                Some(QualityTier::WebDl1080p),
+                Some(QualityTier::BluRay1080p),
                 None,
                 at(5_000),
             ))
@@ -5231,6 +5649,754 @@ mod test {
         );
         assert_eq!(0, metrics.grabbed, "nothing grabbed");
         assert_eq!(0, client.enqueued_count(), "no enqueue");
+    }
+
+    fn four_k_profile() -> QualityProfile {
+        test_util::quality_profile(
+            "4K",
+            MediaType::Tv,
+            &[
+                QualityTier::WebDl2160p,
+                QualityTier::BluRay1080p,
+                QualityTier::WebDl1080p,
+                QualityTier::WebDl720p,
+            ],
+            QualityTier::WebDl2160p,
+        )
+    }
+
+    async fn hold_file(storage: &Storage, episodes: &[i64], name: &str, tier: Option<QualityTier>) {
+        let file = storage
+            .episode_files()
+            .create(&test_util::episode_file(
+                format!("/data/tv-81189/Breaking Bad/Season 03/{name}"),
+                900_000_000,
+                tier,
+                None,
+                at(5_000),
+            ))
+            .await
+            .expect("the held file is stored");
+        storage
+            .episode_files()
+            .attach(file.id, episodes)
+            .await
+            .expect("the held file backs its episodes");
+    }
+
+    // S03E07 of a series on a 4K-cutoff profile, holding a WEB-DL 1080p file.
+    async fn held_episode_below_its_cutoff(storage: &Storage) -> Vec<i64> {
+        let episodes = seed_series_in(storage, 81189, &[7], four_k_profile(), None).await;
+        hold_file(
+            storage,
+            &episodes,
+            "Breaking Bad - S03E07 - WEBDL-1080p.mkv",
+            Some(QualityTier::WebDl1080p),
+        )
+        .await;
+        episodes
+    }
+
+    async fn tick_at(
+        storage: &Storage,
+        client: &FakeDownloadClient,
+        recheck: SignedDuration,
+        second: i64,
+    ) -> TickMetrics {
+        let (bus, _disp) = quiet_bus();
+        rss_sync_once(
+            storage,
+            &dialling_cache(),
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+            recheck,
+            move || at(second),
+        )
+        .await
+    }
+
+    async fn latest_outcome(storage: &Storage, episode_id: i64) -> Option<TargetSearchOutcome> {
+        storage
+            .activity_events()
+            .latest_search_outcome(&[ActivitySubject::Episode(episode_id)])
+            .await
+            .expect("the episode's search outcome")
+            .map(|stored| stored.outcome)
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_below_its_cutoff_grabs_a_better_copy_covering_only_itself() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+        hold_file(
+            &storage,
+            &episodes[..1],
+            "Breaking Bad - S03E07 - WEBDL-1080p.mkv",
+            Some(QualityTier::WebDl1080p),
+        )
+        .await;
+        hold_file(
+            &storage,
+            &episodes[1..],
+            "Breaking Bad - S03E08 - WEBDL-2160p.mkv",
+            Some(QualityTier::WebDl2160p),
+        )
+        .await;
+        let indexer =
+            ranked_tv_indexer(&[(RELEASE_TITLE, RELEASE_MAGNET), (UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let metrics = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!(
+            (1, 1, Some(UHD_MAGNET.to_owned()), [1, 0]),
+            (
+                metrics.considered,
+                metrics.grabbed,
+                client.last_enqueued_url(),
+                [
+                    grabbed_rows(&storage, episodes[0]).await,
+                    grabbed_rows(&storage, episodes[1]).await,
+                ],
+            ),
+            "the episode below its 4K cutoff is searched, its 4K copy is grabbed over the 1080p \
+             one, and the grab covers that episode alone; the episode at its cutoff is not sought",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_whose_releases_rank_no_higher_is_searched_again_after_a_day_not_four_hours()
+     {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        let indexer = ranked_tv_indexer(&[(RELEASE_TITLE, RELEASE_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let mut considered = Vec::new();
+        for second in [10_000, 10_000 + 5 * HOUR, 10_000 + DAY] {
+            let tick = tick_at(&storage, &client, SignedDuration::from_hours(4), second).await;
+            considered.push(tick.considered);
+        }
+
+        assert_eq!(
+            (
+                vec![1, 0, 1],
+                0,
+                Some(TargetSearchOutcome::AllRefused { candidates: 1 }),
+            ),
+            (
+                considered,
+                client.enqueued_count(),
+                latest_outcome(&storage, episodes[0]).await,
+            ),
+            "a held episode is searched for a better copy at once, not five hours on, then a day \
+             after its search, and a search finding nothing ranked above its file refuses all",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_better_copy_search_counts_no_empty_cycle_for_its_season() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        let Episode {
+            series_id,
+            season_id,
+            ..
+        } = episode_of(&storage, episodes[0]).await;
+        let indexer = ranked_tv_indexer(&[]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let mut considered = 0;
+        for second in [10_000, 10_000 + DAY] {
+            considered += tick_at(&storage, &client, no_throttle(), second)
+                .await
+                .considered;
+        }
+
+        let cycles = storage
+            .seasons()
+            .empty_search_cycles(series_id)
+            .await
+            .expect("the season counts");
+        assert_eq!(
+            (2, 0, Some(TargetSearchOutcome::NoResults)),
+            (
+                considered,
+                cycles.get(&season_id).copied().unwrap_or_default(),
+                latest_outcome(&storage, episodes[0]).await,
+            ),
+            "two empty better-copy searches record the episode's outcome and count no empty \
+             cycle for its season",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_better_copy_only_visit_stamps_no_series_and_a_new_episode_is_searched_on_its_own_turn()
+     {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        let Episode {
+            series_id,
+            season_id,
+            ..
+        } = episode_of(&storage, episodes[0]).await;
+        let aired_later = storage
+            .episodes()
+            .create(&NewEpisode {
+                series_id,
+                season_id,
+                number: 8,
+                absolute_number: Some(8),
+                title: Some("Episode 8".to_owned()),
+                aired_at: Some(at(20_000)),
+                monitored: true,
+            })
+            .await
+            .expect("episode")
+            .id;
+        let indexer = ranked_tv_indexer(&[]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+        let recheck = SignedDuration::from_hours(4);
+
+        tick_at(&storage, &client, recheck, 10_000).await;
+        let series_stamp = storage
+            .series()
+            .by_id(series_id)
+            .await
+            .expect("series lookup")
+            .expect("the series")
+            .last_search_at;
+        tick_at(&storage, &client, recheck, 20_100).await;
+
+        assert_eq!(
+            (
+                None,
+                HashMap::from([(episodes[0], at(10_000)), (aired_later, at(20_100))]),
+            ),
+            (
+                series_stamp,
+                storage
+                    .episodes()
+                    .last_searched(series_id)
+                    .await
+                    .expect("the episodes' stamps"),
+            ),
+            "the better-copy search stamps its episode and not the series, so the episode that \
+             airs within the series' recheck window is searched at the next tick",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_of_a_tier_the_profile_does_not_rank_is_never_searched_for_a_better_copy()
+     {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7], four_k_profile(), None).await;
+        hold_file(&storage, &episodes, "Breaking Bad - S03E07.mkv", None).await;
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let metrics = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!(
+            (0, 0),
+            (metrics.considered, client.enqueued_count()),
+            "a held file whose quality the profile does not rank is not searched for a better copy",
+        );
+    }
+
+    // An episode a picker grab brought before it aired holds a file below its
+    // cutoff; TV never searches an episode that has not aired.
+    #[tokio::test]
+    async fn a_held_episode_that_has_not_aired_is_not_searched_for_a_better_copy() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        storage
+            .episodes()
+            .update(
+                episodes[0],
+                &EpisodeUpdate {
+                    title: None,
+                    aired_at: Some(at(50_000)),
+                    monitored: None,
+                },
+            )
+            .await
+            .expect("the episode airs later");
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let before = tick_at(&storage, &client, no_throttle(), 10_000).await;
+        let aired = tick_at(&storage, &client, no_throttle(), 50_100).await;
+
+        assert_eq!(
+            (0, 1),
+            (before.considered, aired.considered),
+            "the held episode is searched for a better copy only once it has aired",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dead_post_on_a_better_copy_grab_owes_no_search_at_once() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        let series_id = episode_of(&storage, episodes[0]).await.series_id;
+        let indexer = ranked_tv_indexer(&[]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let posts = DeadPosts::serve(&storage).await;
+        let client = FakeDownloadClient::new();
+        let started = Timestamp::now().as_second();
+        storage
+            .episodes()
+            .mark_searched(&episodes, at(started - 60))
+            .await
+            .expect("stamp the search that grabbed the dead post");
+
+        posts
+            .retire(
+                &storage,
+                0,
+                GrabTarget {
+                    kind: GrabTargetKind::Series,
+                    id: series_id,
+                },
+                &episodes,
+            )
+            .await;
+        let recheck = SignedDuration::from_hours(4);
+        let next = tick_at(&storage, &client, recheck, started + 5 * 60).await;
+        let its_turn = tick_at(&storage, &client, recheck, started + DAY).await;
+
+        assert_eq!(
+            (0, 1),
+            (next.considered, its_turn.considered),
+            "a dead post on a better copy's grab is not searched again at once; the episode \
+             waits for its daily turn",
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_episodes_are_searched_before_better_copies() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        held_episode_below_its_cutoff(&storage).await;
+        let placement = Placement::seed(&storage, "/data/tv-273181", four_k_profile()).await;
+        let missing = storage
+            .series()
+            .create(&test_util::new_series(
+                273_181,
+                "Better Call Saul",
+                placement,
+            ))
+            .await
+            .expect("series");
+        let season = storage
+            .seasons()
+            .create(&NewSeason {
+                series_id: missing.id,
+                number: 3,
+                monitored: true,
+            })
+            .await
+            .expect("season");
+        storage
+            .episodes()
+            .create(&NewEpisode {
+                series_id: missing.id,
+                season_id: season.id,
+                number: 7,
+                absolute_number: Some(7),
+                title: Some("Expenses".to_owned()),
+                aired_at: Some(at(1_000)),
+                monitored: true,
+            })
+            .await
+            .expect("episode");
+        let indexer = ranked_tv_indexer(&[]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        let asked: Vec<String> = indexer
+            .received_requests()
+            .await
+            .expect("the indexer records its requests")
+            .iter()
+            .filter_map(|request| {
+                request
+                    .url
+                    .query_pairs()
+                    .find(|(key, _)| key == "q")
+                    .map(|(_, text)| text.into_owned())
+            })
+            .collect();
+        assert_eq!(
+            vec!["Better Call Saul S03E07", "Breaking Bad S03E07"],
+            asked,
+            "the other series' missing episode is searched before the held episode's better \
+             copy, though the held one's series comes first in the walk",
+        );
+    }
+
+    #[tokio::test]
+    async fn search_missing_never_searches_a_held_episode_for_a_better_copy() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (bus, _disp) = quiet_bus();
+        let episodes = held_episode_below_its_cutoff(&storage).await;
+        let series_id = episode_of(&storage, episodes[0]).await.series_id;
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+        let series = storage
+            .series()
+            .by_id(series_id)
+            .await
+            .expect("series lookup")
+            .expect("the series");
+
+        let summary = super::search_series_missing_now(
+            &storage,
+            &dialling_cache(),
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+            &series,
+            at(10_000),
+        )
+        .await;
+
+        assert_eq!(
+            (0, 0),
+            (summary.considered, client.enqueued_count()),
+            "search-missing searches missing episodes only",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_whose_better_copy_downloads_is_not_searched_again() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        held_episode_below_its_cutoff(&storage).await;
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let first = tick_at(&storage, &client, no_throttle(), 10_000).await;
+        let a_day_on = tick_at(&storage, &client, no_throttle(), 10_000 + DAY).await;
+
+        assert_eq!(
+            (1, 0, 1),
+            (first.grabbed, a_day_on.considered, client.enqueued_count()),
+            "an episode whose better copy is downloading is not sought again",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_better_copy_naming_two_held_episodes_is_grabbed_once_for_both() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+        hold_file(
+            &storage,
+            &episodes,
+            "Breaking Bad - S03E07-E08 - WEBDL-1080p.mkv",
+            Some(QualityTier::WebDl1080p),
+        )
+        .await;
+        let indexer =
+            ranked_tv_indexer(&[("Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX", UHD_MAGNET)])
+                .await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let metrics = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!(
+            (1, 1, 1, vec![1, 1]),
+            (
+                metrics.considered,
+                metrics.grabbed,
+                client.enqueued_count(),
+                grabbed_rows_of(&storage, &episodes).await,
+            ),
+            "one double-episode better copy is grabbed once, covering both episodes it names",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_episodes_grab_covers_the_held_episode_its_release_improves() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[8, 9], four_k_profile(), None).await;
+        hold_file(
+            &storage,
+            &episodes[..1],
+            "Breaking Bad - S03E08 - WEBDL-1080p.mkv",
+            Some(QualityTier::WebDl1080p),
+        )
+        .await;
+        let indexer =
+            ranked_tv_indexer(&[("Breaking.Bad.S03E08E09.2160p.WEB-DL.x265-FLUX", UHD_MAGNET)])
+                .await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let metrics = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        let held = status_of_episode(&storage, episodes[0]).await;
+        assert_eq!(
+            (
+                1,
+                1,
+                vec![1, 1],
+                AcquisitionVerdict::Waiting,
+                vec![AcquisitionGate::OpenGrab],
+            ),
+            (
+                metrics.grabbed,
+                client.enqueued_count(),
+                grabbed_rows_of(&storage, &episodes).await,
+                held.verdict,
+                held.gates,
+            ),
+            "the missing E9's grab covers the held E8 its release improves, so the release is \
+             pushed once and E8 waits on it",
+        );
+    }
+
+    // E8's Blu-ray 1080p ranks above the WEB-DL 1080p release that improves
+    // E7's 720p.
+    #[tokio::test]
+    async fn a_grab_leaves_out_the_named_episode_its_release_would_not_improve() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+        for (episode, name, tier) in [
+            (
+                episodes[0],
+                "Breaking Bad - S03E07 - WEBDL-720p.mkv",
+                QualityTier::WebDl720p,
+            ),
+            (
+                episodes[1],
+                "Breaking Bad - S03E08 - Bluray-1080p.mkv",
+                QualityTier::BluRay1080p,
+            ),
+        ] {
+            hold_file(&storage, &[episode], name, Some(tier)).await;
+        }
+        let indexer = ranked_tv_indexer(&[(
+            "Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-FLUX",
+            RELEASE_MAGNET,
+        )])
+        .await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let metrics = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!(
+            (
+                2,
+                1,
+                vec![1, 0],
+                Some(TargetSearchOutcome::AllRefused { candidates: 1 }),
+                AcquisitionVerdict::Upgrading,
+            ),
+            (
+                metrics.considered,
+                client.enqueued_count(),
+                grabbed_rows_of(&storage, &episodes).await,
+                latest_outcome(&storage, episodes[1]).await,
+                status_of_episode(&storage, episodes[1]).await.verdict,
+            ),
+            "the release improves E7 alone, so its grab covers E7 and E8 is still sought",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_named_episode_another_run_is_grabbing_is_left_to_that_run() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+        let indexer =
+            ranked_tv_indexer(&[("Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX", UHD_MAGNET)])
+                .await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+        let _other_run = storage
+            .claim_grab("tv", &episodes[1..])
+            .expect("another run holds E8");
+
+        tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!(
+            (1, vec![1, 0]),
+            (
+                client.enqueued_count(),
+                grabbed_rows_of(&storage, &episodes).await,
+            ),
+            "E7's grab leaves out E8, which another run is grabbing",
+        );
+    }
+
+    fn uhd_release(release_id: &str, title: &str) -> ReleaseView {
+        let mut release = pack_candidate(release_id, title, false);
+        release.quality = "WebDl2160p".to_owned();
+        release
+    }
+
+    async fn planned_subs(strategy: &TvAcquisition<'_>, seeking: Seeking) -> Vec<TvSub> {
+        let series = strategy
+            .storage
+            .series()
+            .by_id(1)
+            .await
+            .expect("by_id")
+            .expect("series");
+        strategy
+            .plan(&SeriesVisit { series, seeking }, at(10_000))
+            .await
+            .expect("plans")
+    }
+
+    #[tokio::test]
+    async fn a_named_episode_another_run_grabbed_since_the_plan_is_not_covered_again() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+        for (episode, name) in [
+            (episodes[0], "Breaking Bad - S03E07 - WEBDL-1080p.mkv"),
+            (episodes[1], "Breaking Bad - S03E08 - WEBDL-1080p.mkv"),
+        ] {
+            hold_file(&storage, &[episode], name, Some(QualityTier::WebDl1080p)).await;
+        }
+        let indexer = ranked_tv_indexer(&[]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let (bus, _disp) = quiet_bus();
+        let cache = dialling_cache();
+        let strategy = TvAcquisition::new(
+            &storage,
+            &cache,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        )
+        .await
+        .expect("the strategy");
+        let subs = planned_subs(&strategy, Seeking::BetterCopies).await;
+        let other_run = storage
+            .claim_grab("tv", &episodes[1..])
+            .expect("another run claims E8");
+        strategy
+            .record_grab(
+                &subs[1],
+                &uhd_release("rid-single", "Breaking.Bad.S03E08.2160p.WEB-DL.x265-NTB"),
+                at(10_000),
+            )
+            .await
+            .expect("the other run grabs E8");
+        drop(other_run);
+
+        strategy
+            .record_grab(
+                &subs[0],
+                &uhd_release(
+                    "rid-double",
+                    "Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX",
+                ),
+                at(10_000),
+            )
+            .await
+            .expect("E7's grab");
+
+        assert_eq!(
+            vec![1, 1],
+            grabbed_rows_of(&storage, &episodes).await,
+            "E8 stays covered by the other run's grab alone",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_span_grab_backs_off_no_episode_it_left_to_another_run() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+        let indexer = ranked_tv_indexer(&[]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let (bus, _disp) = quiet_bus();
+        let cache = dialling_cache();
+        let strategy = TvAcquisition::new(
+            &storage,
+            &cache,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        )
+        .await
+        .expect("the strategy");
+        let subs = planned_subs(&strategy, Seeking::Missing).await;
+        let sub = subs
+            .iter()
+            .find(|sub| matches!(sub, TvSub::Episode { episode, .. } if episode.id == episodes[0]))
+            .expect("E7's search");
+        let mut span = uhd_release("rid-span", "Breaking.Bad.S03-S04.2160p.WEB-DL.x265-FLUX");
+        span.download_url = format!("{}/gone.torrent", indexer.uri());
+        let other_run = storage
+            .claim_grab("tv", &episodes[1..])
+            .expect("another run claims E8");
+
+        let grabbed = strategy.record_grab(sub, &span, at(10_000)).await;
+        drop(other_run);
+        strategy
+            .record_grab_failure(sub, &span, at(10_000))
+            .await
+            .expect("the failure is recorded");
+
+        let mut failed = Vec::new();
+        for &episode in &episodes {
+            failed.push(history_rows(&storage, episode, EpisodeHistoryKind::Failed).await);
+        }
+        assert_eq!(
+            (true, vec![1, 0]),
+            (grabbed.is_err(), failed),
+            "E8 was left to the other run, so this run's failed grab holds it back from nothing",
+        );
+    }
+
+    #[tokio::test]
+    async fn the_better_copy_search_never_grabs_a_release_the_episode_was_grabbed_with_before() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        held_episode_below_its_cutoff(&storage).await;
+        let server = MockServer::start().await;
+        let items = [
+            torznab_item(UHD_EPISODE, UHD_MAGNET, 5040),
+            FeedItem {
+                seeders: Some(5),
+                ..torznab_item(UHD_OTHER_EPISODE, UHD_OTHER_MAGNET, 5040)
+            },
+        ];
+        mount_search(&server, None, &feed(&items), None).await;
+        seed_indexer(&storage, "primary", &server).await;
+        let client = FakeDownloadClient::new();
+
+        let first = tick_at(&storage, &client, no_throttle(), 10_000).await;
+        let grab = storage
+            .grab_history()
+            .open_grabs()
+            .await
+            .expect("open grabs")
+            .into_iter()
+            .next()
+            .expect("the better copy's grab");
+        storage
+            .grab_history()
+            .mark_status(grab.id, GrabStatus::Failed, 20_000)
+            .await
+            .expect("the grab fails");
+        let a_day_on = tick_at(&storage, &client, no_throttle(), 10_000 + DAY).await;
+
+        assert_eq!(
+            (1, 1, Some(UHD_OTHER_MAGNET.to_owned())),
+            (first.grabbed, a_day_on.grabbed, client.last_enqueued_url()),
+            "after the better copy's grab failed, the next search passes over that release and \
+             takes the other 4K copy",
+        );
     }
 
     // Acceptance: per-indexer behaviour — two enabled indexers both produce a
@@ -5414,7 +6580,10 @@ mod test {
             .into_iter()
             .next()
             .expect("the seeded series is derived-monitored");
-        let subs = strategy.plan(&series, at(10_000)).await.expect("plan");
+        let subs = strategy
+            .plan(&missing_visit(&series), at(10_000))
+            .await
+            .expect("plan");
         let episode = subs
             .iter()
             .find(|sub| matches!(sub, TvSub::Episode { .. }))

@@ -4545,6 +4545,13 @@ export interface components {
              */
             season_id: number;
             /**
+             * @description Whether cider searches for a copy better than the episode's files: it is
+             *     monitored and aired, its best file is below its profile's cutoff under a
+             *     profile with upgrades on, and no open grab or failure backoff holds it.
+             *     `false` on the monitor-toggle response and in calendar entries.
+             */
+            seeks_better_copy: boolean;
+            /**
              * Format: int64
              * @description Owning series.
              */
