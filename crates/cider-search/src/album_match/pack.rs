@@ -49,9 +49,7 @@ impl FileListing {
         let title = SlotTitle::new(title);
         self.files
             .iter()
-            .filter(|entry| {
-                audio_name(entry).is_some_and(|name| super::name::names_the_track(&title, name))
-            })
+            .filter(|entry| audio_name(entry).is_some_and(|name| title.named_by_file_name(name)))
             // Metainfo paths are untrusted: a component that is not one plain name
             // would point the import outside the download.
             .filter(|entry| {

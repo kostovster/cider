@@ -12,12 +12,13 @@ use crate::landing;
 use crate::place::{self, Destination, Origin, Placed, Placement};
 use crate::reference;
 
+use super::own_length::{self, Asked};
 use super::parse::{self, MusicTags};
 use super::partial::{self, TookTrack};
 use super::settling::{Naming, TitlePlacement};
 use super::{
-    AS_WRITTEN, AlbumContext, AlbumFolder, Landing, MusicImportOutcome, MusicImportPipeline,
-    arrival, tags,
+    AS_WRITTEN, AlbumContext, AlbumFolder, LENGTH_TOLERANCE, Landing, Listings, MusicImportOutcome,
+    MusicImportPipeline, arrival, tags,
 };
 
 // What the naming scheme writes between a track file name's number, its
@@ -27,6 +28,10 @@ const NAME_SEPARATOR: &str = " - ";
 // The artist credit of a copy named with no artist, the shape every credit of
 // a compilation's name fills.
 const UNCREDITED: &str = "";
+
+// An ID3v1 title field holds 30 characters, so a title tag of exactly that
+// many may have been cut there.
+const ID3V1_TITLE_CHARS: usize = 30;
 
 /// An item grab's completed download as its import reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,9 +149,96 @@ enum ItemClaim {
     Title,
 }
 
+struct Claimed<'file> {
+    track: &'file Track,
+    claim: ItemClaim,
+}
+
+// How a file's title names its track: its tag as written or with decorations
+// set aside, or its name standing in for a tag that is missing or may be cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Titled {
+    AsWritten,
+    Decorated,
+    ByName,
+}
+
+// A claimed file's length against its track's stored one: `Far` when both are
+// known and more than 2 s apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StoredLength {
+    Lands,
+    Refused,
+    Far,
+}
+
 enum Selected {
     Audio(PathBuf),
     Unusable(String),
+}
+
+enum Covered {
+    Audio(Box<ItemRead>),
+    Unusable(String),
+}
+
+struct ItemRead {
+    source: PathBuf,
+    // The name the grab selected, the one the single-song search read.
+    name: String,
+    track: Option<Track>,
+    tags: MusicTags,
+    retaggable: bool,
+}
+
+impl ItemRead {
+    async fn of(
+        pipeline: &MusicImportPipeline<'_>,
+        album: &Album,
+        covered: &CoveredTrack,
+        source: PathBuf,
+    ) -> Result<Self, ImportError> {
+        Ok(Self {
+            track: pipeline
+                .storage
+                .tracks()
+                .by_id(covered.track_id)
+                .await?
+                .filter(|track| track.album_id == album.id),
+            tags: parse::read_tags(&source).await?,
+            retaggable: tags::retaggable(&source).await?,
+            name: Path::new(&covered.file)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            source,
+        })
+    }
+
+    async fn claim<'file>(
+        &'file self,
+        compilation: bool,
+        asked: &mut Asked<'file>,
+        listings: Listings<'_>,
+    ) -> Result<Option<Claimed<'file>>, ImportError> {
+        let evidence = self
+            .track
+            .as_ref()
+            .filter(|_track| self.retaggable)
+            .and_then(|track| {
+                evidence_of(track, &self.tags, &self.name, compilation)
+                    .map(|claim| Claimed { track, claim })
+            });
+        let lands = match evidence {
+            Some(Claimed { track, claim }) => match stored_length(claim, &self.tags, track) {
+                StoredLength::Lands => true,
+                StoredLength::Refused => false,
+                StoredLength::Far => listed_length(&self.tags, track, asked, listings).await?,
+            },
+            None => false,
+        };
+        Ok(evidence.filter(|_claimed| lands))
+    }
 }
 
 struct ItemFile<'a> {
@@ -160,38 +252,21 @@ struct ItemFile<'a> {
 }
 
 impl ItemFile<'_> {
-    async fn land(&self, track_id: i64) -> Result<MusicImportOutcome, ImportError> {
-        let track = self
-            .pipeline
-            .storage
-            .tracks()
-            .by_id(track_id)
-            .await?
-            .filter(|track| track.album_id == self.album.id);
-        let tags = parse::read_tags(self.source).await?;
-        let retaggable = tags::retaggable(self.source).await?;
-        let claimed = track.and_then(|track| {
-            claim_of(&track, &tags, self.context.compilation())
-                .filter(|_claim| retaggable)
-                .map(|claim| (track, claim))
-        });
-        match claimed {
-            Some((track, claim)) => self.land_claimed(&track, &tags, claim).await,
-            None => Ok(self.unclaimed()),
-        }
-    }
-
     async fn land_claimed(
         &self,
+        read: &ItemRead,
         track: &Track,
-        tags: &MusicTags,
         claim: ItemClaim,
     ) -> Result<MusicImportOutcome, ImportError> {
+        let tags = &read.tags;
         let naming = Naming::of_item(
             self.source,
             track,
             tags.artist.as_deref(),
-            title_agrees_as_written(tags, track),
+            matches!(
+                titled(tags, track, &read.name),
+                Some(Titled::AsWritten | Titled::ByName)
+            ),
             claim == ItemClaim::Recording,
         );
         let landing = Landing {
@@ -443,6 +518,7 @@ pub(super) async fn import(
     pipeline: &MusicImportPipeline<'_>,
     item: &QueueItem,
     hint: &ItemHint,
+    listings: Listings<'_>,
     now: Timestamp,
 ) -> Result<Vec<MusicImportOutcome>, ImportError> {
     let album = reference::album(pipeline.storage, hint.album_id).await?;
@@ -458,7 +534,7 @@ pub(super) async fn import(
             save_path: item.content_path.display().to_string(),
         })
     } else {
-        land_selected(pipeline, &album, hint, selected, now).await
+        land_selected(pipeline, &album, hint, selected, listings, now).await
     }
 }
 
@@ -467,57 +543,142 @@ async fn land_selected(
     album: &Album,
     hint: &ItemHint,
     selected: Vec<Selected>,
+    listings: Listings<'_>,
     now: Timestamp,
 ) -> Result<Vec<MusicImportOutcome>, ImportError> {
     let context = pipeline.album_context(album).await?;
     let placement = TitlePlacement::read(pipeline.storage, album, &context.artist).await?;
-    let mut outcomes = Vec::with_capacity(selected.len());
-    for (covered, selected) in hint.covered.iter().zip(selected) {
-        outcomes.push(match selected {
-            Selected::Audio(source) => {
+    let mut covered = Vec::with_capacity(selected.len());
+    for (track, selected) in hint.covered.iter().zip(selected) {
+        covered.push(match selected {
+            Selected::Audio(source) => Covered::Audio(Box::new(
+                ItemRead::of(pipeline, album, track, source).await?,
+            )),
+            Selected::Unusable(source) => Covered::Unusable(source),
+        });
+    }
+    // Every file is judged before any lands, so a MusicBrainz that does not
+    // answer lands nothing.
+    let claims = claims_of(&covered, context.compilation(), listings).await?;
+    let mut outcomes = Vec::with_capacity(covered.len());
+    for (covered, claim) in covered.iter().zip(claims) {
+        outcomes.push(match (covered, claim) {
+            (Covered::Audio(read), Some(Claimed { track, claim })) => {
                 let item = ItemFile {
                     pipeline,
                     album,
                     context: &context,
                     placement: &placement,
-                    source: &source,
+                    source: &read.source,
                     grab_id: hint.grab_id,
                     now,
                 };
-                item.land(covered.track_id).await?
+                item.land_claimed(read, track, claim).await?
             }
-            Selected::Unusable(source) => MusicImportOutcome::NoTrackMatch { source },
+            (Covered::Audio(read), None) => MusicImportOutcome::NoTrackMatch {
+                source: read.source.display().to_string(),
+            },
+            (Covered::Unusable(source), _) => MusicImportOutcome::NoTrackMatch {
+                source: source.clone(),
+            },
         });
     }
     pipeline.emit_album_events(&outcomes, now).await?;
     Ok(outcomes)
 }
 
+async fn claims_of<'file>(
+    covered: &'file [Covered],
+    compilation: bool,
+    listings: Listings<'_>,
+) -> Result<Vec<Option<Claimed<'file>>>, ImportError> {
+    let mut asked = Asked::default();
+    let mut claims = Vec::with_capacity(covered.len());
+    for file in covered {
+        claims.push(match file {
+            Covered::Audio(read) => read.claim(compilation, &mut asked, listings).await?,
+            Covered::Unusable(_) => None,
+        });
+    }
+    Ok(claims)
+}
+
 // A Various Artists album's track is claimed by its recording id alone: its
 // title, with no artist to read beside it, matches another performer's song.
-fn claim_of(track: &Track, tags: &MusicTags, compilation: bool) -> Option<ItemClaim> {
-    let another_version = tags
-        .title
-        .as_deref()
-        .is_some_and(|title| cider_core::names_a_version_beyond(title, &track.title));
-    let same_length = super::length_matches(tags.duration, track);
+fn evidence_of(
+    track: &Track,
+    tags: &MusicTags,
+    file_name: &str,
+    compilation: bool,
+) -> Option<ItemClaim> {
+    let titled = titled(tags, track, file_name);
+    // A cut tag still tells a version by the whole words its open group kept.
+    let another_version = tags.title.as_deref().is_some_and(|title| {
+        cider_core::names_a_version_beyond(title, &track.title)
+            || (name_stands_in(tags)
+                && titled != Some(Titled::AsWritten)
+                && cider_core::cut_group_names_a_version_beyond(title, &track.title))
+    });
     let same_recording = tags.recording_mbid.is_some() && tags.recording_mbid == track.mb_id;
     let claim = if same_recording {
-        (same_length != Some(false)).then_some(ItemClaim::Recording)
+        Some(ItemClaim::Recording)
     } else {
-        (!compilation && same_length == Some(true) && title_agrees_as_written(tags, track))
-            .then_some(ItemClaim::Title)
+        (!compilation && titled.is_some()).then_some(ItemClaim::Title)
     };
     claim.filter(|_claim| !another_version)
 }
 
-fn title_agrees_as_written(tags: &MusicTags, track: &Track) -> bool {
-    tags.title
+fn titled(tags: &MusicTags, track: &Track, file_name: &str) -> Option<Titled> {
+    let slot = SlotTitle::new(&track.title);
+    let by_tag = tags
+        .title
         .as_deref()
         .and_then(|title| FileTitle::new(title, None))
-        .is_some_and(|title| {
-            title.decorations_to_agree(&SlotTitle::new(&track.title)) == Some(AS_WRITTEN)
-        })
+        .and_then(|title| title.decorations_to_agree(&slot))
+        .map(|set_aside| {
+            if set_aside == AS_WRITTEN {
+                Titled::AsWritten
+            } else {
+                Titled::Decorated
+            }
+        });
+    let by_name =
+        (name_stands_in(tags) && slot.named_by_file_name(file_name)).then_some(Titled::ByName);
+    by_tag
+        .filter(|titled| *titled == Titled::AsWritten)
+        .or(by_name)
+        .or(by_tag)
+}
+
+// Characters, not bytes: the reader decodes an ID3v1 field to UTF-8 untrimmed.
+fn name_stands_in(tags: &MusicTags) -> bool {
+    tags.title
+        .as_deref()
+        .is_none_or(|title| title.chars().count() == ID3V1_TITLE_CHARS)
+}
+
+fn stored_length(claim: ItemClaim, tags: &MusicTags, track: &Track) -> StoredLength {
+    match (super::length_matches(tags.duration, track), claim) {
+        (Some(true), _) | (None, ItemClaim::Recording) => StoredLength::Lands,
+        (Some(false), _) => StoredLength::Far,
+        (None, ItemClaim::Title) => StoredLength::Refused,
+    }
+}
+
+async fn listed_length<'file>(
+    tags: &MusicTags,
+    track: &'file Track,
+    asked: &mut Asked<'file>,
+    listings: Listings<'_>,
+) -> Result<bool, ImportError> {
+    match (listings, track.mb_id.as_ref(), tags.duration) {
+        (Listings::Ask(source), Some(recording), Some(length)) => asked
+            .recording_lengths(source, recording)
+            .await
+            .map(|listed| own_length::near_any(length, listed, LENGTH_TOLERANCE))
+            .map_err(ImportError::Metadata),
+        _ => Ok(false),
+    }
 }
 
 // The artist `file`'s name credits between the number and the title the
@@ -669,123 +830,214 @@ mod test {
 
     use cider_core::{MbId, Track};
 
-    use super::{ItemClaim, claim_of};
+    use super::{ItemClaim, StoredLength, evidence_of, stored_length};
     use crate::music::parse::MusicTags;
 
     const RECORDING: &str = "b1a9c0e9-d987-4042-ae91-78d6a3267d69";
     const OTHER_RECORDING: &str = "0c2d5b1e-2f0a-4b8e-9d55-1b0e5a7c9f31";
+    const NAME: &str = "05 Circles.flac";
+    const SCENE_NAME: &str = "05-artist--circles-grp.flac";
+
+    // A case's name, the file's tags and name, its track and the claim expected.
+    type ClaimCase<'case> = (
+        &'case str,
+        MusicTags,
+        &'case str,
+        Track,
+        Option<(ItemClaim, StoredLength)>,
+    );
 
     #[test]
     fn an_item_claim_reads_the_recording_id_then_the_title_and_a_known_length() {
         let cases = [
             (
                 "same recording, lengths agree",
-                file("Anything", Some(RECORDING), Some(201_000)),
-                Some(200_000),
-                Some(ItemClaim::Recording),
+                file(Some("Anything"), Some(RECORDING), Some(201_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Recording, StoredLength::Lands)),
             ),
             (
                 "same recording, no file length",
-                file("Anything", Some(RECORDING), None),
-                Some(200_000),
-                Some(ItemClaim::Recording),
+                file(Some("Anything"), Some(RECORDING), None),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Recording, StoredLength::Lands)),
             ),
             (
                 "same recording, no stored length",
-                file("Anything", Some(RECORDING), Some(90_000)),
-                None,
-                Some(ItemClaim::Recording),
+                file(Some("Anything"), Some(RECORDING), Some(90_000)),
+                NAME,
+                track("Circles", None),
+                Some((ItemClaim::Recording, StoredLength::Lands)),
             ),
             (
                 "same recording, another length",
-                file("Circles", Some(RECORDING), Some(236_000)),
-                Some(200_000),
-                None,
+                file(Some("Circles"), Some(RECORDING), Some(236_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Recording, StoredLength::Far)),
             ),
             (
                 "title as written, 2 s off",
-                file("Circles", None, Some(202_000)),
-                Some(200_000),
-                Some(ItemClaim::Title),
+                file(Some("Circles"), None, Some(202_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
             ),
             (
                 "title as written, 2.5 s off",
-                file("Circles", None, Some(202_500)),
-                Some(200_000),
-                None,
+                file(Some("Circles"), None, Some(202_500)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Far)),
             ),
             (
                 "title as written, no file length",
-                file("Circles", None, None),
-                Some(200_000),
-                None,
+                file(Some("Circles"), None, None),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Refused)),
             ),
             (
                 "title as written, no stored length",
-                file("Circles", None, Some(200_000)),
-                None,
-                None,
+                file(Some("Circles"), None, Some(200_000)),
+                NAME,
+                track("Circles", None),
+                Some((ItemClaim::Title, StoredLength::Refused)),
             ),
             (
                 "another recording, title as written",
-                file("Circles", Some(OTHER_RECORDING), Some(200_000)),
-                Some(200_000),
-                Some(ItemClaim::Title),
+                file(Some("Circles"), Some(OTHER_RECORDING), Some(200_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
             ),
             (
                 "decorated title",
-                file("Circles (Remastered)", None, Some(200_000)),
-                Some(200_000),
-                None,
+                file(Some("Circles (Remastered)"), None, Some(200_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
+            ),
+            (
+                "a harmless note",
+                file(Some("Circles [Bandcamp bonus track]"), None, Some(200_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
             ),
             (
                 "a version word, the recording id",
-                file("Circles (Radio Edit)", Some(RECORDING), Some(200_000)),
-                Some(200_000),
+                file(Some("Circles (Radio Edit)"), Some(RECORDING), Some(200_000)),
+                NAME,
+                track("Circles", Some(200_000)),
                 None,
             ),
         ];
-        for (case, tags, stored, expected) in cases {
-            assert_eq!(expected, claim_of(&track(stored), &tags, false), "{case}");
-        }
+        assert_claims(&cases);
+    }
+
+    #[test]
+    fn an_item_title_sets_aside_notes_and_accents_and_a_cut_tag_gives_way_to_the_name() {
+        let cases = [
+            (
+                "a live version",
+                file(Some("Circles (Live)"), None, Some(200_000)),
+                NAME,
+                track("Circles", Some(200_000)),
+                None,
+            ),
+            (
+                "an accented remixer",
+                file(Some("Circles (d\u{c9}bruit Remix)"), None, Some(200_000)),
+                NAME,
+                track("Circles (dEbruit remix)", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
+            ),
+            (
+                "a 30-character tag, the name agreeing",
+                file(Some("Some Other Words Entirely Here"), None, Some(200_000)),
+                SCENE_NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
+            ),
+            (
+                "a 29-character tag, the name agreeing",
+                file(Some("Some Other Words Entirely Her"), None, Some(200_000)),
+                SCENE_NAME,
+                track("Circles", Some(200_000)),
+                None,
+            ),
+            (
+                "a 30-character tag cut inside a live group, the name agreeing",
+                file(Some("Some Other Words (Live at Glas"), None, Some(200_000)),
+                SCENE_NAME,
+                track("Circles", Some(200_000)),
+                None,
+            ),
+            (
+                "no title tag, the name agreeing",
+                file(None, None, Some(200_000)),
+                SCENE_NAME,
+                track("Circles", Some(200_000)),
+                Some((ItemClaim::Title, StoredLength::Lands)),
+            ),
+        ];
+        assert_claims(&cases);
     }
 
     #[test]
     fn a_various_artists_item_lands_only_by_recording_id() {
+        let track = track("Circles", Some(200_000));
         assert_eq!(
-            (Some(ItemClaim::Recording), None),
+            (Some(ItemClaim::Recording), None, None),
             (
-                claim_of(
-                    &track(Some(200_000)),
-                    &file("Anything", Some(RECORDING), Some(200_000)),
+                evidence_of(
+                    &track,
+                    &file(Some("Anything"), Some(RECORDING), Some(200_000)),
+                    NAME,
                     true,
                 ),
-                claim_of(
-                    &track(Some(200_000)),
-                    &file("Circles", None, Some(200_000)),
+                evidence_of(
+                    &track,
+                    &file(Some("Circles"), None, Some(200_000)),
+                    NAME,
                     true,
                 ),
+                evidence_of(&track, &file(None, None, Some(200_000)), SCENE_NAME, true),
             ),
-            "on a Various Artists album the recording id claims the file and the title alone \
-             never does",
+            "on a Various Artists album the recording id claims the file, and neither its title \
+             nor its name alone ever does",
         );
     }
 
-    fn track(duration_ms: Option<i64>) -> Track {
+    fn assert_claims(cases: &[ClaimCase<'_>]) {
+        for (case, tags, name, track, expected) in cases {
+            assert_eq!(
+                *expected,
+                evidence_of(track, tags, name, false)
+                    .map(|claim| (claim, stored_length(claim, tags, track))),
+                "{case}",
+            );
+        }
+    }
+
+    fn track(title: &str, duration_ms: Option<i64>) -> Track {
         Track {
             id: 7,
             album_id: 1,
             mb_id: Some(MbId::try_from(RECORDING).expect("mbid")),
             disc_number: 1,
             track_number: 5,
-            title: "Circles".to_owned(),
+            title: title.to_owned(),
             duration_ms,
         }
     }
 
-    fn file(title: &str, recording: Option<&str>, length_ms: Option<u64>) -> MusicTags {
+    fn file(title: Option<&str>, recording: Option<&str>, length_ms: Option<u64>) -> MusicTags {
         MusicTags {
-            title: Some(title.to_owned()),
+            title: title.map(str::to_owned),
             recording_mbid: recording.map(|raw| MbId::try_from(raw).expect("mbid")),
             duration: length_ms.map(Duration::from_millis),
             ..MusicTags::default()

@@ -698,6 +698,32 @@ async fn a_grabbed_file_or_track_of_unknown_length_lands_as_before() {
 }
 
 #[tokio::test]
+async fn an_untagged_file_far_from_its_track_is_refused_at_its_own_number() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let root = TempDir::new().expect("library root");
+    let (album, tracks) = fan_edit(&storage, root.path()).await;
+    let (_downloads, release) = grabbed_release(&[]);
+    std::fs::write(
+        release.join("01 - Points of Authority.flac"),
+        media_files::flac(Duration::from_secs(365), 16, 44_100).expect("a FLAC stream"),
+    )
+    .expect("write the untagged file");
+
+    let outcomes = import_grabbed(&storage, &album, &release, Listings::StoredOnly)
+        .await
+        .expect("the import runs");
+
+    assert_eq!(
+        (vec![Some((365_000, PAPERCUT_MS))], Vec::<String>::new()),
+        (
+            outcomes.iter().map(length_refused).collect::<Vec<_>>(),
+            track_files::recorded(&storage, tracks[0]).await,
+        ),
+        "a file with no tags is judged by the length its stream states, like a tagged one",
+    );
+}
+
+#[tokio::test]
 async fn a_swapped_pair_of_grabbed_files_lands_neither() {
     let TestStorage { storage, dir: _db } = storage().await;
     let root = TempDir::new().expect("library root");

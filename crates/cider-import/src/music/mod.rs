@@ -72,7 +72,7 @@ use crate::settle::fingerprint::{Listener, Program};
 /// Bump it in the change that alters what any file matches. The music import
 /// loop records it on each grab it judges and on the blocklist entry of a
 /// release it refused, and a newer version judges those releases afresh.
-pub const MATCHER_VERSION: i64 = 12;
+pub const MATCHER_VERSION: i64 = 13;
 
 const REFRESH_SITE: &str = "music_import";
 
@@ -527,18 +527,19 @@ impl<'a> MusicImportPipeline<'a> {
     /// outcome per covered track, in coverage order.
     ///
     /// # Errors
-    /// [`ImportError::NoMediaFile`] when no selected file is audio cider
-    /// imports, a file-op `NotFound` when the download or a selected file is
-    /// gone, or any lookup, storage or file failure.
+    /// [`ImportError::NoMediaFile`] when no selected file is audio cider imports,
+    /// [`ImportError::Metadata`] when `listings` is busy or unreachable (nothing
+    /// landed), or a lookup, storage or file failure (`NotFound`: a file is gone).
     pub async fn on_item_download_complete(
         &self,
         client: &dyn DownloadClient,
         external_id: &str,
         hint: &ItemHint,
+        listings: Listings<'_>,
         now: Timestamp,
     ) -> Result<Vec<MusicImportOutcome>, ImportError> {
         let item = landing::locate_item(client, external_id).await?;
-        item::import(self, &item, hint, now).await
+        item::import(self, &item, hint, listings, now).await
     }
 
     // Resolve the files of one download. A targeted download whose numbered
@@ -3106,8 +3107,8 @@ mod test {
     const OTHER_RELEASE_GROUP: &str = "f0e1d2c3-b4a5-4968-8776-a5b4c3d2e1f0";
 
     #[test]
-    fn the_matcher_version_is_twelve() {
-        assert_eq!(12, MATCHER_VERSION);
+    fn the_matcher_version_is_thirteen() {
+        assert_eq!(13, MATCHER_VERSION);
     }
 
     // The sweep retired the row the rescan read and a new file took its freed id before the rescan's prune ran: the prune must leave the live row alone.
@@ -4537,6 +4538,8 @@ mod test {
             ("Green Sand", "Greensand"),
             ("Nowhere", "No Where"),
             ("No Where", "Nowhere"),
+            ("Blade Runner 2049", "Blade Runner2049"),
+            ("Latin1/4", "Latin 1/4"),
         ] {
             let slot = track(1, 3, slot_title);
             let candidates = [track(1, 1, "Opening"), slot.clone()];
@@ -4700,7 +4703,6 @@ mod test {
             ("The M", "Them"),
             ("Part 12", "Part 1 2"),
             ("Song 1 2", "Song 12"),
-            ("Blade Runner 2049", "Blade Runner2049"),
             ("X (Y Z Remix)", "X Y (Z Mix)"),
             ("X (Y Remix)", "W (Y Mix)"),
         ] {
