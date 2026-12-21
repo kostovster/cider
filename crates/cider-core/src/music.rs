@@ -11,6 +11,9 @@ use jiff::Timestamp;
 
 use crate::{MbId, QualityTier};
 
+/// The MusicBrainz "Various Artists" special-purpose artist mbid.
+pub const VARIOUS_ARTISTS_MBID: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
+
 /// An artist tracked in the music library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -50,6 +53,17 @@ pub struct Artist {
     pub bio: Option<String>,
     /// The Wikipedia attribution URL for [`Self::bio`], present iff `bio` is.
     pub bio_source_url: Option<String>,
+}
+
+impl Artist {
+    /// Whether the artist is MusicBrainz's Various Artists, whose albums are
+    /// compilations; known by its mbid, never its name.
+    #[must_use]
+    pub fn is_various_artists(&self) -> bool {
+        self.mb_id
+            .as_ref()
+            .is_some_and(|id| id.as_str() == VARIOUS_ARTISTS_MBID)
+    }
 }
 
 /// An album (release) of an [`Artist`].
@@ -368,10 +382,48 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use jiff::Timestamp;
 
-    use crate::{Album, EditionExtra, ReleaseType, TrackHistoryKind};
+    use crate::{
+        Album, Artist, EditionExtra, MbId, ReleaseType, TrackHistoryKind, VARIOUS_ARTISTS_MBID,
+    };
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).expect("fixed timestamp is valid")
+    }
+
+    fn named_various_artists(mb_id: Option<&str>) -> Artist {
+        Artist {
+            id: 1,
+            mb_id: mb_id.map(|id| MbId::try_from(id).expect("a canonical mbid")),
+            name: "Various Artists".to_owned(),
+            sort_name: "Various Artists".to_owned(),
+            country: None,
+            genres: Vec::new(),
+            monitored: true,
+            metadata_profile_id: 1,
+            quality_profile_id: 1,
+            root_folder_id: 1,
+            path: None,
+            added_at: at(1),
+            last_search_at: None,
+            image_url: None,
+            bio: None,
+            bio_source_url: None,
+        }
+    }
+
+    #[test]
+    fn various_artists_is_known_by_its_musicbrainz_id() {
+        assert_eq!(
+            [true, false, false],
+            [
+                named_various_artists(Some(VARIOUS_ARTISTS_MBID)).is_various_artists(),
+                named_various_artists(Some("11111111-1111-4111-8111-111111111111"))
+                    .is_various_artists(),
+                named_various_artists(None).is_various_artists(),
+            ],
+            "the special mbid marks a compilation; an artist named Various Artists with \
+             another mbid or none is not one",
+        );
     }
 
     #[test]

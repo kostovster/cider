@@ -46,8 +46,7 @@ pub use fs::{
 };
 pub use music::{
     AlbumIdentity, AlbumMatchHint, AlbumRescanSummary, LandedTrack, MATCHER_VERSION,
-    MusicImportOutcome, MusicImportPipeline, RefusalReason, TrackRefusal, UnitFiles,
-    VARIOUS_ARTISTS_MBID, rescan_album,
+    MusicImportOutcome, MusicImportPipeline, RefusalReason, TrackRefusal, UnitFiles, rescan_album,
 };
 pub use naming::album_destination_dir;
 pub use naming::destination_path;

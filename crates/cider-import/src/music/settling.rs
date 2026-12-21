@@ -388,7 +388,7 @@ impl UnitRecord<'_> {
         items: Vec<Item<'_>>,
         held_moves: &[HeldMove],
     ) -> Result<Vec<MusicImportOutcome>, ImportError> {
-        let compilation = super::is_various_artists(self.artist);
+        let compilation = self.artist.is_various_artists();
         let removed: Vec<Option<PathBuf>> = items
             .iter()
             .map(|item| match item {
@@ -888,7 +888,7 @@ impl<'unit> TitlePlacement<'unit> {
             disc: track.disc_number,
             track: track.track_number,
             multi_disc: self.tracks.iter().any(|track| 1 < track.disc_number),
-            compilation: super::is_various_artists(self.artist),
+            compilation: self.artist.is_various_artists(),
             track_artist: track_artist.or(Some(self.artist.name.as_str())),
             title: &track.title,
             extension,
@@ -934,7 +934,7 @@ impl<'unit> TitlePlacement<'unit> {
             source_release: match naming.claim {
                 NamedClaim::OfTheAlbum => SourceRelease::Kept,
                 NamedClaim::Item { .. } => SourceRelease::Dropped {
-                    compilation: super::is_various_artists(self.artist),
+                    compilation: self.artist.is_various_artists(),
                 },
             },
         }
