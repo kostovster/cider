@@ -244,12 +244,22 @@ pub enum ImportError {
         limit: usize,
     },
 
-    /// An artist add named a release group MusicBrainz does not credit the
-    /// artist with, or does not know, so nothing was added.
+    /// An add named a release group MusicBrainz does not credit the artist
+    /// with, or does not know, so nothing was added.
     #[error(
-        "MusicBrainz does not credit the artist with release group {release_group}, or does not know it; the artist was not added"
+        "MusicBrainz does not credit the artist with release group {release_group}, or does not know it; nothing was added"
     )]
     ReleaseGroupNotListed {
+        /// The release group the add named.
+        release_group: String,
+    },
+
+    /// An album add named a release group another artist's album holds, so
+    /// nothing was added.
+    #[error(
+        "release group {release_group} is another artist's album in the library; nothing was added"
+    )]
+    ReleaseGroupHeldByAnotherArtist {
         /// The release group the add named.
         release_group: String,
     },

@@ -1394,8 +1394,8 @@ async fn add_artist_naming_a_release_group_the_artist_does_not_list_is_422() {
             json!({
                 "code": "unprocessable",
                 "message": "MusicBrainz does not credit the artist with release group \
-                            b1392450-e666-3926-a536-22c65f834433, or does not know it; the \
-                            artist was not added"
+                            b1392450-e666-3926-a536-22c65f834433, or does not know it; nothing \
+                            was added"
             })
         ),
         (status, body),
