@@ -36,9 +36,6 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::DownloadRefused { .. }
         | ImportError::TooManyReleaseGroups { .. }
         | ImportError::ReleaseGroupNotListed { .. } => CiderError::Unprocessable(err.to_string()),
-        ImportError::ProfileAllowsNoRelease { .. } | ImportError::AlreadyDownloading => {
-            CiderError::Conflict(err.to_string())
-        }
         ImportError::ProviderRateLimited => CiderError::RateLimited,
         ImportError::AlbumFolderMissing { album_id, path } => {
             tracing::warn!(album_id, path = %path, "album folder not found or unreadable");
@@ -56,9 +53,10 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         ImportError::InvalidReference { .. }
         | ImportError::EgressBlocked { .. }
         | ImportError::NoCapableClient { .. } => CiderError::BadRequest(err.to_string()),
-        ImportError::NotAnUpgrade { .. } | ImportError::CutoffSatisfied { .. } => {
-            CiderError::Conflict(err.to_string())
-        }
+        ImportError::ProfileAllowsNoRelease { .. }
+        | ImportError::NotAnUpgrade { .. }
+        | ImportError::CutoffSatisfied { .. }
+        | ImportError::AlreadyDownloading => CiderError::Conflict(err.to_string()),
         // This crate may not name the provider's error type, so every provider
         // failure, an unknown TMDB id included, is one upstream 502.
         ImportError::Metadata(_)
