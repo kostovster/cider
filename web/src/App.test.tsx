@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, useLocation } from "react-router";
 import { http, HttpResponse, ws } from "msw";
+import { toast } from "sonner";
 
+import { useUiStore } from "@/store";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { makeIdentity, makeMeResponse, makeSetupStatus } from "@/test/fixtures";
@@ -345,5 +347,47 @@ describe("App portal sign-in", () => {
     ).toBeVisible();
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.queryByRole("link", { name: "cider home" })).not.toBeInTheDocument();
+  });
+});
+
+describe("App toasts", () => {
+  afterEach(() => {
+    useUiStore.setState({ systemDark: false });
+    useUiStore.getState().setTheme("system");
+  });
+
+  async function showToast(): Promise<HTMLElement> {
+    renderWithProviders(<App />, ["/totally-not-a-route"]);
+    toast.success("Request approved");
+    await screen.findByText("Request approved");
+    return within(screen.getByRole("region", { name: /notifications/i })).getByRole("list");
+  }
+
+  it("draws a toast light in the light theme", async () => {
+    useUiStore.getState().setTheme("light");
+
+    expect(await showToast()).toHaveAttribute("data-theme", "light");
+  });
+
+  it("draws a toast dark in the dark theme", async () => {
+    useUiStore.getState().setTheme("dark");
+
+    expect(await showToast()).toHaveAttribute("data-theme", "dark");
+  });
+
+  it("draws a toast dark in the system theme while the OS is dark", async () => {
+    useUiStore.setState({ systemDark: true });
+    useUiStore.getState().setTheme("system");
+
+    expect(await showToast()).toHaveAttribute("data-theme", "dark");
+  });
+
+  it("redraws a showing toast in the theme chosen while it shows", async () => {
+    useUiStore.getState().setTheme("light");
+    const toasts = await showToast();
+
+    act(() => useUiStore.getState().setTheme("dark"));
+
+    expect(toasts).toHaveAttribute("data-theme", "dark");
   });
 });

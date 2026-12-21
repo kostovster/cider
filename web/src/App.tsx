@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate, useLocation, useSearchParams } from "react-router";
 import { Toaster } from "sonner";
 
+import { useTheme } from "@/components/primitives/use-theme";
 import { titlePath } from "@/lib/titlePath";
 import { AdminShell } from "@/routes/admin/Shell";
 import { RequireAdmin } from "@/routes/admin/RequireAdmin";
@@ -81,6 +82,7 @@ function RedirectKeepingQuery({ to }: { to: string }) {
 const TOAST_OFFSET = { bottom: "var(--toast-bottom)" } as const;
 
 export function App() {
+  const { resolvedTheme } = useTheme();
   return (
     <>
       <Routes>
@@ -145,6 +147,7 @@ export function App() {
         <Route path="*" element={<NotFound />} />
       </Routes>
       <Toaster
+        theme={resolvedTheme}
         richColors
         position="bottom-center"
         offset={TOAST_OFFSET}

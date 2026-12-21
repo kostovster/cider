@@ -15,6 +15,7 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 ## Unreleased
 
+- The notices that confirm an action, such as approving a request, follow the chosen theme; in the dark theme they used to be light.
 - The Requests page and the requester's My requests page follow an open request by themselves, every 5 seconds, from searching to downloading to done; the Requests page used to keep showing "Searching" while the title was already downloading.
 
 ## v0.69.0
