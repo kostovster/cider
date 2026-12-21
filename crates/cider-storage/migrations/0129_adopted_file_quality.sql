@@ -14,10 +14,11 @@
 -- they are. No file is read.
 --
 -- ROLLBACK: an older image reads every word this writes. Restore the
--- pre-upgrade snapshot, or, with ciderd stopped, run
--- examples/sql/soft-rollback-to-v0.50.0.sql from its 0129 step, which deletes
--- this version only; the qualities it filled stay, and running it again
--- fills nothing more. CHANGELOG.md names the version that runs it.
+-- pre-upgrade snapshot, or, with ciderd stopped, run only the 0129 step of
+-- examples/sql/soft-rollback-to-v0.50.0.sql, which deletes this version and
+-- nothing else; the qualities it filled stay, and running this migration
+-- again fills nothing more. The rest of that file goes on down to v0.50.0.
+-- CHANGELOG.md names the version that runs it.
 
 CREATE TEMP TABLE adopted_quality_tag (
     tag  TEXT NOT NULL PRIMARY KEY,
