@@ -695,8 +695,8 @@ mod test {
     };
     use cider_download::{
         DownloadClient, DownloadClientAuthKind, DownloadClientId, DownloadClientKind,
-        DownloadError, DownloadHandle, EnqueueRequest, FileSelection, FinishedOutput, QueueItem,
-        ReleaseUrl, WantedFiles,
+        DownloadError, DownloadHandle, EnqueueRequest, FileSelection, FinishedOutput,
+        NetworkSession, QueueItem, ReleaseUrl, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus};
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
@@ -2752,6 +2752,10 @@ mod test {
         async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {
             self.inner.default_save_path().await
         }
+
+        fn network_session(&self) -> Option<&dyn NetworkSession> {
+            None
+        }
     }
 
     #[derive(Clone)]
@@ -2820,6 +2824,10 @@ mod test {
 
         async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {
             self.inner.default_save_path().await
+        }
+
+        fn network_session(&self) -> Option<&dyn NetworkSession> {
+            None
         }
     }
 
