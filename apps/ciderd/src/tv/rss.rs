@@ -76,14 +76,11 @@ pub async fn search_series_missing_now(
 }
 
 /// Run the TV RSS sync loop forever, a cycle at once whenever `wake` is
-/// notified. Each cycle re-reads its cadence and
-/// per-series re-search floor from the `webhooks_settings` row (`rss_sync_secs` /
-/// `rss_min_recheck_secs`), so a change applies without a
-/// restart.
+/// notified. Each cycle re-reads its cadence and per-series re-search floor
+/// from the `webhooks_settings` row, so a change applies without a restart.
 ///
 /// Each tick routes its grabs over the download-client rows stored at that
-/// tick, so a runtime client change applies from the next tick. Per-series /
-/// per-indexer failures are counted inside the tick and never abort it.
+/// tick; a per-series or per-indexer failure never aborts it.
 pub async fn run_rss_sync_loop(collaborators: Arc<TvCollaborators>, wake: Arc<Notify>) {
     let collaborators = &collaborators;
     crate::reload::every_or_woken(
