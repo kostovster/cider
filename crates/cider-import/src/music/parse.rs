@@ -47,6 +47,11 @@ const FIELD_PAIR_TOKENS: usize = 3;
 // The artist and the album: with one field before it, `Artist - 7 - 01 - Title`, the album is named `7`.
 const FIELDS_BEFORE_PAIR: usize = 2;
 
+// An old scene rip's name opens `NN-artist_title`, its number glued to the next word by a dash.
+const SCENE_NUMBER_DIGITS: usize = 2;
+
+const SCENE_NUMBER_SEPARATOR: char = '-';
+
 // What may stand between a file name's track number and its title (`[03] Glass Onion`).
 const NAME_TITLE_LEADS: [char; 5] = ['.', '-', ')', ']', '_'];
 
@@ -295,8 +300,8 @@ pub struct NameReading {
 /// Every reading of a file *stem* (name without extension) as its place.
 ///
 /// In name order, each a `(disc, track)`: `1-06`, `0101`, `Artist - Album - 02 -
-/// 23 - Title`, `06 Title`; none for a name without such a number (`Karma
-/// Police`).
+/// 23 - Title`, `06 Title`, and `10-artist_title` opening the name; none for a
+/// name without such a number (`Karma Police`).
 #[must_use]
 pub fn parse_track_filename(stem: &str) -> Vec<NameReading> {
     stem_readings(stem)
@@ -361,7 +366,8 @@ fn stem_readings(stem: &str) -> Vec<StemReading<'_>> {
             || {
                 let read = (!token.is_dash())
                     .then(|| token_reading(token, leads))
-                    .flatten();
+                    .flatten()
+                    .or_else(|| (at == 0).then(|| scene_number(token)).flatten());
                 (read, at + 1)
             },
             |pair| (Some(pair), at + FIELD_PAIR_TOKENS),
@@ -425,6 +431,23 @@ fn token_reading<'stem>(token: &NameToken<'stem>, leads: bool) -> Option<StemRea
         reading: read.reading,
         after: &token.tail[start + read.length..],
     })
+}
+
+fn scene_number<'stem>(token: &NameToken<'stem>) -> Option<StemReading<'stem>> {
+    let (digits, rest) = token.raw.split_at_checked(SCENE_NUMBER_DIGITS)?;
+    let mut after_digits = rest.chars();
+    let glued = after_digits.next() == Some(SCENE_NUMBER_SEPARATOR)
+        && after_digits.next().is_some_and(char::is_alphabetic);
+    parse_u16(digits)
+        .filter(|_track| glued)
+        .map(|track| StemReading {
+            reading: NameReading {
+                disc: None,
+                track,
+                leads: true,
+            },
+            after: &token.tail[SCENE_NUMBER_DIGITS..],
+        })
 }
 
 /// A file's place on its album, as [`FilePlacement::slot`] settles it.
@@ -959,6 +982,30 @@ mod test {
         assert_eq!(vec![(Some(1), 6, true)], readings("1-06. Karma Police"));
         assert_eq!(vec![(Some(1), 6, true)], readings("01-06.Karma Police"));
         assert_eq!(vec![(Some(1), 6, true)], readings("01.06.Karma Police"));
+    }
+
+    #[test]
+    fn a_scene_name_reads_its_leading_two_digit_number() {
+        let none = Vec::<(Option<u16>, u16, bool)>::new();
+        assert_eq!(
+            [
+                vec![(None, 10, true)],
+                vec![(None, 1, true)],
+                none.clone(),
+                none.clone(),
+                none.clone(),
+                none,
+            ],
+            [
+                readings("10-r_and_c--hold_us_down_(faze_action_reggae_remix)-sb"),
+                readings("01-artist-title-group"),
+                readings("Artist - 10-title"),
+                readings("100-title"),
+                readings("1-title"),
+                readings("10-2pac"),
+            ],
+            "two digits, a dash and a letter read as the track only at the start of a name",
+        );
     }
 
     #[test]
