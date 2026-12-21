@@ -1421,10 +1421,13 @@ mod tests {
         let reads_alike = |file: &str, slot: &str| {
             FileTitle::new(file, None).is_some_and(|title| title.reads_alike(&SlotTitle::new(slot)))
         };
-        assert!(reads_alike(
-            "Let It Go (Groove Armadas Country House Remix)",
-            "Let It Go (Groove Armada's Country House mix)",
-        ));
+        assert!(
+            reads_alike(
+                "Let It Go (Groove Armadas Country House Remix)",
+                "Let It Go (Groove Armada's Country House mix)",
+            ),
+            "one remixer read with and without the apostrophe, remix and mix, reads alike",
+        );
         assert!(
             !reads_alike(
                 "Let It Go (Groove Armadas Remix)",

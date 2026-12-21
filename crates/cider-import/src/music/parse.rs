@@ -99,8 +99,7 @@ pub struct MusicTags {
     /// file whose own slot is not on the album.
     pub recording_mbid: Option<MbId>,
     /// The audio's length to the whole millisecond, when its stream properties
-    /// declare one of at least a millisecond. It backs a title agreement that
-    /// the words alone leave open (an `[untitled]` slot, a one-letter typo).
+    /// declare one of at least a millisecond.
     pub duration: Option<Duration>,
     /// The quality tier the file's audio format classifies to, read from the
     /// stream whether or not the file is tagged; `None` when `lofty` cannot
@@ -137,9 +136,8 @@ impl MusicTags {
 ///
 /// A file that carries no tag reads only its stream's length, tier and
 /// attributes, and one `lofty` cannot read an empty [`MusicTags`] (all `None`):
-/// neither is an error here, the file name backfilling what the tags omit. A
-/// malformed id in the tag is dropped (treated as absent) rather than failing
-/// the read.
+/// neither is an error here. A malformed id in the tag is dropped (treated as
+/// absent) rather than failing the read.
 ///
 /// # Errors
 /// [`FileOpError::Task`] when the blocking task did not complete. A tag that
@@ -639,8 +637,13 @@ mod test {
         let tags = read_tags(&path).await.expect("read");
 
         assert_eq!(
-            (Some(Duration::from_secs(365)), Some(QualityTier::Flac)),
-            (tags.duration, tags.quality),
+            MusicTags {
+                duration: Some(Duration::from_secs(365)),
+                quality: Some(QualityTier::Flac),
+                audio: tags.audio,
+                ..MusicTags::default()
+            },
+            tags,
             "the length the stream states is read though the file carries no tag",
         );
     }
@@ -784,17 +787,17 @@ mod test {
 
         assert_eq!(
             (
-                (Some("Rising"), Some(QualityTier::Mp3_320), true),
+                true,
+                MusicTags {
+                    title: Some("Rising".to_owned()),
+                    quality: Some(QualityTier::Mp3_320),
+                    duration: whole_tags.duration,
+                    audio: whole_tags.audio,
+                    ..MusicTags::default()
+                },
                 MusicTags::default(),
             ),
-            (
-                (
-                    whole_tags.title.as_deref(),
-                    whole_tags.quality,
-                    whole_tags.duration.is_some(),
-                ),
-                cut_tags,
-            ),
+            (whole_tags.duration.is_some(), whole_tags, cut_tags),
             "a date tag holding the year twice drops only that tag, while a tag with no stream \
              after it still reads as nothing",
         );

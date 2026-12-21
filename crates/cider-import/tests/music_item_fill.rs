@@ -766,8 +766,7 @@ async fn an_item_file_two_point_five_seconds_off_does_not_land() {
     );
 }
 
-// The file runs 202,414 ms against the stored 200,000 ms, as a copy of a song
-// stored at 223,626 ms ran 226,040 ms, a length MusicBrainz lists for it.
+// The file runs 202,414 ms against the stored 200,000 ms.
 const LISTED_MS: u64 = 202_414;
 
 async fn listed_copy(storage: &Storage, library: &Library) -> (ItemDownload, PathBuf) {
