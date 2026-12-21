@@ -8,6 +8,12 @@ use cider_core::AudioCodec;
 
 use crate::{GROUP_SEPARATOR, normalise};
 
+pub const T_MP3: &str = "MP3";
+// The tokeniser keeps a group's punctuation on its tokens: `[24.44 FLAC]` gives
+// `FLAC]`, `[MP3, 320]` gives `[MP3,`.
+pub const OPENING_BRACKETS: &[char] = &['[', '(', '{'];
+pub const CLOSING_BRACKETS: &[char] = &[']', ')', '}'];
+
 const T_DDP: &str = "DDP";
 const T_EAC3_SOLID: &str = "EAC3";
 const T_E_AC_3: &str = "E-AC-3";
@@ -24,7 +30,6 @@ const T_TRUEHD: &str = "TrueHD";
 const T_TRUE_HD: &str = "TRUE-HD";
 const T_ATMOS: &str = "ATMOS";
 const T_FLAC: &str = "FLAC";
-const T_MP3: &str = "MP3";
 const T_AAC: &str = "AAC";
 const T_AAC2: &str = "AAC2";
 const T_OPUS: &str = "OPUS";
@@ -62,10 +67,6 @@ const GLUED_FORMATS: &[(&str, AudioCodec)] = &[
     (T_AAC, AudioCodec::Aac),
 ];
 
-// The tokeniser keeps a group's punctuation on its tokens: `[24.44 FLAC]` gives
-// `FLAC]`, `[MP3, 320]` gives `[MP3,`.
-const OPENING_BRACKETS: &[char] = &['[', '(', '{'];
-const CLOSING_BRACKETS: &[char] = &[']', ')', '}'];
 const LIST_SEPARATOR: char = ',';
 
 /// The codec the release names: the first one cider can import, else the

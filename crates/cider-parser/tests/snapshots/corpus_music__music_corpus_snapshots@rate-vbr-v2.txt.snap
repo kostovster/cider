@@ -1,0 +1,18 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: Fabriclive 19 (Radio Mix) - The Freestylers (VBR V2)
+input_file: crates/cider-parser/tests/corpus/music/rate-vbr-v2.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    bitrate: Some(
+        Variable,
+    ),
+    release_group: None,
+    year: None,
+    season: None,
+    episodes: [],
+    language: None,
+}

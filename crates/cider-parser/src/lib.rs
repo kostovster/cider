@@ -4,6 +4,7 @@
 //! Failure mode: missing data is `None`, not an error.
 
 mod audio_codec;
+mod bitrate;
 mod episode_name;
 mod group;
 mod language;
@@ -18,6 +19,7 @@ mod title_trim;
 mod video_codec;
 mod year;
 
+pub use bitrate::StatedBitrate;
 pub use episode_name::{EpisodeName, episode_name_of};
 pub use library_name::{
     EpisodeNumbers, LibraryName, is_part_folder, library_episode, parse_library_name,
@@ -59,6 +61,7 @@ pub fn parse(input: &str) -> ParsedRelease {
         resolution: resolution::extract(&tokens),
         source: source::extract(&tokens),
         audio_codec: audio_codec::extract(&tokens),
+        bitrate: bitrate::extract(&tokens),
         release_group: group::extract(&tokens),
         year,
         season: se.season,
@@ -104,6 +107,7 @@ mod test {
             resolution: Some(Resolution::R720p),
             source: Some(Source::WebDl),
             audio_codec: Some(AudioCodec::Eac3),
+            bitrate: None,
             release_group: Some("NTb".to_owned()),
             year: None,
             season: Some(7),
@@ -122,6 +126,7 @@ mod test {
             resolution: Some(Resolution::R2160p),
             source: Some(Source::WebDl),
             audio_codec: Some(AudioCodec::Eac3),
+            bitrate: None,
             release_group: Some("FLUX".to_owned()),
             year: Some(2023),
             season: None,
@@ -140,6 +145,7 @@ mod test {
             resolution: Some(Resolution::R1080p),
             source: None,
             audio_codec: None,
+            bitrate: None,
             release_group: Some("FOO".to_owned()),
             year: None,
             season: Some(3),

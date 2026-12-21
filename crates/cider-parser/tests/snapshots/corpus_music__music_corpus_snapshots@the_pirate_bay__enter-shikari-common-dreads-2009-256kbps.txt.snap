@@ -1,0 +1,24 @@
+---
+source: crates/cider-parser/tests/corpus_music.rs
+description: "Enter Shikari - Common Dreads [2009] [256kbps]"
+input_file: crates/cider-parser/tests/corpus/music/the_pirate_bay/enter-shikari-common-dreads-2009-256kbps.txt
+---
+ParsedRelease {
+    resolution: None,
+    source: None,
+    audio_codec: None,
+    bitrate: Some(
+        Kbps(
+            256,
+        ),
+    ),
+    release_group: Some(
+        "256kbps",
+    ),
+    year: Some(
+        2009,
+    ),
+    season: None,
+    episodes: [],
+    language: None,
+}
