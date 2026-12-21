@@ -446,11 +446,12 @@ pub fn album_titles_agree(first: &str, second: &str) -> bool {
 /// Whether `file_title` names a version with a word `slot_title` lacks.
 ///
 /// Only its last three trailing groups, or a spaced-dash qualifier read as
-/// one, are read; `pt` and `rmx` read as `part` and `remix` on both sides.
+/// one, are read; `pt` and `rmx` read as `part` and `remix`, and accents are
+/// folded, on both sides.
 pub fn names_a_version_beyond(file_title: &str, slot_title: &str) -> bool {
     let carried: BTreeSet<String> = lowercase_words(slot_title)
         .iter()
-        .map(|word| spelled_out(word).to_owned())
+        .map(|word| compared_word(word))
         .collect();
     let bracketed = bracketed(capped(file_title));
     std::iter::successors(TrailingGroup::split(&bracketed), |group| {
@@ -458,7 +459,7 @@ pub fn names_a_version_beyond(file_title: &str, slot_title: &str) -> bool {
     })
     .take(MAX_DECORATIONS)
     .flat_map(|group| group.version_evidence())
-    .any(|word| !carried.contains(spelled_out(&word)))
+    .any(|word| !carried.contains(&compared_word(&word)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -669,6 +670,10 @@ fn canonical_words(key: &str) -> String {
             words
         })
         .join(" ")
+}
+
+fn compared_word(word: &str) -> String {
+    fold_to_base_letters(spelled_out(word))
 }
 
 fn spelled_out(word: &str) -> &str {
@@ -1336,6 +1341,22 @@ mod tests {
     fn a_typo_behind_the_files_own_track_number_is_a_typo() {
         let file = FileTitle::new("02 Knows", Some(2)).expect("a comparable title");
         assert!(file.one_letter_from(&SlotTitle::new("Know")));
+    }
+
+    #[test]
+    fn an_accent_never_makes_a_remixer_another_version() {
+        assert_eq!(
+            [false, true],
+            [
+                names_a_version_beyond(
+                    "Everything Up (Zizou) (d\u{c9}bruit Remix)",
+                    "Everything Up (Zizou) (dEbruit remix)",
+                ),
+                names_a_version_beyond("Song (Versi\u{f3}n Ac\u{fa}stica)", "Song"),
+            ],
+            "an accented remixer the slot spells without its accent names nothing beyond it, \
+             an accented version word the slot lacks still does",
+        );
     }
 
     #[test]
