@@ -461,8 +461,8 @@ pub struct AcquisitionFacts {
     /// fact as `is_downloading` — the same predicate the acquisition loop gates
     /// on, so `Missing` is exactly "the loop wants it".
     pub state: LibraryState,
-    /// The release or air gates holding the item's search: the ones an
-    /// `Upcoming` state stands for, and those of an item holding a file.
+    /// The gates holding the item's search before any grab: an `Upcoming`
+    /// state's, an album's track-list gates and a held item's release gate.
     pub upcoming: Vec<AcquisitionGate>,
     /// Whether a grab of the item is open.
     pub open_grab: bool,
