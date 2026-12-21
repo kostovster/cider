@@ -6,7 +6,9 @@ use jiff::Timestamp;
 use cider_core::{GrabStatus, GrabTargetKind};
 use cider_download::{DownloadClient, QueueItem};
 use cider_import::ImportError;
-use cider_import::music::{CoveredTrack, ItemHint, MusicImportOutcome, MusicImportPipeline};
+use cider_import::music::{
+    CoveredTrack, ItemHint, Listings, MusicImportOutcome, MusicImportPipeline,
+};
 use cider_storage::{GrabRecord, MatcherVersion};
 
 use crate::acquire::LoopClaim;
@@ -105,10 +107,19 @@ impl CompletedDownload<'_> {
                 .await;
             BTreeSet::new()
         } else {
+            let metadata = self.collaborators.metadata();
+            let listings = zero_progress.listings(&self.key(), &*metadata, self.now);
             let imported = pipeline
-                .on_item_download_complete(self.download_client, external_id, &grab.hint, self.now)
+                .on_item_download_complete(
+                    self.download_client,
+                    external_id,
+                    &grab.hint,
+                    listings,
+                    self.now,
+                )
                 .await;
-            self.settle_import(grab, imported, zero_progress).await
+            self.settle_import(grab, imported, listings, zero_progress)
+                .await
         }
     }
 
@@ -116,15 +127,23 @@ impl CompletedDownload<'_> {
         &self,
         grab: &ItemGrab<'_>,
         imported: Result<Vec<MusicImportOutcome>, ImportError>,
+        listings: Listings<'_>,
         zero_progress: &mut ZeroProgressTracker,
     ) -> BTreeSet<i64> {
         let external_id = self.external_id();
         let key = self.key();
         match imported {
             Ok(outcomes) => {
+                zero_progress.listings_answered(&key, external_id, listings);
                 zero_progress.clear(&key);
                 self.settle(grab, &outcomes).await;
                 super::changed_artists(self.collaborators.storage(), &outcomes).await
+            }
+            // MusicBrainz was busy or unreachable while a file's length was
+            // judged: nothing landed, and the download waits as an album's does.
+            Err(ImportError::Metadata(err)) => {
+                zero_progress.listings_unanswered(key, external_id, &err, self.now);
+                BTreeSet::new()
             }
             Err(err) if err.is_source_missing() => {
                 zero_progress.clear(&key);

@@ -527,18 +527,19 @@ impl<'a> MusicImportPipeline<'a> {
     /// outcome per covered track, in coverage order.
     ///
     /// # Errors
-    /// [`ImportError::NoMediaFile`] when no selected file is audio cider
-    /// imports, a file-op `NotFound` when the download or a selected file is
-    /// gone, or any lookup, storage or file failure.
+    /// [`ImportError::NoMediaFile`] when no selected file is audio cider imports,
+    /// [`ImportError::Metadata`] when `listings` is busy or unreachable (nothing
+    /// landed), or a lookup, storage or file failure (`NotFound`: a file is gone).
     pub async fn on_item_download_complete(
         &self,
         client: &dyn DownloadClient,
         external_id: &str,
         hint: &ItemHint,
+        listings: Listings<'_>,
         now: Timestamp,
     ) -> Result<Vec<MusicImportOutcome>, ImportError> {
         let item = landing::locate_item(client, external_id).await?;
-        item::import(self, &item, hint, now).await
+        item::import(self, &item, hint, listings, now).await
     }
 
     // Resolve the files of one download. A targeted download whose numbered

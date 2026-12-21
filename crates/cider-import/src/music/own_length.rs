@@ -102,7 +102,7 @@ impl Reading {
 
 // The listings asked once per pass, each kept only once answered.
 #[derive(Default)]
-struct Asked<'file> {
+pub(super) struct Asked<'file> {
     groups: BTreeMap<&'file str, Vec<TrackMetadata>>,
     recordings: BTreeMap<&'file str, Vec<i64>>,
 }
@@ -138,17 +138,36 @@ impl<'file> Asked<'file> {
             lands(claim.length, track_ms, &lengths),
             claim.track.mb_id.as_ref(),
         ) {
-            let listed_for_it = match self.recordings.entry(recording.as_str()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(reading.take(
-                    source.recording_listed_lengths(recording).await,
-                    recording,
-                    "recording",
-                )?),
-            };
-            lengths.extend(listed_for_it.iter().copied());
+            lengths.extend(self.listed_for(source, recording, reading).await?);
         }
         Ok(lengths)
+    }
+
+    // Every length MusicBrainz lists for `recording`, read as the import of a
+    // grabbed download reads a listing.
+    pub(super) async fn recording_lengths(
+        &mut self,
+        source: &dyn TrackListings,
+        recording: &'file MbId,
+    ) -> Result<&[i64], MetadataError> {
+        self.listed_for(source, recording, Reading::Import).await
+    }
+
+    async fn listed_for(
+        &mut self,
+        source: &dyn TrackListings,
+        recording: &'file MbId,
+        reading: Reading,
+    ) -> Result<&[i64], MetadataError> {
+        let listed = match self.recordings.entry(recording.as_str()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(reading.take(
+                source.recording_listed_lengths(recording).await,
+                recording,
+                "recording",
+            )?),
+        };
+        Ok(listed.as_slice())
     }
 }
 
