@@ -252,14 +252,14 @@
             ]
           },
           "last_search_at": {
-            "description": "When the automatic search last searched the item (RFC3339). `null` when\nit never did, and unless the item is wanted, missing and held by\nnothing but the failure backoff: the loop stamps a movie not out yet\nwithout asking any indexer, so that stamp is not shown.",
+            "description": "When the automatic search last searched the item (RFC3339). `null` when\nit never did, and unless the item is wanted and missing, or sought for\na better copy, and held by nothing but the failure backoff: the loop\nstamps a movie not out yet without asking any indexer, so that stamp is\nnot shown.",
             "type": [
               "string",
               "null"
             ]
           },
           "next_search_at": {
-            "description": "When the automatic search next tries the item (RFC3339): the latest of\nits next search on its tier, the next visit of its movie, series or\nartist after the re-search interval, and the failure backoff's end, or\nnow when none applies. Only the backoff applies while the item is owed a\nsearch at once, after a dead Usenet post. `null` unless the item is\nwanted, missing and held by nothing but the failure backoff.",
+            "description": "When the automatic search next tries the item (RFC3339): the latest of\nits next search on its tier, the next visit of its movie, series or\nartist after the re-search interval, and the failure backoff's end, or\nnow when none applies. Only the backoff applies while the item is owed a\nsearch at once, after a dead Usenet post. `null` unless the item is\nwanted and missing, or sought for a better copy, and held by nothing\nbut the failure backoff.",
             "type": [
               "string",
               "null"
@@ -330,7 +330,8 @@
           "not_monitored",
           "complete",
           "waiting",
-          "searching"
+          "searching",
+          "upgrading"
         ],
         "type": "string"
       },
@@ -5231,7 +5232,7 @@
             "type": "boolean"
           },
           "next_search_at": {
-            "description": "When the automatic search next tries the movie (RFC3339), as its\nacquisition read gives it; `null` unless it is monitored and missing.",
+            "description": "When the automatic search next tries the movie (RFC3339), as its\nacquisition read gives it; `null` unless it is monitored and missing,\nor sought for a better copy with no grab open.",
             "type": [
               "string",
               "null"
@@ -5313,6 +5314,10 @@
               }
             ]
           },
+          "seeks_better_copy": {
+            "description": "Whether the automatic search seeks a copy the movie's quality profile\nranks above the file it holds, also while one downloads, as its\nacquisition read says; `false` on the add response and in the calendar.",
+            "type": "boolean"
+          },
           "size_bytes": {
             "description": "Total on-disk size of the movie's files in bytes, or `null` when it has\nno files.",
             "format": "int64",
@@ -5358,6 +5363,7 @@
           "added_at",
           "next_search_at",
           "search_tier",
+          "seeks_better_copy",
           "release_gate",
           "last_outcome",
           "state"
@@ -5964,7 +5970,7 @@
             "type": "array"
           },
           "upgrade_allowed": {
-            "description": "Whether a better-tier release re-grabs an existing one.",
+            "description": "Whether cider searches daily for a copy this profile ranks above a\nmovie's or episode's best file, until a file meets `cutoff`, and\nreplaces the held files with one; never on for a music profile.",
             "type": "boolean"
           }
         },
@@ -6033,7 +6039,7 @@
             "type": "integer"
           },
           "upgrade_allowed": {
-            "description": "Whether a better-tier release re-grabs an existing one.",
+            "description": "Whether cider searches daily for a copy this profile ranks above a\nmovie's or episode's best file, until a file meets `cutoff`, and\nreplaces the held files with one; never on for a music profile.",
             "type": "boolean"
           }
         },
@@ -7941,7 +7947,7 @@
             "type": "object"
           },
           {
-            "description": "Every acceptable release was already tried for this album.",
+            "description": "Every acceptable release was already tried for this item.",
             "properties": {
               "candidates": {
                 "description": "Releases the search found.",

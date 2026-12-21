@@ -7,7 +7,10 @@ use std::collections::{HashMap, HashSet};
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, Movie, NextSearch, SearchCadence, SearchedItem, Sought};
+use cider_core::{
+    BetterCopy, GrabTargetKind, Movie, NextSearch, SearchCadence, SearchedItem, Sought,
+};
+use cider_import::settle;
 use cider_search::AdapterCache;
 use cider_storage::{ActivitySubject, ConsecutiveFailures, RetryScope, Storage, TrackedMovie};
 use jiff::Timestamp;
@@ -69,7 +72,8 @@ pub(crate) async fn movie_status(
                 && shared::target_in_flight(storage, clients, hub, GrabTargetKind::Movie, id)
                     .await?,
             failures: storage.movie_history().consecutive_failures(id).await?,
-            searched: searched_item(storage, &tracked.movie, now).await?,
+            searched: searched_item(storage, &tracked, now).await?,
+            better_copy: better_copy(storage, &tracked).await?,
         },
         shared::cadence(storage).await?,
         now,
@@ -97,20 +101,65 @@ pub(crate) async fn movie_status(
     Ok(AcquisitionStatusView::assemble(&facts, records, None, now))
 }
 
-#[derive(Clone, Copy)]
+/// What the acquisition read says of a movie's automatic search, for its view.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MovieSchedule {
+    /// When it next searches the movie, and on which tier.
+    pub next_search: Option<NextSearch>,
+    /// Whether it seeks a copy better than the file the movie holds.
+    pub seeks_better_copy: bool,
+}
+
 struct MovieRecords {
     has_file: bool,
     open: bool,
     in_flight: bool,
     failures: ConsecutiveFailures,
     searched: SearchedItem,
+    better_copy: Option<BetterCopy>,
 }
 
+// The better copy the loop's search weighs, read whatever grab is open.
+async fn better_copy(
+    storage: &Storage,
+    tracked: &TrackedMovie,
+) -> Result<Option<BetterCopy>, CiderError> {
+    let movie = &tracked.movie;
+    if tracked.last_imported_at.is_none() {
+        return Ok(None);
+    }
+    let profile = storage
+        .quality_profiles()
+        .by_id(movie.quality_profile_id)
+        .await?
+        .ok_or_else(|| {
+            CiderError::Internal(format!(
+                "movie {} names quality profile {}, which does not exist",
+                movie.id, movie.quality_profile_id
+            ))
+        })?
+        .profile;
+    let files = storage.movie_files().by_movie(movie.id).await?;
+    Ok(profile
+        .best_held(settle::held_tiers(&files))
+        .and_then(|best| profile.better_copy(best).ok()))
+}
+
+// A movie holding a file is sought only for a better copy, which is owed no
+// search at once.
 async fn searched_item(
     storage: &Storage,
-    movie: &Movie,
+    tracked: &TrackedMovie,
     now: Timestamp,
 ) -> Result<SearchedItem, CiderError> {
+    let movie = &tracked.movie;
+    if tracked.last_imported_at.is_some() {
+        return Ok(SearchedItem {
+            last_search_at: movie.last_search_at,
+            sought: Sought::BetterCopy,
+            owes_retry: false,
+        });
+    }
     let owed = storage
         .grab_history()
         .retries_owed(RetryScope::Movie(movie.id), now)
@@ -138,7 +187,9 @@ fn movie_facts(
         monitored: movie.monitored,
         state: cider_core::movie_state(records.has_file, records.open, upcoming.is_empty()),
         upcoming,
+        open_grab: records.open,
         in_flight: records.in_flight,
+        better_copy: records.better_copy,
         optional_missing: 0,
         failures: records.failures,
         searched: records.searched,
@@ -147,24 +198,24 @@ fn movie_facts(
     }
 }
 
-/// When the automatic search next tries each of `movies`, keyed by id, for the
-/// ones the acquisition read gives a next search; `downloading` holds the
-/// in-flight grab targets.
+/// What the acquisition read says of the automatic search of each monitored
+/// movie of `movies`, keyed by id; `downloading` holds the in-flight grab
+/// targets.
 ///
 /// # Errors
-/// A storage error from the grab, history or settings reads.
-pub(crate) async fn next_searches<'movie, I>(
+/// A storage error from the grab, file, profile, history or settings reads.
+pub(crate) async fn schedules<'movie, I>(
     storage: &Storage,
     movies: I,
     downloading: &HashSet<(GrabTargetKind, i64)>,
     now: Timestamp,
-) -> Result<HashMap<i64, NextSearch>, CiderError>
+) -> Result<HashMap<i64, MovieSchedule>, CiderError>
 where
     I: IntoIterator<Item = &'movie TrackedMovie>,
 {
-    let candidates: Vec<&TrackedMovie> = movies
+    let monitored: Vec<&TrackedMovie> = movies
         .into_iter()
-        .filter(|tracked| tracked.movie.monitored && tracked.last_imported_at.is_none())
+        .filter(|tracked| tracked.movie.monitored)
         .collect();
     let open: HashSet<i64> = storage
         .grab_history()
@@ -176,23 +227,29 @@ where
         .collect();
     let cadence = shared::cadence(storage).await?;
     let mut schedules = HashMap::new();
-    for tracked in candidates {
+    for tracked in monitored {
         let id = tracked.movie.id;
+        let open = open.contains(&id);
         let facts = movie_facts(
             &tracked.movie,
             MovieRecords {
-                has_file: false,
-                open: open.contains(&id),
-                in_flight: downloading.contains(&(GrabTargetKind::Movie, id)),
+                has_file: tracked.last_imported_at.is_some(),
+                open,
+                in_flight: open && downloading.contains(&(GrabTargetKind::Movie, id)),
                 failures: storage.movie_history().consecutive_failures(id).await?,
-                searched: searched_item(storage, &tracked.movie, now).await?,
+                searched: searched_item(storage, tracked, now).await?,
+                better_copy: better_copy(storage, tracked).await?,
             },
             cadence,
             now,
         );
-        if let Some(next) = facts.next_search(now) {
-            schedules.insert(id, next);
-        }
+        schedules.insert(
+            id,
+            MovieSchedule {
+                next_search: facts.next_search(now),
+                seeks_better_copy: facts.seeks_better_copy(),
+            },
+        );
     }
     Ok(schedules)
 }
@@ -201,22 +258,25 @@ where
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+    use std::collections::HashSet;
     use std::time::Duration;
 
     use cider_common::error::CiderError;
     use cider_common::rfc3339;
     use cider_core::{
-        GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, TmdbId, TrackerKind,
+        GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, NextSearch, QualityTier,
+        SearchTier, TmdbId, TrackerKind,
     };
-    use cider_search::AdapterCache;
-    use cider_storage::test_util::{Placement, TestStorage, at, storage};
+    use cider_search::{AdapterCache, QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
-        ActivitySubject, GrabTarget, IndexerSearchOutcome, NewMovie, NewMovieHistory, SearchDial,
-        SearchEnd, SearchOutcomeKind, SourceNames, Storage, TargetSearchOutcome,
+        ActivitySubject, GrabTarget, IndexerSearchOutcome, NewGrab, NewMovie, NewMovieFile,
+        NewMovieHistory, SearchDial, SearchEnd, SearchOutcomeKind, SourceNames, Storage,
+        TargetSearchOutcome, TrackedMovie,
     };
     use jiff::Timestamp;
 
-    use super::movie_status;
+    use super::{MovieSchedule, movie_status};
     use crate::acquisition_routes::fixtures::{HOUR, blocklist, dead_post, grab, indexer};
     use crate::acquisition_routes::view::{
         AcquisitionGate, AcquisitionStatusView, AcquisitionVerdict, BlocklistedReleaseView,
@@ -546,10 +606,7 @@ mod tests {
             .await
             .expect("movie lookup")
             .expect("the movie");
-        let downloading = std::collections::HashSet::new();
-        let listed = super::next_searches(&storage, [&tracked], &downloading, now)
-            .await
-            .expect("the list's next searches");
+        let listed = listed(&storage, &tracked, &HashSet::new(), 12 * HOUR).await;
         let view = status_of_movie(&storage, id, 12 * HOUR).await;
         assert_eq!(
             (
@@ -562,7 +619,7 @@ mod tests {
                 view.verdict,
                 view.last_search_at,
                 view.next_search_at,
-                listed.get(&id).map(|next| next.at),
+                listed.and_then(|schedule| schedule.next_search.map(|next| next.at)),
             ),
         );
     }
@@ -612,6 +669,205 @@ mod tests {
             (AcquisitionVerdict::Waiting, vec![AcquisitionGate::OpenGrab]),
             (view.verdict, view.gates),
         );
+    }
+
+    // A movie out since second 1 under production's movie profile (upgrades on, up to its 4K cutoff), holding a file of `held`.
+    async fn held_movie(storage: &Storage, held: QualityTier) -> TrackedMovie {
+        let placement = Placement::seed(
+            storage,
+            "/data/movies",
+            test_util::quality_profile(
+                "4K",
+                MediaType::Movies,
+                &[
+                    QualityTier::WebDl2160p,
+                    QualityTier::BluRay1080p,
+                    QualityTier::WebDl1080p,
+                ],
+                QualityTier::WebDl2160p,
+            ),
+        )
+        .await;
+        let id = storage
+            .movies()
+            .create(&NewMovie {
+                in_cinemas_at: Some(at(1)),
+                ..test_util::new_movie(603, "The Matrix", placement)
+            })
+            .await
+            .expect("movie")
+            .id;
+        storage
+            .movie_files()
+            .insert(&NewMovieFile {
+                movie_id: id,
+                path: "/data/movies/The Matrix (1999)/The Matrix (1999).mkv".to_owned(),
+                size_bytes: 13,
+                quality: held,
+                added_at: at(2),
+                grab_id: None,
+            })
+            .await
+            .expect("the held file");
+        storage
+            .movies()
+            .mark_searched(id, at(10 * HOUR))
+            .await
+            .expect("stamp the search");
+        storage
+            .movies()
+            .by_id(id)
+            .await
+            .expect("movie lookup")
+            .expect("the movie")
+    }
+
+    async fn listed(
+        storage: &Storage,
+        tracked: &TrackedMovie,
+        downloading: &HashSet<(GrabTargetKind, i64)>,
+        now: i64,
+    ) -> Option<MovieSchedule> {
+        super::schedules(storage, [tracked], downloading, at(now))
+            .await
+            .expect("the list's schedules")
+            .remove(&tracked.movie.id)
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_below_its_cutoff_reads_upgrading_with_a_daily_next_search() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let tracked = held_movie(&storage, QualityTier::BluRay1080p).await;
+        let next = at(34 * HOUR);
+
+        assert_eq!(
+            (
+                AcquisitionStatusView {
+                    verdict: AcquisitionVerdict::Upgrading,
+                    gates: Vec::new(),
+                    last_search_at: Some(rfc3339::print(at(10 * HOUR))),
+                    next_search_at: Some(rfc3339::print(next)),
+                    search_tier: Some(SearchTierView::Daily),
+                    recent_failures: Vec::new(),
+                    failures_total: 0,
+                    blocklisted: Vec::new(),
+                    blocklisted_total: 0,
+                    judged: Vec::new(),
+                    judged_total: 0,
+                    skipped_sources: Vec::new(),
+                    season: None,
+                    last_outcome: None,
+                },
+                Some(MovieSchedule {
+                    next_search: Some(NextSearch {
+                        at: next,
+                        tier: SearchTier::Daily,
+                    }),
+                    seeks_better_copy: true,
+                }),
+            ),
+            (
+                status_of_movie(&storage, tracked.movie.id, 13 * HOUR).await,
+                listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
+            ),
+            "a Blu-ray 1080p file under a 4K cutoff is searched for a better copy a day after \
+             its last search, on its page and in the list alike",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_at_its_cutoff_is_complete_and_seeks_nothing() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let tracked = held_movie(&storage, QualityTier::WebDl2160p).await;
+
+        let view = status_of_movie(&storage, tracked.movie.id, 13 * HOUR).await;
+        assert_eq!(
+            (
+                AcquisitionVerdict::Complete,
+                None,
+                Some(MovieSchedule::default())
+            ),
+            (
+                view.verdict,
+                view.next_search_at,
+                listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_movie_whose_better_copy_downloads_waits_on_its_download() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let tracked = held_movie(&storage, QualityTier::BluRay1080p).await;
+        let id = tracked.movie.id;
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some("better-copy".to_owned()),
+                media_target: Some(GrabTarget {
+                    kind: GrabTargetKind::Movie,
+                    id,
+                }),
+                ..test_util::new_grab("rid-2160p", "The.Matrix.1999.2160p.WEB-DL", 11 * HOUR)
+            })
+            .await
+            .expect("the better copy's grab");
+        let hub = EventHub::new();
+        hub.publish_queue(QueueSnapshot::Complete(vec![downloading_item(
+            "better-copy",
+        )]));
+
+        let view = movie_status(&storage, &AdapterCache::default(), &hub, id, at(13 * HOUR))
+            .await
+            .expect("movie status");
+        assert_eq!(
+            (
+                AcquisitionVerdict::Waiting,
+                vec![AcquisitionGate::Downloading],
+                None,
+                Some(MovieSchedule {
+                    next_search: None,
+                    seeks_better_copy: true,
+                }),
+            ),
+            (
+                view.verdict,
+                view.gates,
+                view.next_search_at,
+                listed(
+                    &storage,
+                    &tracked,
+                    &HashSet::from([(GrabTargetKind::Movie, id)]),
+                    13 * HOUR
+                )
+                .await,
+            ),
+            "the movie waits on its better copy's download and is not searched meanwhile",
+        );
+    }
+
+    fn downloading_item(handle: &str) -> QueueItemView {
+        QueueItemView {
+            id: handle.to_owned(),
+            client_id: 1,
+            name: handle.to_owned(),
+            client: "qbittorrent".to_owned(),
+            category: "movies".to_owned(),
+            progress: 0.45,
+            state: QueueStateView::Downloading,
+            size_bytes: 1000,
+            downloaded_bytes: 450,
+            speed_bytes_per_sec: 0,
+            eta_secs: None,
+            save_path: "/dl".to_owned(),
+            movie_id: None,
+            series_id: None,
+            poster_url: None,
+            album_id: None,
+            artist_id: None,
+            title: None,
+            artist: None,
+        }
     }
 
     #[tokio::test]

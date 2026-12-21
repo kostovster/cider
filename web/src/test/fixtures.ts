@@ -164,6 +164,7 @@ export function makeMovie(overrides: Partial<MovieView> = {}): MovieView {
     last_outcome: null,
     root_folder_id: 1,
     search_tier: null,
+    seeks_better_copy: false,
     size_bytes: null,
     title: "Dune Part Two",
     tmdb_id: 693134,
