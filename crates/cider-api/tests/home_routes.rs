@@ -1143,6 +1143,44 @@ async fn a_root_folder_that_disappeared_is_listed_and_a_ready_one_is_not() {
 }
 
 #[tokio::test]
+async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
+    use cider_api::{LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let started = now();
+    h.hub.set_scan_roots(
+        Some(started - 60),
+        vec![ScanRootView {
+            path: "/movies".to_owned(),
+            media_type: LibraryMediaView::Movies,
+            walk: RootWalk::Waiting {
+                waiting_for: Some(MissingSetting::for_media(MediaType::Movies)),
+            },
+            done: 0,
+            total: Some(3),
+        }],
+    );
+    h.storage
+        .scan_run()
+        .try_start(started)
+        .await
+        .expect("start the scan");
+
+    let (_, scan) = h.get("/api/library/scan", Some(&bearer)).await;
+    let (_, home) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (json!("running"), json!([]), Value::Null),
+        (
+            scan["state"].clone(),
+            scan["roots"].clone(),
+            home["attention"]["scan_waiting"].clone(),
+        ),
+    );
+}
+
+#[tokio::test]
 async fn an_unmounted_root_folder_has_one_row_and_adds_no_free_space() {
     use cider_api::{HardlinkCheck, HardlinkVerdict};
 

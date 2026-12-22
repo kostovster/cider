@@ -403,29 +403,18 @@ impl EventHub {
         }
     }
 
-    /// Each root folder's scan progress, as the scan last recorded it; empty
-    /// until a scan runs in this process.
-    #[must_use]
-    pub fn scan_roots(&self) -> Vec<ScanRootView> {
-        self.run_roots().roots
-    }
-
     /// The root folders' progress the scan run that started at `run_started_at`
     /// recorded; empty when the last record belongs to another run.
     #[must_use]
-    pub fn scan_roots_of_run(&self, run_started_at: Option<i64>) -> Vec<ScanRootView> {
-        let kept = self.run_roots();
+    pub fn scan_roots(&self, run_started_at: Option<i64>) -> Vec<ScanRootView> {
+        let kept = match self.scan_roots.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
         if kept.run_started_at == run_started_at {
             kept.roots
         } else {
             Vec::new()
-        }
-    }
-
-    fn run_roots(&self) -> RunRoots {
-        match self.scan_roots.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
         }
     }
 

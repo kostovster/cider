@@ -874,7 +874,7 @@ fn to_status_view(run: ScanRun, events: &EventHub) -> ScanStatusView {
         updated_at: run.updated_at,
         deferred: deferral.deferred,
         waiting_on: deferral.waiting_on,
-        roots: events.scan_roots(),
+        roots: events.scan_roots(run.started_at),
     }
 }
 

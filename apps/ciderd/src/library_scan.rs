@@ -1153,7 +1153,7 @@ impl LibraryScanEngine {
     }
 
     fn previous_roots(&self, started_at: Option<i64>, roots: &[RootFolder]) -> Vec<ScanRootView> {
-        let kept = self.hub.scan_roots_of_run(started_at);
+        let kept = self.hub.scan_roots(started_at);
         roots
             .iter()
             .map(|root| {
@@ -1185,7 +1185,7 @@ impl LibraryScanEngine {
                 current_unit,
                 deferred: deferral.deferred,
                 waiting_on: deferral.waiting_on,
-                roots: self.hub.scan_roots(),
+                roots: self.hub.scan_roots(run.started_at),
             });
         }
     }
@@ -1332,6 +1332,7 @@ mod tests {
         Unanswered, UnitVerdict, build_unit, walk_root_page,
     };
 
+    const RUN_START: i64 = 1_000;
     const DEFERRAL_REASON: &str = "series metadata provider: metadata provider rate limited";
     const UNCONFIGURED_REASON: &str = "the movie library is unconfigured: no TMDB API key is set";
 
@@ -1467,7 +1468,11 @@ mod tests {
 
     async fn start_scan(storage: &Storage) {
         assert!(
-            storage.scan_run().try_start(1_000).await.expect("start"),
+            storage
+                .scan_run()
+                .try_start(RUN_START)
+                .await
+                .expect("start"),
             "a scan starts",
         );
     }
@@ -1681,7 +1686,11 @@ mod tests {
         NestedScan {
             units: relative(&pipeline.processed_keys),
             files: relative(&pipeline.processed_files),
-            totals: hub.scan_roots().iter().map(|root| root.total).collect(),
+            totals: hub
+                .scan_roots(Some(RUN_START))
+                .iter()
+                .map(|root| root.total)
+                .collect(),
         }
     }
 
@@ -2170,7 +2179,7 @@ mod tests {
             (
                 run_state(&engine).await,
                 pipeline.processed.load(Ordering::SeqCst),
-                hub.scan_roots()
+                hub.scan_roots(Some(RUN_START))
                     .into_iter()
                     .map(|root| (PathBuf::from(root.path), root.walk, root.done))
                     .collect::<Vec<_>>(),
@@ -2201,7 +2210,7 @@ mod tests {
                 run_state(&staged.engine).await,
                 staged
                     .hub
-                    .scan_roots()
+                    .scan_roots(Some(RUN_START))
                     .into_iter()
                     .map(|root| root.walk)
                     .collect::<Vec<_>>(),
@@ -3285,7 +3294,7 @@ mod tests {
         staged.engine.scan_tick(1_100).await.expect("first tick");
         let before: Vec<RootWalk> = staged
             .hub
-            .scan_roots()
+            .scan_roots(Some(RUN_START))
             .iter()
             .map(|root| root.walk)
             .collect();
@@ -3314,7 +3323,7 @@ mod tests {
                     },
                 ],
             ),
-            (before, hub.scan_roots()),
+            (before, hub.scan_roots(Some(RUN_START))),
             "the movies root finished before the restart and still reads finished after it",
         );
     }
@@ -3380,7 +3389,7 @@ mod tests {
                     total: Some(3),
                 },
             ],
-            hub.scan_roots(),
+            hub.scan_roots(Some(RUN_START)),
             "the stepped-over movies root reads waiting on its key, its adopted first unit done",
         );
     }
