@@ -34,14 +34,11 @@ export function searchMissingFailed(
     : result.errored > 0 && result.grabbed === 0 && result.unreached === 0;
 }
 
-/** What a finished Search missing run says, and whether it found something to download. */
-export interface SearchNotice {
-  readonly found: boolean;
-  readonly text: string;
-}
-
-/** The notice of a finished Search missing run, naming its title. */
-export function searchNotice(target: SearchMissingTarget, result: SearchMissingView): SearchNotice {
+/** What a finished Search missing run says, naming its title, and whether it found something. */
+export function searchNotice(
+  target: SearchMissingTarget,
+  result: SearchMissingView,
+): { readonly found: boolean; readonly text: string } {
   const { considered, grabbed, unreached } = result;
   const title = `“${target.title}”`;
   if (grabbed > 0) {
