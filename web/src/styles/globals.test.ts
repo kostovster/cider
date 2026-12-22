@@ -253,6 +253,21 @@ describe("notice colours", () => {
   );
 });
 
+function bodyOf(selector: string): string {
+  return leafBlocks(css).find(({ path }) => path.join(" ") === selector)?.body ?? "";
+}
+
+describe("what stands at the screen's foot", () => {
+  it("sets the notices in the app's own face, over sonner's", () => {
+    expect(bodyOf(":root [data-sonner-toaster]")).toContain("font-family: var(--font-sans);");
+  });
+
+  it("keeps a control the keyboard reaches clear of the tab bar, which stops growing", () => {
+    expect(bodyOf("html")).toContain("scroll-padding-bottom: var(--toast-bottom);");
+    expect(css).toContain("--tab-bar-height: min(3.5rem, 68px);");
+  });
+});
+
 // The retired names: the amber identity, sand and warm-neutral ramps, the old aliases, the
 // old card shadow and the chart colours. The status raws `--raw-amber-400/600/700` stay.
 const RETIRED: readonly RegExp[] = [
