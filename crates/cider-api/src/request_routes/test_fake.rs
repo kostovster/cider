@@ -191,7 +191,7 @@ fn fake_movie_candidate() -> MovieCandidate {
 fn fake_series() -> ResolvedSeries {
     ResolvedSeries {
         candidate: fake_series_candidate(),
-        tvdb_id: Some(TvdbId::try_from(81189_u32).expect("tvdb id")),
+        tvdb_id: TvdbId::try_from(81189_u32).expect("tvdb id"),
     }
 }
 

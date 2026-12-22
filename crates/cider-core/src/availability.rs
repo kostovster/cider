@@ -43,6 +43,14 @@ impl ReleaseDates {
             .chain(self.first_home_release())
     }
 
+    /// The first of the movie's release days still ahead at `now`.
+    #[must_use]
+    pub fn next_after(self, now: Timestamp) -> Option<ReleaseDate> {
+        self.days()
+            .filter(|day| day.at > now)
+            .min_by_key(|day| day.at)
+    }
+
     /// Whether a home release (digital or physical) has come out by `now`.
     #[must_use]
     pub fn home_release_out(self, now: Timestamp) -> bool {
@@ -212,6 +220,33 @@ mod test {
                 dates(Some(100), Some(800), Some(900)).latest_out(now),
                 dates(None, Some(800), None).latest_out(now),
                 dates(Some(900), Some(800), None).latest_out(now),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_next_release_is_the_first_day_still_ahead() {
+        let now = at(1_000);
+        let day = |release, secs| {
+            Some(ReleaseDate {
+                release,
+                at: at(secs),
+            })
+        };
+        assert_eq!(
+            [
+                day(MovieRelease::Cinema, 2_000),
+                day(MovieRelease::Digital, 1_500),
+                day(MovieRelease::Physical, 3_000),
+                None,
+                None,
+            ],
+            [
+                dates(Some(2_000), Some(4_000), None).next_after(now),
+                dates(Some(2_000), Some(1_500), None).next_after(now),
+                dates(Some(100), None, Some(3_000)).next_after(now),
+                dates(Some(1_000), Some(900), None).next_after(now),
+                dates(None, None, None).next_after(now),
             ],
         );
     }

@@ -926,6 +926,8 @@ export function makeMovieBrowseDetail(
     trailer_key: null,
     cast: ["Timothée Chalamet", "Zendaya"],
     certification: "PG-13",
+    only_in_cinemas_since: null,
+    next_release: null,
     episodes: null,
     state: "missing",
     monitored: false,

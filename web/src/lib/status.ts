@@ -38,6 +38,7 @@ import { searchResultWord, trackCountLabel } from "@/lib/musicMeta";
 import type { ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
 import type {
   EpisodesReadyView,
+  MovieBrowseDetailView,
   MovieCardView,
   RequestView,
   SeriesBrowseDetailView,
@@ -287,6 +288,11 @@ export function movieChip(
 /** Since when a movie is out in cinemas alone: "In cinemas since 18 Dec". */
 export function inCinemasSince(since: string, nowMs: number = Date.now()): string {
   return `${IN_CINEMAS.word} since ${formatDayMonth(since, nowMs)}`;
+}
+
+/** The chip of a movie's portal page while it is out in cinemas alone: "In cinemas since 18 Dec". */
+export function inCinemasChip(since: string, nowMs: number = Date.now()): ChipStatus {
+  return chip(IN_CINEMAS.tone, inCinemasSince(since, nowMs));
 }
 
 /**
@@ -701,6 +707,22 @@ export const AWAITED_RELEASE = {
   physical: "physical release",
   digital_and_physical: "digital and physical release",
 } as const satisfies Record<AwaitedRelease, string>;
+
+/**
+ * A movie's next release: "Digital release on 19 Jan", or "No release date yet" while none is
+ * known; `null` once every known one is out.
+ */
+export function nextReleaseText(
+  next: MovieBrowseDetailView["next_release"],
+  nowMs: number = Date.now(),
+): string | null {
+  if (next === null) {
+    return null;
+  }
+  return next.release === null || next.on === null
+    ? "No release date yet"
+    : `${upperFirst(AWAITED_RELEASE[next.release])} on ${formatDayMonth(next.on, nowMs)}`;
+}
 
 /**
  * What a request's status line reports, for the order the queue lists it in:

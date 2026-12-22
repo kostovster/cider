@@ -26,10 +26,10 @@ pub struct DownloadingLine {
     pub progress: f32,
 }
 
-/// A movie whose search waits for its release.
+/// The release a movie waits for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct WaitingForReleaseLine {
-    /// The release that opens the search; `null` while no date is known.
+    /// Its next release; `null` while no release date is known.
     #[schema(required = true)]
     pub release: Option<AwaitedReleaseView>,
     /// When that release comes out (RFC3339); `null` with `release`.

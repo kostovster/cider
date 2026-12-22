@@ -5,7 +5,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useBrowseMovies, useBrowseSeries } from "@/hooks/useRequestPortal";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { inTurn } from "@/lib/names";
+import { byMatch, inTurn, nameQuery } from "@/lib/names";
 import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
 import { Heading } from "@/components/primitives/heading";
@@ -33,14 +33,14 @@ function isBrowseKind(value: string | null): value is BrowseKind {
 
 type CardTitle = Pick<
   MovieCardView,
-  "title" | "poster_url" | "state" | "requested_by_me" | "download_progress" | "episodes"
+  "title" | "year" | "poster_url" | "state" | "requested_by_me" | "download_progress" | "episodes"
 >;
 
 interface Card {
   readonly key: string;
   readonly kind: PortalKind;
   readonly title: CardTitle;
-  readonly to: string | undefined;
+  readonly to: string;
 }
 
 function movieCard(card: MovieCardView): Card {
@@ -52,21 +52,12 @@ function movieCard(card: MovieCardView): Card {
   };
 }
 
-function seriesKey(card: SeriesCardView): string {
-  if (card.tvdb_id != null) {
-    return `series-${card.tvdb_id}`;
-  }
-  return card.tmdb_id != null ? `series-tmdb-${card.tmdb_id}` : `series-title-${card.title}`;
-}
-
-// A series opens only with a TVDB id, its request key.
 function seriesCard(card: SeriesCardView): Card {
-  const tvdbId = card.tvdb_id;
   return {
-    key: seriesKey(card),
+    key: `series-${card.tvdb_id}`,
     kind: "series",
     title: card,
-    to: tvdbId == null ? undefined : `/request/browse/series/${tvdbId}`,
+    to: `/request/browse/series/${card.tvdb_id}`,
   };
 }
 
@@ -102,6 +93,7 @@ function CardFrame({ card }: { card: Card }) {
     <PosterFrame
       title={card.title.title}
       kind={card.kind}
+      year={card.title.year}
       posterUrl={card.title.poster_url}
       status={portalChip(card.title)}
       phoneStatus={downloading ? portalChip({ ...card.title, download_progress: null }) : null}
@@ -142,7 +134,9 @@ function Results({
   }
   const movieCards = wantMovies ? (movies.data ?? []).map(movieCard) : [];
   const seriesCards = wantSeries ? (series.data ?? []).map(seriesCard) : [];
-  const cards = inTurn(movieCards, seriesCards);
+  const cards = byMatch(inTurn(movieCards, seriesCards), nameQuery(term), ({ title }) => ({
+    title: title.title,
+  }));
   const movieError = wantMovies && movies.error != null;
   const seriesError = wantSeries && series.error != null;
 

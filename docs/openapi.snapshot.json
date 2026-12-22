@@ -5396,6 +5396,24 @@
                 },
                 "type": "array"
               },
+              "next_release": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WaitingForReleaseLine",
+                    "description": "The movie's next release still ahead; `null` when all its known releases\nare out, and in the states `have` and `downloading`."
+                  }
+                ]
+              },
+              "only_in_cinemas_since": {
+                "description": "Since when the movie is out in cinemas alone, its cinema date\n(RFC3339); `null` otherwise, and in the states `have` and `downloading`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "original_title": {
                 "description": "Original-language title, when it differs.",
                 "type": [
@@ -5457,7 +5475,9 @@
               "tmdb_id",
               "title",
               "genres",
-              "cast"
+              "cast",
+              "only_in_cinemas_since",
+              "next_release"
             ],
             "type": "object"
           }
@@ -9376,13 +9396,10 @@
                 ]
               },
               "tvdb_id": {
-                "description": "TVDB identifier (the request / add key), when cross-referable.",
+                "description": "TVDB identifier (the request / add key).",
                 "format": "int32",
                 "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "integer"
               },
               "year": {
                 "description": "First-air year, when known.",
@@ -9395,12 +9412,13 @@
               }
             },
             "required": [
+              "tvdb_id",
               "title"
             ],
             "type": "object"
           }
         ],
-        "description": "A series browse card: the search / discovery row plus the caller's library\nstate. Carries the TVDB id (the request / add key) when known."
+        "description": "A series browse card: the search / discovery row plus the caller's library\nstate."
       },
       "SeriesDetailView": {
         "description": "Full series-detail view: the series, its seasons with counts, and recent\nhistory.",
@@ -11306,7 +11324,7 @@
         "type": "object"
       },
       "WaitingForReleaseLine": {
-        "description": "A movie whose search waits for its release.",
+        "description": "The release a movie waits for.",
         "properties": {
           "on": {
             "description": "When that release comes out (RFC3339); `null` with `release`.",
@@ -11322,7 +11340,7 @@
               },
               {
                 "$ref": "#/components/schemas/AwaitedReleaseView",
-                "description": "The release that opens the search; `null` while no date is known."
+                "description": "Its next release; `null` while no release date is known."
               }
             ]
           }

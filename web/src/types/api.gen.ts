@@ -5670,6 +5670,12 @@ export interface components {
             certification?: string | null;
             /** @description Genre names. */
             genres: string[];
+            next_release: null | components["schemas"]["WaitingForReleaseLine"];
+            /**
+             * @description Since when the movie is out in cinemas alone, its cinema date
+             *     (RFC3339); `null` otherwise, and in the states `have` and `downloading`.
+             */
+            only_in_cinemas_since: string | null;
             /** @description Original-language title, when it differs. */
             original_title?: string | null;
             /** @description Synopsis, when present. */
@@ -7432,7 +7438,7 @@ export interface components {
         };
         /**
          * @description A series browse card: the search / discovery row plus the caller's library
-         *     state. Carries the TVDB id (the request / add key) when known.
+         *     state.
          */
         SeriesCardView: components["schemas"]["LibraryFlags"] & {
             /** @description Short synopsis, when present. */
@@ -7448,9 +7454,9 @@ export interface components {
             tmdb_id?: number | null;
             /**
              * Format: int32
-             * @description TVDB identifier (the request / add key), when cross-referable.
+             * @description TVDB identifier (the request / add key).
              */
-            tvdb_id?: number | null;
+            tvdb_id: number;
             /**
              * Format: int32
              * @description First-air year, when known.
@@ -8538,7 +8544,7 @@ export interface components {
             /** @description The running cider's version. */
             version: string;
         };
-        /** @description A movie whose search waits for its release. */
+        /** @description The release a movie waits for. */
         WaitingForReleaseLine: {
             /** @description When that release comes out (RFC3339); `null` with `release`. */
             on: string | null;

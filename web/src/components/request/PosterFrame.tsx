@@ -54,14 +54,14 @@ export function Poster({
 }
 
 /**
- * A Browse grid card: the poster (with a progress bar while it downloads), the
- * title, and one line under it: the title's state (`phoneStatus` in its place
- * below `lg` when given), or its kind when it can be requested. With `to`, the
- * whole card opens the title page.
+ * A Browse grid card, one link to the title page: the poster (with a progress bar while it
+ * downloads), the title, its kind and year, and its state when it has one (`phoneStatus` in
+ * its place below `lg` when given).
  */
 export function PosterFrame({
   title,
   kind,
+  year,
   posterUrl,
   status,
   phoneStatus,
@@ -70,14 +70,18 @@ export function PosterFrame({
 }: {
   title: string;
   kind: PortalKind;
+  year: number | null | undefined;
   posterUrl: string | null | undefined;
   status: ChipStatus | null;
   phoneStatus?: ChipStatus | null;
   downloadProgress: number | null | undefined;
-  to: string | undefined;
+  to: string;
 }) {
-  const body = (
-    <>
+  return (
+    <Link
+      to={to}
+      className="block min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+    >
       <span className="relative block">
         <Poster posterUrl={posterUrl} kind={kind} className="w-full" />
         {downloadProgress != null ? (
@@ -89,6 +93,9 @@ export function PosterFrame({
       </span>
       <span className="mt-2 block truncate text-small font-medium lg:text-body" title={title}>
         {title}
+      </span>
+      <span className="mt-0.5 block text-caption text-muted-foreground">
+        {[KIND_LABEL[kind], ...(year == null ? [] : [String(year)])].join(" · ")}
       </span>
       {status ? (
         <>
@@ -105,20 +112,7 @@ export function PosterFrame({
             />
           ) : null}
         </>
-      ) : (
-        <span className="mt-0.5 block text-caption text-muted-foreground">{KIND_LABEL[kind]}</span>
-      )}
-    </>
-  );
-  if (to === undefined) {
-    return <div className="min-w-0">{body}</div>;
-  }
-  return (
-    <Link
-      to={to}
-      className="block min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
-    >
-      {body}
+      ) : null}
     </Link>
   );
 }

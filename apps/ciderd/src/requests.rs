@@ -435,13 +435,6 @@ const TRENDING_TTL: Duration = Duration::from_hours(1);
 
 const TVDB_RESOLUTIONS_AT_ONCE: usize = 4;
 
-// Trending drops it (an unrequestable trending card is noise), search keeps it (the result stays visible, just not requestable).
-#[derive(Clone, Copy)]
-enum Unresolved {
-    Drop,
-    Keep,
-}
-
 impl BrowseCollaborators {
     #[must_use]
     pub fn new(
@@ -484,20 +477,17 @@ impl BrowseCollaborators {
             .trending_tv_candidates()
             .await
             .map_err(map_metadata_error)?;
-        self.resolve_series_tvdb_ids(candidates, Unresolved::Drop)
-            .await
+        self.resolve_series_tvdb_ids(candidates).await
     }
 
     // A candidate whose TVDB id cannot be resolved (no TMDB id, or a failed
-    // lookup) is unrequestable; `policy` drops it (trending) or keeps it
-    // visible (search).
+    // lookup) cannot be requested, so it is dropped.
     async fn resolve_series_tvdb_ids(
         &self,
         candidates: Vec<cider_core::SeriesCandidate>,
-        policy: Unresolved,
     ) -> Result<Vec<ResolvedSeries>, cider_api::BrowseError> {
         let series = self.series()?;
-        let resolved: Vec<ResolvedSeries> = futures_util::stream::iter(candidates)
+        Ok(futures_util::stream::iter(candidates)
             .map(|candidate| async move {
                 let tvdb_id = match candidate.tmdb_id {
                     Some(tmdb_id) => series.resolve_tvdb_from_tmdb(tmdb_id).await.unwrap_or_else(
@@ -512,24 +502,18 @@ impl BrowseCollaborators {
                     ),
                     None => None,
                 };
-                ResolvedSeries { candidate, tvdb_id }
-            })
-            .buffered(TVDB_RESOLUTIONS_AT_ONCE)
-            .collect()
-            .await;
-        Ok(resolved
-            .into_iter()
-            .filter(|series| {
-                let kept = series.tvdb_id.is_some() || matches!(policy, Unresolved::Keep);
-                if !kept {
+                if tvdb_id.is_none() {
                     tracing::debug!(
-                        title = %series.candidate.title,
-                        "dropping trending series with no resolvable tvdb id",
+                        title = %candidate.title,
+                        "dropping a series with no resolvable tvdb id",
                     );
                 }
-                kept
+                tvdb_id.map(|tvdb_id| ResolvedSeries { candidate, tvdb_id })
             })
-            .collect())
+            .buffered(TVDB_RESOLUTIONS_AT_ONCE)
+            .filter_map(std::future::ready)
+            .collect()
+            .await)
     }
 }
 
@@ -568,18 +552,12 @@ impl cider_api::BrowseProvider for BrowseCollaborators {
         &self,
         query: &str,
     ) -> Result<Vec<ResolvedSeries>, cider_api::BrowseError> {
-        // The search candidates carry no TVDB id (TMDB does not return one), so
-        // the handler would mark them unrequestable. Resolve each candidate's
-        // TVDB id here — the request / add key — so the results are
-        // requestable. Unlike trending, an unresolvable candidate is kept (stays
-        // visible, just not requestable).
         let candidates = self
             .series()?
             .search_series(query, None)
             .await
             .map_err(map_metadata_error)?;
-        self.resolve_series_tvdb_ids(candidates, Unresolved::Keep)
-            .await
+        self.resolve_series_tvdb_ids(candidates).await
     }
 
     async fn trending_series(&self) -> Result<Vec<ResolvedSeries>, cider_api::BrowseError> {
@@ -1341,7 +1319,7 @@ mod tests {
         );
         assert_eq!(
             81189,
-            series[0].tvdb_id.expect("resolved tvdb id").get(),
+            series[0].tvdb_id.get(),
             "the surviving card carries the resolved tvdb id",
         );
     }
@@ -1377,7 +1355,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_series_resolves_tvdb_and_keeps_unresolvable() {
+    async fn search_series_resolves_tvdb_and_drops_unresolvable() {
         let server = MockServer::start().await;
         let resolver = resolver(
             &[(1396, 81189)],
@@ -1390,26 +1368,13 @@ mod tests {
         let results = cider_api::BrowseProvider::search_series(&browse, "show")
             .await
             .expect("search_series");
-        // Both candidates survive (search keeps unresolvables so they stay
-        // visible); the mapped one now carries its resolved tvdb id, the unmapped
-        // one stays tvdb-less (server-side unrequestable, but still shown).
-        assert_eq!(2, results.len(), "search keeps unresolvable candidates");
-        let bb = results
-            .iter()
-            .find(|c| c.candidate.title == "Breaking Bad")
-            .expect("resolvable candidate present");
         assert_eq!(
-            81189,
-            bb.tvdb_id.expect("resolved tvdb id").get(),
-            "the resolvable search candidate gains its tvdb id",
-        );
-        let unresolvable = results
-            .iter()
-            .find(|c| c.candidate.title == "Unresolvable Show")
-            .expect("unresolvable candidate present");
-        assert!(
-            unresolvable.tvdb_id.is_none(),
-            "the unresolvable search candidate is kept, still without a tvdb id",
+            vec![("Breaking Bad", 81189)],
+            results
+                .iter()
+                .map(|series| (series.candidate.title.as_str(), series.tvdb_id.get()))
+                .collect::<Vec<_>>(),
+            "a series that cannot be requested is not listed",
         );
     }
 
@@ -1461,15 +1426,12 @@ mod tests {
 
         assert_eq!(
             vec![
-                ("Breaking Bad".to_owned(), Some(81189)),
-                ("Game of Thrones".to_owned(), Some(121_361)),
+                ("Breaking Bad".to_owned(), 81189),
+                ("Game of Thrones".to_owned(), 121_361),
             ],
             results
                 .iter()
-                .map(|series| (
-                    series.candidate.title.clone(),
-                    series.tvdb_id.map(cider_core::TvdbId::get),
-                ))
+                .map(|series| (series.candidate.title.clone(), series.tvdb_id.get()))
                 .collect::<Vec<_>>(),
             "each candidate keeps its search position and its own tvdb id",
         );
@@ -2634,17 +2596,14 @@ mod tests {
             .map(|found| {
                 found
                     .into_iter()
-                    .map(|series| (series.candidate.title, series.tvdb_id.map(TvdbId::get)))
+                    .map(|series| (series.candidate.title, series.tvdb_id.get()))
                     .collect::<Vec<_>>()
             });
 
         assert_eq!(
-            Ok(vec![
-                ("Breaking Bad".to_owned(), Some(81_189)),
-                ("Better Call Saul".to_owned(), None),
-            ]),
+            Ok(vec![("Breaking Bad".to_owned(), 81_189)]),
             titles.map_err(|err| err.to_string()),
-            "one candidate's failed cross-reference leaves it unrequestable, never the whole search failed",
+            "one candidate's failed cross-reference leaves it out, never the whole search failed",
         );
     }
 }
