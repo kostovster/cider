@@ -269,6 +269,7 @@ describe("Series page", () => {
     const one = screen.getByRole("button", { name: "Season 1, expand" });
     expect(two.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(two).getByText("4 of 10 with files · 2 airing soon")).toBeInTheDocument();
+    expect(screen.getAllByText("Monitor")).toHaveLength(2);
     expect(screen.getByText("Nervous Breakdown")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Season 1" })).toBeNull();
 

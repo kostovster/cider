@@ -90,6 +90,16 @@ export function libraryChip(
   return chip(entry.tone, word ?? `${entry.word}${percent}`);
 }
 
+/**
+ * Whether cider looks for something of the title: monitored, and served `missing`, a
+ * state that by itself says nothing about being monitored.
+ */
+export function isMissing(item: { state: LibraryState; monitored: boolean }): boolean {
+  return item.monitored && item.state === "missing";
+}
+
+const COMPLETE = { word: "Complete" } as const;
+
 const UNMONITORED: Entry = { tone: "off", word: "Unmonitored" };
 
 // Upcoming ignores `progress`, as libraryChip adds a percent to Downloading alone.
@@ -147,15 +157,38 @@ export function albumChip(
   });
 }
 
+const EPISODES = { one: "episode", many: "episodes" } as const;
+
+// What a series holds: "No episodes yet", "Complete" or "1 of 39 episodes".
+function seriesHolding(series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">): string {
+  const { downloaded_episodes: held, total_episodes: total } = series;
+  if (total === 0) {
+    return "No episodes yet";
+  }
+  return held === total
+    ? COMPLETE.word
+    : `${formatCount(held)} of ${formatCountOf(total, EPISODES)}`;
+}
+
 /**
- * The chip of a series in the series list: Unmonitored for an unmonitored series, else
- * its served state, "N missing" for missing; `progress` (0–1) adds its percent to Downloading.
+ * The chip of a series: its download, Upcoming with only episodes to air, else what it
+ * holds, amber while an episode is missing.
  */
 export function seriesChip(
-  series: Pick<SeriesView, "state" | "monitored" | "missing_episodes">,
+  series: Pick<SeriesView, "state" | "monitored" | "downloaded_episodes" | "total_episodes">,
   { progress }: { progress: number | null },
 ): ChipStatus {
-  return listChip(series, { missing: `${formatCount(series.missing_episodes)} missing`, progress });
+  const holdsNone = series.downloaded_episodes === 0;
+  if (series.state === "downloading") {
+    return libraryChip("downloading", { progress });
+  }
+  if (holdsNone && series.total_episodes > 0 && series.monitored && series.state === "upcoming") {
+    return libraryChip("upcoming");
+  }
+  if (isMissing(series)) {
+    return chip("missing", seriesHolding(series));
+  }
+  return chip(holdsNone ? "off" : "available", seriesHolding(series));
 }
 
 /** The chip of an episode's file: Not monitored for an unmonitored episode with no file, else its served state. */

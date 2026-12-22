@@ -134,7 +134,7 @@ function SeasonHeader({
             <SeasonSummary season={season} episodes={episodes} phone={phone} />
           </span>
         </CollapsibleTrigger>
-        {phone ? null : <span className="text-small text-muted-foreground">Monitored</span>}
+        {phone ? null : <span className="text-small text-muted-foreground">Monitor</span>}
         <Switch
           size="target"
           aria-label={`Monitor ${name.toLowerCase()}`}

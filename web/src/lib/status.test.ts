@@ -6,10 +6,11 @@ import type {
   LibraryState,
   RootFolderView,
   SearchResultView,
+  SeriesView,
   TrackView,
 } from "@/lib/api";
 import type { MovieCardView } from "@/lib/requestApi";
-import { EMPTY_ROOT_FOLDER } from "@/test/fixtures";
+import { EMPTY_ROOT_FOLDER, makeSeriesView } from "@/test/fixtures";
 import {
   albumChip,
   artistChip,
@@ -22,6 +23,7 @@ import {
   factChip,
   hardlinkChip,
   healthChip,
+  isMissing,
   KEEPS_ITS_FILE,
   libraryChip,
   portalChip,
@@ -89,6 +91,18 @@ describe("libraryChip", () => {
   });
 });
 
+describe("isMissing", () => {
+  it("leaves out what is not monitored, which the served state does not", () => {
+    expect(
+      [
+        { state: "missing", monitored: true },
+        { state: "missing", monitored: false },
+        { state: "upcoming", monitored: true },
+      ].map((item) => isMissing(item as Parameters<typeof isMissing>[0])),
+    ).toEqual([true, false, false]);
+  });
+});
+
 describe("artistChip", () => {
   const SERVED = {
     available: { tone: "available", word: "Complete" },
@@ -136,30 +150,52 @@ describe("albumChip", () => {
 });
 
 describe("seriesChip", () => {
-  const SERVED = {
-    available: { tone: "available", word: "Available" },
-    missing: { tone: "missing", word: "1,203 missing" },
-    downloading: { tone: "downloading", word: "Downloading 40%" },
-    upcoming: { tone: "upcoming", word: "Upcoming" },
-  } as const satisfies Record<LibraryState, unknown>;
+  const series = (overrides: Partial<SeriesView>) =>
+    makeSeriesView({ downloaded_episodes: 1, total_episodes: 39, ...overrides });
 
-  it.each(Object.entries(SERVED))("words a monitored %s series", (state, expected) => {
-    expect(
-      word(
-        seriesChip(
-          { state: state as LibraryState, monitored: true, missing_episodes: 1203 },
-          { progress: 0.4 },
-        ),
-      ),
-    ).toEqual(expected);
-  });
-
-  it("reads Unmonitored for an unmonitored series", () => {
-    expect(
-      word(
-        seriesChip({ state: "missing", monitored: false, missing_episodes: 3 }, { progress: null }),
-      ),
-    ).toEqual({ tone: "off", word: "Unmonitored" });
+  it.each([
+    [
+      "downloading",
+      series({ state: "downloading" }),
+      { tone: "downloading", word: "Downloading 40%" },
+    ],
+    [
+      "that lists no episode",
+      series({ state: "upcoming", downloaded_episodes: 0, total_episodes: 0 }),
+      { tone: "off", word: "No episodes yet" },
+    ],
+    [
+      "with only episodes to air",
+      series({ state: "upcoming", downloaded_episodes: 0 }),
+      { tone: "upcoming", word: "Upcoming" },
+    ],
+    [
+      "held whole, not monitored",
+      series({ state: "available", downloaded_episodes: 39, monitored: false }),
+      { tone: "available", word: "Complete" },
+    ],
+    [
+      "missing an episode",
+      series({ state: "missing" }),
+      { tone: "missing", word: "1 of 39 episodes" },
+    ],
+    [
+      "missing every episode",
+      series({ state: "missing", downloaded_episodes: 0, total_episodes: 1 }),
+      { tone: "missing", word: "0 of 1 episode" },
+    ],
+    [
+      "held in part, not monitored",
+      series({ state: "missing", monitored: false }),
+      { tone: "available", word: "1 of 39 episodes" },
+    ],
+    [
+      "with nothing on disk, not monitored",
+      series({ state: "upcoming", monitored: false, downloaded_episodes: 0, total_episodes: 24 }),
+      { tone: "off", word: "0 of 24 episodes" },
+    ],
+  ] as const)("words a series %s", (_, view, expected) => {
+    expect(word(seriesChip(view, { progress: 0.4 }))).toEqual(expected);
   });
 });
 

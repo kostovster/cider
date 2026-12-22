@@ -2,9 +2,8 @@ import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
 
 import type { SeriesView } from "@/lib/api";
-import { formatCount } from "@/lib/format";
-import { episodesLabel } from "@/lib/seriesMeta";
-import { seriesChip } from "@/lib/status";
+import { dotJoin, formatCount } from "@/lib/format";
+import { libraryChip, seriesChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
@@ -21,14 +20,33 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  episodesWithFiles,
-  networkAndSeasons,
   nextAiringCell,
   nextAiringLine,
   noAiringWord,
+  seasonsLabel,
   seriesThumb,
   type SeriesSort,
 } from "@/routes/admin/series/series-list";
+
+function SeriesLine({ series, lead }: { series: SeriesView; lead: string }) {
+  const missing = series.missing_episodes;
+  return (
+    <>
+      {lead}
+      {missing > 0 ? (
+        <>
+          {" · "}
+          <StatusChip
+            status={libraryChip("missing", { word: `${formatCount(missing)} missing` })}
+            variant="word"
+            className="inline"
+          />
+        </>
+      ) : null}
+      {series.monitored ? null : " · Not monitored"}
+    </>
+  );
+}
 
 function SeriesRow({
   series,
@@ -49,7 +67,10 @@ function SeriesRow({
               {series.title}
             </Link>
             <span className="block truncate text-small text-muted-foreground">
-              {networkAndSeasons(series)}
+              <SeriesLine
+                series={series}
+                lead={dotJoin([series.network || null, seasonsLabel(series)])}
+              />
             </span>
           </span>
         </span>
@@ -57,7 +78,6 @@ function SeriesRow({
       <TableCell className={TABLE_CELL}>
         <StatusChip status={seriesChip(series, { progress })} />
       </TableCell>
-      <TableCell className={cn(TABLE_CELL, "tabular-nums")}>{episodesWithFiles(series)}</TableCell>
       <TableCell
         className={cn(
           TABLE_CELL,
@@ -95,8 +115,7 @@ function SeriesTable({
                 {sorted("title")}
               </span>
             </TableHead>
-            <TableHead className={cn(HEAD_CELL, "w-44")}>Status</TableHead>
-            <TableHead className={cn(HEAD_CELL, "w-38")}>Episodes with files</TableHead>
+            <TableHead className={cn(HEAD_CELL, "w-50")}>Status</TableHead>
             <TableHead className={cn(HEAD_CELL, "w-55")}>
               <span className="inline-flex items-center gap-1">
                 Next airing
@@ -120,12 +139,10 @@ function SeriesTable({
   );
 }
 
-function phoneLine(series: SeriesView, now: Date): string {
-  if (series.next_airing) {
-    return nextAiringLine(series.next_airing, now);
-  }
-  const episodes = `${formatCount(series.downloaded_episodes)} of ${episodesLabel(series.total_episodes)}`;
-  return series.network ? `${series.network} · ${episodes}` : episodes;
+function phoneLead(series: SeriesView, now: Date): string {
+  return series.next_airing
+    ? nextAiringLine(series.next_airing, now)
+    : series.network || seasonsLabel(series);
 }
 
 /** The series: a table from `lg`, else 73 px rows; next airing leads each row. */
@@ -153,7 +170,7 @@ export function SeriesList({
           to={titlePath("series", row.id)}
           thumb={seriesThumb(row)}
           title={row.title}
-          meta={phoneLine(row, now)}
+          meta={<SeriesLine series={row} lead={phoneLead(row, now)} />}
           status={seriesChip(row, { progress: progress.get(row.id) ?? null })}
         />
       ))}
