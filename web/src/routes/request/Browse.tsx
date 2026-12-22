@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Search } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
@@ -9,6 +9,7 @@ import { inTurn } from "@/lib/names";
 import type { MovieCardView, SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
 import { Heading } from "@/components/primitives/heading";
+import { PageTitle } from "@/components/primitives/page-title";
 import { Segment } from "@/components/primitives/segment";
 import { ErrorState } from "@/components/primitives/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -94,7 +95,7 @@ function ListError({ what, query }: { what: string; query: UseQueryResult<unknow
 }
 
 // The phone card drops the percent from Downloading; the bar on the poster shows it.
-function CardFrame({ card, from }: { card: Card; from: string }) {
+function CardFrame({ card }: { card: Card }) {
   const downloading = card.title.state === "downloading";
   return (
     <PosterFrame
@@ -105,19 +106,16 @@ function CardFrame({ card, from }: { card: Card; from: string }) {
       phoneStatus={downloading ? portalChip({ ...card.title, download_progress: null }) : null}
       downloadProgress={downloading ? card.title.download_progress : null}
       to={card.to}
-      from={from}
     />
   );
 }
 
 function CardGrid({ cards }: { cards: readonly Card[] }) {
-  const location = useLocation();
-  const from = `${location.pathname}${location.search}`;
   return (
     <ul className={GRID}>
       {cards.map((card) => (
         <li key={card.key} className="min-w-0">
-          <CardFrame card={card} from={from} />
+          <CardFrame card={card} />
         </li>
       ))}
     </ul>
@@ -221,9 +219,7 @@ export function Browse() {
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-286">
       <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
-        <Heading level={1} className="lg:sr-only">
-          Browse
-        </Heading>
+        <PageTitle className="lg:sr-only">Browse</PageTitle>
       </div>
       <div className="flex flex-col gap-3 lg:mb-8 lg:flex-row lg:items-center lg:gap-4">
         <SearchField value={draft} onChange={setDraft} />

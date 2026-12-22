@@ -62,8 +62,8 @@ function NeedsYouRow({ items }: { items: readonly AttentionItem[] }) {
           FOCUS_RING,
         )}
       >
-        <span className="grid size-8 place-items-center rounded-lg bg-secondary" aria-hidden>
-          <CircleAlert className="size-4.5" />
+        <span className="grid size-[32px] place-items-center rounded-lg bg-secondary" aria-hidden>
+          <CircleAlert className="size-[18px]" />
         </span>
         <span className="min-w-0">
           <span id={titleId} className="block text-body-m font-medium">

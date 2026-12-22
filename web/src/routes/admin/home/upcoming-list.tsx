@@ -19,6 +19,7 @@ import {
 } from "@/lib/upcoming";
 import { cn, unreachable } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
+import { useOpenParts } from "@/hooks/useOpenParts";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { UpcomingDesktopRow, UpcomingPhoneRow } from "@/components/blocks/upcoming-row";
@@ -29,6 +30,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Windows } from "@/routes/admin/home/upcoming-reads";
 
 const PHONE_FIRST_DAYS = 7;
+// The list's parts that open on request, as the address names them.
+const PARTS = { rest: "rest", after: "after" } as const;
 
 interface Pick {
   readonly rowTitle: string;
@@ -207,9 +210,9 @@ function LaterWeeks({
   layout: Layout;
   onPick: (pick: Pick) => void;
 }) {
-  const [shown, setShown] = useState(false);
+  const { isOpen, setOpen } = useOpenParts();
   const items = after.data?.filter((item) => keeps(lens, item)) ?? [];
-  if (shown) {
+  if (isOpen(PARTS.after)) {
     return (
       <QueryBand query={after} fallbackMessage="Could not load the 4 weeks after.">
         {() => (
@@ -225,7 +228,7 @@ function LaterWeeks({
     <ShowMore
       layout={layout}
       label={`Show the 4 weeks after · ${releases(items.length)}`}
-      onClick={() => setShown(true)}
+      onClick={() => setOpen(PARTS.after, true)}
     />
   );
 }
@@ -257,9 +260,9 @@ function PhoneWeeks({
   windows: Windows;
   onPick: (pick: Pick) => void;
 }) {
-  const [rest, setRest] = useState(false);
+  const { isOpen, setOpen } = useOpenParts();
   const { before, from } = splitAtDay(visible, addDays(windows.now, PHONE_FIRST_DAYS));
-  const shown = rest || from.length === 0;
+  const shown = isOpen(PARTS.rest) || from.length === 0;
   return (
     <>
       <Days
@@ -274,7 +277,7 @@ function PhoneWeeks({
         <ShowMore
           layout="phone"
           label={`Show the rest of the 4 weeks · ${releases(from.length)}`}
-          onClick={() => setRest(true)}
+          onClick={() => setOpen(PARTS.rest, true)}
         />
       )}
     </>

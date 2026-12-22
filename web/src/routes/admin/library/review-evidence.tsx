@@ -28,6 +28,7 @@ import { PHONE_BLEED } from "@/routes/admin/shell/gutter";
 import { Artwork } from "@/components/primitives/artwork";
 import { ErrorState } from "@/components/primitives/error-state";
 import { kindThumb } from "@/components/primitives/kind-thumb";
+import { PageTitle } from "@/components/primitives/page-title";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -45,11 +46,17 @@ function folderMeta(item: ReviewItemView): string {
 /** A review row's folder: its artist, name, file count, size, formats and path. */
 export function FolderSummary({ item, layout }: { item: ReviewItemView; layout: Layout }) {
   const artist = folderArtist(item);
-  const Title = layout === "phone" ? "h1" : "h2";
+  const name = folderName(item);
   return (
     <div>
       {artist ? <p className="text-small text-muted-foreground">{artist}</p> : null}
-      <Title className="text-section wrap-anywhere">{folderName(item)}</Title>
+      {layout === "phone" ? (
+        <PageTitle tab="Scan review" className="text-section wrap-anywhere">
+          {name}
+        </PageTitle>
+      ) : (
+        <h2 className="text-section wrap-anywhere">{name}</h2>
+      )}
       <p className="mt-1 text-small text-muted-foreground">{folderMeta(item)}</p>
       <p className={cn(MONO, "mt-1 wrap-anywhere text-muted-foreground")}>{item.path}</p>
     </div>
