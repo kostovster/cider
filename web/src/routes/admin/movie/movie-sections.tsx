@@ -270,7 +270,7 @@ export function BlockedReleasesRow({ movie, blocked }: { movie: MovieView; block
       to={{ pathname: BLOCKLIST_PATH, search: `?${new URLSearchParams({ q: movie.title })}` }}
       className={cn(
         CARD,
-        "mt-2 flex min-h-11 items-center gap-3 px-4 text-body-m text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-body",
+        "mt-2 flex min-h-11 items-center gap-3 px-4 py-2 text-body-m text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-body",
       )}
     >
       <span className="flex-1">
