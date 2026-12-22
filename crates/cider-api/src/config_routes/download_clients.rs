@@ -15,10 +15,10 @@ use cider_common::settings_validation::{
     validate_egress_url,
 };
 use cider_core::{DownloadClientAuthKind, DownloadClientKind};
-use cider_search::{AdapterCache, CategoryWrites, ClientProbe, probe_download_client};
+use cider_search::{AdapterCache, CategoryWrites, ClientProbe, probe_download_client, probe_slskd};
 use cider_storage::{
-    DownloadClientRecord, DownloadClientUpdate, NewDownloadClient, PathMappingPair, Storage,
-    StorageError,
+    DownloadClientRecord, DownloadClientUpdate, NewDownloadClient, PathMappingPair, SlskdAddresses,
+    Storage, StorageError,
 };
 use jiff::Timestamp;
 
@@ -28,6 +28,7 @@ use crate::config_routes::view::{
     CreateDownloadClientRequest, DownloadClientView, PathMappingView, ProbeDownloadClientRequest,
     ProbeResult, UpdateDownloadClientRequest,
 };
+use crate::config_routes::{indexers, slskd};
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -192,7 +193,12 @@ async fn refuse_if_reachable(
     }
 }
 
-fn validate_create(
+/// The client `request` creates, once every check of it passed.
+///
+/// # Errors
+/// [`CiderError::BadRequest`] or [`CiderError::LocalNetworkRefused`] naming
+/// what is refused.
+pub(super) fn validate_create(
     request: CreateDownloadClientRequest,
     policy: &WebhookPolicy,
     created_at: i64,
@@ -238,7 +244,8 @@ fn validate_create(
     })
 }
 
-fn unsaved_record(new: NewDownloadClient) -> DownloadClientRecord {
+/// `new` as a probe reads it before it is stored.
+pub(super) fn unsaved_record(new: NewDownloadClient) -> DownloadClientRecord {
     DownloadClientRecord {
         // Never stored, so no id and no health.
         id: 0,
@@ -318,6 +325,13 @@ async fn load_for_update(
         .as_deref()
         .or(stored.downloads_dir.as_deref());
     validate_soulseek_downloads_dir(stored.kind, effective_downloads_dir)?;
+    if let (DownloadClientKind::Soulseek, Some(url)) = (stored.kind, request.url.as_deref()) {
+        storage
+            .slskd()
+            .addresses()
+            .await?
+            .check_move(&stored.url, url)?;
+    }
     settings::guard_stored_secret_against_url_change(
         CredentialRequest {
             url: request.url.as_deref(),
@@ -344,6 +358,21 @@ async fn load_for_update(
     Ok(UpdateTarget { stored, update })
 }
 
+async fn view(
+    storage: &Storage,
+    record: DownloadClientRecord,
+) -> Result<DownloadClientView, CiderError> {
+    let slskds = storage.slskd().addresses().await?;
+    Ok(view_among(&slskds, record))
+}
+
+fn view_among(slskds: &SlskdAddresses, record: DownloadClientRecord) -> DownloadClientView {
+    let indexer_id = (record.kind == DownloadClientKind::Soulseek)
+        .then(|| slskds.source_at(&record.url))
+        .flatten();
+    DownloadClientView::new(record, indexer_id)
+}
+
 /// `GET /api/download-clients` — list every configured client.
 #[utoipa::path(
     get,
@@ -356,18 +385,28 @@ pub async fn list_download_clients(
     State(storage): State<Storage>,
 ) -> Result<Json<Vec<DownloadClientView>>, CiderError> {
     let records = storage.download_clients().list().await?;
+    let slskds = storage.slskd().addresses().await?;
     Ok(Json(
-        records.into_iter().map(DownloadClientView::from).collect(),
+        records
+            .into_iter()
+            .map(|record| view_among(&slskds, record))
+            .collect(),
     ))
 }
 
 /// `POST /api/download-clients` — create a client; returns the stored view.
+///
+/// A `soulseek` one is created with the indexer of the same slskd, unless one
+/// has its address already.
 #[utoipa::path(
     post,
     path = "/api/download-clients",
     tag = "download-clients",
     request_body = CreateDownloadClientRequest,
-    responses((status = 201, description = "Created download client", body = DownloadClientView)),
+    responses(
+        (status = 201, description = "Created download client", body = DownloadClientView),
+        (status = 409, description = "A soulseek download client has that address already; nothing was created")
+    ),
     security(("api_key" = []))
 )]
 pub async fn create_download_client(
@@ -377,12 +416,20 @@ pub async fn create_download_client(
     body: AppJson<CreateDownloadClientRequest>,
 ) -> Result<(StatusCode, Json<DownloadClientView>), CiderError> {
     let new = validate_create(body.into_inner(), &policy, Timestamp::now().as_second())?;
-    let record = storage.download_clients().create(&new).await?;
+    let record = if new.kind == DownloadClientKind::Soulseek {
+        let source = slskd::source_of(&new, &policy)?;
+        storage.slskd().add_client(&new, &source).await?
+    } else {
+        storage.download_clients().create(&new).await?
+    };
     hub.request_hardlink_probe();
-    Ok((StatusCode::CREATED, Json(DownloadClientView::from(record))))
+    Ok((StatusCode::CREATED, Json(view(&storage, record).await?)))
 }
 
 /// `PATCH /api/download-clients/{id}` — partial update; returns the view.
+///
+/// A `soulseek` one's new address and key reach the indexer of the same slskd
+/// too.
 #[utoipa::path(
     patch,
     path = "/api/download-clients/{id}",
@@ -391,7 +438,8 @@ pub async fn create_download_client(
     request_body = UpdateDownloadClientRequest,
     responses(
         (status = 200, description = "Updated download client", body = DownloadClientView),
-        (status = 404, description = "No such download client")
+        (status = 404, description = "No such download client"),
+        (status = 409, description = "Another slskd has that address already; nothing was changed")
     ),
     security(("api_key" = []))
 )]
@@ -409,7 +457,7 @@ pub async fn update_download_client(
         .await?
         .ok_or(CiderError::NotFound)?;
     hub.request_hardlink_probe();
-    Ok(Json(DownloadClientView::from(record)))
+    Ok(Json(view(&storage, record).await?))
 }
 
 /// `DELETE /api/download-clients/{id}` — remove a client.
@@ -486,9 +534,10 @@ pub async fn test_download_client(
 /// `POST /api/download-clients/test` — probe download-client settings before
 /// they are saved.
 ///
-/// Probes a whole new client, or unsaved changes applied over a stored one.
-/// The settings pass the same checks a save runs, and nothing is persisted:
-/// not the settings, not the probe's health, and nothing on the client.
+/// Probes a whole new client, or unsaved changes applied over a stored one; a
+/// new slskd as the source it is added as too. The settings pass the same
+/// checks a save runs, and nothing is persisted: not the settings, not the
+/// probe's health, and nothing on the client.
 #[utoipa::path(
     post,
     path = "/api/download-clients/test",
@@ -497,7 +546,8 @@ pub async fn test_download_client(
     responses(
         (status = 200, description = "Probe ran (see status field); nothing was stored", body = ProbeResult),
         (status = 400, description = "The settings fail a check a save would run; nothing was dialled"),
-        (status = 404, description = "No such download client (`existing` mode)")
+        (status = 404, description = "No such download client (`existing` mode)"),
+        (status = 409, description = "Another slskd has that address already; nothing was dialled")
     ),
     security(("api_key" = []))
 )]
@@ -506,18 +556,40 @@ pub async fn test_unsaved_download_client(
     State(policy): State<WebhookPolicy>,
     body: AppJson<ProbeDownloadClientRequest>,
 ) -> Result<Json<ProbeResult>, CiderError> {
-    let candidate = match body.into_inner() {
+    let probe = match body.into_inner() {
         ProbeDownloadClientRequest::New { download_client } => {
-            unsaved_record(validate_create(download_client, &policy, 0)?)
+            let new = validate_create(download_client, &policy, 0)?;
+            probe_new(&storage, &policy, new).await?
         }
         ProbeDownloadClientRequest::Existing { id, changes } => {
             let target = load_for_update(&storage, &policy, id, changes).await?;
-            target.stored.with_update(&target.update)
+            let candidate = target.stored.with_update(&target.update);
+            probe_download_client(&candidate, policy.egress(), CategoryWrites::Never).await
         }
     };
-    Ok(render_client_probe(
-        &probe_download_client(&candidate, policy.egress(), CategoryWrites::Never).await,
-    ))
+    Ok(render_client_probe(&probe))
+}
+
+async fn probe_new(
+    storage: &Storage,
+    policy: &WebhookPolicy,
+    new: NewDownloadClient,
+) -> Result<ClientProbe, CiderError> {
+    let source_too = if new.kind == DownloadClientKind::Soulseek {
+        let addresses = storage.slskd().addresses().await?;
+        addresses.check_new_client(&new.url)?;
+        let source = slskd::source_of(&new, policy)?;
+        addresses.source_at(&new.url).is_none().then_some(source)
+    } else {
+        None
+    };
+    let client = unsaved_record(new);
+    Ok(match source_too {
+        Some(source) => {
+            probe_slskd(&indexers::unsaved_record(source), &client, policy.egress()).await
+        }
+        None => probe_download_client(&client, policy.egress(), CategoryWrites::Never).await,
+    })
 }
 
 #[cfg(test)]
@@ -1213,7 +1285,7 @@ mod test {
         let saved = patch(&storage, id, disable()).await.expect("re-save");
 
         assert_eq!(
-            DownloadClientView::from(before),
+            DownloadClientView::new(before, None),
             saved,
             "re-saving a disabled busy client changes nothing"
         );
@@ -1531,14 +1603,17 @@ mod test {
     }
 
     fn with_enabled(record: DownloadClientRecord, enabled: bool) -> DownloadClientView {
-        DownloadClientView::from(DownloadClientRecord { enabled, ..record })
+        DownloadClientView::new(DownloadClientRecord { enabled, ..record }, None)
     }
 
     fn renamed(record: DownloadClientRecord) -> DownloadClientView {
-        DownloadClientView::from(DownloadClientRecord {
-            name: "qbit-renamed".to_owned(),
-            ..record
-        })
+        DownloadClientView::new(
+            DownloadClientRecord {
+                name: "qbit-renamed".to_owned(),
+                ..record
+            },
+            None,
+        )
     }
 
     fn conflict_message<T>(result: &Result<T, CiderError>) -> Option<&str> {

@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api, type DownloadClientView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import { server } from "@/test/server";
+import { serveList, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import type { DownloadClientKind } from "@/components/blocks/connection-editor-schema";
 import {
@@ -29,6 +29,7 @@ const CLIENT: DownloadClientView = {
   name: "qbit",
   path_mappings: [],
   unread_since: null,
+  indexer_id: null,
   url: "http://192.168.1.20:8080",
   username: "admin",
 };
@@ -43,6 +44,7 @@ const SABNZBD_CLIENT: DownloadClientView = {
   name: "sab",
   path_mappings: [],
   unread_since: null,
+  indexer_id: null,
   url: "http://192.168.1.20:8080",
   username: null,
 };
@@ -711,6 +713,83 @@ describe("a new client is tested before it is added", () => {
   });
 });
 
+const SLSKD_CLIENT: DownloadClientView = {
+  ...SABNZBD_CLIENT,
+  downloads_dir: "/downloads",
+  id: 7,
+  kind: "soulseek",
+  name: "slskd",
+  url: "http://127.0.0.1:5030",
+};
+
+describe("slskd in the download-client pane", () => {
+  it("adds a source too, and gives the source its health before it closes", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    const passing = (call: string) => () => {
+      calls.push(call);
+      return HttpResponse.json({ status: "healthy" });
+    };
+    server.use(
+      http.post("/api/download-clients/test", passing("test")),
+      http.post("/api/download-clients", () => {
+        calls.push("add");
+        return HttpResponse.json({ ...SLSKD_CLIENT, indexer_id: 4 }, { status: 201 });
+      }),
+      http.post("/api/indexers/4/test", passing("test source 4")),
+    );
+    renderWithProviders(<Harness kind="soulseek" />);
+
+    expect(
+      within(editor()).getByText("Sets slskd up as a source and as a download client."),
+    ).toBeInTheDocument();
+    await user.type(within(editor()).getByLabelText("Address"), "http://127.0.0.1:5030");
+    await user.type(within(editor()).getByLabelText("API key"), "k3y");
+    await user.type(within(editor()).getByLabelText("Downloads directory"), "/downloads");
+    await user.click(within(editor()).getByRole("button", { name: "Add client" }));
+
+    await closed();
+    expect(calls).toEqual(["test", "add", "test source 4"]);
+  });
+
+  it.each([
+    ["one that is a source too", 4, true],
+    ["one that is a client alone", null, false],
+  ])("says before the save what an edit of %s changes", (_case, source, said) => {
+    renderWithProviders(<Harness value={{ ...SLSKD_CLIENT, indexer_id: source }} />);
+
+    const note = within(editor()).queryByText(
+      "This slskd is a source and a download client. A new address or key changes both.",
+    );
+    expect(note !== null).toBe(said);
+  });
+
+  it("re-reads the sources once a save may have changed one", async () => {
+    const user = userEvent.setup();
+    const loads = serveList("/api/indexers", []);
+    server.use(
+      http.patch("/api/download-clients/7", () => HttpResponse.json(SLSKD_CLIENT)),
+      http.get("/api/setup/status", () => HttpResponse.json({})),
+    );
+    function Sources() {
+      useQuery({ queryKey: queryKeys.indexers(), queryFn: () => api.listIndexers() });
+      return null;
+    }
+    renderWithProviders(
+      <>
+        <Sources />
+        <Harness value={{ ...SLSKD_CLIENT, indexer_id: 4 }} />
+      </>,
+    );
+    await waitFor(() => expect(loads).toHaveLength(1));
+
+    await user.type(within(editor()).getByLabelText("Name"), " 2");
+    await user.click(within(editor()).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(loads).toHaveLength(2));
+  });
+});
+
 describe("the download-client pane's Test", () => {
   it("probes a new client's unsaved values, typed password included, and saves nothing", async () => {
     const user = userEvent.setup();
@@ -741,31 +820,53 @@ describe("the download-client pane's Test", () => {
     expect(screen.getByText("Unsaved: downloading.download-clients")).toBeInTheDocument();
   });
 
+  it.each([
+    ["password", CLIENT, "password", "Password"],
+    ["API key", SABNZBD_CLIENT, "API key", "API key"],
+  ])("asks for the %s again as soon as the address changes", async (_case, value, word, label) => {
+    const user = userEvent.setup();
+    const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
+    renderWithProviders(<Harness value={value} />);
+    const url = within(editor()).getByLabelText("Address");
+    const said = () =>
+      within(editor()).queryByText(`A new address needs the ${word} again.`) !== null;
+    expect(said()).toBe(false);
+
+    await user.type(url, "/");
+
+    expect(said()).toBe(true);
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    expect(await within(editor()).findByText("Required")).toBeInTheDocument();
+    expect(within(editor()).getByLabelText(label)).toHaveFocus();
+    expect(probed.body).toBeNull();
+
+    await user.type(url, "{Backspace}");
+
+    expect(said()).toBe(false);
+    await user.click(within(editor()).getByRole("button", { name: `Replace ${label}` }));
+    expect(within(editor()).queryByText("Required")).toBeNull();
+    expect(
+      within(editor()).getByPlaceholderText("Leave blank to keep current"),
+    ).toBeInTheDocument();
+  });
+
   it("probes a stored client with the unsaved edits and shows a refusal inline", async () => {
     const user = userEvent.setup();
-    const probed = captureProbe(() =>
-      apiError(400, "bad_request", "supply the download-client password when changing the URL"),
-    );
+    const probed = captureProbe(() => apiError(400, "bad_request", "unknown path mapping"));
     renderWithProviders(<Harness value={CLIENT} />);
 
-    const url = within(editor()).getByLabelText("Address");
-    await user.clear(url);
-    await user.type(url, "http://seedbox.example:8080");
+    await user.type(within(editor()).getByLabelText("Name"), " 2");
     await user.click(within(editor()).getByRole("button", { name: "Test" }));
 
-    expect(
-      await within(editor()).findByText(
-        "supply the download-client password when changing the URL",
-      ),
-    ).toBeInTheDocument();
+    expect(await within(editor()).findByText("unknown path mapping")).toBeInTheDocument();
     // The stored password is not re-sent: an untouched secret field is omitted,
     // exactly as a save would omit it.
     expect(probed.body).toEqual({
       mode: "existing",
       id: 1,
       changes: {
-        name: "qbit",
-        url: "http://seedbox.example:8080",
+        name: "qbit 2",
+        url: "http://192.168.1.20:8080",
         username: "admin",
         downloads_dir: null,
         path_mappings: [],

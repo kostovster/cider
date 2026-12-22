@@ -184,7 +184,7 @@ describe("useQueueSocket", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["calendar"] });
   });
 
-  it("refreshes the calendar on a movie or music library.update", () => {
+  it("refreshes the library's search and the calendar on a movie or music library.update", () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     renderSocket();
 
@@ -194,11 +194,13 @@ describe("useQueueSocket", () => {
 
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["movies"],
+      ["library-search"],
       ["calendar"],
       ["home"],
       ["quality-profiles"],
       ["artists"],
       ["albums"],
+      ["library-search"],
       ["calendar"],
       ["home"],
       ["quality-profiles"],

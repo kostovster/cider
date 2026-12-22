@@ -33,7 +33,6 @@ interface ProfileDialogProps<T extends FieldValues> {
   submit: (values: T) => Promise<unknown>;
   className?: string;
   onClose: () => void;
-  onCloseAutoFocus?: ((e: Event) => void) | undefined;
   onDelete?: (() => void) | undefined;
   children: ReactNode;
 }
@@ -57,7 +56,6 @@ export function ProfileDialog<T extends FieldValues>({
   submit,
   className,
   onClose,
-  onCloseAutoFocus,
   onDelete,
   children,
 }: ProfileDialogProps<T>) {
@@ -96,7 +94,6 @@ export function ProfileDialog<T extends FieldValues>({
           data-visual-scope
           className={className}
           {...(save.isPending ? {} : guard.contentProps)}
-          onCloseAutoFocus={onCloseAutoFocus}
         >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>

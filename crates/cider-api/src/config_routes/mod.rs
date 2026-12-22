@@ -21,6 +21,7 @@ pub mod root_folders;
 pub mod security_status;
 pub mod settings;
 pub mod setup_status;
+mod slskd;
 pub mod time;
 pub mod view;
 pub mod webhooks;

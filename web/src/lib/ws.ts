@@ -117,8 +117,8 @@ const LIBRARY_KEYS: Readonly<Record<LibraryMediaView, readonly QueryKey[]>> = {
 
 /**
  * Re-reads what a change to one of `media`'s titles can move: that library's
- * lists and pages, the calendar, Home and the quality profiles' title counts.
- * Never rejects: a failed re-read lands in that query's error state.
+ * lists and pages, the search over the library, the calendar, Home and the quality
+ * profiles' title counts. Never rejects: a failed re-read lands in that query's error state.
  */
 export async function invalidateLibrary(
   queryClient: QueryClient,
@@ -126,6 +126,7 @@ export async function invalidateLibrary(
 ): Promise<void> {
   const keys = [
     ...LIBRARY_KEYS[media],
+    queryKeys.librarySearchAll(),
     queryKeys.calendarAll(),
     queryKeys.home(),
     queryKeys.qualityProfiles(),

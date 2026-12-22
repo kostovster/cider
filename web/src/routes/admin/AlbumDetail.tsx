@@ -45,7 +45,6 @@ import { ManualImportDialog } from "@/components/blocks/manual-import-dialog";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
-import { useReturnFocus } from "@/components/primitives/guarded-dialog";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import {
@@ -301,7 +300,7 @@ function useAlbumMutations(detail: AlbumDetailView) {
   const queryClient = useQueryClient();
   const reread = () => void invalidateLibrary(queryClient, "music");
   const search = useSearchMissing({ kind: "album", id: album.id, title: album.title });
-  const getAlbum = useGetAlbum(detail.artist_id);
+  const getAlbum = useGetAlbum();
   const monitor = useMutation({
     mutationFn: () => api.setAlbumMonitored(detail.artist_id, album.id, !album.monitored),
     onSuccess: reread,
@@ -313,20 +312,15 @@ function useAlbumMutations(detail: AlbumDetailView) {
       reread();
     },
   });
-  return { search, getAlbum, monitor, refresh };
+  return { artistId: detail.artist_id, search, getAlbum, monitor, refresh };
 }
 
 function useManualImport(albumId: number) {
   const [importing, setImporting] = useState(false);
-  const returnFocus = useReturnFocus<HTMLButtonElement>();
   const dialog = importing ? (
-    <ManualImportDialog
-      albumId={albumId}
-      onClose={() => setImporting(false)}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-    />
+    <ManualImportDialog albumId={albumId} onClose={() => setImporting(false)} />
   ) : null;
-  return { handleOpen: () => setImporting(true), ref: returnFocus.ref, dialog };
+  return { handleOpen: () => setImporting(true), dialog };
 }
 
 function useAlbumActions(detail: AlbumDetailView) {
@@ -364,13 +358,13 @@ const MAIN_BUTTON = {
 function MainButton({
   phone,
   main,
-  actions: { search, getAlbum },
+  actions: { artistId, search, getAlbum },
 }: Pick<ActionRowProps, "actions"> & { phone: boolean; main: AlbumMainAction }) {
   const handleAct = () => {
     if (main.kind === "search") {
       search.mutate();
     } else {
-      getAlbum.mutate(main.releaseGroup);
+      getAlbum.mutate({ artistId, releaseGroup: main.releaseGroup });
     }
   };
   return (
@@ -399,7 +393,6 @@ function AlbumActionRow({
       {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
       <FindReleasesButton phone={phone} leads={main === null} onFind={onFindReleases} />
       <HeaderButton
-        {...(phone ? {} : { ref: manualImport.ref })}
         phone={phone}
         icon={FolderInput}
         label="Manual import"

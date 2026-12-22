@@ -1,8 +1,8 @@
 import { useCallback } from "react";
 import { toast } from "sonner";
 
-import { isNotFound, type DeleteFileOutcome } from "@/lib/api";
-import { deleteFileMessage } from "@/lib/deleteFile";
+import { isNotFound, type DeleteFileOutcome, type FileDeletePurpose } from "@/lib/api";
+import { anotherCopySearch, deleteFileMessage } from "@/lib/deleteFile";
 import { fileName } from "@/lib/format";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
 
@@ -11,7 +11,10 @@ interface FileDelete {
   detail: string;
   // A warning for a file that backs more than the row it was picked from.
   note?: string;
-  remove: (deleteFromDisk: boolean, blocklistRelease: boolean) => Promise<DeleteFileOutcome>;
+  // What else its search looks for: the tracks its album already lacks. `null` for a file
+  // cider never searches for, which is offered no other copy.
+  anotherCopy: { readonly missingTracks: number } | null;
+  remove: (purpose: FileDeletePurpose) => Promise<DeleteFileOutcome>;
   // Runs after a delete, or when the file was already gone.
   refresh: () => void;
 }
@@ -21,13 +24,16 @@ interface UseDeleteFile {
   dialog: React.ReactNode;
 }
 
-/** `deleteFile` opens the dialog with "Delete from disk" ticked and "Blocklist this release" off. */
+/**
+ * `deleteFile` opens the dialog with "Get another copy" off, "Delete from disk" ticked and
+ * "Blocklist this release" off.
+ */
 export function useDeleteFile(): UseDeleteFile {
   const { confirm, dialog } = useConfirmDialog();
 
   const deleteFile = useCallback(
     async (file: FileDelete) => {
-      const done: { outcome?: DeleteFileOutcome } = {};
+      const done: { message?: string } = {};
       try {
         await confirm({
           deleteShape: "file",
@@ -46,9 +52,20 @@ export function useDeleteFile(): UseDeleteFile {
           checkboxDefault: true,
           extraCheckboxLabel: "Blocklist this release",
           extraCheckboxDetail: "It won’t be grabbed again",
+          takeover:
+            file.anotherCopy === null
+              ? undefined
+              : {
+                  label: "Get another copy",
+                  detail: anotherCopySearch(file.anotherCopy.missingTracks),
+                  confirmLabel: "Get another copy",
+                },
           action: async (choices) => {
+            const purpose: FileDeletePurpose = choices.takeover
+              ? { kind: "get_another" }
+              : { kind: "delete", fromDisk: choices.checkbox, blocklist: choices.extraCheckbox };
             try {
-              done.outcome = await file.remove(choices.checkbox, choices.extraCheckbox);
+              done.message = deleteFileMessage(await file.remove(purpose), purpose.kind);
             } catch (error) {
               // A 404 means another delete or a library sweep removed the file since the list loaded, so the list re-reads.
               if (isNotFound(error)) {
@@ -64,8 +81,8 @@ export function useDeleteFile(): UseDeleteFile {
         }
         throw error;
       }
-      if (done.outcome) {
-        toast.success(deleteFileMessage(done.outcome));
+      if (done.message !== undefined) {
+        toast.success(done.message);
       }
       file.refresh();
     },

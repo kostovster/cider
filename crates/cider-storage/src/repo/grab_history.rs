@@ -1055,37 +1055,6 @@ impl<'a> GrabHistoryRepo<'a> {
             .collect())
     }
 
-    /// The most recent `imported` grab recorded for a typed library target, or
-    /// `None` when the target has none.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure, or
-    /// [`StorageError::MalformedData`] on a row naming more than one title or an
-    /// unknown status.
-    pub async fn latest_imported_for_target(
-        &self,
-        target_kind: GrabTargetKind,
-        target_id: i64,
-    ) -> Result<Option<GrabRecord>, StorageError> {
-        let title = TitleColumns::of_title(target_kind, target_id);
-        let row = super::with_sql!(sqlx::query_as {
-            GrabRow,
-            r#"SELECT
-                   "# + grab_row!() + r#"
-               FROM grab_history
-               WHERE (movie_id = ?1 OR series_id = ?2 OR album_id = ?3) AND status = ?4
-               ORDER BY grabbed_at DESC, id DESC
-               LIMIT 1"#,
-            title.movie,
-            title.series,
-            title.album,
-            GrabStatus::Imported.as_str(),
-        })
-        .fetch_optional(self.pool.read())
-        .await?;
-        row.map(GrabRow::into_record).transpose()
-    }
-
     /// Every grab recorded for the typed library target `(target_kind,
     /// target_id)`, in any status, most recent first then by id.
     ///
@@ -2677,85 +2646,6 @@ mod test {
             listed,
             "an open grab is stuck when its bytes last moved, or it was grabbed, before \
              the bound",
-        );
-    }
-
-    #[tokio::test]
-    async fn latest_imported_for_target_narrows_by_status_kind_and_recency() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        seed_title(
-            &storage,
-            GrabTarget {
-                kind: GrabTargetKind::Movie,
-                id: 7,
-            },
-        )
-        .await;
-        seed_title(
-            &storage,
-            GrabTarget {
-                kind: GrabTargetKind::Movie,
-                id: 8,
-            },
-        )
-        .await;
-        seed_title(
-            &storage,
-            GrabTarget {
-                kind: GrabTargetKind::Album,
-                id: 7,
-            },
-        )
-        .await;
-        let repo = storage.grab_history();
-        let movie = GrabTarget {
-            kind: GrabTargetKind::Movie,
-            id: 7,
-        };
-
-        // Still open — not a landed release.
-        let mut open = sample("rid-open");
-        open.media_target = Some(movie);
-        open.external_id = Some("hash-open".to_owned());
-        open.grabbed_at = 9_000;
-        repo.insert(&open).await.expect("open");
-
-        // Another target's landed grab must not leak across.
-        let mut other = sample("rid-other-target");
-        other.media_target = Some(GrabTarget {
-            kind: GrabTargetKind::Movie,
-            id: 8,
-        });
-        other.external_id = Some("hash-other".to_owned());
-        other.status = GrabStatus::Imported;
-        other.grabbed_at = 9_500;
-        repo.insert(&other).await.expect("other target");
-
-        for (release_id, handle, grabbed_at) in [
-            ("rid-old", "hash-old", 1_000),
-            ("rid-new", "hash-new", 2_000),
-        ] {
-            let mut landed = sample(release_id);
-            landed.media_target = Some(movie);
-            landed.external_id = Some(handle.to_owned());
-            landed.status = GrabStatus::Imported;
-            landed.grabbed_at = grabbed_at;
-            repo.insert(&landed).await.expect("landed");
-        }
-
-        let found = repo
-            .latest_imported_for_target(GrabTargetKind::Movie, 7)
-            .await
-            .expect("query")
-            .expect("a landed grab");
-        assert_eq!("rid-new", found.release_id, "most recent imported wins");
-
-        assert_eq!(
-            None,
-            repo.latest_imported_for_target(GrabTargetKind::Album, 7)
-                .await
-                .expect("query"),
-            "the target kind is part of the key",
         );
     }
 

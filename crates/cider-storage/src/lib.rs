@@ -37,7 +37,7 @@ pub use repo::{
     BlocklistSnapshot, BrowseSettings, BrowseSettingsRepo, BrowseSettingsUpdate, CalendarEpisode,
     CleanupRunRecord, CleanupRunRepo, CleanupSettings, CleanupSettingsRepo, CleanupSettingsUpdate,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, CutoffRepo, CutoffSweep,
-    DecideOutcome, DialEdit, DownloadHoldRepo, DownloadSettings, DownloadSettingsRepo,
+    DecideOutcome, DownloadHoldRepo, DownloadSettings, DownloadSettingsRepo,
     DownloadSettingsUpdate, DueDiscography, EditionRewrite, EditionTrack, EntryGrab,
     EpisodeCopyChange, EpisodeFailure, EpisodeFileRepo, EpisodeGrabCoverage, EpisodeHistoryRepo,
     EpisodeRefile, EpisodeRelocation, EpisodeRemoval, EpisodeRepo, EpisodeUnlink, EpisodeUpdate,
@@ -52,7 +52,7 @@ pub use repo::{
     NewEpisodeHistory, NewEpisodeImport, NewGrab, NewGrabRefusal, NewGrabTrack, NewMetadataProfile,
     NewMovie, NewMovieFile, NewMovieHistory, NewMovieImport, NewQualityProfile, NewRequest,
     NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries, NewSession, NewTrack, NewTrackFile,
-    NewTrackHistory, NextAiring, OneWorkPair, OpenDownload, OpenGrabTarget, OwnedFiles,
+    NewTrackHistory, NextAiring, OnDelete, OneWorkPair, OpenDownload, OpenGrabTarget, OwnedFiles,
     PlannedTrack, ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
     QualityProfileRepo, QualityProfileUpdate, REMOVED_AFTER_WATCHING, Reassignment,
     ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate, RecordedEpisodeImport,
@@ -82,7 +82,8 @@ pub use repo::{
     IndexerRecord, IndexerRepo, IndexerUpdate, JellyfinSettings, JellyfinSettingsRepo,
     JellyfinSettingsUpdate, MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate,
     NewDownloadClient, NewIndexer, NewSubscriber, PathMappingPair, PlexSettings, PlexSettingsRepo,
-    PlexSettingsUpdate, SubscriberRecord, SubscriberRepo, SubscriberUpdate, UnreadRun,
+    PlexSettingsUpdate, SlskdAddresses, SlskdHalf, SlskdRepo, SubscriberRecord, SubscriberRepo,
+    SubscriberUpdate, UnreadRun,
 };
 
 pub use where_builder::{MovieFilter, SeriesFilter};

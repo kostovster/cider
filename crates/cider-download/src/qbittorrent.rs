@@ -100,9 +100,9 @@ const LOGIN_OK_BODY: &str = "Ok.";
 // How long qBittorrent bans an address by default, so a login refused by the
 // ban is asked again once it is over.
 const ASK_AGAIN_AFTER: Duration = Duration::from_hours(1);
-// qBittorrent forgets a refused password only when a login passes, however long
-// ago it was, and bans the address at the fifth by default. This leaves two of
-// them to the operator's own tries.
+// qBittorrent counts refused passwords until a login passes or its ban ends,
+// however far apart they came, and bans the address at the fifth by default.
+// This leaves two of them to the operator's own tries.
 const MOST_REFUSALS: u32 = 3;
 // `eta` sentinel meaning "unknown" in the info response.
 const ETA_UNKNOWN: i64 = -1;

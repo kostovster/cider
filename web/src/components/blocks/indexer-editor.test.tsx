@@ -624,6 +624,129 @@ describe("a new indexer is tested before it is added", () => {
   });
 });
 
+const SLSKD_NOTE = "Sets slskd up as a source and as a download client.";
+const PAIR_NOTE =
+  "This slskd is a source and a download client. A new address or key changes both.";
+
+describe("slskd in the indexer pane", () => {
+  function serveSlskd(lone: boolean): { calls: string[]; body: Record<string, unknown> | null } {
+    const served: { calls: string[]; body: Record<string, unknown> | null } = {
+      calls: [],
+      body: null,
+    };
+    const passing = (call: string) => () => {
+      served.calls.push(call);
+      return HttpResponse.json({ status: "healthy" });
+    };
+    server.use(
+      http.get("/api/download-clients", () =>
+        HttpResponse.json(
+          lone
+            ? [{ id: 9, kind: "soulseek", name: "slskd", indexer_id: null, enabled: false }]
+            : [],
+        ),
+      ),
+      http.post("/api/indexers/test", passing("test")),
+      http.post("/api/indexers", async ({ request }) => {
+        served.calls.push("add");
+        served.body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { ...INDEXER, ...served.body, id: 7, download_client_id: 9 },
+          { status: 201 },
+        );
+      }),
+      http.post("/api/indexers/7/test", passing("test source 7")),
+      http.post("/api/download-clients/9/test", passing("test client 9")),
+    );
+    return served;
+  }
+
+  async function fillSlskd(user: UserEvent): Promise<void> {
+    await chooseType(user, "Soulseek (slskd)");
+    await user.type(within(editor()).getByLabelText("Address"), "http://127.0.0.1:5030");
+    await user.type(within(editor()).getByLabelText("API key"), "k3y");
+  }
+
+  it("says a new one is a client too, and asks where its downloads land", async () => {
+    const user = userEvent.setup();
+    const served = serveSlskd(false);
+    await renderOpen(user);
+
+    expect(screen.queryByText(SLSKD_NOTE)).toBeNull();
+    await fillSlskd(user);
+    expect(within(editor()).getByText(SLSKD_NOTE)).toBeInTheDocument();
+    await add(user);
+
+    const folder = within(editor()).getByLabelText("Downloads directory");
+    await waitFor(() => expect(folder).toHaveFocus());
+    expect(served.calls).toEqual([]);
+
+    await user.type(folder, " /downloads ");
+    await add(user);
+
+    await closed();
+    expect(served.body).toMatchObject({ kind: "soulseek", downloads_dir: "/downloads" });
+    expect(served.calls).toEqual(["test", "add", "test source 7"]);
+  });
+
+  it("does not need the folder of an slskd that is a client already", async () => {
+    const user = userEvent.setup();
+    const served = serveSlskd(true);
+    await renderOpen(user);
+
+    await fillSlskd(user);
+    expect(
+      await within(editor()).findByText(
+        "Leave it empty for the slskd that is already a download client.",
+      ),
+    ).toBeInTheDocument();
+    await add(user);
+
+    await closed();
+    expect(served.body).not.toHaveProperty("downloads_dir");
+  });
+
+  it("tests both once stored when a failed one is added anyway", async () => {
+    const user = userEvent.setup();
+    const served = serveSlskd(false);
+    server.use(
+      http.post("/api/indexers/test", () =>
+        HttpResponse.json({
+          status: "unhealthy",
+          detail: "As a download client: cider can't find the folder /gone.",
+        }),
+      ),
+    );
+    await renderOpen(user);
+
+    await fillSlskd(user);
+    await user.type(within(editor()).getByLabelText("Downloads directory"), "/gone");
+    await add(user);
+    expect(await within(editor()).findByText(/^As a download client: /)).toBeInTheDocument();
+    await user.click(within(editor()).getByRole("button", { name: "Add anyway" }));
+
+    await closed();
+    await waitFor(() => expect(served.calls).toEqual(["add", "test source 7", "test client 9"]));
+  });
+
+  it.each([
+    ["one that is a client too", 9, true],
+    ["one that is a source alone", null, false],
+  ])("says before the save what an edit of %s changes", async (_case, client, said) => {
+    const user = userEvent.setup();
+    await renderOpen(user, {
+      ...INDEXER,
+      kind: "soulseek",
+      auth_kind: "api_key",
+      has_secret: true,
+      download_client_id: client,
+    });
+
+    expect(within(editor()).queryByText(PAIR_NOTE) !== null).toBe(said);
+    expect(within(editor()).queryByLabelText("Downloads directory")).toBeNull();
+  });
+});
+
 describe("the indexer pane's Test", () => {
   it("probes a new indexer's unsaved values and saves nothing", async () => {
     const user = userEvent.setup();
@@ -672,6 +795,33 @@ describe("the indexer pane's Test", () => {
         priority: 1,
         categories: ["2040"],
       },
+    });
+  });
+
+  it.each([
+    ["api_key", "API key", "API key", { kind: "api_key", key: "typed" }],
+    ["session_cookie", "cookie", "Session cookie", { kind: "session_cookie", cookie: "typed" }],
+    ["form_login", "password", "Password", { kind: "form_login", password: "typed" }],
+  ])("asks for a stored %s's secret again at a new address", async (auth, word, label, sent) => {
+    const user = userEvent.setup();
+    const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
+    await renderOpen(user, { ...INDEXER, auth_kind: auth, has_secret: true });
+    const note = `A new address needs the ${word} again.`;
+    expect(within(editor()).queryByText(note)).toBeNull();
+
+    await user.type(within(editor()).getByLabelText("Address"), "/api");
+
+    expect(within(editor()).getByText(note)).toBeInTheDocument();
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    expect(await within(editor()).findByText("Required")).toBeInTheDocument();
+    expect(probed.body).toBeNull();
+
+    await user.type(within(editor()).getByLabelText(label), "typed");
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+
+    expect(await within(editor()).findByText("Answered")).toBeInTheDocument();
+    expect(probed.body).toMatchObject({
+      changes: { url: "https://nzb.example/api", auth: sent },
     });
   });
 

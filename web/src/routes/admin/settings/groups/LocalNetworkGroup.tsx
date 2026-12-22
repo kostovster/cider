@@ -57,6 +57,7 @@ function blockConfirm(connections: readonly LocalConnection[] | undefined) {
   const parts = [
     count("indexer") > 0 ? counted(count("indexer"), "indexer") : null,
     count("download-client") > 0 ? counted(count("download-client"), "download client") : null,
+    ...connections.flatMap((connection) => (connection.kind === "slskd" ? [connection.name] : [])),
     count("plex") > 0 ? "Plex" : null,
     count("jellyfin") > 0 ? "Jellyfin" : null,
     count("webhook") > 0 ? counted(count("webhook"), "webhook") : null,
@@ -117,6 +118,8 @@ function connectionIcon(connection: LocalConnection): LucideIcon {
   switch (connection.kind) {
     case "indexer":
       return isSoulseek({ kind: connection.backend }) ? RadioTower : Rss;
+    case "slskd":
+      return RadioTower;
     case "download-client":
       return Download;
     case "plex":
@@ -138,6 +141,7 @@ function connectionName(connection: LocalConnection): string {
     case "webhook":
       return `Webhook ${connection.name}`;
     case "indexer":
+    case "slskd":
     case "download-client":
       return connection.name;
     default:
@@ -149,6 +153,8 @@ function connectionRole(connection: LocalConnection): string | null {
   switch (connection.kind) {
     case "indexer":
       return "Source";
+    case "slskd":
+      return "Source and download client";
     case "download-client":
       return "Download client";
     case "plex":

@@ -75,6 +75,7 @@ pub mod metadata_settings;
 pub mod movie;
 pub mod movie_file;
 pub mod movie_history;
+mod on_delete;
 #[cfg(feature = "crypto")]
 mod optional_secret;
 #[cfg(feature = "crypto")]
@@ -90,6 +91,8 @@ pub mod series;
 pub mod session;
 pub mod setup_settings;
 mod sit_out;
+#[cfg(feature = "crypto")]
+mod slskd;
 pub mod soulseek_expectation;
 #[cfg(feature = "crypto")]
 pub mod subscriber;
@@ -187,6 +190,7 @@ pub use movie_file::{
     RecordedMovieImport, SettledMovieCopy,
 };
 pub use movie_history::{MovieFailure, MovieHistoryRepo, NewMovieHistory};
+pub use on_delete::OnDelete;
 #[cfg(feature = "crypto")]
 pub use plex_settings::{PlexSettings, PlexSettingsRepo, PlexSettingsUpdate};
 pub use quality_profile::{
@@ -213,9 +217,11 @@ pub use series::{
 pub use session::{NewSession, SessionRecord, SessionRepo};
 pub use setup_settings::{SetupSettings, SetupSettingsRepo};
 pub use sit_out::{
-    DialEdit, Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange,
-    SitOutDetail, SitOutNote, SitOutRepo, SourceCause,
+    Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange, SitOutDetail,
+    SitOutNote, SitOutRepo, SourceCause,
 };
+#[cfg(feature = "crypto")]
+pub use slskd::{SlskdAddresses, SlskdHalf, SlskdRepo};
 pub use soulseek_expectation::SoulseekExpectationRepo;
 #[cfg(feature = "crypto")]
 pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, SubscriberUpdate};

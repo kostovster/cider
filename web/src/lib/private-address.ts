@@ -74,7 +74,7 @@ export function hostOf(url: string): { readonly host: string; readonly isMachine
 
 type Connection =
   | { readonly kind: "indexer"; readonly name: string; readonly backend: string }
-  | { readonly kind: "download-client" | "webhook"; readonly name: string }
+  | { readonly kind: "slskd" | "download-client" | "webhook"; readonly name: string }
   | { readonly kind: "plex" | "jellyfin" };
 
 /** A configured connection on a local-network address, with its host and port as the URL names them (`localhost:8082`). */
@@ -87,30 +87,42 @@ interface Endpoint {
 
 interface Backend extends Endpoint {
   readonly kind: string;
+  readonly download_client_id: number | null;
+}
+
+interface Client extends Endpoint {
+  readonly id: number;
 }
 
 /**
  * The connections whose URL is a local-network address, in list order (indexers, download
- * clients, Plex, Jellyfin, webhooks). Loopback (127/8, ::1, `localhost`, `*.localhost`) reaches
+ * clients, Plex, Jellyfin, webhooks), an slskd that is a source and a download client once,
+ * among the indexers. Loopback (127/8, ::1, `localhost`, `*.localhost`) reaches
  * this `machine`; 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10,
  * `*.local`, `*.lan`, `*.home.arpa`, `*.internal` and single-label hosts reach the `network`.
  */
 export function localNetworkConnections(input: {
   indexers: readonly Backend[];
-  downloadClients: readonly Endpoint[];
+  downloadClients: readonly Client[];
   plexUrl: string | null;
   jellyfinUrl: string | null;
   webhooks: readonly Endpoint[];
 }): LocalConnection[] {
+  const paired = new Set(input.indexers.map((indexer) => indexer.download_client_id));
   const rows: { connection: Connection; url: string | null }[] = [
-    ...input.indexers.map(({ name, kind, url }) => ({
-      connection: { kind: "indexer" as const, name, backend: kind },
+    ...input.indexers.map(({ name, kind, url, download_client_id }) => ({
+      connection:
+        download_client_id === null
+          ? { kind: "indexer" as const, name, backend: kind }
+          : { kind: "slskd" as const, name },
       url,
     })),
-    ...input.downloadClients.map(({ name, url }) => ({
-      connection: { kind: "download-client" as const, name },
-      url,
-    })),
+    ...input.downloadClients
+      .filter((client) => !paired.has(client.id))
+      .map(({ name, url }) => ({
+        connection: { kind: "download-client" as const, name },
+        url,
+      })),
     { connection: { kind: "plex" }, url: input.plexUrl },
     { connection: { kind: "jellyfin" }, url: input.jellyfinUrl },
     ...input.webhooks.map(({ name, url }) => ({

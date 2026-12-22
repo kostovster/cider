@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Inbox, Package, Search as SearchIcon, Settings, TriangleAlert, X } from "lucide-react";
+import { Inbox, Package, Settings, TriangleAlert, X } from "lucide-react";
 import { Link } from "react-router";
 
-import { api, ApiError, errorMessage } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type {
   GrabAlbumRequest,
   GrabSeriesRequest,
   IndexerFailureView,
-  IndexerView,
-  LibraryMediaView,
   QualityProfileView,
   ReleaseSearchView,
   ReleaseView,
-  SearchParams,
   SkippedSourceView,
 } from "@/lib/api";
 import { skippedReason } from "@/lib/connections";
@@ -34,8 +31,6 @@ import { StatusChip } from "@/components/primitives/status-chip";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -44,17 +39,9 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { settingsHref } from "@/routes/admin/settings/sections";
 
 export type ReleaseTarget =
@@ -62,23 +49,10 @@ export type ReleaseTarget =
   | { kind: "series"; id: number }
   | { kind: "season"; seriesId: number; seasonNumber: number }
   | { kind: "episode"; seriesId: number; episodeId: number }
-  | { kind: "album"; artistId: number; albumId: number }
-  | { kind: "query"; text: string; category?: string; indexers?: string[] };
+  | { kind: "album"; artistId: number; albumId: number };
 
 // The server serves the releases best match first, and the picker keeps that order.
 const ORDER_CAPTION = "Best match first";
-
-const CATEGORIES: ReadonlyArray<{ label: string; value: string; code: string }> = [
-  { label: "All", value: "all", code: "" },
-  { label: "Movies", value: "movies", code: "2000" },
-  { label: "TV", value: "tv", code: "5000" },
-  { label: "Music", value: "music", code: "3000" },
-  { label: "Anime", value: "anime", code: "5070" },
-];
-
-function categoryCode(value: string): string {
-  return CATEGORIES.find((c) => c.value === value)?.code ?? "";
-}
 
 const USENET_INDEXER_KIND = "newznab";
 
@@ -104,12 +78,10 @@ function targetQueryKey(target: ReleaseTarget): readonly unknown[] {
       return queryKeys.releasePicker.episode(target.seriesId, target.episodeId);
     case "album":
       return queryKeys.releasePicker.album(target.artistId, target.albumId);
-    case "query":
-      return queryKeys.releasePicker.query(target);
   }
 }
 
-function runSearch(target: ReleaseTarget, signal?: AbortSignal): Promise<ReleaseSearchView> {
+function runSearch(target: ReleaseTarget): Promise<ReleaseSearchView> {
   switch (target.kind) {
     case "movie":
       return api.searchMovie(target.id);
@@ -121,93 +93,18 @@ function runSearch(target: ReleaseTarget, signal?: AbortSignal): Promise<Release
       return api.searchEpisode(target.seriesId, target.episodeId);
     case "album":
       return api.searchAlbum(target.artistId, target.albumId);
-    case "query": {
-      const params: SearchParams = {
-        query: target.text,
-        ...(target.category ? { category: target.category } : {}),
-        ...(target.indexers && target.indexers.length > 0
-          ? { indexers: target.indexers.join(",") }
-          : {}),
-      };
-      return api.search(params, signal);
-    }
   }
-}
-
-// A free-text grab names no title, so it changes no library.
-function grabLibrary(target: ReleaseTarget): LibraryMediaView | null {
-  return target.kind === "query" ? null : TITLE_LIBRARY[target.kind];
-}
-
-export interface ReleasePickerProps {
-  target: ReleaseTarget;
-  /** What a grab's notice names; the release itself for a `query` target, which names no title. */
-  subject?: string;
-  /**
-   * Search at once rather than behind a Search now button. Pass `true` only
-   * where opening the picker already asks for the search.
-   */
-  autoSearch?: boolean;
-  /** What a pick does to the files the title holds, said above the results; none for a title with none. */
-  replaces?: string | undefined;
-  /** Shows the free-text, category and indexer controls of a `query` target. */
-  showQueryControls?: boolean;
-  onQueryChange?: (next: { text: string; category?: string; indexers?: string[] }) => void;
-}
-
-export function ReleasePicker({
-  target,
-  subject,
-  autoSearch = false,
-  replaces,
-  showQueryControls = false,
-  onQueryChange,
-}: ReleasePickerProps) {
-  // An entity search runs only on an explicit request: a live indexer search
-  // on every page open risks an indexer ban and matches no intent.
-  const [requestedInternal, setRequestedInternal] = useState(false);
-  const requested = autoSearch || requestedInternal || target.kind === "query";
-  const enabled = requested && (target.kind !== "query" || target.text.length > 0);
-  const search = useQuery({
-    queryKey: targetQueryKey(target),
-    queryFn: ({ signal }) => runSearch(target, signal),
-    enabled,
-  });
-
-  if (target.kind !== "query" && !requested) {
-    return (
-      <EmptyState
-        icon={SearchIcon}
-        title="Search releases"
-        description={`Search the enabled indexers for ${targetLabel(target)}.`}
-        action={<Button onClick={() => setRequestedInternal(true)}>Search now</Button>}
-      />
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {target.kind === "query" && showQueryControls ? (
-        <QueryControls target={target} {...(onQueryChange ? { onChange: onQueryChange } : {})} />
-      ) : null}
-      <ReleaseResults
-        target={target}
-        subject={subject}
-        query={search}
-        enabled={enabled}
-        replaces={replaces}
-      />
-    </div>
-  );
 }
 
 const DIALOG_TITLE = "Releases";
 
 interface ReleasePickerDialogProps {
   target: ReleaseTarget | null;
+  /** What the dialog searches, which a grab's notice names too. */
   subject: string;
   // The title's quality profile, named with what it wants on the desktop.
   profileId?: number;
+  /** What a pick does to the files the title holds, said above the results; none for a title with none. */
   replaces?: string | undefined;
   onClose: () => void;
 }
@@ -231,7 +128,7 @@ export function ReleasePickerDialog({
   const profile = profiles.data?.find((p) => p.id === profileId);
   const open = target !== null;
   const picker = target ? (
-    <ReleasePicker target={target} subject={subject} autoSearch replaces={replaces} />
+    <ReleaseResults target={target} subject={subject} replaces={replaces} />
   ) : null;
 
   return (
@@ -304,106 +201,6 @@ function profileLine(subject: string, profile: QualityProfileView | undefined): 
   return `${subject} · ${profile.name} ${lowerFirst(wants)}`;
 }
 
-function QueryControls({
-  target,
-  onChange,
-}: {
-  target: Extract<ReleaseTarget, { kind: "query" }>;
-  onChange?: (next: { text: string; category?: string; indexers?: string[] }) => void;
-}) {
-  const [draft, setDraft] = useState(target.text);
-  const categoryValue = CATEGORIES.find((c) => c.code === (target.category ?? ""))?.value ?? "all";
-  const selectedIndexers = target.indexers ?? [];
-
-  const indexersQuery = useQuery(queries.indexers());
-  const enabledIndexers = (indexersQuery.data ?? []).filter((i) => i.enabled);
-
-  const emit = (next: { text?: string; category?: string; indexers?: string[] }) => {
-    const category = next.category ?? target.category;
-    onChange?.({
-      text: next.text ?? target.text,
-      ...(category ? { category } : {}),
-      indexers: next.indexers ?? selectedIndexers,
-    });
-  };
-
-  const handleToggleIndexer = (name: string) => {
-    const next = selectedIndexers.includes(name)
-      ? selectedIndexers.filter((n) => n !== name)
-      : [...selectedIndexers, name];
-    emit({ indexers: next });
-  };
-
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        emit({ text: draft.trim() });
-      }}
-      className="flex flex-col gap-3"
-    >
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
-          <Label htmlFor="release-query">Query</Label>
-          <Input
-            id="release-query"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Search the enabled indexers…"
-          />
-        </div>
-        <div className="w-40">
-          <Label htmlFor="release-category">Category</Label>
-          <Select
-            value={categoryValue}
-            onValueChange={(value) => emit({ category: categoryCode(value) })}
-          >
-            <SelectTrigger id="release-category">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CATEGORIES.map((c) => (
-                <SelectItem key={c.value} value={c.value}>
-                  {c.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Button type="submit">Search</Button>
-      </div>
-
-      {enabledIndexers.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-muted-foreground">Indexers:</span>
-          {enabledIndexers.map((indexer: IndexerView) => {
-            const active = selectedIndexers.length === 0 || selectedIndexers.includes(indexer.name);
-            return (
-              <Badge
-                key={indexer.id}
-                variant="outline"
-                className={cn("cursor-pointer", active && "border-link bg-link text-background")}
-                role="button"
-                tabIndex={0}
-                aria-pressed={active}
-                onClick={() => handleToggleIndexer(indexer.name)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleToggleIndexer(indexer.name);
-                  }
-                }}
-              >
-                {indexer.name}
-              </Badge>
-            );
-          })}
-        </div>
-      ) : null}
-    </form>
-  );
-}
-
 function targetLabel(target: ReleaseTarget): string {
   switch (target.kind) {
     case "movie":
@@ -416,30 +213,28 @@ function targetLabel(target: ReleaseTarget): string {
       return "this episode";
     case "album":
       return "this album";
-    case "query":
-      return target.text || "your query";
   }
 }
 
 function ReleaseResults({
   target,
   subject,
-  query,
-  enabled,
   replaces,
 }: {
   target: ReleaseTarget;
-  subject: string | undefined;
-  query: ReturnType<typeof useQuery<ReleaseSearchView, unknown>>;
-  enabled: boolean;
+  subject: string;
   replaces: string | undefined;
 }) {
   const layout = useLayout();
+  const query = useQuery({
+    queryKey: targetQueryKey(target),
+    queryFn: () => runSearch(target),
+  });
   const outcome = query.data;
 
   // The indexer list names the Usenet indexers and tells an empty result that
   // queried no indexer from one where nothing matched.
-  const indexersQuery = useQuery({ ...queries.indexers(), enabled });
+  const indexersQuery = useQuery(queries.indexers());
   const usenetIndexers = useMemo(
     () =>
       new Set(
@@ -453,16 +248,6 @@ function ReleaseResults({
     () => [...new Set((outcome?.releases ?? []).flatMap((row) => row.indexers))],
     [outcome],
   );
-
-  if (!enabled) {
-    return (
-      <EmptyState
-        icon={SearchIcon}
-        title="Search any release"
-        description="Enter a query to search the enabled indexers."
-      />
-    );
-  }
 
   if (query.isError) {
     // An internal error's message is about the server, not this search: name the search.
@@ -560,7 +345,7 @@ function ReleaseResults({
               <ReleaseItem
                 key={row.release_id}
                 target={target}
-                subject={subject ?? row.title}
+                subject={subject}
                 row={row}
                 searchedAt={query.dataUpdatedAt}
                 layout={layout}
@@ -702,20 +487,25 @@ function ReleaseItem({
   const source = row.indexers.join(", ");
   const quality = row.quality ? releaseTierLabel(row.quality) : null;
   const { grab, done } = useGrab({ target, subject, row, searchedAt });
+  const idle = row.blocklisted ? "Grab anyway" : "Grab";
+  const label = done ? GRABBED : grab.isPending ? GRABBING : idle;
   const action = (
-    <GrabAction
-      target={target}
-      row={row}
-      grab={grab}
-      done={done}
-      primary={primary}
-      layout={layout}
-    />
+    <Button
+      variant={primary ? "default" : "outline"}
+      className={cn(
+        layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_ACTION,
+        primary && "border border-transparent",
+      )}
+      onClick={() => grab.mutate()}
+      disabled={grab.isPending || done}
+      aria-label={`${label} ${row.title}`}
+    >
+      {label}
+    </Button>
   );
-  // The free-text grab's refusal shows in its hint dialog instead; an already-downloading
-  // refusal goes with its Grabbed state once the list is searched again.
+  // An already-downloading refusal goes with its Grabbed state once the list is searched again.
   const refusal =
-    grab.isError && target.kind !== "query" && (done || !isAlreadyDownloading(grab.error)) ? (
+    grab.isError && (done || !isAlreadyDownloading(grab.error)) ? (
       <RowError error={grab.error} fallback="Grab failed." />
     ) : null;
 
@@ -775,7 +565,7 @@ function isAlreadyDownloading(error: unknown): boolean {
 }
 
 // A row stays Grabbed until the search answers again after its grab ended, while a grab still
-// running and the hint dialog survive any re-read: the row is never remounted for one.
+// running survives any re-read: the row is never remounted for one.
 function useGrab({
   target,
   subject,
@@ -795,7 +585,7 @@ function useGrab({
   });
   const [doneFor, setDoneFor] = useState<number | null>(null);
   const grab = useMutation({
-    mutationFn: (hint: string) => grabFor(target, row, hint),
+    mutationFn: () => grabFor(target, row),
     onError: (error) => {
       if (isAlreadyDownloading(error)) {
         setDoneFor(shownAnswer.current);
@@ -804,10 +594,7 @@ function useGrab({
     onSuccess: () => {
       setDoneFor(shownAnswer.current);
       notifyDownload(`Downloading ${subject}`);
-      const library = grabLibrary(target);
-      if (library !== null) {
-        void invalidateLibrary(queryClient, library);
-      }
+      void invalidateLibrary(queryClient, TITLE_LIBRARY[target.kind]);
       // invalidateQueries never rejects; a failed refetch shows in that query's own error state.
       void queryClient.invalidateQueries({ queryKey: queryKeys.queue() });
     },
@@ -815,103 +602,7 @@ function useGrab({
   return { grab, done: doneFor === searchedAt };
 }
 
-function GrabAction({
-  target,
-  row,
-  grab,
-  done,
-  primary,
-  layout,
-}: {
-  target: ReleaseTarget;
-  row: ReleaseView;
-  grab: ReturnType<typeof useGrab>["grab"];
-  done: boolean;
-  primary: boolean;
-  layout: Layout;
-}) {
-  const [queryGrabOpen, setQueryGrabOpen] = useState(false);
-  const [hint, setHint] = useState("");
-  const idle = row.blocklisted ? "Grab anyway" : "Grab";
-  const label = done ? GRABBED : grab.isPending ? GRABBING : idle;
-
-  const handleGrab = () => {
-    if (target.kind === "query") {
-      setHint("");
-      grab.reset();
-      setQueryGrabOpen(true);
-      return;
-    }
-    grab.mutate("");
-  };
-
-  const handleQueryGrab = () => {
-    grab.mutate(hint, {
-      onSuccess: () => {
-        setQueryGrabOpen(false);
-        setHint("");
-      },
-    });
-  };
-
-  return (
-    <>
-      <Button
-        variant={primary ? "default" : "outline"}
-        className={cn(
-          layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_ACTION,
-          primary && "border border-transparent",
-        )}
-        onClick={handleGrab}
-        disabled={grab.isPending || done}
-        aria-label={`${label} ${row.title}`}
-      >
-        {label}
-      </Button>
-      {target.kind === "query" ? (
-        <Dialog open={queryGrabOpen} onOpenChange={setQueryGrabOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Grab release</DialogTitle>
-              <DialogDescription className="truncate">{row.title}</DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="grab-hint">Target hint (optional)</Label>
-              <Input
-                id="grab-hint"
-                value={hint}
-                onChange={(e) => setHint(e.target.value)}
-                placeholder="e.g. a library folder or label"
-              />
-            </div>
-            {grab.isError ? (
-              <p
-                role="alert"
-                className="rounded-md bg-status-failed-soft px-3 py-2 text-small text-status-failed"
-              >
-                {errorMessage(grab.error, "Grab failed.")}
-              </p>
-            ) : null}
-            <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => setQueryGrabOpen(false)}
-                disabled={grab.isPending}
-              >
-                Cancel
-              </Button>
-              <Button onClick={handleQueryGrab} disabled={grab.isPending}>
-                {grab.isPending ? GRABBING : "Grab"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : null}
-    </>
-  );
-}
-
-function grabFor(target: ReleaseTarget, row: ReleaseView, hint: string): Promise<unknown> {
+function grabFor(target: ReleaseTarget, row: ReleaseView): Promise<unknown> {
   switch (target.kind) {
     case "movie":
       return api.grabMovie(target.id, {
@@ -930,10 +621,6 @@ function grabFor(target: ReleaseTarget, row: ReleaseView, hint: string): Promise
     case "album": {
       const body: GrabAlbumRequest = { ...grabBase(row), pack: row.pack ?? false };
       return api.grabAlbum(target.artistId, target.albumId, body);
-    }
-    case "query": {
-      const trimmed = hint.trim();
-      return api.grab({ ...grabBase(row), target: trimmed ? { hint: trimmed } : null });
     }
     default:
       return unreachable(target, `Unknown release target: ${JSON.stringify(target)}`);

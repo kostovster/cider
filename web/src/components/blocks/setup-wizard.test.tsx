@@ -71,6 +71,7 @@ const CLIENT: DownloadClientView = {
   name: "qBittorrent",
   path_mappings: [],
   unread_since: null,
+  indexer_id: null,
   url: "http://192.168.1.20:8080",
   username: null,
 };

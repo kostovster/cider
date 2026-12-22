@@ -37,7 +37,7 @@ pub use orchestrator::{
 };
 pub use probe::{
     ClientProbe, IndexerProbe, ProbeOutcome, StoredProbe, download_client_answers,
-    probe_download_client, probe_indexer, probe_stored_indexer,
+    probe_download_client, probe_indexer, probe_slskd, probe_stored_indexer,
 };
 pub use removal::remove_from_client;
 pub use scoring::{

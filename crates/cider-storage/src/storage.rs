@@ -32,7 +32,7 @@ use crate::repo::{
 #[cfg(feature = "crypto")]
 use crate::repo::{
     DownloadClientRepo, IndexerRepo, JellyfinSettingsRepo, MetadataSettingsRepo, PlexSettingsRepo,
-    SubscriberRepo, TrackerSessionRepo,
+    SlskdRepo, SubscriberRepo, TrackerSessionRepo,
 };
 
 /// The persistence layer's public handle.
@@ -304,6 +304,14 @@ impl Storage {
     #[must_use]
     pub fn download_clients(&self) -> DownloadClientRepo<'_> {
         DownloadClientRepo::new(&self.pool, &self.encryptor)
+    }
+
+    /// The writes that add an slskd as a source and a download client at once,
+    /// and the read that pairs them.
+    #[cfg(feature = "crypto")]
+    #[must_use]
+    pub fn slskd(&self) -> SlskdRepo<'_> {
+        SlskdRepo::new(&self.pool, &self.encryptor)
     }
 
     /// Persisted tracker-session repository. Its `session_enc`

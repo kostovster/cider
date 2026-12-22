@@ -9,9 +9,16 @@ import {
   formatCount,
   formatDayMonth,
   formatNearTime,
+  upperFirst,
   wholePercent,
 } from "@/lib/format";
-import { outcomeAt, qualityTierLabel, releaseDayLine, releaseLine } from "@/lib/movieMeta";
+import {
+  nextSearchWords,
+  outcomeAt,
+  qualityTierLabel,
+  releaseDayLine,
+  releaseLine,
+} from "@/lib/movieMeta";
 import { searchResultWord } from "@/lib/musicMeta";
 import { movieChip, notMonitored, releaseDayChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
@@ -43,7 +50,9 @@ function movieThumb(movie: MovieView): Thumb {
 
 function lastSearch(movie: MovieView): string {
   if (movie.last_outcome === null) {
-    return "Not searched yet";
+    return movie.last_search_at
+      ? `Searched ${formatNearTime(movie.last_search_at)}`
+      : "Not searched yet";
   }
   const word = searchResultWord(movie.last_outcome.result.reason);
   return `${word} ${formatNearTime(outcomeAt(movie.last_outcome, movie.last_search_at))}`;
@@ -236,8 +245,9 @@ function nextSearch(movie: MovieView): string {
   if (movie.next_search_at === null) {
     return lastSearch(movie);
   }
-  const at = formatNearTime(movie.next_search_at);
-  return movie.search_tier === "daily" ? `Searched daily · next ${at}` : `Next search ${at}`;
+  return movie.search_tier === "daily"
+    ? `Searched daily · ${nextSearchWords(movie.next_search_at, { lead: "next" })}`
+    : upperFirst(nextSearchWords(movie.next_search_at));
 }
 
 function MissingRow({ movie, grouped }: { movie: MovieView; grouped: boolean }) {

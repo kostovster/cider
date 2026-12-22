@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM activity_event\n             WHERE kind = 'search_outcome' AND subject_kind = 'movie' AND subject_id = ?1\n               AND NOT EXISTS (SELECT 1 FROM movie_files WHERE movie_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ad640ec4b74532fe02107a00e453ab9960f312ae6105e1472fa184ae35c876fa"
+}

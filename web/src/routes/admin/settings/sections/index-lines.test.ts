@@ -65,6 +65,7 @@ function client(overrides: Partial<DownloadClientView>): DownloadClientView {
     created_at: 1,
     health: "healthy",
     unread_since: null,
+    indexer_id: null,
     ...overrides,
   };
 }

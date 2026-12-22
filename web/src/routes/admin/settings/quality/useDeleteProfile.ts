@@ -5,11 +5,10 @@ import { toast } from "sonner";
 
 import { errorMessage } from "@/lib/api";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
-import { useReturnFocus } from "@/components/primitives/guarded-dialog";
 
 /**
  * A profile's Delete: it confirms, deletes, toasts and re-reads `listKey`. Focus goes to
- * `focusAfterDelete` once the profile is gone, else back to the menu `menuRef` names.
+ * `focusAfterDelete` once the profile is gone.
  */
 export function useDeleteProfile({
   profile,
@@ -27,7 +26,6 @@ export function useDeleteProfile({
   focusAfterDelete: RefObject<HTMLElement | null>;
 }) {
   const queryClient = useQueryClient();
-  const returnFocus = useReturnFocus<HTMLButtonElement>();
   const { confirm, dialog } = useConfirmDialog();
   const remove = async () => {
     let requested = false;
@@ -42,7 +40,7 @@ export function useDeleteProfile({
           requested = true;
           return deleteProfile();
         },
-        returnFocus: (deleted) => (deleted ? focusAfterDelete.current : returnFocus.ref.current),
+        returnFocus: (deleted) => (deleted ? focusAfterDelete.current : null),
       });
       toast.success(deletedToast);
     } catch (err) {
@@ -60,5 +58,5 @@ export function useDeleteProfile({
       }
     }
   };
-  return { remove, menuRef: returnFocus.ref, dialog };
+  return { remove, dialog };
 }
