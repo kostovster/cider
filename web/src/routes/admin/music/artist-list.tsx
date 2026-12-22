@@ -31,6 +31,21 @@ const COLUMN_COUNT = 3;
 // A `null` letter is one run of rows in the given order, with no letter row.
 type Groups = readonly { letter: IndexLetter | null; items: readonly ArtistView[] }[];
 
+type Line = readonly (LinePart | null)[];
+
+function inLibrary({ held_album_count: held, album_count: total }: ArtistView): string {
+  return held === 0 ? "None" : `${formatCount(held)} of ${formatCount(total)}`;
+}
+
+function monitoredLine(artist: ArtistView): Line {
+  return [notMonitored(artist)];
+}
+
+function heldLine(artist: ArtistView): Line {
+  const held = artist.held_album_count;
+  return [held === 0 ? "No albums" : albumCountLabel(held), notMonitored(artist)];
+}
+
 function ArtistRow({
   artist,
   chip,
@@ -38,7 +53,7 @@ function ArtistRow({
 }: {
   artist: ArtistView;
   chip: ChipStatus | null;
-  line: readonly (LinePart | null)[];
+  line: Line;
 }) {
   return (
     <TableRow className="relative">
@@ -61,9 +76,7 @@ function ArtistRow({
           artist.held_album_count === 0 && "text-muted-foreground",
         )}
       >
-        {artist.held_album_count === 0
-          ? "None"
-          : `${formatCount(artist.held_album_count)} of ${formatCount(artist.album_count)}`}
+        {inLibrary(artist)}
       </TableCell>
     </TableRow>
   );
@@ -76,7 +89,7 @@ function ArtistTable({
 }: {
   groups: Groups;
   chip: (artist: ArtistView) => ChipStatus | null;
-  line: (artist: ArtistView) => readonly (LinePart | null)[];
+  line: (artist: ArtistView) => Line;
 }) {
   return (
     <div className={CARD_SURFACE}>
@@ -132,30 +145,27 @@ export function ArtistList({
   const chip = (artist: ArtistView) =>
     artistChip(artist, { progress: progressByArtist.get(artist.id) ?? null });
   const byLetter = () => groupByLetter(artists, (artist) => artist.name);
+  const fullLine = layout === "desktop" ? monitoredLine : heldLine;
+  const line = missingLens ? missingLine : fullLine;
 
   if (layout === "desktop") {
     return (
       <ArtistTable
         groups={missingLens ? [{ letter: null, items: artists }] : byLetter()}
         chip={chip}
-        line={missingLens ? missingLine : (artist) => [notMonitored(artist)]}
+        line={line}
       />
     );
   }
   const renderRow = (artist: ArtistView) => {
     const status = chip(artist);
-    const held = artist.held_album_count;
     return (
       <ListRow
         key={artist.id}
         to={titlePath("artist", artist.id)}
         thumb={artistThumb(artist)}
         title={artist.name}
-        line={
-          missingLens
-            ? missingLine(artist)
-            : [held === 0 ? "No albums" : albumCountLabel(held), notMonitored(artist)]
-        }
+        line={line(artist)}
         {...(status ? { status } : {})}
       />
     );

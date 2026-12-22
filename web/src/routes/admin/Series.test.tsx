@@ -129,7 +129,8 @@ describe("Series list", () => {
 
       const title = await screen.findByText("Breaking Bad");
       const row = title.closest(layout === "phone" ? "a" : "tr") ?? document.body;
-      expect(title.closest(layout === "phone" ? "a" : "td")).toHaveTextContent(line);
+      const titled = layout === "phone" ? "link" : "cell";
+      expect(screen.getByRole(titled, { name: /^Breaking Bad/ })).toHaveTextContent(line);
       expect(within(row).getByText("Complete")).toHaveClass("text-status-available");
     },
   );

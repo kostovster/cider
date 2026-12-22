@@ -16,7 +16,9 @@ use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, Health, LibraryState};
 use cider_search::{AdapterCache, SourceCauseView};
 use cider_storage::repo::{ScanPhase, ScanReviewItem};
-use cider_storage::{IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab};
+use cider_storage::{
+    IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab, TrackedMovie,
+};
 use jiff::{SignedDuration, Timestamp};
 use rustix::fs::Dev;
 use serde::Serialize;
@@ -566,7 +568,7 @@ async fn hardlinks_unavailable(
 }
 
 fn movies_missing(
-    movies: &[cider_storage::TrackedMovie],
+    movies: &[TrackedMovie],
     downloading: &HashSet<(GrabTargetKind, i64)>,
     now: Timestamp,
 ) -> Option<MoviesMissingView> {
@@ -608,7 +610,7 @@ async fn albums_missing(
 
 async fn library_totals(
     storage: &Storage,
-    movies: &[cider_storage::TrackedMovie],
+    movies: &[TrackedMovie],
 ) -> Result<LibraryTotalsView, CiderError> {
     let music = storage.albums().shelf_totals().await?;
     let has_titles = !movies.is_empty()

@@ -7,13 +7,13 @@ use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
 use cider_api::{EventHub, RouterDeps, build_router};
 use cider_core::{
-    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, TrackerKind,
+    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, QualityTier, TrackerKind,
 };
 use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
-    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewGrab, NewIndexer, ProbeReport,
-    ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
+    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewGrab, NewIndexer, NewMovieFile,
+    ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -729,11 +729,11 @@ async fn home_counts_the_titles_on_disk_and_says_when_it_knows_others() {
 
     h.storage
         .movie_files()
-        .insert(&cider_storage::NewMovieFile {
+        .insert(&NewMovieFile {
             movie_id: 1,
             path: "/movies/Heat (1995)/Heat.mkv".to_owned(),
             size_bytes: 1,
-            quality: cider_core::QualityTier::WebDl1080p,
+            quality: QualityTier::WebDl1080p,
             added_at: Timestamp::from_second(1).expect("time"),
             grab_id: None,
         })

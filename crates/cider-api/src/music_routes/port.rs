@@ -69,9 +69,8 @@ pub struct ArtistDetail {
     pub albums: Vec<Album>,
     /// The artist's newest History lines, newest first.
     pub history: Vec<HistoryLine>,
-    /// Per-album track facets (total tracks + tracks with a file), keyed by
-    /// album id, for the whole discography. An album with no tracks has no
-    /// entry; the view defaults it to `0`/`0`.
+    /// Track facets of the whole discography, keyed by album id. An album with
+    /// no tracks has no entry.
     pub album_facets: HashMap<i64, AlbumTrackFacets>,
 }
 
@@ -82,8 +81,7 @@ pub struct ArtistDetail {
 pub struct AlbumDetail {
     /// The album.
     pub album: Album,
-    /// The album's track facets (total tracks + tracks with a file) for the
-    /// album header's have/total badge.
+    /// The album's track facets.
     pub facets: AlbumTrackFacets,
     /// The owning artist's id.
     pub artist_id: i64,
@@ -192,7 +190,7 @@ pub trait ArtistLibrary: Send + Sync {
     /// Returns [`ImportError`] on a persistence failure.
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError>;
 
-    /// Album counts (total + monitored) for `ids`, keyed by artist id. An artist with no albums
+    /// Album counts for `ids`, keyed by artist id. An artist with no albums
     /// (or one absent from the library) has no entry.
     ///
     /// # Errors

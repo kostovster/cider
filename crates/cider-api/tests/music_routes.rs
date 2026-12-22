@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 #![allow(clippy::similar_names)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use cider_api::music_routes::port::{
@@ -115,7 +115,7 @@ fn release(id: &str, score: i32) -> ReleaseView {
         indexers: vec!["idx".to_owned()],
         score: ScoreView {
             total: score,
-            components: std::collections::BTreeMap::new(),
+            components: BTreeMap::new(),
         },
         source_signals: None,
         expected_audio_count: None,
@@ -2458,7 +2458,7 @@ fn library_of(artists: i64) -> FakeArtistLibrary {
     })
 }
 
-fn by_id(rows: &Value) -> std::collections::BTreeMap<i64, &Value> {
+fn by_id(rows: &Value) -> BTreeMap<i64, &Value> {
     rows.as_array()
         .expect("rows")
         .iter()

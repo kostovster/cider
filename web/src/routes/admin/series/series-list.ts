@@ -81,7 +81,6 @@ export function noAiringWord(series: Pick<SeriesView, "status">): string {
   return series.status === "ended" ? broadcastWord("ended") : "None announced";
 }
 
-/** "2 seasons". */
 export function seasonsLabel(series: Pick<SeriesView, "season_count">): string {
   return formatCountOf(series.season_count, { one: "season", many: "seasons" });
 }

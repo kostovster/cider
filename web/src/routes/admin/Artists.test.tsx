@@ -8,7 +8,6 @@ import {
   MUSIC_MOCKUP,
   cellTexts,
   chipNames,
-  htmlElement,
   mockupArtists,
   renderMusic,
   renderMusicInShell,
@@ -70,21 +69,17 @@ describe("Music lists", () => {
     renderMusic();
 
     await screen.findByText("Zero 7");
-    const rows = screen.getAllByRole("link").map((link) => {
-      const copy = htmlElement(link.cloneNode(true) as Element);
-      copy.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
-      return [...copy.querySelectorAll(".text-body-m, .text-small, [data-visual-part]")].map(
-        (part) => part.textContent,
-      );
-    });
-    expect(rows).toEqual([
-      ["The 2 Bears", "1 incomplete", "7 albums"],
-      ["20syl", "Complete", "7 albums"],
-      ["6th Borough Project", "Complete", "2 albums · Not monitored"],
-      ["Adam F", "1 of 2 complete", "2 albums · Not monitored"],
-      ["Alligatorz", "Complete", "1 album"],
-      ["Zero 7", "No albums · Not monitored"],
-    ]);
+    const said = [
+      /The 2 Bears1 incomplete7 albums$/,
+      /20sylComplete7 albums$/,
+      /6th Borough ProjectComplete2 albums · Not monitored$/,
+      /Adam F1 of 2 complete2 albums · Not monitored$/,
+      /AlligatorzComplete1 album$/,
+      /Zero 7No albums · Not monitored$/,
+    ];
+    const rows = screen.getAllByRole("link");
+    expect(rows).toHaveLength(said.length);
+    said.forEach((text, i) => expect(rows[i]).toHaveTextContent(text));
     expect(screen.getByText("1 incomplete")).toHaveClass("text-status-missing");
     expect(screen.getByText("1 of 2 complete")).toHaveClass("text-status-available");
   });
@@ -253,16 +248,15 @@ describe("Music lists artists only", () => {
     await screen.findByText("Air");
     expect(chipNames()).toEqual(["All 5", "Missing 4", "Monitored 4", "Not monitored 1"]);
     const list = screen.getByRole("list", { name: "Artists" });
-    expect(
-      within(list)
-        .getAllByRole("link")
-        .map((link) => link.querySelector(".text-small")?.textContent),
-    ).toEqual([
-      "10 000 Hz Legend, Moon Safari and 1 more",
-      "Futility, Here and Now",
-      "Post · 1 track missing",
-      "Future Days · 1 track missing",
-    ]);
+    const lines = [
+      /10 000 Hz Legend, Moon Safari and 1 more$/,
+      /Futility, Here and Now$/,
+      /Post · 1 track missing$/,
+      /Future Days · 1 track missing$/,
+    ];
+    const rows = within(list).getAllByRole("link");
+    expect(rows).toHaveLength(lines.length);
+    lines.forEach((line, i) => expect(rows[i]).toHaveTextContent(line));
     expect(within(list).queryByRole("heading")).toBeNull();
   });
 

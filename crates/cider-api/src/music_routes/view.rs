@@ -109,8 +109,6 @@ pub struct ArtistView {
 }
 
 impl ArtistView {
-    /// Project an [`Artist`] carrying its album counts, its missing albums and
-    /// its computed [`LibraryStateView`].
     pub(crate) fn with_counts(
         artist: Artist,
         counts: AlbumCounts,

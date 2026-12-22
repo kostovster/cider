@@ -1981,7 +1981,7 @@ const SERIES_ROWS: readonly MockupSeriesRow[] = [
   ["Avatar: The Last Airbender", "Netflix", 2, 16, 16, 0, null, "continuing"],
 ];
 
-// Beyond the drawn rows, so the lenses count All 43, Monitored 16 and Unmonitored 27.
+// Beyond the drawn rows, so the lenses count All 43, Monitored 16 and Not monitored 27.
 const MORE_MONITORED_SERIES = ["Severance", "Slow Horses", "The Bear", "Shrinking"] as const;
 const UNMONITORED_SERIES = [
   "Abbott Elementary",
