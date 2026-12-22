@@ -2,6 +2,7 @@ import * as React from "react";
 import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
+import { returningFocus } from "@/lib/usedControls";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -44,6 +45,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   scrollBody = false,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
@@ -75,6 +77,9 @@ function DialogContent({
             "flex max-h-[90dvh] flex-col overflow-hidden [&>form]:flex [&>form]:min-h-0 [&>form]:flex-col",
           className,
         )}
+        // [kit-shadcn] Customized: the stock dialog returns the focus to a DialogTrigger
+        // alone; one opened by its `open` left it on the body.
+        onCloseAutoFocus={returningFocus(onCloseAutoFocus)}
         {...props}
       >
         {children}
