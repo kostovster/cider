@@ -5,8 +5,9 @@
 //! changed `hash` rebuilds and replaces the entry, dropping the cache's clone of
 //! the old `Arc` so its `Drop` runs once the last in-flight caller releases it.
 //!
-//! There is no eviction path: an entry is replaced only when the same row id is
-//! rebuilt under a new key, so the keyspace is bounded by the number of distinct
+//! Nothing evicts an entry for its age or its row's delete: it is replaced when
+//! the same row id is rebuilt under a new key, and a download client also goes
+//! when a Test was let in. So the keyspace is bounded by the number of distinct
 //! row ids **dialled since boot**, not by the number of currently-configured
 //! rows. Deleting a client or indexer does not drop its entry, so a
 //! delete-and-recreate cycle pins the old adapter (and its idle keep-alive
@@ -120,6 +121,16 @@ impl AdapterCache {
         F: FnOnce(&EgressPolicy) -> Result<Box<dyn DownloadClient>, SearchServiceError>,
     {
         self.cached(&self.inner.download, id, hash, build)
+    }
+
+    /// Drop the download client held for row `id`, with its session and any
+    /// refused sign-in it remembers; the next call builds it again.
+    pub fn forget_download(&self, id: i64) {
+        self.inner
+            .download
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
     }
 
     fn cached<T, F>(

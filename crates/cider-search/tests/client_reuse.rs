@@ -5,6 +5,7 @@ use cider_core::{DownloadClientAuthKind, DownloadClientKind};
 use cider_search::SearchService;
 use cider_storage::NewDownloadClient;
 use cider_storage::test_util::{self, TestStorage, storage};
+use futures_util::future::join_all;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -57,6 +58,46 @@ async fn two_queue_calls_log_in_once_by_reusing_the_client() {
     service.queue().await.expect("first queue lists");
     service.queue().await.expect("second queue lists");
 
+    server.verify().await;
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn reads_at_the_same_moment_share_one_refused_login() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/v2/auth/login"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    let TestStorage { storage, dir: _dir } = storage().await;
+    storage
+        .download_clients()
+        .create(&NewDownloadClient {
+            auth_kind: DownloadClientAuthKind::Password,
+            username: Some("admin".to_owned()),
+            password: Some("mistyped".to_owned()),
+            ..test_util::new_download_client("qbit", DownloadClientKind::Qbittorrent, &server.uri())
+        })
+        .await
+        .expect("create download client");
+    let service = SearchService::new(&storage, dialling_cache());
+
+    let refusals: Vec<String> = join_all((0..6).map(|_read| service.queue()))
+        .await
+        .into_iter()
+        .map(|read| read.expect_err("the login is refused").to_string())
+        .collect();
+
+    assert_eq!(
+        vec![refusals[0].clone(); 6],
+        refusals,
+        "every read answers the one refusal"
+    );
     server.verify().await;
     storage.close().await;
 }
