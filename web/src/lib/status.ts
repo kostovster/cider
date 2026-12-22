@@ -250,13 +250,22 @@ export function seriesChip(
   return chip(held === 0 ? "off" : "available", seriesHolding(series));
 }
 
-/** The chip of an episode's file: Not monitored for an unmonitored episode with no file, else its served state. */
-export function episodeChip(
-  episode: Pick<EpisodeView, "state" | "monitored" | "has_file">,
-): ChipStatus {
-  return !episode.has_file && !episode.monitored
-    ? chip("off", NOT_MONITORED)
-    : libraryChip(episode.state);
+type EpisodeStatus = Pick<EpisodeView, "state" | "monitored" | "has_file" | "removal">;
+
+/** Whether an episode's file was deleted and cider is not getting it again. */
+export function isDeleted(episode: EpisodeStatus): boolean {
+  return !episode.monitored && episode.state === "missing" && episode.removal !== null;
+}
+
+/**
+ * The chip of an episode's file: for an unmonitored episode with no file Deleted once it held
+ * one, else Not monitored; for any other its served state.
+ */
+export function episodeChip(episode: EpisodeStatus): ChipStatus {
+  if (episode.has_file || episode.monitored) {
+    return libraryChip(episode.state);
+  }
+  return chip("off", isDeleted(episode) ? "Deleted" : NOT_MONITORED);
 }
 
 const IN_CINEMAS = { tone: "upcoming", word: "In cinemas" } as const satisfies Entry;

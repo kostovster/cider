@@ -18,7 +18,7 @@ use cider_core::{
     Episode, EpisodeAiring, EpisodeFile, EpisodeHistory, NewSeasons, SPECIALS_SEASON_NUMBER,
     Season, Series, SeriesAlias, SeriesCandidate, SeriesStatus,
 };
-use cider_storage::{EpisodeWithFile, NextAiring, OwnedFiles, RemovedAfterWatching};
+use cider_storage::{EpisodeRemoval, EpisodeWithFile, NextAiring, OwnedFiles};
 
 use crate::library_ref::LibraryRefView;
 use crate::library_state::LibraryStateView;
@@ -312,11 +312,11 @@ pub struct EpisodeView {
     /// ignoring its `monitored` flag): file → available; else an in-flight grab →
     /// downloading; else unaired → upcoming; else missing.
     pub state: LibraryStateView,
-    /// When cleanup removed the episode's file after it was watched, while it
-    /// has no file since; `null` otherwise, on the monitor-toggle response and in
-    /// calendar entries, which do not read it.
+    /// The last removal of the episode's file, by hand, by cleanup or outside
+    /// cider, while it holds none; `null` otherwise, on the monitor-toggle
+    /// response and in calendar entries, which do not read it.
     #[schema(required = true)]
-    pub removed_after_watching: Option<RemovedAfterWatchingView>,
+    pub removal: Option<EpisodeRemovalView>,
     /// Whether cider searches for a copy better than the episode's files: it is
     /// monitored and aired, its best file is below its profile's cutoff under a
     /// profile with upgrades on, and no open grab or failure backoff holds it.
@@ -324,21 +324,24 @@ pub struct EpisodeView {
     pub seeks_better_copy: bool,
 }
 
-/// A file cleanup removed after its episode was watched.
+/// The removal of an episode's file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-pub struct RemovedAfterWatchingView {
-    /// When cleanup removed the file (RFC3339).
+pub struct EpisodeRemovalView {
+    /// When the file was removed (RFC3339).
     pub at: String,
     /// The removed file's quality tier, when it was known.
     #[schema(required = true)]
     pub quality: Option<String>,
+    /// Whether cleanup removed it after the episode was watched.
+    pub after_watching: bool,
 }
 
-impl From<RemovedAfterWatching> for RemovedAfterWatchingView {
-    fn from(removal: RemovedAfterWatching) -> Self {
+impl From<EpisodeRemoval> for EpisodeRemovalView {
+    fn from(removal: EpisodeRemoval) -> Self {
         Self {
             at: rfc3339::print(removal.at),
             quality: removal.quality.map(|tier| tier.as_str().to_owned()),
+            after_watching: removal.after_watching,
         }
     }
 }
@@ -348,8 +351,8 @@ impl From<RemovedAfterWatching> for RemovedAfterWatchingView {
 pub(crate) struct EpisodeReads {
     /// Whether cider stopped watching it at its cutoff and that still holds.
     pub best_quality_reached: bool,
-    /// Cleanup's removal of its file after it was watched.
-    pub removed_after_watching: Option<RemovedAfterWatching>,
+    /// The last removal of its file, while it holds none.
+    pub removal: Option<EpisodeRemoval>,
     /// Whether cider searches for a better copy.
     pub seeks_better_copy: bool,
 }
@@ -380,7 +383,7 @@ impl EpisodeView {
             size_bytes,
             quality: None,
             state,
-            removed_after_watching: None,
+            removal: None,
             seeks_better_copy: false,
         }
     }
@@ -395,9 +398,7 @@ impl EpisodeView {
         Self {
             best_quality_reached: reads.best_quality_reached,
             quality: row.quality.map(|tier| tier.as_str().to_owned()),
-            removed_after_watching: reads
-                .removed_after_watching
-                .map(RemovedAfterWatchingView::from),
+            removal: reads.removal.map(EpisodeRemovalView::from),
             seeks_better_copy: reads.seeks_better_copy,
             ..Self::new(row.episode, row.has_file, row.size_bytes, state)
         }

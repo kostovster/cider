@@ -324,25 +324,35 @@ describe("seriesChip", () => {
 });
 
 describe("episodeChip", () => {
+  const removal = { at: "2026-12-11T12:00:00Z", quality: null, after_watching: false };
+
   it.each([
     [
-      { state: "available", monitored: false, has_file: true },
+      { state: "available", monitored: false, has_file: true, removal: null },
       { tone: "available", word: "Available" },
     ],
     [
-      { state: "missing", monitored: true, has_file: false },
+      { state: "missing", monitored: true, has_file: false, removal: null },
       { tone: "missing", word: "Missing" },
     ],
     [
-      { state: "upcoming", monitored: true, has_file: false },
+      { state: "missing", monitored: true, has_file: false, removal },
+      { tone: "missing", word: "Missing" },
+    ],
+    [
+      { state: "upcoming", monitored: true, has_file: false, removal: null },
       { tone: "upcoming", word: "Upcoming" },
     ],
     [
-      { state: "missing", monitored: false, has_file: false },
+      { state: "missing", monitored: false, has_file: false, removal },
+      { tone: "off", word: "Deleted" },
+    ],
+    [
+      { state: "missing", monitored: false, has_file: false, removal: null },
       { tone: "off", word: "Not monitored" },
     ],
     [
-      { state: "upcoming", monitored: false, has_file: false },
+      { state: "upcoming", monitored: false, has_file: false, removal: null },
       { tone: "off", word: "Not monitored" },
     ],
   ] as const)("words %o as %o", (episode, expected) => {

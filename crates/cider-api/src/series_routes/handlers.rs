@@ -657,10 +657,7 @@ pub async fn list_episodes(
         .filter(|row| !row.has_file)
         .map(|row| row.episode.id)
         .collect();
-    let mut removals = storage
-        .episode_history()
-        .removed_after_watching(&file_less)
-        .await?;
+    let mut removals = storage.episode_history().last_removals(&file_less).await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
     let seeking = episode::seeking_better_copies(&storage, id, &episodes, now).await?;
@@ -677,7 +674,7 @@ pub async fn list_episodes(
                 .into();
                 let reads = EpisodeReads {
                     best_quality_reached: best_quality_reached.contains(&row.episode.id),
-                    removed_after_watching: removals.remove(&row.episode.id),
+                    removal: removals.remove(&row.episode.id),
                     seeks_better_copy: seeking.contains(&row.episode.id),
                 };
                 EpisodeView::from_with_file(row, state, reads)

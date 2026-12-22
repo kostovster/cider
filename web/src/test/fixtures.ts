@@ -533,7 +533,7 @@ export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeVi
     id: 1,
     monitored: true,
     number: 1,
-    removed_after_watching: null,
+    removal: null,
     quality: null,
     season_id: 1,
     seeks_better_copy: false,
@@ -2135,9 +2135,13 @@ function mobLandSeason2(now: Date): EpisodeView[] {
       size_bytes: filed ? Math.round(gb * GB) : null,
       quality: filed ? "WebDl1080p" : null,
       best_quality_reached: filed,
-      removed_after_watching:
+      removal:
         number <= 4
-          ? { at: localDay(now, { days: days + 3 }), quality: number === 4 ? "WebDl1080p" : null }
+          ? {
+              at: localDay(now, { days: days + 3 }),
+              quality: number === 4 ? "WebDl1080p" : null,
+              after_watching: true,
+            }
           : null,
       state: filed ? "available" : days > 0 ? "upcoming" : "missing",
     });

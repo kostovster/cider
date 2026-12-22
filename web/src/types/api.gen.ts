@@ -4548,6 +4548,15 @@ export interface components {
             /** @description The release title involved, when relevant. */
             release_title?: string | null;
         };
+        /** @description The removal of an episode's file. */
+        EpisodeRemovalView: {
+            /** @description Whether cleanup removed it after the episode was watched. */
+            after_watching: boolean;
+            /** @description When the file was removed (RFC3339). */
+            at: string;
+            /** @description The removed file's quality tier, when it was known. */
+            quality: string | null;
+        };
         /** @description The season an episode belongs to. */
         EpisodeSeasonView: {
             /**
@@ -4602,7 +4611,7 @@ export interface components {
              *     calendar entries, which do not read it.
              */
             quality: string | null;
-            removed_after_watching: null | components["schemas"]["RemovedAfterWatchingView"];
+            removal: null | components["schemas"]["EpisodeRemovalView"];
             /**
              * Format: int64
              * @description Owning season.
@@ -6405,13 +6414,6 @@ export interface components {
             size_bytes: number;
             /** @description Raw release title. */
             title: string;
-        };
-        /** @description A file cleanup removed after its episode was watched. */
-        RemovedAfterWatchingView: {
-            /** @description When cleanup removed the file (RFC3339). */
-            at: string;
-            /** @description The removed file's quality tier, when it was known. */
-            quality: string | null;
         };
         /**
          * @description What a requester can do with a request of their own.

@@ -19,13 +19,16 @@ use crate::redact;
 /// episode whose file it removed after the episode was watched.
 pub const REMOVED_AFTER_WATCHING: &str = "removed after watching";
 
-/// A cleanup removal after watching: when, and the removed file's quality.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovedAfterWatching {
-    /// When cleanup removed the file.
+/// The removal of an episode's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EpisodeRemoval {
+    /// When the file was removed.
     pub at: Timestamp,
     /// The removed file's quality tier, when it was known.
     pub quality: Option<QualityTier>,
+    /// Whether cleanup removed it after the episode was watched, by its own note
+    /// ([`REMOVED_AFTER_WATCHING`]) alone.
+    pub after_watching: bool,
 }
 
 /// Input to [`EpisodeHistoryRepo::record`].
@@ -233,29 +236,31 @@ impl<'a> EpisodeHistoryRepo<'a> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
-    /// When cleanup last removed each of `episode_ids`' files after it was
-    /// watched, with the removed file's quality, for the episodes not imported
-    /// again since; an episode with no such removal has no entry.
+    /// The newest removal of a file of each of `episode_ids`, for the episodes not
+    /// imported again since; an episode with none has no entry.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a stored time out of range or a
     /// stored quality that names no tier, or [`StorageError::Query`] on a
     /// query failure.
-    pub async fn removed_after_watching(
+    pub async fn last_removals(
         &self,
         episode_ids: &[i64],
-    ) -> Result<HashMap<i64, RemovedAfterWatching>, StorageError> {
+    ) -> Result<HashMap<i64, EpisodeRemoval>, StorageError> {
         if episode_ids.is_empty() {
             return Ok(HashMap::new());
         }
         let mut builder = QueryBuilder::<Sqlite>::new(
-            "SELECT h.episode_id AS episode_id, h.created_at AS created_at, h.quality AS quality \
+            "SELECT h.episode_id AS episode_id, h.created_at AS created_at, \
+                 h.quality AS quality, h.release_title IS ",
+        );
+        builder.push_bind(REMOVED_AFTER_WATCHING);
+        builder.push(
+            " AS after_watching \
              FROM episode_history h \
              WHERE h.kind = ",
         );
         builder.push_bind(EpisodeHistoryKind::Deleted.as_str());
-        builder.push(" AND h.release_title = ");
-        builder.push_bind(REMOVED_AFTER_WATCHING);
         builder.push(
             " AND h.created_at > COALESCE((SELECT MAX(i.created_at) FROM episode_history i \
                  WHERE i.episode_id = h.episode_id AND i.kind IN (",
@@ -272,17 +277,18 @@ impl<'a> EpisodeHistoryRepo<'a> {
         }
         builder.push(") ORDER BY h.created_at, h.id");
         let rows = builder
-            .build_query_as::<(i64, i64, Option<String>)>()
+            .build_query_as::<(i64, i64, Option<String>, bool)>()
             .fetch_all(self.pool.read())
             .await?;
         // Rows come oldest first, so each episode keeps its newest removal.
         rows.into_iter()
-            .map(|(episode_id, created_at, quality)| {
+            .map(|(episode_id, created_at, quality, after_watching)| {
                 Ok((
                     episode_id,
-                    RemovedAfterWatching {
+                    EpisodeRemoval {
                         at: unix_to_datetime(created_at, "episode_history.created_at")?,
                         quality: str_to_quality_opt(quality, "episode_history")?,
+                        after_watching,
                     },
                 ))
             })
@@ -528,7 +534,7 @@ mod test {
         EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile,
         QualityTier, Series, SeriesStatus, TvdbId,
     };
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashMap};
 
     async fn episode(storage: &Storage) -> i64 {
         let root = storage
@@ -604,7 +610,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_removal_after_watching_reads_back_until_the_episode_is_imported_again() {
+    async fn the_newest_removal_since_the_last_import_says_whether_it_was_watched() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = episode(&storage).await;
         let repo = storage.episode_history();
@@ -617,7 +623,17 @@ mod test {
             grab_id: None,
             created_at: at(created_at),
         };
-        let read = || async { repo.removed_after_watching(&[id]).await.expect("read") };
+        let read = || async { repo.last_removals(&[id]).await.expect("read") };
+        let removal = |secs, after_watching| {
+            HashMap::from([(
+                id,
+                super::EpisodeRemoval {
+                    at: at(secs),
+                    quality: Some(QualityTier::WebDl1080p),
+                    after_watching,
+                },
+            )])
+        };
 
         repo.record(&record(EpisodeHistoryKind::Deleted, None, 100))
             .await
@@ -642,27 +658,18 @@ mod test {
 
         assert_eq!(
             (
-                std::collections::HashMap::new(),
-                std::collections::HashMap::from([(
-                    id,
-                    super::RemovedAfterWatching {
-                        at: at(200),
-                        quality: Some(QualityTier::WebDl1080p),
-                    },
-                )]),
-                std::collections::HashMap::new(),
-                true,
+                removal(100, false),
+                removal(200, true),
+                HashMap::new(),
+                HashMap::new(),
             ),
             (
                 after_operator,
                 after_cleanup,
                 after_import,
-                repo.removed_after_watching(&[])
-                    .await
-                    .expect("none")
-                    .is_empty(),
+                repo.last_removals(&[]).await.expect("none"),
             ),
-            "only the noted delete reads as a removal, until an import follows it",
+            "only cleanup's own note says the episode was watched, and an import ends it",
         );
         storage.close().await;
     }

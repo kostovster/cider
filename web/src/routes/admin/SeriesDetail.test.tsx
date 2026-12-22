@@ -316,7 +316,7 @@ describe("Series page", () => {
     const two = await screen.findByRole("button", { name: "Season 2, collapse" });
     const one = screen.getByRole("button", { name: "Season 1, expand" });
     expect(two.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(two).getByText("4 of 10 with files · 2 airing soon")).toBeInTheDocument();
+    expect(within(two).getByText("4 of 10 with files · 4 deleted · 2 to come")).toBeInTheDocument();
     expect(screen.getAllByText("Monitor")).toHaveLength(2);
     expect(screen.getByText("Nervous Breakdown")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Season 1" })).toBeNull();
@@ -412,11 +412,15 @@ describe("Series page", () => {
     await screen.findByText("Birdland");
 
     const e1 = episodeRow("E1");
-    expect(within(e1).getByText("Removed after watching")).toBeInTheDocument();
-    expect(within(e1).getByText("Not monitored")).toBeInTheDocument();
+    expect(
+      within(e1).getByText(/^Removed after watching \d{1,2} \w{3}( \d{4})?$/),
+    ).toBeInTheDocument();
+    expect(within(e1).getByText("Deleted")).toBeInTheDocument();
     expect(within(e1).getByText("None")).toBeInTheDocument();
     expect(
-      within(episodeRow("E4")).getByText("Had WEB-DL 1080p · removed after watching"),
+      within(episodeRow("E4")).getByText(
+        /^Had WEB-DL 1080p · removed after watching \d{1,2} \w{3}( \d{4})?$/,
+      ),
     ).toBeInTheDocument();
     const e5 = episodeRow("E5");
     expect(within(e5).getByText("WEB-DL 1080p · best quality")).toBeInTheDocument();
@@ -452,13 +456,19 @@ describe("Series page", () => {
   });
 
   it("puts the state word, day and size on the second line of a phone episode row", async () => {
-    serveSeries();
+    const deletedByHand = MOBLAND.episodes.map((episode) =>
+      episode.id === 202 && episode.removal
+        ? { ...episode, removal: { ...episode.removal, after_watching: false } }
+        : episode,
+    );
+    serveSeries({ episodes: deletedByHand });
     renderAtRoute();
     await screen.findByText("Birdland");
 
     expect(episodeRow("E1")).toHaveTextContent(
-      /I Wanna Be Your Dog\d{1,2} \w{3} · removed after watching/,
+      /I Wanna Be Your Dog\d{1,2} \w{3} · removed after watching$/,
     );
+    expect(episodeRow("E2")).toHaveTextContent(/Song 2\d{1,2} \w{3} · deleted \d{1,2} \w{3}$/);
     const e5 = episodeRow("E5");
     expect(within(e5).getByText("Available")).toHaveClass("text-status-available");
     expect(e5).toHaveTextContent(/Available · \d{1,2} \w{3} · 2\.9 GB/);

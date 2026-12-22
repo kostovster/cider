@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { airDay, episodeNote, episodeRange, missingSentence } from "@/lib/seriesMeta";
+import { airDay, episodeNote, episodeRange, missingSentence, removalWord } from "@/lib/seriesMeta";
 import { makeEpisodeView, makeSeasonDetailView } from "@/test/fixtures";
 
 const NOW = new Date(2026, 10, 11, 12);
@@ -15,41 +15,54 @@ describe("airDay", () => {
 
 describe("episodeNote", () => {
   const base = {
-    removed_after_watching: null,
+    removal: null,
     best_quality_reached: false,
     quality: null,
     seeks_better_copy: false,
   };
 
-  it("says cleanup removed the file after watching, with its quality when known", () => {
-    expect(
-      episodeNote({
-        ...base,
-        removed_after_watching: { at: "2026-10-01T00:00:00Z", quality: null },
-      }),
-    ).toBe("Removed after watching");
-    expect(
-      episodeNote({
-        ...base,
-        removed_after_watching: { at: "2026-10-01T00:00:00Z", quality: "WebDl1080p" },
-      }),
-    ).toBe("Had WEB-DL 1080p · removed after watching");
+  it.each([
+    {
+      after_watching: true,
+      quality: "WebDl1080p",
+      note: "Had WEB-DL 1080p · removed after watching 1 Oct",
+      phone: "removed after watching",
+    },
+    {
+      after_watching: true,
+      quality: null,
+      note: "Removed after watching 1 Oct",
+      phone: "removed after watching",
+    },
+    {
+      after_watching: false,
+      quality: "WebDl2160p",
+      note: "Had WEB-DL 2160p · deleted 1 Oct",
+      phone: "deleted 1 Oct",
+    },
+    { after_watching: false, quality: null, note: "Deleted 1 Oct", phone: "deleted 1 Oct" },
+  ])("says how the file went: $note", ({ after_watching, quality, note, phone }) => {
+    const removal = { at: new Date(2026, 9, 1, 12).toISOString(), quality, after_watching };
+    expect(episodeNote({ ...base, removal }, NOW)).toBe(note);
+    expect(removalWord(removal, NOW)).toBe(phone);
   });
 
   it("says the file is the best quality, naming it when known", () => {
     const finished = { ...base, best_quality_reached: true };
-    expect(episodeNote({ ...finished, quality: "WebDl2160p" })).toBe("WEB-DL 2160p · best quality");
-    expect(episodeNote(finished)).toBe("Best quality reached");
+    expect(episodeNote({ ...finished, quality: "WebDl2160p" }, NOW)).toBe(
+      "WEB-DL 2160p · best quality",
+    );
+    expect(episodeNote(finished, NOW)).toBe("Best quality reached");
   });
 
   it("says cider is looking for a better copy of the file", () => {
-    expect(episodeNote({ ...base, quality: "WebDl1080p", seeks_better_copy: true })).toBe(
+    expect(episodeNote({ ...base, quality: "WebDl1080p", seeks_better_copy: true }, NOW)).toBe(
       "Looking for a better copy",
     );
   });
 
   it("says nothing otherwise", () => {
-    expect(episodeNote(base)).toBeNull();
+    expect(episodeNote(base, NOW)).toBeNull();
   });
 });
 

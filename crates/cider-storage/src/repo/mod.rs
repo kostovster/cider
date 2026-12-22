@@ -146,8 +146,8 @@ pub use episode_file::{
     SettledEpisodeCopy,
 };
 pub use episode_history::{
-    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,
-    REMOVED_AFTER_WATCHING, RemovedAfterWatching,
+    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, EpisodeRemoval, NewEpisodeHistory,
+    REMOVED_AFTER_WATCHING,
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{

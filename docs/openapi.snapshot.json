@@ -3238,6 +3238,32 @@
         ],
         "type": "object"
       },
+      "EpisodeRemovalView": {
+        "description": "The removal of an episode's file.",
+        "properties": {
+          "after_watching": {
+            "description": "Whether cleanup removed it after the episode was watched.",
+            "type": "boolean"
+          },
+          "at": {
+            "description": "When the file was removed (RFC3339).",
+            "type": "string"
+          },
+          "quality": {
+            "description": "The removed file's quality tier, when it was known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "quality",
+          "after_watching"
+        ],
+        "type": "object"
+      },
       "EpisodeSeasonView": {
         "description": "The season an episode belongs to.",
         "properties": {
@@ -3313,14 +3339,14 @@
               "null"
             ]
           },
-          "removed_after_watching": {
+          "removal": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/RemovedAfterWatchingView",
-                "description": "When cleanup removed the episode's file after it was watched, while it\nhas no file since; `null` otherwise, on the monitor-toggle response and in\ncalendar entries, which do not read it."
+                "$ref": "#/components/schemas/EpisodeRemovalView",
+                "description": "The last removal of the episode's file, by hand, by cleanup or outside\ncider, while it holds none; `null` otherwise, on the monitor-toggle\nresponse and in calendar entries, which do not read it."
               }
             ]
           },
@@ -3368,7 +3394,7 @@
           "has_file",
           "quality",
           "state",
-          "removed_after_watching",
+          "removal",
           "seeks_better_copy"
         ],
         "type": "object"
@@ -7064,27 +7090,6 @@
           "indexers",
           "score",
           "blocklisted"
-        ],
-        "type": "object"
-      },
-      "RemovedAfterWatchingView": {
-        "description": "A file cleanup removed after its episode was watched.",
-        "properties": {
-          "at": {
-            "description": "When cleanup removed the file (RFC3339).",
-            "type": "string"
-          },
-          "quality": {
-            "description": "The removed file's quality tier, when it was known.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "at",
-          "quality"
         ],
         "type": "object"
       },

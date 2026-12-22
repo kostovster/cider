@@ -1751,7 +1751,7 @@ async fn series_detail_and_episode_list_say_best_quality_only_of_what_cider_stop
 }
 
 #[tokio::test]
-async fn the_episode_list_says_which_episodes_cleanup_removed_after_watching() {
+async fn the_episode_list_serves_each_removal() {
     use cider_storage::{NewEpisodeHistory, REMOVED_AFTER_WATCHING};
 
     let mut watched = episode_with_file(1, 1, 1, 1, false);
@@ -1783,24 +1783,25 @@ async fn the_episode_list_says_which_episodes_cleanup_removed_after_watching() {
 
     let (status, episodes) = h.send("GET", "/api/series/1/episodes", None).await;
 
+    let removal = |after_watching: bool| {
+        Some(json!({
+            "at": rfc3339::print(at(6_000)),
+            "quality": "WebDl1080p",
+            "after_watching": after_watching,
+        }))
+    };
     assert_eq!(
-        (
-            StatusCode::OK,
-            vec![
-                Some(json!({"at": rfc3339::print(at(6_000)), "quality": "WebDl1080p"})),
-                Some(Value::Null),
-            ],
-        ),
+        (StatusCode::OK, vec![removal(true), removal(false)]),
         (
             status,
             episodes
                 .as_array()
                 .expect("array")
                 .iter()
-                .map(|row| row.get("removed_after_watching").cloned())
+                .map(|row| row.get("removal").cloned())
                 .collect::<Vec<_>>(),
         ),
-        "cleanup's noted removal is served with its quality, the operator's delete is not",
+        "only the removal cleanup noted was after watching",
     );
     h.close().await;
 }
