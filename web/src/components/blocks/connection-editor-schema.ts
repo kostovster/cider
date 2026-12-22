@@ -382,8 +382,8 @@ export function buildAuthUpdate(
 }
 
 /**
- * What picking `next` for a new indexer that was `previous` puts in its fields, credentials
- * dropped. A name or address of the operator's own stays where the new kind has none to offer.
+ * The fields of a new indexer as `typed` once its kind is `next`, credentials dropped: a name of
+ * the operator's own stays, and so does an address where the new kind has none of its own.
  */
 export function indexerKindValues(
   typed: IndexerFormValues,
@@ -394,11 +394,11 @@ export function indexerKindValues(
 > {
   const before = indexerKind(typed.kind)?.defaults ?? { name: "", url: "" };
   const defaults = indexerKind(next)?.defaults ?? { name: "", url: "", authKind: "none" as const };
-  const offered = (field: "name" | "url") =>
-    defaults[field] !== "" || typed[field] === before[field] ? defaults[field] : typed[field];
+  const isTyped = (field: "name" | "url") =>
+    typed[field].trim() !== "" && typed[field] !== before[field];
   return {
-    name: offered("name"),
-    url: offered("url"),
+    name: isTyped("name") ? typed.name : defaults.name,
+    url: defaults.url === "" && isTyped("url") ? typed.url : defaults.url,
     authKind: defaults.authKind,
     key: "",
     cookie: "",

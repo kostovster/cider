@@ -76,12 +76,11 @@ type Tested<V> =
 
 /**
  * A connection's state on Settings › Media servers: what is saved is probed
- * when the page opens and again whenever the saved row changes. `test`'s
- * verdict for the form as typed (`null`, for a form with nothing to probe,
- * reads as unset), or the one a refused save gives `saveRefused`, stands until
- * the next Test or `reset`; a Test still running then is dropped. `test`
- * answers the verdict it shows, `null` for a dropped one. `runAgain` runs what
- * the shown verdict refused, the save or the Test.
+ * when the page opens and whenever the saved row changes. `test`'s verdict for
+ * the form as typed (`null` reads as unset), or a refused save's, stands until
+ * the next Test or `reset`, which drop a Test still running. `test` answers the
+ * verdict it shows, `null` for a dropped one. `runAgain` runs what the shown
+ * verdict refused, the save or the Test.
  */
 export function useConnectionCheck<S extends object, V extends Probed>({
   target,

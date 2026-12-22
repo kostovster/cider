@@ -184,7 +184,7 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
                   // Sign-in select never leaves a mode the kind cannot use, and
                   // credentials typed for the old kind never ride along.
                   form.setValue("auth_kind", DOWNLOAD_CLIENT_FORMS[nextKind].auth[0]);
-                  if (form.getValues("name") === kindForm.product) {
+                  if (["", kindForm.product].includes(form.getValues("name").trim())) {
                     form.setValue("name", DOWNLOAD_CLIENT_FORMS[nextKind].product);
                   }
                   form.setValue("username", "");
