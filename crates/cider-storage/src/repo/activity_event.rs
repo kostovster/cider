@@ -11,8 +11,7 @@
 //! A `search_outcome` row records how the last search of a subject ended
 //! ([`SearchEnd`]). A subject keeps at most one: a search that ends the way
 //! the latest one did, with the same reason naming the same sources, writes
-//! nothing, and one that ends another way replaces it. The delete of a file
-//! forgets the outcome of what it leaves without one.
+//! nothing, and one that ends another way replaces it.
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
