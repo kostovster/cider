@@ -302,20 +302,13 @@ impl<'a> RequestService<'a> {
         Ok(declined)
     }
 
-    /// Take `requester_id`'s request `id` back, until something it asks for has
-    /// arrived, and with it what approving it changed in the library. Returns
-    /// the downloads started for it, which are still on their clients: the
-    /// caller removes them.
+    /// Take `requester_id`'s request `id` back with what approving it changed in
+    /// the library, until something it asks for has arrived. Returns the
+    /// downloads started for it, for the caller to remove from their clients.
     ///
     /// # Errors
-    /// - [`RequestError::RequestNotFound`] when no request has `id`, and
-    ///   [`RequestError::NotTheRequesters`] when it is another user's.
-    /// - [`RequestError::AlreadyArrived`] once something it asks for has arrived
-    ///   or it completed, and [`RequestError::AlreadyDeclined`].
-    /// - [`RequestError::Library`] while the title is being grabbed or imported.
-    /// - [`RequestError::Storage`] on a persistence failure.
-    ///
-    /// Nothing is changed on an error.
+    /// A [`RequestError`] naming why it stays, a title being grabbed or imported
+    /// right now included; nothing is changed then.
     pub async fn take_back(
         &self,
         id: i64,

@@ -1,10 +1,8 @@
 //! Error type for the requests orchestrator. Storage and port failures keep
-//! their cause; the REST status of each: `NotRequestable`,
-//! `IllegalTransition`, `AlreadyArrived`, `AlreadyDeclined` and a busy title
-//! 409, `UnknownTarget` and a season the provider does not list 422,
-//! `NotTheRequesters` 403, the not-found variants 404, a library that is not set
-//! up 503 with its sentence, a library store failure 500, any other port failure
-//! 502.
+//! their cause. The REST status of each: a refusal 409, `NotTheRequesters` 403,
+//! `UnknownTarget` and a season the provider does not list 422, the not-found
+//! variants 404, a library that is not set up 503 with its sentence, a library
+//! store failure 500, any other port failure 502.
 
 use cider_core::{RequestStatus, RequestTargetKind};
 use cider_storage::StorageError;

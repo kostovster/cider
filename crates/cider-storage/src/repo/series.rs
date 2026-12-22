@@ -663,11 +663,8 @@ impl<'a> SeriesRepo<'a> {
     /// Take over what the provider says of series `id` at `now`, in one
     /// transaction: its metadata from `patch`, and its seasons and episodes from
     /// `children`, whose `monitored` flags are ignored. A stored row keeps its id
-    /// and `monitored`, and none is deleted. `None` if no row has `id`.
-    ///
-    /// A new episode takes its season's flag, and a new regular season is
-    /// monitored when the series follows its new seasons and had not ended. A
-    /// series back from ended that follows them monitors each season yet to start.
+    /// and `monitored`, a new season follows the series' New seasons switch, and
+    /// none is deleted. `None` if no row has `id`.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or

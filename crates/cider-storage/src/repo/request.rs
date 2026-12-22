@@ -365,13 +365,10 @@ impl<'a> RequestRepo<'a> {
         take_back::arrived(&mut conn, request).await
     }
 
-    /// Take `requester_id`'s request `id` back: a pending one is deleted, and an
-    /// approved one, until something it asks for has arrived, with what approving
-    /// it changed in the library. A title it added that holds no file, that no
-    /// other active request names and of which nothing is monitored or
-    /// downloading for anyone else is deleted; of any other title, what the
-    /// approval switched on goes off. The open grabs made for it are retired as
-    /// failed.
+    /// Delete `requester_id`'s request `id` and undo what approving it changed in
+    /// the library, until something it asks for has arrived. The title goes when
+    /// the approval added it and nobody else has a part in it, else what the
+    /// approval switched on goes off; the grabs made for it end as failed.
     ///
     /// # Errors
     /// Any [`StorageError`] of a read or write; nothing is written then.
