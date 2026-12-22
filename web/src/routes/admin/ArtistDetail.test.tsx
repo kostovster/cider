@@ -14,6 +14,7 @@ import type {
   UpdateArtistRequest,
 } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
+import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
@@ -1011,5 +1012,34 @@ describe("ArtistDetail states", () => {
       ),
     );
     await waitFor(() => expect(counter.reads).toBe(2));
+  });
+});
+
+describe("ArtistDetail Listen in Plex", () => {
+  const PATH = `/api/artists/${MOCKUP.artist.id}`;
+
+  it.each([
+    { layout: "desktop", row: ["Search missing", "Listen in Plex", "More actions"] },
+    { layout: "phone", row: ["Search missing", "Listen in Plex", "More actions"] },
+  ])("stands after the main button on the $layout", async ({ layout, row }) => {
+    if (layout === "desktop") {
+      stubDesktop();
+    }
+    serveArtist();
+    servePlexLink(PATH, PLEX_LISTING);
+    renderArtist();
+
+    await screen.findByRole("link", { name: "Listen in Plex" });
+    expect(headerActions()).toEqual(row);
+  });
+
+  it("asks Plex nothing for an artist with nothing on disk", async () => {
+    const plex = servePlexLink(PATH, PLEX_LISTING);
+    serveArtist({ ...MOCKUP, albums: LISTED });
+    renderArtist();
+
+    await loaded();
+    await screen.findByText("Nothing in your library yet");
+    expect(plex.asked).toBe(0);
   });
 });

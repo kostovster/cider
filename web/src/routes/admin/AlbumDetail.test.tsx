@@ -15,6 +15,7 @@ import type {
   TrackView,
 } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
+import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
@@ -974,4 +975,52 @@ describe("old album links", () => {
       expect(await loaded()).toBeInTheDocument();
     },
   );
+});
+
+describe("AlbumDetail Listen in Plex", () => {
+  const PATH = `/api/albums/${ALBUM.id}`;
+
+  it.each([
+    {
+      name: "a main button on the desktop",
+      desktop: true,
+      row: [
+        "Search missing",
+        "Listen in Plex",
+        "Find releases",
+        "Manual import",
+        "Monitored",
+        "More album actions",
+      ],
+    },
+    {
+      name: "a main button on the phone",
+      row: ["Search missing", "Listen in Plex", "Manual import", "More album actions"],
+    },
+    {
+      name: "no main button on the phone",
+      album: { state: "available" as const, have_track_count: 5 },
+      row: ["Listen in Plex", "Find releases", "Manual import", "More album actions"],
+    },
+  ])("stands before Find releases and Manual import with $name", async (page) => {
+    if (page.desktop) {
+      stubDesktop();
+    }
+    serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, ...page.album } } });
+    servePlexLink(PATH, PLEX_LISTING);
+    renderAlbum();
+
+    await screen.findByRole("link", { name: "Listen in Plex" });
+    expect(headerActions()).toEqual(page.row);
+  });
+
+  it("asks Plex nothing for an album with no track on disk", async () => {
+    const plex = servePlexLink(PATH, PLEX_LISTING);
+    serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, have_track_count: 0 } } });
+    renderAlbum();
+
+    await loaded();
+    await screen.findByText("Missing");
+    expect(plex.asked).toBe(0);
+  });
 });
