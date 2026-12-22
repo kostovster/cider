@@ -2846,11 +2846,13 @@ impl<'a> SearchService<'a> {
         self.every_queue(Patience::Full).await
     }
 
-    /// [`Self::queue`] for an API request.
+    /// Every enabled download client's queue, lowest id first, for a caller
+    /// that somebody waits on; never a partial view.
     ///
     /// # Errors
-    /// [`DownloadError::NoAnswer`] when a client takes more than a few
-    /// seconds, else as [`Self::queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds, [`SearchServiceError::NoDownloadClient`] when none
+    /// is enabled, any other [`SearchServiceError`] when a queue does not read.
     pub async fn prompt_queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
         self.every_queue(Patience::Prompt).await
     }
@@ -2909,7 +2911,9 @@ impl<'a> SearchService<'a> {
     /// Pause a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds for its queue, any other [`SearchServiceError`] when
+    /// a queue does not read or the client holding the item refuses.
     pub async fn pause(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.pause(&target.handle).await?;
@@ -2919,7 +2923,9 @@ impl<'a> SearchService<'a> {
     /// Resume a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds for its queue, any other [`SearchServiceError`] when
+    /// a queue does not read or the client holding the item refuses.
     pub async fn resume(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.resume(&target.handle).await?;
@@ -2930,7 +2936,9 @@ impl<'a> SearchService<'a> {
     /// its files.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds for its queue, any other [`SearchServiceError`] when
+    /// a queue does not read or the client holding the item refuses.
     pub async fn remove(
         &self,
         external_id: &str,
