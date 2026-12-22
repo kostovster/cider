@@ -22,7 +22,7 @@ import {
   movieCandidate,
   movieHit,
   optionsIn,
-  renderBody,
+  renderOpenPalette,
   resetPalette,
   selectedRow,
   stubLibrary,
@@ -124,7 +124,7 @@ describe("CommandPalette library", () => {
       ],
     });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "odyssey");
 
@@ -149,7 +149,7 @@ describe("CommandPalette library", () => {
       dune: [movieHit({ title: "Dune", poster_url: "https://image.tmdb.org/t/p/w500/o.jpg" })],
     });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "dune");
 
@@ -207,7 +207,7 @@ describe("CommandPalette library", () => {
       ],
     });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "house");
 
@@ -232,11 +232,13 @@ describe("CommandPalette library", () => {
       }),
     );
     const user = userEvent.setup();
-    const { container } = renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "loading");
 
-    await waitFor(() => expect(container.querySelector('[data-slot="skeleton"]')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").querySelector('[data-slot="skeleton"]')).toBeTruthy(),
+    );
     expect(selectedRow()).toBeNull();
     release?.();
     await waitFor(() => expect(selectedRow()).toHaveTextContent("Search TMDB"));
@@ -246,7 +248,7 @@ describe("CommandPalette library", () => {
 describe("CommandPalette, TMDB and MusicBrainz on request", () => {
   async function askTmdb(typed: string) {
     const user = userEvent.setup();
-    const { onClose } = renderBody();
+    const { onClose } = renderOpenPalette();
     await user.type(field(), typed);
     await user.click(await screen.findByRole("option", { name: /Search TMDB for/ }));
     const group = await screen.findByRole("group", { name: /^TMDB.*results?$/ });
@@ -255,7 +257,7 @@ describe("CommandPalette, TMDB and MusicBrainz on request", () => {
 
   async function askMusicbrainz(typed: string) {
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
     await user.type(field(), typed);
     await user.click(await screen.findByRole("option", { name: /Search MusicBrainz for/ }));
     const artists = await screen.findByRole("group", { name: /^MusicBrainz · artists.*results?$/ });
@@ -311,7 +313,7 @@ describe("CommandPalette, TMDB and MusicBrainz on request", () => {
       http.get("/api/movies/lookup", () => apiError(502, "upstream", "TMDB did not answer.")),
     );
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
     await user.type(field(), "silo");
     await user.click(await screen.findByRole("option", { name: /Search TMDB for/ }));
 
@@ -406,7 +408,7 @@ describe("CommandPalette, TMDB and MusicBrainz on request", () => {
       http.get("/api/albums/lookup", off),
     );
     const user = userEvent.setup();
-    const { onClose } = renderBody();
+    const { onClose } = renderOpenPalette();
     await user.type(field(), "dune");
     await user.click(
       await screen.findByRole("option", { name: new RegExp(`Search ${provider} for`) }),
@@ -426,7 +428,7 @@ describe("CommandPalette settings group", () => {
   it("lists matching settings after the searches, and before them when one leads", async () => {
     stubLibrary({ plex: [movieHit({ title: "Plexus" }, { match: "starts" })] });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "plex");
     await screen.findByText("Plexus");
@@ -447,7 +449,7 @@ describe("CommandPalette settings group", () => {
 
   it("caps the Settings group at six hits", async () => {
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     // "tor" matches 12 settings.
     await user.type(field(), "tor");
@@ -458,7 +460,7 @@ describe("CommandPalette settings group", () => {
 
   it("shows no settings for a one-character query", async () => {
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "p");
 
@@ -468,7 +470,7 @@ describe("CommandPalette settings group", () => {
 
   it("navigates to the setting's group anchor and closes", async () => {
     const user = userEvent.setup();
-    const { onClose } = renderBody();
+    const { onClose } = renderOpenPalette();
 
     await user.type(field(), "remove failed");
     await user.click(await screen.findByRole("option", { name: /^Remove failed downloads/ }));

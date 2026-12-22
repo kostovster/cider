@@ -100,7 +100,7 @@ interface CommandPaletteBodyProps {
   onClose: () => void;
 }
 
-export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
+function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
   const navigate = useNavigate();
   const phone = useLayout() === "phone";
   const openAddModal = useUiStore((s) => s.openAddModal);
@@ -368,11 +368,6 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
   );
 }
 
-/**
- * The dialog shell. Open state is the store's `commandPaletteOpen` slice. The heavy `cmdk` body
- * mounts only while open (and this whole module is lazy-loaded by its host), so
- * the palette's deps stay out of the initial chunk.
- */
 export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
