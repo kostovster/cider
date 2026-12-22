@@ -3,6 +3,8 @@ import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-qu
 import { useLocation } from "react-router";
 import { toast } from "sonner";
 
+import { useArrival } from "@/components/primitives/trail-context";
+
 const WAIT_FOR_ANCHOR_MS = 2000;
 const HIGHLIGHT_MS = 1600;
 
@@ -56,20 +58,22 @@ function revealWhenSettled({
 }
 
 /**
- * Brings the element named by the URL hash into view on every navigation to it:
- * scrolls it to the top, focuses it and marks it `data-highlighted` for a moment
- * (not under reduced motion). The reveal waits up to 2s until the target exists
+ * Brings the element named by the URL hash into view on every navigation to it,
+ * but for a page gone back to, which stands where it was left: scrolls it to the
+ * top, focuses it and marks it `data-highlighted` for a moment (not under
+ * reduced motion). The reveal waits up to 2s until the target exists
  * and no query is fetching, a retrying query aside. At 2s the target is
  * revealed if it exists, settled or not; if it never appears the page stays at
  * the top and an error toast says so.
  */
 export function useAnchorHighlight(): void {
   const { hash, key } = useLocation();
+  const goneBackTo = useArrival().how === "history";
   const queryClient = useQueryClient();
 
   useEffect(() => {
     const id = hash.slice(1);
-    if (!id) {
+    if (!id || goneBackTo) {
       return;
     }
     let clearHighlight: ReturnType<typeof setTimeout> | undefined;
@@ -95,5 +99,5 @@ export function useAnchorHighlight(): void {
       clearTimeout(clearHighlight);
       highlighted?.removeAttribute("data-highlighted");
     };
-  }, [hash, key, queryClient]);
+  }, [hash, key, goneBackTo, queryClient]);
 }
