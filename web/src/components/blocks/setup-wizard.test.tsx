@@ -371,9 +371,24 @@ describe("the wizard's scan", () => {
     server.use(http.get("/api/metadata-settings", () => HttpResponse.json(METADATA_SETTINGS)));
     renderWizard();
 
-    await user.click(await screen.findByRole("button", { name: "Add TMDB key" }));
+    const key = await screen.findByRole("button", { name: "Add TMDB key" });
+    expect(primaries(), "the scan waits for the key, not for its own step").toEqual([
+      "Add key and email",
+    ]);
+    await user.click(key);
 
     expect(await screen.findByRole("dialog", { name: "Titles and artwork" })).toBeInTheDocument();
+  });
+
+  it("hands the primary button to the next step while it runs", async () => {
+    serveWizard({
+      setup: { has_tmdb_key: true, has_root_folder: true },
+      scan: makeLibraryScanRunning(new Date()),
+    });
+    renderWizard();
+
+    await screen.findByText(/^Scanning since/);
+    expect(primaries()).toEqual(["Add download client"]);
   });
 
   it("finishes while a scan runs", async () => {

@@ -219,23 +219,24 @@ export function Browse() {
   const movies = useBrowseMovies(term, kind !== "series");
   const series = useBrowseSeries(term, kind !== "movies");
 
+  const title = (
+    <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
+      <Heading level={1} className="lg:sr-only">
+        Browse
+      </Heading>
+    </div>
+  );
   if (isPortalOff(movies.error) || isPortalOff(series.error)) {
     return (
       <div className="mx-auto w-full max-w-3xl">
-        <Heading level={1} className="sr-only">
-          Browse
-        </Heading>
+        {title}
         <PortalOff />
       </div>
     );
   }
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-286">
-      <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
-        <Heading level={1} className="lg:sr-only">
-          Browse
-        </Heading>
-      </div>
+      {title}
       <div className="flex flex-col gap-3 lg:mb-8 lg:flex-row lg:items-center lg:gap-4">
         <SearchField value={draft} onChange={setDraft} />
         <div className="max-lg:[&_button]:flex-1 max-lg:[&_button]:justify-center max-lg:[&>*]:flex max-lg:[&>*]:w-full">

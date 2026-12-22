@@ -78,6 +78,8 @@ interface WizardStep {
   readonly title: string;
   readonly text: string;
   readonly done: boolean;
+  /** Whether cider is at it, so the operator's next step is a later one. */
+  readonly working?: boolean;
   readonly body: (primary: boolean) => ReactNode;
 }
 
@@ -134,6 +136,7 @@ function SetupWizard({
       title: "What you already have",
       text: SCAN_CAPTION,
       done: scan?.state === "completed" && skippedFolders(scan) === null,
+      working: scan?.state === "running",
       body: (primary) => (
         <ScanStep
           primary={primary}
@@ -169,7 +172,7 @@ function SetupWizard({
   // The scan is the one step a library can work without.
   const canFinish =
     hasMetadata && status.has_root_folder && status.has_download_client && status.has_indexer;
-  const next = canFinish ? -1 : steps.findIndex((step) => !step.done);
+  const next = canFinish ? -1 : steps.findIndex((step) => !step.done && !step.working);
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
@@ -422,7 +425,10 @@ function ServersDialog({ open, onOpenChange }: WizardDialogProps) {
 function StepCard({ number, step, isNext }: { number: number; step: WizardStep; isNext: boolean }) {
   return (
     <li>
-      <Card className="gap-4 px-4 py-5 lg:px-6" {...(isNext ? { "aria-current": "step" } : {})}>
+      <Card
+        className="gap-2 px-4 py-5 lg:gap-1 lg:px-6"
+        {...(isNext ? { "aria-current": "step" } : {})}
+      >
         <div className="flex items-center gap-3">
           <StepBadge number={number} done={step.done} />
           <h2 className="min-w-0 flex-1 text-body-m font-semibold lg:text-body">{step.title}</h2>

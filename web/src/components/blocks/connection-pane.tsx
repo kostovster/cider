@@ -134,9 +134,10 @@ function Verdict({
 
 /**
  * An editor pane's foot: Test and its verdict, then Cancel and Save, which save
- * the connection on its own; a refused save's message sits above them, and so
- * does the question to allow the home network, in the verdict's place. After a
- * failed Test of a new connection Add anyway stands beside them.
+ * the connection on its own; a refused save's message and, from `lg`, a failed
+ * Test's reason sit above them, and so does the question to allow the home
+ * network, in the verdict's place. After a failed Test of a new connection Add
+ * anyway stands beside them.
  */
 export function ConnectionPaneFoot({
   url,
@@ -176,6 +177,8 @@ export function ConnectionPaneFoot({
       passedNote={passedNote}
     />
   );
+  // A failure's reason needs the pane's width, which the buttons share with a pass.
+  const reasoned = !testing && !asks && verdict?.ok === false && verdict.detail !== undefined;
   const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 text-body-m";
   const addAnyway =
     onAddAnyway === null ? null : (
@@ -218,13 +221,16 @@ export function ConnectionPaneFoot({
       ) : null}
       {asks ? <HomeNetworkAsk url={url} onAllowed={onAllowed} /> : null}
       {layout === "desktop" ? (
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            {test}
-            {verdictLine}
+        <>
+          {reasoned ? verdictLine : null}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              {test}
+              {reasoned ? null : verdictLine}
+            </div>
+            {buttons}
           </div>
-          {buttons}
-        </div>
+        </>
       ) : (
         <>
           {test}
