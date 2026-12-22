@@ -4323,6 +4323,7 @@ mod tests {
 
     // Answers each request once the test releases it, telling the test which path was asked.
     struct PacedPlex {
+        pages: usize,
         asked: UnboundedSender<String>,
         release: Mutex<mpsc::Receiver<()>>,
     }
@@ -4337,7 +4338,7 @@ mod tests {
                 ]}})
             } else {
                 serde_json::json!({ "MediaContainer": {
-                    "size": 1, "totalSize": PLEX_CALLS - 1, "Metadata": [
+                    "size": 1, "totalSize": self.pages, "Metadata": [
                         { "ratingKey": MOVIE_KEY, "type": "movie", "accountID": OWNER,
                           "viewedAt": LONG_AGO }
                     ]
@@ -4356,11 +4357,16 @@ mod tests {
     }
 
     async fn paced_plex() -> Paced {
+        paced_plex_over(PLEX_CALLS - 1).await
+    }
+
+    async fn paced_plex_over(pages: usize) -> Paced {
         let (asked, asks) = unbounded_channel();
         let (release, released) = mpsc::channel();
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(PacedPlex {
+                pages,
                 asked,
                 release: Mutex::new(released),
             })
@@ -4426,29 +4432,15 @@ mod tests {
     }
 
     // The pages of 11,508 views at 200 a page, a real library's history.
-    const LONG_HISTORY_PAGES: u64 = 58;
+    const LONG_HISTORY_PAGES: usize = 58;
 
     #[tokio::test]
-    async fn a_report_over_a_long_watch_history_ends_within_seconds() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/accounts"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "MediaContainer": { "size": 1, "Account": [{ "id": OWNER, "name": "owner" }] }
-            })))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/status/sessions/history/all"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "MediaContainer": { "size": 1, "totalSize": LONG_HISTORY_PAGES, "Metadata": [
-                    { "ratingKey": MOVIE_KEY, "type": "movie", "accountID": OWNER,
-                      "viewedAt": LONG_AGO }
-                ]}
-            })))
-            .expect(LONG_HISTORY_PAGES)
-            .mount(&server)
-            .await;
+    async fn cider_s_own_limit_never_holds_a_long_watch_history_for_a_minute() {
+        let Paced {
+            server,
+            mut asks,
+            release,
+        } = paced_plex_over(LONG_HISTORY_PAGES).await;
         let TestStorage { storage, dir: _dir } = storage().await;
         let plex = build_plex(
             &PlexBlock {
@@ -4466,16 +4458,33 @@ mod tests {
             Arc::new(NoopLibraryPublisher),
             plex,
         );
+        let frozen = freeze_clock();
+        let started = tokio::time::Instant::now();
 
         engine
             .start_run(CleanupRunMode::Report)
             .await
             .expect("the report starts");
+        let answers = async {
+            for _ in 0..=LONG_HISTORY_PAGES {
+                asks.recv().await.expect("the run asks Plex");
+                tokio::time::advance(Duration::from_millis(50)).await;
+                release.send(()).expect("Plex waits for the release");
+            }
+        };
+        let _answered = tokio::time::timeout(Duration::from_mins(2), answers).await;
+        let took = started.elapsed();
+        drop(frozen);
+        tokio::time::resume();
 
+        assert!(
+            took < Duration::from_secs(5),
+            "Plex answered 59 calls in 50 ms each, and the run took {took:?}",
+        );
         assert_eq!(
             (ManualCleanupRun::Idle, vec!["report".to_owned()]),
             (ended(&engine).await, recorded_modes(&storage, 1).await),
-            "cider's own limit on its calls to Plex never holds a report for a minute",
+            "the report is recorded",
         );
         storage.close().await;
     }
