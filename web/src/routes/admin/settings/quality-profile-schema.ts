@@ -57,7 +57,7 @@ export const qualityProfileSchema = z
     language: z.string().min(1, "Required"),
   })
   .refine((values) => values.allowed.includes(values.cutoff), {
-    message: "Cutoff must be a selected tier",
+    message: "“Upgrade until” must be a ticked quality",
     path: ["cutoff"],
   });
 

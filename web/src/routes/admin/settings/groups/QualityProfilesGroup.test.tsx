@@ -153,7 +153,7 @@ describe("QualityProfilesGroup", () => {
     const dialog = await editDialog(user, "Edit High Quality, Music");
 
     expect(dialog.queryByRole("switch", { name: "Allow upgrades" })).toBeNull();
-    expect(dialog.getByRole("combobox", { name: "Cutoff" })).toHaveAccessibleDescription(
+    expect(dialog.getByRole("combobox", { name: "Upgrade until" })).toHaveAccessibleDescription(
       "Better copies replace worse ones when found; music has no upgrade search.",
     );
   });
@@ -356,7 +356,7 @@ describe("QualityProfilesGroup", () => {
     renderGroup();
     const dialog = await editDialog(user, "Edit High Quality, Music");
 
-    await user.click(dialog.getByRole("combobox", { name: "Cutoff" }));
+    await user.click(dialog.getByRole("combobox", { name: "Upgrade until" }));
     // Only the three selected tiers are cutoff options, best → worst.
     expect(await screen.findByRole("option", { name: "FLAC" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "MP3-320" })).toBeInTheDocument();
@@ -436,7 +436,7 @@ describe("QualityProfilesGroup", () => {
       "false",
     );
     expect(dialog.queryByRole("checkbox", { name: "Blu-ray 1080p" })).toBeNull();
-    expect(dialog.getByRole("combobox", { name: "Cutoff" })).toHaveTextContent("FLAC");
+    expect(dialog.getByRole("combobox", { name: "Upgrade until" })).toHaveTextContent("FLAC");
 
     await user.click(dialog.getByRole("button", { name: "Create profile" }));
     expect(await dialog.findByRole("button", { name: "Creating…" })).toBeDisabled();

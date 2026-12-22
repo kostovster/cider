@@ -215,6 +215,31 @@ describe("CleanupCard from lg", () => {
     expect(within(group).getByLabelText("Hours to wait after the last watch")).toBeInTheDocument();
   });
 
+  it("draws the form in place of the lines it edits, over Last run", async () => {
+    stubReads(SETTINGS, [run(1, "report", report(2, 0))]);
+    const user = userEvent.setup();
+    renderWithProviders(<CleanupCard />);
+    const group = await screen.findByRole("region", { name: "Watched-media cleanup" });
+    await user.click(await within(group).findByRole("button", { name: "View report" }));
+
+    await user.click(within(group).getByRole("button", { name: "Edit cleanup" }));
+
+    const margin = await within(group).findByLabelText("Hours to wait after the last watch");
+    expect(
+      within(group)
+        .getAllByText(/^(Mode|Runs|Counts|Last run)$/)
+        .map((el) => el.textContent),
+    ).toEqual(["Mode", "Runs", "Last run"]);
+    const lastRun = within(group).getByText("Last run");
+    expect(margin.compareDocumentPosition(lastRun)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The report opened before Edit stays open.
+    expect(within(group).getByRole("button", { name: "Hide report" })).toBeInTheDocument();
+
+    await user.click(within(group).getByRole("button", { name: "Close cleanup" }));
+
+    expect(within(group).getByText("Counts")).toBeInTheDocument();
+  });
+
   it("closes the form once a save lands", async () => {
     stubReads();
     capturePut();
