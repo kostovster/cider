@@ -2020,6 +2020,39 @@ impl StudioCase {
             monitored: false,
         }
     }
+
+    async fn store(&self, storage: &Storage, artist: i64, mb: &str) {
+        let (album, tracks) = album_with_tracks(storage, artist, mb, self.tracks).await;
+        storage
+            .albums()
+            .update(
+                album,
+                &AlbumUpdate {
+                    title: Some(self.title.to_owned()),
+                    release_type: Some(self.release_type),
+                    monitored: Some(self.monitored),
+                },
+            )
+            .await
+            .expect("shape the album");
+        let marks: Vec<i64> = self
+            .optional
+            .iter()
+            .map(|number| tracks[number - 1])
+            .collect();
+        storage
+            .tracks()
+            .mark_edition_extras(album, &marks, at(5))
+            .await
+            .expect("mark the optional tracks");
+        for track in tracks.iter().take(usize::from(self.filed)) {
+            storage
+                .track_files()
+                .insert(&new_track_file(*track, &format!("/music/{track}.flac")))
+                .await
+                .expect("a file");
+        }
+    }
 }
 
 #[tokio::test]
@@ -2059,36 +2092,7 @@ async fn studio_albums_lacking_counts_what_monitoring_them_changes() {
     let mut listed = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let mb = format!("a1b2c3d4-0000-4000-8000-{index:012}");
-        let (album, tracks) = album_with_tracks(&storage, artist, &mb, case.tracks).await;
-        storage
-            .albums()
-            .update(
-                album,
-                &AlbumUpdate {
-                    title: Some(case.title.to_owned()),
-                    release_type: Some(case.release_type),
-                    monitored: Some(case.monitored),
-                },
-            )
-            .await
-            .expect("shape the album");
-        let marks: Vec<i64> = case
-            .optional
-            .iter()
-            .map(|number| tracks[number - 1])
-            .collect();
-        storage
-            .tracks()
-            .mark_edition_extras(album, &marks, at(5))
-            .await
-            .expect("mark the optional tracks");
-        for track in tracks.iter().take(usize::from(case.filed)) {
-            storage
-                .track_files()
-                .insert(&new_track_file(*track, &format!("/music/{track}.flac")))
-                .await
-                .expect("a file");
-        }
+        case.store(&storage, artist, &mb).await;
         if case.title != LEFT_OUT {
             listed.push(mbid(&mb));
         }
@@ -2125,7 +2129,7 @@ async fn studio_albums_lacking_counts_what_monitoring_them_changes() {
             (3, 3),
             (0, 0),
             BTreeSet::from(
-                ["Monitored", "No track list", "Nothing held", "Partly held",].map(str::to_owned)
+                ["Monitored", "No track list", "Nothing held", "Partly held"].map(str::to_owned)
             ),
         ),
         (
