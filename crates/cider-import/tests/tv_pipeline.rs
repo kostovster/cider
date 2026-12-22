@@ -4233,6 +4233,38 @@ async fn a_picked_episode_never_touches_a_file_in_an_extras_folder() {
 }
 
 #[tokio::test]
+async fn an_episode_whose_season_holds_only_an_extra_lands_in_the_seasons_folder() {
+    let season = HeldSeason::seed(&[6, 7]).await;
+    let extra = season.library.path().join("Breaking Bad/Extras/S03E06.mkv");
+    seed_existing_file(
+        &season.storage,
+        &extra.to_string_lossy(),
+        QualityTier::WebDl720p,
+        &season.episodes(&[6]).await,
+    )
+    .await;
+    let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+
+    season
+        .import(release, &[release], GrabbedBy::Cider, &[7])
+        .await
+        .expect("the episode lands");
+
+    let landed = recorded_paths(&season.storage, season.episode(7).await).await;
+    assert_eq!(
+        vec![
+            season
+                .folder()
+                .join("Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv")
+                .display()
+                .to_string()
+        ],
+        landed,
+        "the episode lands in its season's folder, never beside the extra",
+    );
+}
+
+#[tokio::test]
 async fn a_picked_grab_keeps_the_gate_for_an_episode_it_does_not_cover() {
     let season = HeldSeason::seed(&[7, 8]).await;
     let held = "Breaking Bad - S03E08 - Episode 8 Bluray-1080p.mkv";
