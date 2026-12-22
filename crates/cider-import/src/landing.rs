@@ -1,12 +1,15 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use cider_core::{HeldStays, MediaType, QualityProfile, QualityTier};
 use cider_download::{DownloadClient, QueueItem};
 use cider_storage::Storage;
 
 use crate::error::ImportError;
-use crate::fs::{self, FileOpError};
-use crate::settle::video;
+use crate::fs::{self, FileOpError, Move};
+use crate::settle::video::{self, VideoRow};
+use crate::weigh::{Held, Pick};
 
 // Matched case-insensitively against the file name, so a sample clip is never
 // imported as the feature.
@@ -187,8 +190,85 @@ pub fn preference_rank(tier: QualityTier, profile: &QualityProfile) -> usize {
         .unwrap_or(profile.preferred_order.len())
 }
 
-// A held file the landing at `destination` replaces (one of a tier the profile
-// ranks, the upgrade gate having admitted the landing), once the landing's
+// The row of a landing `land_over` recorded and a stop kept from taking the name
+// `destination`: the pick's own, of `source`'s size, over a file of another size
+// that was there before it. A file written since is one another tool changed.
+pub async fn unfinished<Row>(
+    pick: Option<&Pick>,
+    held: &[Held<Row>],
+    source: &Path,
+    destination: &Path,
+) -> Result<Option<Row>, ImportError>
+where
+    Row: VideoRow,
+{
+    let recorded = pick.and_then(|pick| {
+        held.iter()
+            .map(|held| &held.row)
+            .find(|row| pick.landed(*row) && Path::new(row.path()) == destination)
+    });
+    Ok(match recorded {
+        Some(row) if fs::exists(destination).await? => {
+            let (source, on_disk) = (file_size(source).await?, file_size(destination).await?);
+            let was_there = written_at(destination).await? <= SystemTime::from(row.recorded_at());
+            (was_there && row.size_bytes() == source && row.size_bytes() != on_disk)
+                .then(|| row.clone())
+        }
+        Some(_) | None => None,
+    })
+}
+
+async fn written_at(path: &Path) -> Result<SystemTime, ImportError> {
+    let target = path.to_path_buf();
+    fs::blocking(path, move || {
+        std::fs::metadata(&target)
+            .and_then(|meta| meta.modified())
+            .map_err(|err| ImportError::File(FileOpError::from_io(&target, err)))
+    })
+    .await
+}
+
+// Land `source` at `destination`, a name one of the files it replaces holds:
+// staged beside it, recorded at the staged copy's size, then renamed over it. A
+// failed record leaves the held file and no staged copy; a failed rename leaves
+// the held file under the new row, which the download's next pass finishes.
+pub async fn land_over<R, F, Recording>(
+    storage: &Storage,
+    media: MediaType,
+    source: &Path,
+    destination: &Path,
+    record: F,
+) -> Result<R, ImportError>
+where
+    F: FnOnce(u64) -> Recording,
+    Recording: Future<Output = Result<R, ImportError>>,
+{
+    let roots = storage.root_folders().paths_for(media).await?;
+    let onto = Move::new(source.to_path_buf(), destination.to_path_buf());
+    let onto = match fs::identity(destination).await? {
+        Some(held) => onto.replacing(held),
+        None => onto,
+    };
+    let pending = fs::stage_moves(roots, vec![onto]).await?;
+    let size_bytes = match pending.first() {
+        Some(staged) => staged.size_bytes(),
+        None => file_size(destination).await?,
+    };
+    match record(size_bytes).await {
+        Ok(recorded) => {
+            fs::commit_replacements(pending).await?;
+            Ok(recorded)
+        }
+        Err(err) => {
+            if let Err(kept) = fs::discard_replacements(pending).await {
+                tracing::warn!(path = %destination.display(), error = %kept, "a staged copy stays for the orphan sweep");
+            }
+            Err(err)
+        }
+    }
+}
+
+// A held file the landing at `destination` replaces, once the landing's
 // transaction removed its row: deleted inside the roots of `media`
 // only while the landed file stands apart from it and no other row records it.
 // Best-effort: the new file landed and its row is durable, so a failure is only

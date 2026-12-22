@@ -812,7 +812,7 @@ mod blocklist_grain_test {
     use cider_common::api::AppQuery;
     use cider_core::{EpisodeHistoryKind, GrabStatus, GrabTargetKind};
     use cider_storage::test_util::{TestStorage, at, storage};
-    use cider_storage::{GrabTarget, NewEpisodeHistory, NewGrab, Storage};
+    use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab, Storage};
     use cider_test_support::file_grab_link::FileTable;
 
     use super::delete_episode_file;
@@ -1062,6 +1062,7 @@ mod blocklist_grain_test {
                     kind: GrabTargetKind::Series,
                     id: series_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: created_at,
             })
@@ -1103,6 +1104,7 @@ mod blocklist_grain_test {
                     kind: GrabTargetKind::Series,
                     id: series_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: created_at,
             })

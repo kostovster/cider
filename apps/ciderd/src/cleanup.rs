@@ -828,7 +828,7 @@ impl From<&EpisodeHistory> for FileEvent {
     }
 }
 
-// `Imported`, unlike `Upgraded`, means the item held no file, so a grab-driven import lands a fresh copy even where the deletion before it went unrecorded.
+// `Imported`, unlike `Upgraded`, means the item held no file or the operator's pick replaced one it was no upgrade of, so a grab-driven import lands a fresh copy even where the deletion before it went unrecorded.
 fn presence_start(events: &[FileEvent]) -> Option<i64> {
     let first_grab = events
         .iter()

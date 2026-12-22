@@ -147,16 +147,16 @@ pub enum ImportError {
         id: i64,
     },
 
-    /// A movie write named a root folder or quality profile that does not
-    /// exist, or that belongs to a different media type than the movie. The
-    /// operator supplied a bad reference, so this is a request error, not a
-    /// server fault. An import answers it too for a library title whose root
-    /// folder or quality profile is gone, which the operator has to fix.
+    /// A request named a root folder or quality profile that does not exist or
+    /// belongs to another media type, or an episode that is not of the series.
+    /// An import answers it too for a library title whose root folder or
+    /// quality profile is gone, which the operator has to fix.
     #[error("invalid {kind} reference: {detail}")]
     InvalidReference {
-        /// Which reference was rejected (`root_folder` / `quality_profile`).
+        /// Which reference was rejected (`root_folder`, `quality_profile` or
+        /// `episode`).
         kind: &'static str,
-        /// Why it was rejected (absent, or wrong media type).
+        /// Why it was rejected.
         detail: String,
     },
 

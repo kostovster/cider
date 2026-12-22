@@ -695,7 +695,7 @@ mod blocklist_grain_test {
     use cider_common::api::AppQuery;
     use cider_core::{GrabStatus, GrabTargetKind};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{GrabTarget, NewGrab, NewTrack, Storage};
+    use cider_storage::{GrabTarget, GrabbedBy, NewGrab, NewTrack, Storage};
     use cider_test_support::file_grab_link::FileTable;
 
     use super::delete_album_file;
@@ -726,6 +726,7 @@ mod blocklist_grain_test {
                     kind: GrabTargetKind::Album,
                     id: album_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: 1_000,
             })
@@ -981,6 +982,7 @@ mod blocklist_grain_test {
                     kind: GrabTargetKind::Album,
                     id: album_id,
                 }),
+                by: GrabbedBy::Cider,
                 status,
                 grabbed_at,
             })

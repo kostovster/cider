@@ -160,8 +160,8 @@ mod tests {
     use cider_search::AdapterCache;
     use cider_storage::test_util::{Placement, TestStorage, at, storage};
     use cider_storage::{
-        ActivitySubject, BlocklistKind, GrabTarget, MatcherVersion, NewAlbum, NewArtist, NewGrab,
-        NewTrack, NewTrackFile, Storage, TargetSearchOutcome,
+        ActivitySubject, BlocklistKind, GrabTarget, GrabbedBy, MatcherVersion, NewAlbum, NewArtist,
+        NewGrab, NewTrack, NewTrackFile, Storage, TargetSearchOutcome,
     };
 
     use super::album_status;
@@ -453,6 +453,7 @@ mod tests {
                     external_id: Some(handle.to_owned()),
                     target: None,
                     media_target: Some(target),
+                    by: GrabbedBy::Cider,
                     status: GrabStatus::Grabbed,
                     grabbed_at: 2 * HOUR,
                 })
@@ -524,6 +525,7 @@ mod tests {
                     kind: GrabTargetKind::Album,
                     id: album,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 2 * HOUR,
             })

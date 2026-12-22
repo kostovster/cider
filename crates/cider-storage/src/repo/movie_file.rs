@@ -46,9 +46,11 @@ pub struct NewMovieFile {
 pub struct NewMovieImport<'file> {
     /// The landed file.
     pub file: NewMovieFile,
-    /// The held files a better copy replaces, as the caller read them; empty for
-    /// a fresh landing.
+    /// The held files the landing replaces, as the caller read them; empty for a
+    /// fresh landing.
     pub replaced: &'file [MovieFile],
+    /// Whether the movie's history reads upgraded rather than imported.
+    pub is_upgrade: bool,
     /// The history row's detail.
     pub detail: Option<String>,
     /// Whether the landing monitors the movie.
@@ -133,29 +135,36 @@ impl<'a> MovieFileRepo<'a> {
         insert_with(self.pool.write(), file).await
     }
 
-    /// Record a landed file in one transaction: delete each replaced row while it
-    /// still has the id, path and movie it was read with, insert the file, write
-    /// its `Imported` (`Upgraded`) history row and its `copy_settled` events,
-    /// monitor the movie when asked. A failed write records nothing.
+    /// Record a landed file, its history, events and monitoring in one
+    /// transaction, deleting each replaced row while it still has the id, path
+    /// and movie it was read with.
     ///
     /// # Errors
-    /// [`StorageError::Json`], [`StorageError::MalformedData`] or
-    /// [`StorageError::Query`] when a write or its read-back fails.
+    /// [`StorageError::AlreadyExists`] when the replaced file at the landed
+    /// file's own path is no longer recorded, else [`StorageError::Json`],
+    /// [`StorageError::MalformedData`] or [`StorageError::Query`].
     pub async fn record_import(
         &self,
         import: NewMovieImport<'_>,
     ) -> Result<RecordedMovieImport, StorageError> {
         let movie_id = import.file.movie_id;
-        let event = if import.replaced.is_empty() {
-            MovieHistoryKind::Imported
-        } else {
+        let event = if import.is_upgrade {
             MovieHistoryKind::Upgraded
+        } else {
+            MovieHistoryKind::Imported
         };
         let mut tx = self.pool.begin_immediate().await?;
         let mut removed_replaced_ids = BTreeSet::new();
         for previous in import.replaced {
             if delete_replaced(&mut *tx, previous).await? {
                 removed_replaced_ids.insert(previous.id);
+            } else if previous.path == import.file.path {
+                // Its row went meanwhile, so the file at that name is not the
+                // movie's to replace.
+                return Err(StorageError::AlreadyExists(format!(
+                    "an unrecorded file at {}",
+                    previous.path
+                )));
             }
         }
         let file = insert_with(&mut *tx, &import.file).await?;
@@ -1376,6 +1385,7 @@ mod test {
             .record_import(NewMovieImport {
                 file: sample(movie_id, "/data/movies/Fight Club.mkv"),
                 replaced: std::slice::from_ref(&replaced),
+                is_upgrade: true,
                 detail: Some("/data/movies/Fight Club.mkv".to_owned()),
                 monitors_movie: true,
                 settled: &[],
@@ -1405,6 +1415,48 @@ mod test {
             (vec![replaced], Vec::new(), false),
             (files, history, monitored),
             "the replaced row, the history and the flag are as before the import",
+        );
+    }
+
+    #[tokio::test]
+    async fn record_import_refuses_the_name_of_a_replaced_file_the_movie_no_longer_records() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = movie(&storage).await;
+        let repo = storage.movie_files();
+        let name = "/data/movies/Fight Club (1999) WEBDL-1080p.mkv";
+        let other = repo
+            .insert(&sample(movie_id, "/data/movies/Fight Club 720p.mkv"))
+            .await
+            .expect("the other held file");
+        let held = repo.insert(&sample(movie_id, name)).await.expect("held");
+        sqlx::query("DELETE FROM movie_files WHERE id = ?1")
+            .bind(held.id)
+            .execute(storage.pool().write())
+            .await
+            .expect("the operator keeps the file and deletes its row meanwhile");
+
+        let refused = repo
+            .record_import(NewMovieImport {
+                file: sample(movie_id, name),
+                replaced: &[other.clone(), held],
+                is_upgrade: false,
+                detail: None,
+                monitors_movie: false,
+                settled: &[],
+            })
+            .await;
+
+        assert!(
+            matches!(refused, Err(StorageError::AlreadyExists(_))),
+            "the name now holds a file that is not the movie's: {refused:?}",
+        );
+        assert_eq!(
+            (vec![other], Vec::new()),
+            (
+                repo.by_movie(movie_id).await.expect("files"),
+                recorded_history(&storage, movie_id).await
+            ),
+            "nothing is recorded and the other held file keeps its row",
         );
     }
 
@@ -1440,6 +1492,7 @@ mod test {
             .record_import(NewMovieImport {
                 file: landed.clone(),
                 replaced: &held,
+                is_upgrade: true,
                 detail: Some(landed.path.clone()),
                 monitors_movie: false,
                 settled: &settled,

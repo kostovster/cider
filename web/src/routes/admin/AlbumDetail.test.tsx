@@ -21,6 +21,7 @@ import {
   makeAlbumPageMockup,
   makeQueueItem,
   makeReleaseSearch,
+  makeReleaseView,
   makeSearchMissingView as tally,
 } from "@/test/fixtures";
 import { cellTexts, renderMusicInShell, stubDesktop } from "@/test/music";
@@ -299,13 +300,13 @@ describe("AlbumDetail tracks", () => {
     expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
   });
 
-  it("Find releases opens a dialog named Releases over '<album> · <artist>'", async () => {
+  it("Find releases opens a dialog named Releases over '<album> · <artist>', replacing nothing", async () => {
     stubDesktop();
     const user = userEvent.setup();
     serveAlbum();
     server.use(
       http.post(`/api/artists/1/albums/${ALBUM.id}/search`, () =>
-        HttpResponse.json(makeReleaseSearch([])),
+        HttpResponse.json(makeReleaseSearch([makeReleaseView()])),
       ),
       http.get("/api/artists/1", () =>
         HttpResponse.json({ ...MOCKUP.detail, artist: { quality_profile_id: 1 } }),
@@ -321,6 +322,8 @@ describe("AlbumDetail tracks", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
+    await within(dialog).findByText("1 release");
+    expect(within(dialog).queryByText(/replace/)).toBeNull();
   });
 
   it("deletes one track's file from its row's menu", async () => {

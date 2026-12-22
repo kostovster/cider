@@ -146,6 +146,8 @@ export interface ReleasePickerProps {
    * where opening the picker already asks for the search.
    */
   autoSearch?: boolean;
+  /** What a pick does to the files the title holds, said above the results; none for a title with none. */
+  replaces?: string | undefined;
   /** Shows the free-text, category and indexer controls of a `query` target. */
   showQueryControls?: boolean;
   onQueryChange?: (next: { text: string; category?: string; indexers?: string[] }) => void;
@@ -154,6 +156,7 @@ export interface ReleasePickerProps {
 export function ReleasePicker({
   target,
   autoSearch = false,
+  replaces,
   showQueryControls = false,
   onQueryChange,
 }: ReleasePickerProps) {
@@ -184,7 +187,7 @@ export function ReleasePicker({
       {target.kind === "query" && showQueryControls ? (
         <QueryControls target={target} {...(onQueryChange ? { onChange: onQueryChange } : {})} />
       ) : null}
-      <ReleaseResults target={target} query={search} enabled={enabled} />
+      <ReleaseResults target={target} query={search} enabled={enabled} replaces={replaces} />
     </div>
   );
 }
@@ -196,6 +199,7 @@ interface ReleasePickerDialogProps {
   subject: string;
   // The title's quality profile, named with what it wants on the desktop.
   profileId?: number;
+  replaces?: string | undefined;
   onClose: () => void;
 }
 
@@ -207,6 +211,7 @@ export function ReleasePickerDialog({
   target,
   subject,
   profileId,
+  replaces,
   onClose,
 }: ReleasePickerDialogProps) {
   const layout = useLayout();
@@ -216,7 +221,7 @@ export function ReleasePickerDialog({
   });
   const profile = profiles.data?.find((p) => p.id === profileId);
   const open = target !== null;
-  const picker = target ? <ReleasePicker target={target} autoSearch /> : null;
+  const picker = target ? <ReleasePicker target={target} autoSearch replaces={replaces} /> : null;
 
   return (
     <Dialog
@@ -409,10 +414,12 @@ function ReleaseResults({
   target,
   query,
   enabled,
+  replaces,
 }: {
   target: ReleaseTarget;
   query: ReturnType<typeof useQuery<ReleaseSearchView, unknown>>;
   enabled: boolean;
+  replaces: string | undefined;
 }) {
   const layout = useLayout();
   const outcome = query.data;
@@ -510,6 +517,9 @@ function ReleaseResults({
             ) : (
               <span className="text-small text-muted-foreground">{ORDER_CAPTION}</span>
             )}
+            {replaces ? (
+              <p className="w-full text-small text-muted-foreground">{replaces}</p>
+            ) : null}
           </div>
           <ul
             aria-label="Releases"

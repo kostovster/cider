@@ -5,7 +5,7 @@ use std::path::Path;
 use cider_common::settings_validation::EgressPolicy;
 use cider_core::{EpisodeHistoryKind, GrabStatus};
 use cider_search::AdapterCache;
-use cider_storage::{GrabTarget, NewEpisodeHistory, NewGrab, Storage};
+use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab, Storage};
 use cider_test_support::mocks::{sabnzbd_capture, sabnzbd_client_row, sabnzbd_mock_serving};
 use jiff::Timestamp;
 use serde_json::json;
@@ -80,6 +80,7 @@ impl DeadPosts {
                 external_id: Some(handle(job)),
                 target: None,
                 media_target: Some(target),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: now.as_second(),
             })

@@ -531,7 +531,7 @@ mod test {
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, Health};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{DownloadClientRecord, NewDownloadClient, NewGrab, Storage};
+    use cider_storage::{DownloadClientRecord, GrabbedBy, NewDownloadClient, NewGrab, Storage};
     use wiremock::matchers::{body_string_contains, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1168,6 +1168,7 @@ mod test {
                 external_id: Some(external_id.to_owned()),
                 target: None,
                 media_target: None,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 1,
             })

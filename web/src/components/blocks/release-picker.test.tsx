@@ -1003,6 +1003,27 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     ]);
   });
 
+  it.each(["phone", "desktop"])("says what a pick replaces above the results: %s", async (at) => {
+    stubSeason();
+    if (at === "desktop") {
+      stubDesktop();
+    }
+    renderWithProviders(
+      <ReleasePickerDialog
+        target={{ kind: "season", seriesId: 1, seasonNumber: 1 }}
+        subject="MobLand · season 1 packs"
+        replaces="A pack you pick replaces your files."
+        onClose={() => {}}
+      />,
+    );
+
+    const line = await screen.findByText("A pack you pick replaces your files.");
+    expect(
+      line.compareDocumentPosition(screen.getByRole("list", { name: "Releases" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("lays each release out as a card on the phone, with a 44 px Grab", async () => {
     stubSeason();
     renderSeason();

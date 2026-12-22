@@ -8,7 +8,7 @@ use cider_core::{
 };
 use cider_storage::repo::{NewAlbum, NewArtist};
 use cider_storage::test_util::{TestStorage, at, storage};
-use cider_storage::{GrabTarget, NewGrab, NewQualityProfile, NewRootFolder, Storage};
+use cider_storage::{GrabTarget, GrabbedBy, NewGrab, NewQualityProfile, NewRootFolder, Storage};
 
 async fn album_in_library(storage: &Storage) -> i64 {
     let root = storage
@@ -94,6 +94,7 @@ async fn a_hand_import_of_a_held_download_is_counted_in_the_imported_total() {
                 kind: GrabTargetKind::Album,
                 id: album_id,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 10,
         })

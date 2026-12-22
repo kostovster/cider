@@ -11,8 +11,8 @@ use cider_core::{
 use jiff::Timestamp;
 
 use crate::repo::{
-    NewArtist, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewQualityProfile, NewRootFolder,
-    NewSeries, NewTrackFile,
+    GrabbedBy, NewArtist, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewQualityProfile,
+    NewRootFolder, NewSeries, NewTrackFile,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{NewDownloadClient, NewIndexer};
@@ -183,6 +183,7 @@ pub fn new_grab(release_id: &str, title: &str, grabbed_at: i64) -> NewGrab {
         external_id: None,
         target: None,
         media_target: None,
+        by: GrabbedBy::Cider,
         status: GrabStatus::Grabbed,
         grabbed_at,
     }

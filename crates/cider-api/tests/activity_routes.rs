@@ -11,8 +11,8 @@ use cider_core::{
 };
 use cider_storage::test_util::{TestStorage, storage};
 use cider_storage::{
-    NewEpisode, NewEpisodeHistory, NewGrab, NewQualityProfile, NewRootFolder, NewSeason, NewSeries,
-    Storage,
+    GrabbedBy, NewEpisode, NewEpisodeHistory, NewGrab, NewQualityProfile, NewRootFolder, NewSeason,
+    NewSeries, Storage,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -50,6 +50,7 @@ impl Harness {
                 external_id: None,
                 target: None,
                 media_target: None,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: at,
             })

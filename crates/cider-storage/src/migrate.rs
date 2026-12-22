@@ -5132,8 +5132,7 @@ mod test {
             "a settle event lands"
         );
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117 and 0116 steps, its first seventy-two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..72]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(116)).await;
         let rolled_back = (
             applied_versions(&pool).await.contains(&116),
             schema_objects(&pool).await,
@@ -5170,8 +5169,7 @@ mod test {
         let searched = last_searched(&pool).await;
         run(&pool).await.expect("0113 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114 and 0113 steps, its first ninety-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..95]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(113)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -5299,8 +5297,7 @@ mod test {
         let children = movie_children(&pool).await;
         run(&pool).await.expect("0114 and 0115 apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115 and 0114 steps, its first eighty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..86]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(114)).await;
         let availability: Vec<String> =
             sqlx::query_scalar("SELECT availability_min FROM movies ORDER BY id")
                 .fetch_all(pool.read())
@@ -5467,8 +5464,14 @@ mod test {
             .take_while(|line| *line != "COMMIT;")
     }
 
-    fn soft_rollback_steps() -> Vec<&'static str> {
+    // The recipe's statements that undo migration `oldest` and every newer one.
+    fn soft_rollback_through(oldest: u32) -> Vec<&'static str> {
         soft_rollback_lines()
+            .take_while(|line| {
+                line.strip_prefix("-- ")
+                    .and_then(|heading| heading.parse::<u32>().ok())
+                    .is_none_or(|version| oldest <= version)
+            })
             .filter(|line| !line.starts_with("--"))
             .collect()
     }
@@ -5589,17 +5592,16 @@ mod test {
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = music_last_resort_pool(&dir).await;
         let pre_last_resort_schema = schema_objects(&pool).await;
-        run(&pool).await.expect("0100 to 0131 apply");
+        run(&pool).await.expect("0100 to 0132 apply");
         let profiles = profile_rows(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102, 0101 and 0100 steps, all one hundred and thirty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()).await;
+        run_soft_rollback(&pool, &soft_rollback_through(100)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
             profile_rows(&pool).await,
         );
-        run(&pool).await.expect("0100 to 0131 apply again");
+        run(&pool).await.expect("0100 to 0132 apply again");
 
         assert_eq!(
             (
@@ -5743,8 +5745,7 @@ mod test {
         .await
         .expect("every review row takes a refusal");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102 and 0101 steps, its first one hundred and thirty-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..135]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(101)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -5840,8 +5841,7 @@ mod test {
         let before = item_rows(&pool).await;
         run(&pool).await.expect("0102 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103 and 0102 steps, its first one hundred and thirty-two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..132]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(102)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -5877,8 +5877,7 @@ mod test {
         let pre_drop_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0103 and 0104 apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104 and 0103 steps, its first one hundred and twenty-nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..129]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(103)).await;
         let seed: Vec<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT id, default_token_expiry_secs, updated_at FROM calendar_settings",
         )
@@ -6044,8 +6043,7 @@ mod test {
         .await
         .expect("remember a deleted release group");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105 and 0104 steps, its first one hundred and twenty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..126]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(104)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6210,8 +6208,7 @@ mod test {
         let pre_seasons_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0105 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106 and 0105 steps, its first one hundred and twenty-two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..122]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(105)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6318,8 +6315,7 @@ mod test {
         run(&pool).await.expect("0106 applies");
         let noted = deleted_release_titles(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107 and 0106 steps, its first one hundred and twenty-one.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..121]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(106)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6418,8 +6414,7 @@ mod test {
         let grabs = grab_indexer_rows(&pool).await;
         run(&pool).await.expect("0107 and 0108 apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108 and 0107 steps, its first one hundred and twenty.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..120]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(107)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6495,8 +6490,7 @@ mod test {
             .await
             .expect("a root folder's copies are accepted");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109 and 0108 steps, its first one hundred and eighteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..118]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(108)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6565,8 +6559,7 @@ mod test {
         let pre_drop_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0109 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110 and 0109 steps, its first one hundred and sixteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..116]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(109)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6767,8 +6760,7 @@ mod test {
         let pairs = target_pairs(&pool).await;
         run(&pool).await.expect("0110 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111 and 0110 steps, its first one hundred and thirteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..113]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(110)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6922,8 +6914,7 @@ mod test {
         let kept = (review_rows(&pool).await, refusal_pairs(&pool).await);
         run(&pool).await.expect("0111 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112 and 0111 steps, its first ninety-nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..99]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(111)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7005,8 +6996,7 @@ mod test {
             .await
             .expect("every row is judged");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113 and 0112 steps, its first ninety-seven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..97]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(112)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7096,8 +7086,7 @@ mod test {
             .expect("an indexer is throttled");
         run(&pool).await.expect("0116 to the newest apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116 and 0115 steps, its first seventy-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..76]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(115)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7205,8 +7194,7 @@ mod test {
             .expect("the group is merged");
         let groups = deleted_groups(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118 and 0117 steps, its first forty-eight.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..48]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(117)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7316,8 +7304,7 @@ mod test {
         run(&pool).await.expect("0118 applies");
         let reopened = review_states(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119 and 0118 steps, its first forty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..46]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(118)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7491,8 +7478,7 @@ mod test {
             .await
             .expect("the refusal names a track");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..45]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(119)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7535,8 +7521,7 @@ mod test {
         cover(&pool, 2, 2).await;
         let rollback_started = unix_now();
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..45]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(119)).await;
         let grabs: Vec<(i64, String, Option<String>, Option<i64>)> = sqlx::query_as(
             "SELECT id, status, failure_reason, finished_at FROM grab_history ORDER BY id",
         )
@@ -7684,8 +7669,7 @@ mod test {
         let cleared = review_states(&pool).await;
         let groups = deleted_groups(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121 and 0120 steps, its first thirty-nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..39]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(120)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7864,8 +7848,7 @@ mod test {
                 .expect("an outcome 0121 admits is recorded");
         }
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122 and 0121 steps, its first thirty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..36]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(121)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8348,8 +8331,7 @@ mod test {
             .await
             .expect("a form login");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123 and 0122 steps, its first twenty-seven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..27]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(122)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8459,8 +8441,7 @@ mod test {
             .expect("a search outcome is stored");
         }
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124 and 0123 steps, its first twenty-one.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..21]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(123)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8592,8 +8573,7 @@ mod test {
         run(&pool).await.expect("0124 applies");
         seed(&pool, &SEED_TWO_SERIES).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125 and 0124 steps, its first seventeen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..17]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(124)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8762,8 +8742,7 @@ mod test {
         let albums_only = default_profile_id(&pool).await;
         let flags = album_flags(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126 and 0125 steps, its first fifteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..15]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(125)).await;
         let row: (String, String, String) = sqlx::query_as(
             "SELECT name, kind, allowed_release_types FROM metadata_profiles WHERE id = ?1",
         )
@@ -8856,8 +8835,7 @@ mod test {
         run(&pool).await.expect("0126 applies");
         let bare = movie_qualities(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127 and 0126 steps, its first eleven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..11]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(126)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8933,8 +8911,7 @@ mod test {
             .await
             .expect("the failed grab asks for a retry");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128 and 0127 steps, its first nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..9]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(127)).await;
         let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
         run(&pool).await.expect("0127 applies again");
 
@@ -9026,8 +9003,7 @@ mod test {
             .await
             .expect("the re-check marks the bootleg left out");
 
-        // The rollback recipe's 0131, 0130, 0129 and 0128 steps, its first seven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..7]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(128)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -9186,8 +9162,7 @@ mod test {
         let filled = file_qualities(&pool).await;
         let filled_versions = applied_versions(&pool).await;
 
-        // The rollback recipe's 0131, 0130 and 0129 steps, its first five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..5]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(129)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -9195,16 +9170,16 @@ mod test {
         );
         run(&pool).await.expect("0129 applies again");
 
-        let through_0131: Vec<i64> = (1..=PRE_ADOPTED_QUALITY_VERSION + 3).collect();
+        let through_0132: Vec<i64> = (1..=PRE_ADOPTED_QUALITY_VERSION + 4).collect();
         assert_eq!(
             (
-                through_0131.clone(),
+                through_0132.clone(),
                 (
                     (1..=PRE_ADOPTED_QUALITY_VERSION).collect::<Vec<_>>(),
                     pre_fill_schema,
                     filled.clone(),
                 ),
-                (through_0131, filled),
+                (through_0132, filled),
             ),
             (
                 filled_versions,
@@ -9305,8 +9280,7 @@ mod test {
         run(&pool).await.expect("0130 applies");
         seed(&pool, &SEED_THEIR_FOLDERS).await;
 
-        // The rollback recipe's 0131 and 0130 steps, its first four.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..4]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(130)).await;
         let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
         let kept = expectations(&pool).await;
         run(&pool).await.expect("0130 applies again");
@@ -9416,8 +9390,7 @@ mod test {
             .expect("the operator chooses any two");
         let policy = cleanup_policy(&pool).await;
 
-        // The rollback recipe's 0131 steps, its first two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..2]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(131)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -9430,6 +9403,79 @@ mod test {
             (rolled_back, quorum_rule(&pool).await),
             "the rollback leaves the versions and schema 0130 left and the whole policy, and a \
              redeploy reads at least half again",
+        );
+        pool.close().await;
+    }
+
+    const PRE_PICKED_BY_HAND_VERSION: i64 = 131;
+
+    async fn picked_by_hand(pool: &Pool) -> Vec<(i64, i64)> {
+        sqlx::query_as("SELECT id, picked_by_hand FROM grab_history ORDER BY id")
+            .fetch_all(pool.read())
+            .await
+            .expect("the grabs read")
+    }
+
+    #[tokio::test]
+    async fn s2_0132_an_older_grab_is_not_picked_by_hand() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        apply_through_version(&pool, PRE_PICKED_BY_HAND_VERSION).await;
+        seed(&pool, &SEED_AN_OPEN_AND_A_FAILED_GRAB).await;
+
+        run(&pool).await.expect("0132 applies");
+        let third_value = sqlx::query("UPDATE grab_history SET picked_by_hand = 2")
+            .execute(pool.write())
+            .await;
+        let an_episode_of_no_pick = sqlx::query("UPDATE grab_history SET picked_episode_id = 1")
+            .execute(pool.write())
+            .await;
+
+        assert_eq!(
+            (vec![(1, 0), (2, 0)], true, true),
+            (
+                picked_by_hand(&pool).await,
+                third_value.is_err(),
+                an_episode_of_no_pick.is_err_and(|err| err.to_string().contains("CHECK")),
+            ),
+            "a grab stored before the upgrade, one still downloading included, keeps the rule it \
+             was grabbed under; the mark takes only a yes or a no, and only a pick names an episode",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn s2_0132_soft_rollback_keeps_every_grab_and_drops_who_picked_it() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        apply_through_version(&pool, PRE_PICKED_BY_HAND_VERSION).await;
+        let pre_pick_schema = schema_objects(&pool).await;
+        seed(&pool, &SEED_AN_OPEN_AND_A_FAILED_GRAB).await;
+        run(&pool).await.expect("0132 applies");
+        sqlx::query("UPDATE grab_history SET picked_by_hand = 1 WHERE id = 1")
+            .execute(pool.write())
+            .await
+            .expect("the operator picked the open grab");
+
+        run_soft_rollback(&pool, &soft_rollback_through(132)).await;
+        let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
+        run(&pool).await.expect("0132 applies again");
+
+        assert_eq!(
+            (
+                (
+                    (1..=PRE_PICKED_BY_HAND_VERSION).collect::<Vec<_>>(),
+                    pre_pick_schema,
+                ),
+                vec![(1, 0), (2, 0)],
+            ),
+            (rolled_back, picked_by_hand(&pool).await),
+            "the rollback leaves versions 1 to 131, the 0131 schema and both grabs, and after a \
+             redeploy neither reads as picked",
         );
         pool.close().await;
     }

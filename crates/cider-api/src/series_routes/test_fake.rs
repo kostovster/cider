@@ -43,7 +43,7 @@ pub struct FakeSeriesLibrary {
     last_search_scope: Mutex<Option<SearchScope>>,
     calendar: Mutex<Vec<CalendarEntry>>,
     last_calendar: Mutex<Option<CalendarCall>>,
-    grabbed: Mutex<Vec<(i64, GrabRelease)>>,
+    grabbed: Mutex<Vec<(i64, Option<i64>, GrabRelease)>>,
     grab_refusal: Mutex<Option<String>>,
     copy_downloading: Mutex<bool>,
     refresh_counts: Mutex<(u32, u32)>,
@@ -170,7 +170,7 @@ impl FakeSeriesLibrary {
         *self.copy_downloading.lock().expect("lock") = true;
         self
     }
-    pub fn grabbed(&self) -> Vec<(i64, GrabRelease)> {
+    pub fn grabbed(&self) -> Vec<(i64, Option<i64>, GrabRelease)> {
         self.grabbed.lock().expect("lock").clone()
     }
     pub fn last_add(&self) -> Option<AddSeries> {
@@ -374,6 +374,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
     async fn grab(
         &self,
         series_id: i64,
+        episode_id: Option<i64>,
         release: &GrabRelease,
         _now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
@@ -389,7 +390,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
                 self.grabbed
                     .lock()
                     .expect("lock")
-                    .push((series_id, release.clone()));
+                    .push((series_id, episode_id, release.clone()));
                 Ok(Some(format!("handle-{}", release.release_id)))
             }
             None => Ok(None),

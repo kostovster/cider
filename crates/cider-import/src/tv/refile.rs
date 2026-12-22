@@ -531,8 +531,8 @@ mod test {
     };
     use cider_storage::test_util::{TestStorage, at, storage};
     use cider_storage::{
-        ActivitySubject, AutoUnmonitorReason, GrabTarget, NewEpisode, NewEpisodeFile, NewGrab,
-        NewQualityProfile, NewRootFolder, NewSeason, NewSeries, Storage,
+        ActivitySubject, AutoUnmonitorReason, GrabTarget, GrabbedBy, NewEpisode, NewEpisodeFile,
+        NewGrab, NewQualityProfile, NewRootFolder, NewSeason, NewSeries, Storage,
     };
     use tempfile::TempDir;
 
@@ -763,6 +763,7 @@ mod test {
                     kind: GrabTargetKind::Series,
                     id: series_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: 2_000,
             })

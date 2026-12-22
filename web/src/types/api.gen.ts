@@ -1734,7 +1734,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.
-         * @description Searches and grabs as the background movie search does (not the interactive
+         * @description Searches and grabs as the background movie search does, a better copy of a
+         *     movie holding a file below its profile's cutoff included (not the interactive
          *     search, which returns a ranked picker), returning the run tally.
          */
         post: operations["search_movie_missing"];
@@ -2434,8 +2435,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.
-         * @description The grab targets the series (the import loop claims TV downloads by series);
-         *     the episode segment only selects which search the chosen release came from.
+         * @description The grab targets the series and names the episode as the one picked, so its
+         *     import always replaces the files that episode held before.
          */
         post: operations["grab_episode"];
         delete?: never;
@@ -6744,7 +6745,8 @@ export interface components {
         SearchMissingView: {
             /**
              * Format: int32
-             * @description Monitored, file-less children examined.
+             * @description Searches run: one per wanted child, or, for a movie, the movie itself,
+             *     wanted for a file or for a better copy.
              */
             considered: number;
             /**
@@ -13820,6 +13822,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SeriesGrabAck"];
                 };
+            };
+            /** @description The episode is not of this series */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No such series */
             404: {

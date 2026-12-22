@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   release_id,\n                   title,\n                   indexer AS \"indexer?: String\",\n                   download_client AS \"download_client!: i64\",\n                   external_id AS \"external_id?: String\",\n                   target AS \"target?: String\",\n                   movie_id AS \"movie_id?: i64\",\n                   series_id AS \"series_id?: i64\",\n                   album_id AS \"album_id?: i64\",\n                   status,\n                   grabbed_at AS \"grabbed_at!: i64\",\n                   last_progress_at AS \"last_progress_at?: i64\",\n                   last_waiting_at AS \"last_waiting_at?: i64\",\n                   failure_reason AS \"failure_reason?: String\"\n               FROM grab_history\n               WHERE id IN (\n                   SELECT grab_id FROM episode_history\n                   WHERE episode_id = ?1 AND grab_id IS NOT NULL\n               )\n               ORDER BY grabbed_at DESC, id DESC",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   release_id,\n                   title,\n                   indexer AS \"indexer?: String\",\n                   download_client AS \"download_client!: i64\",\n                   external_id AS \"external_id?: String\",\n                   target AS \"target?: String\",\n                   movie_id AS \"movie_id?: i64\",\n                   series_id AS \"series_id?: i64\",\n                   album_id AS \"album_id?: i64\",\n                   picked_by_hand AS \"picked_by_hand!: bool\",\n                   picked_episode_id AS \"picked_episode_id?: i64\",\n                   status,\n                   grabbed_at AS \"grabbed_at!: i64\",\n                   last_progress_at AS \"last_progress_at?: i64\",\n                   last_waiting_at AS \"last_waiting_at?: i64\",\n                   failure_reason AS \"failure_reason?: String\"\n               FROM grab_history\n               WHERE id IN (\n                   SELECT grab_id FROM episode_history\n                   WHERE episode_id = ?1 AND grab_id IS NOT NULL\n               )\n               ORDER BY grabbed_at DESC, id DESC",
   "describe": {
     "columns": [
       {
@@ -114,8 +114,30 @@
         }
       },
       {
-        "name": "status",
+        "name": "picked_by_hand!: bool",
         "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "picked_by_hand"
+          }
+        }
+      },
+      {
+        "name": "picked_episode_id?: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "picked_episode_id"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +148,7 @@
       },
       {
         "name": "grabbed_at!: i64",
-        "ordinal": 11,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "last_progress_at?: i64",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +170,7 @@
       },
       {
         "name": "last_waiting_at?: i64",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +181,7 @@
       },
       {
         "name": "failure_reason?: String",
-        "ordinal": 14,
+        "ordinal": 16,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -184,11 +206,13 @@
       true,
       true,
       false,
+      true,
+      false,
       false,
       true,
       true,
       true
     ]
   },
-  "hash": "4243db7804eb67cbff0cf37d01320917bcd2fd615233dc405e4bafa99ca730c6"
+  "hash": "496bd4ae9aedb23d6166e82fbffeb4ecc623e21d14a42622fc59d85d6bb3ea19"
 }

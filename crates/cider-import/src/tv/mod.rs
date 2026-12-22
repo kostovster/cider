@@ -17,6 +17,7 @@
 //!
 //! All `std::fs` mutation is delegated to the [`crate::fs`] module.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -34,8 +35,7 @@ use cider_events::{
 use cider_mediaserver::LibraryNotifier;
 use cider_parser::{EpisodeName, EpisodeNumbers, parse};
 use cider_storage::{
-    CopySettled, EpisodeFailure, HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport,
-    RecordedEpisodeImport, Storage,
+    EpisodeFailure, EpisodeUnlink, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, Storage,
 };
 
 use crate::AdoptionLock;
@@ -47,6 +47,7 @@ use crate::place::Destination;
 use crate::reference;
 use crate::settle;
 use crate::settle::video::{self, EpisodeClaim, EpisodeCopies};
+use crate::weigh::{Arrival, Held, Pick, Supersession, Weighed};
 
 // A module, not re-exported items: its path names the boot pass apart from the import (`tv::refile::run`).
 pub mod refile;
@@ -81,7 +82,8 @@ pub struct SeriesGrab {
 /// [`TvImportOutcome::NoEpisodeInRelease`] for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TvImportOutcome {
-    /// A fresh file landed and was attached to its episode(s).
+    /// A file landed and was attached to its episode(s) and is no upgrade: a
+    /// fresh one, or an operator's pick the upgrade gate would have refused.
     Imported {
         /// The stored episode-file row.
         file: EpisodeFile,
@@ -284,8 +286,8 @@ impl<'a> TvImportPipeline<'a> {
         self
     }
 
-    /// Import every video file of the finished download `client` lists as
-    /// `external_id` and return the per-file outcomes in directory order;
+    /// Import every video of the finished download `client` lists as
+    /// `external_id`, largest first, and return their outcomes in that order;
     /// `grab` is the series grab it came from, `None` when untargeted.
     ///
     /// # Errors
@@ -320,7 +322,7 @@ impl<'a> TvImportPipeline<'a> {
             });
         }
         let mut outcomes = Vec::with_capacity(files.len());
-        for source in files {
+        for source in largest_first(files).await? {
             // Per-file isolation: a file whose parsed `SxxEyy` resolves no
             // episode row is a per-file skip, not a whole-download abort — the
             // other files in a pack still import, and the row-less file surfaces
@@ -360,7 +362,6 @@ impl<'a> TvImportPipeline<'a> {
         download_name: Option<&EpisodeName>,
         now: Timestamp,
     ) -> Result<TvImportOutcome, ImportError> {
-        let grab_id = grab.map(|grab| grab.grab_id);
         let stem = landing::file_stem_lossy(source);
         let Some(written) = cider_parser::episode_name_of(&stem) else {
             return Ok(TvImportOutcome::NoEpisodeInRelease { release: stem });
@@ -426,7 +427,7 @@ impl<'a> TvImportPipeline<'a> {
             source,
             quality,
             scheme: &scheme,
-            grab_id,
+            grab,
             now,
         };
         // The media servers are asked to rescan once the turn is over.
@@ -451,40 +452,106 @@ impl<'a> TvImportPipeline<'a> {
             arriving.scheme,
         )
         .await?;
-        let arrival = Arrival {
+        let pick = match arriving.grab {
+            Some(grab) => {
+                let covered = grab.covered_episode_ids.clone();
+                Pick::read(self.storage, Some(grab.grab_id), covered).await?
+            }
+            None => None,
+        };
+        let held: Vec<Held<EpisodeFile>> =
+            video::held_outside_extras(self.storage, arriving.episode_ids)
+                .await?
+                .into_iter()
+                .map(|held| Held {
+                    row: held.file,
+                    leaves: held.episodes,
+                })
+                .collect();
+        let unfinished =
+            landing::unfinished(pick.as_ref(), &held, arriving.source, &destination).await?;
+        let Weighed {
+            refusal,
+            supersession,
+        } = Arrival {
             quality: arriving.quality,
-            profile,
-            held: video::held_outside_extras(self.storage, arriving.episode_ids).await?,
-            episodes: arriving.episode_ids.iter().copied().collect(),
-        };
-        let at_destination = if fs::exists(&destination).await? {
-            Some(self.collision(&arriving.collision(&destination)).await?)
-        } else {
-            None
-        };
-        match (at_destination, arrival.refusal()) {
-            (Some(AtDestination::Settled(outcome)), _) => Ok(Landed::Settled(outcome)),
-            (Some(AtDestination::TakeOver), refusal) => {
-                // A file a stopped pass placed that the gate now refuses is
-                // recorded beside the held files, replacing none.
-                let supersession = match refusal {
-                    Some(_refusal) => arrival.beside_held(),
-                    None => arrival.supersession(),
-                };
-                self.record_landed(&arriving.request(&destination, &supersession))
-                    .await
-                    .map(Landed::Recorded)
-            }
-            (None, Some(refusal)) => Ok(Landed::Settled(TvImportOutcome::NotAnUpgrade {
-                source: arriving.source.display().to_string(),
-                reason: refusal.into(),
-            })),
-            (None, None) => {
-                let supersession = arrival.supersession();
-                self.land_file(&arriving.request(&destination, &supersession))
-                    .await
-            }
+            profile: &profile,
+            held,
+            leaves: arriving.episode_ids.iter().copied().collect(),
+            pick: pick.as_ref(),
         }
+        .weigh();
+        // To a copy cider chose, a taken name is a conflict.
+        let takes_its_name = pick.is_some() && supersession.replaces(&destination);
+        let request = arriving.request(&destination, &supersession);
+        let at_destination = match unfinished {
+            Some(recorded) => AtDestination::Unfinished(recorded),
+            None => {
+                self.at_destination(arriving, &destination, takes_its_name)
+                    .await?
+            }
+        };
+        match (at_destination, refusal) {
+            (AtDestination::Unfinished(recorded), _) => self.finish(&request, recorded).await,
+            (AtDestination::ReplacedFile, _) => self.land_over(&request).await,
+            (AtDestination::Collided(Collided::Settled(outcome)), _) => {
+                Ok(Landed::Settled(outcome))
+            }
+            // A file a stopped pass placed that is refused now is recorded
+            // beside the held files, replacing none.
+            (AtDestination::Collided(Collided::TakeOver), _) => {
+                self.record_landed(&request).await.map(Landed::Recorded)
+            }
+            (AtDestination::Free, Some(refusal)) => {
+                Ok(Landed::Settled(TvImportOutcome::NotAnUpgrade {
+                    source: arriving.source.display().to_string(),
+                    reason: refusal.into(),
+                }))
+            }
+            (AtDestination::Free, None) => self.land_file(&request).await,
+        }
+    }
+
+    async fn at_destination(
+        &self,
+        arriving: &Arriving<'_>,
+        destination: &Path,
+        takes_its_name: bool,
+    ) -> Result<AtDestination, ImportError> {
+        if !fs::exists(destination).await? {
+            Ok(AtDestination::Free)
+        } else if takes_its_name
+            && DestinationRecord::Ours
+                .judge(arriving.source, destination)
+                .await?
+                == CollisionVerdict::Conflict
+        {
+            Ok(AtDestination::ReplacedFile)
+        } else {
+            self.collision(&arriving.collision(destination))
+                .await
+                .map(AtDestination::Collided)
+        }
+    }
+
+    // Its record is already written and its rename is all that is left.
+    async fn finish(
+        &self,
+        request: &LandRequest<'_>,
+        recorded: EpisodeFile,
+    ) -> Result<Landed, ImportError> {
+        let file = landing::land_over(
+            self.storage,
+            MediaType::Tv,
+            request.source,
+            request.destination,
+            |_size_bytes| std::future::ready(Ok(recorded)),
+        )
+        .await?;
+        Ok(Landed::Recorded(Recorded {
+            file,
+            landed_as: LandedAs::Imported,
+        }))
     }
 
     async fn announce(&self, arriving: &Arriving<'_>, landed: Landed) -> TvImportOutcome {
@@ -528,10 +595,8 @@ impl<'a> TvImportPipeline<'a> {
                     now: request.now,
                 };
                 match self.collision(&collision).await? {
-                    AtDestination::Settled(outcome) => Ok(Landed::Settled(outcome)),
-                    AtDestination::TakeOver => {
-                        self.record_landed(request).await.map(Landed::Recorded)
-                    }
+                    Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
+                    Collided::TakeOver => self.record_landed(request).await.map(Landed::Recorded),
                 }
             }
             Err(err) => Err(ImportError::File(err)),
@@ -541,12 +606,39 @@ impl<'a> TvImportPipeline<'a> {
     async fn record_landed(&self, request: &LandRequest<'_>) -> Result<Recorded, ImportError> {
         let size_bytes = landing::file_size(request.destination).await?;
         let persisted = self.persist_import(request, size_bytes).await?;
-        let stored = persisted.file;
+        Ok(self.retire_superseded(request, persisted).await)
+    }
 
+    async fn land_over(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
+        let persisted = landing::land_over(
+            self.storage,
+            MediaType::Tv,
+            request.source,
+            request.destination,
+            |size_bytes| self.persist_import(request, size_bytes),
+        )
+        .await?;
+        Ok(Landed::Recorded(
+            self.retire_superseded(request, persisted).await,
+        ))
+    }
+
+    // The landed file already took the place of a superseded file at its own
+    // name.
+    async fn retire_superseded(
+        &self,
+        request: &LandRequest<'_>,
+        persisted: RecordedEpisodeImport,
+    ) -> Recorded {
         // A row removed while the upgrade copied (an operator delete keeping the
         // file) leaves its file alone: it is no longer the upgrade's. A file
         // only unlinked still backs another episode and is never deleted.
-        for previous in &request.supersession.superseded {
+        for previous in request
+            .supersession
+            .superseded
+            .iter()
+            .filter(|previous| Path::new(&previous.path) != request.destination)
+        {
             if persisted.removed_superseded_ids.contains(&previous.id) {
                 landing::delete_superseded(
                     self.storage,
@@ -571,10 +663,10 @@ impl<'a> TvImportPipeline<'a> {
         } else {
             LandedAs::Imported
         };
-        Ok(Recorded {
-            file: stored,
+        Recorded {
+            file: persisted.file,
             landed_as,
-        })
+        }
     }
 
     async fn persist_import(
@@ -583,6 +675,15 @@ impl<'a> TvImportPipeline<'a> {
         size_bytes: u64,
     ) -> Result<RecordedEpisodeImport, ImportError> {
         let settled = request.supersession.settled(request.destination);
+        let unlinked: Vec<EpisodeUnlink> = request
+            .supersession
+            .unlinked
+            .iter()
+            .map(|unlinked| EpisodeUnlink {
+                file: unlinked.row.clone(),
+                episodes: unlinked.leaves.clone(),
+            })
+            .collect();
         let import = NewEpisodeImport {
             file: NewEpisodeFile {
                 path: request.destination.display().to_string(),
@@ -593,9 +694,9 @@ impl<'a> TvImportPipeline<'a> {
                 grab_id: request.grab_id,
             },
             episode_ids: request.episode_ids,
-            replaced_episode_ids: &request.supersession.replaced_episode_ids,
+            upgraded_episode_ids: &request.supersession.upgraded,
             superseded: &request.supersession.superseded,
-            unlinked: &request.supersession.unlinked,
+            unlinked: &unlinked,
             monitors_landed: request.monitors_landed,
             settled: &settled,
         };
@@ -607,7 +708,7 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     // A destination is taken over only while no row of any title records it.
-    async fn collision(&self, collision: &Collision<'_>) -> Result<AtDestination, ImportError> {
+    async fn collision(&self, collision: &Collision<'_>) -> Result<Collided, ImportError> {
         let destination = collision.destination.display().to_string();
         let record = match self
             .path_record(&destination, collision.episode_ids)
@@ -626,11 +727,11 @@ impl<'a> TvImportPipeline<'a> {
                 .await?
             {
                 CollisionVerdict::AlreadyLanded => {
-                    AtDestination::Settled(TvImportOutcome::SkippedIdentical { path: destination })
+                    Collided::Settled(TvImportOutcome::SkippedIdentical { path: destination })
                 }
-                CollisionVerdict::AdoptInPlace => AtDestination::TakeOver,
+                CollisionVerdict::AdoptInPlace => Collided::TakeOver,
                 CollisionVerdict::Conflict => {
-                    AtDestination::Settled(self.record_conflict(collision).await?)
+                    Collided::Settled(self.record_conflict(collision).await?)
                 }
             },
         )
@@ -783,7 +884,7 @@ impl<'a> TvImportPipeline<'a> {
                         source: file,
                         destination: file,
                         quality: video::adopted_tier(file),
-                        supersession: &Supersession::default(),
+                        supersession: &Supersession::beside(Vec::new()),
                         grab_id: None,
                         monitors_landed: true,
                         now,
@@ -917,7 +1018,7 @@ struct LandRequest<'a> {
     source: &'a Path,
     destination: &'a Path,
     quality: QualityTier,
-    supersession: &'a Supersession,
+    supersession: &'a Supersession<EpisodeFile>,
     grab_id: Option<i64>,
     // Whether the transaction that records the file also monitors each episode it backs, the season holding it, and that season's episodes airing after `now`.
     monitors_landed: bool,
@@ -926,7 +1027,7 @@ struct LandRequest<'a> {
 
 impl LandRequest<'_> {
     fn is_upgrade(&self) -> bool {
-        !self.supersession.replaced_episode_ids.is_empty()
+        !self.supersession.upgraded.is_empty()
     }
 }
 
@@ -949,7 +1050,7 @@ struct Arriving<'a> {
     source: &'a Path,
     quality: QualityTier,
     scheme: &'a Path,
-    grab_id: Option<i64>,
+    grab: Option<&'a SeriesGrab>,
     now: Timestamp,
 }
 
@@ -969,7 +1070,7 @@ impl<'a> Arriving<'a> {
     const fn request(
         self,
         destination: &'a Path,
-        supersession: &'a Supersession,
+        supersession: &'a Supersession<EpisodeFile>,
     ) -> LandRequest<'a> {
         LandRequest {
             series: self.series,
@@ -980,7 +1081,10 @@ impl<'a> Arriving<'a> {
             destination,
             quality: self.quality,
             supersession,
-            grab_id: self.grab_id,
+            grab_id: match self.grab {
+                Some(grab) => Some(grab.grab_id),
+                None => None,
+            },
             monitors_landed: false,
             now: self.now,
         }
@@ -1006,78 +1110,19 @@ enum LandedAs {
 }
 
 enum AtDestination {
+    Free,
+    // A row an earlier pass recorded for the source and never renamed it onto.
+    Unfinished(EpisodeFile),
+    // A file the pick replaces, whose name the source takes.
+    ReplacedFile,
+    Collided(Collided),
+}
+
+enum Collided {
     Settled(TvImportOutcome),
     // An unrecorded file of the source's bytes holds the destination: the one
     // an earlier pass placed and never recorded.
     TakeOver,
-}
-
-// The files the landing's episodes hold outside any extras folder, read on the
-// adoption turn, each with every episode it backs.
-struct Arrival {
-    quality: QualityTier,
-    profile: QualityProfile,
-    held: Vec<HeldEpisodeFile>,
-    episodes: BTreeSet<i64>,
-}
-
-impl Arrival {
-    fn refusal(&self) -> Option<landing::RejectImport> {
-        landing::upgrade_decision(self.quality, video::held_tiers(&self.held), &self.profile)
-    }
-
-    fn beside_held(self) -> Supersession {
-        Supersession {
-            beside: self.held.into_iter().map(|held| held.file).collect(),
-            ..Supersession::default()
-        }
-    }
-
-    // The copy the gate admitted replaces every held file the profile ranks: a
-    // file backing only the landing's episodes goes, a file also backing
-    // another episode only loses its links to them.
-    fn supersession(self) -> Supersession {
-        let replacing = video::Replacing::of(self.held, &self.profile);
-        let previous_quality = replacing.previous_quality(&self.profile);
-        let replaced_episode_ids = replacing
-            .replaced
-            .iter()
-            .flat_map(|held| held.episodes.intersection(&self.episodes).copied())
-            .collect();
-        let (superseded, unlinked): (Vec<HeldEpisodeFile>, Vec<HeldEpisodeFile>) = replacing
-            .replaced
-            .into_iter()
-            .partition(|held| held.backs_only(&self.episodes));
-        Supersession {
-            superseded: superseded.into_iter().map(|held| held.file).collect(),
-            unlinked: unlinked.into_iter().map(|held| held.file).collect(),
-            replaced_episode_ids,
-            previous_quality,
-            beside: replacing.beside.into_iter().map(|held| held.file).collect(),
-        }
-    }
-}
-
-// What a landing changes beside its episodes' held files: the replaced files
-// backing only its episodes (deleted, row and file, once the new file lands),
-// the replaced files also backing another episode (unlinked from its episodes,
-// kept), the episodes whose history therefore reads upgraded and the best
-// replaced tier, and the held files it lands beside, which stay.
-#[derive(Default)]
-struct Supersession {
-    superseded: Vec<EpisodeFile>,
-    unlinked: Vec<EpisodeFile>,
-    replaced_episode_ids: BTreeSet<i64>,
-    previous_quality: Option<QualityTier>,
-    beside: Vec<EpisodeFile>,
-}
-
-impl Supersession {
-    // An unlinked file is still on disk and keeps its other episodes, so it
-    // has no copy_settled event.
-    fn settled(&self, destination: &Path) -> Vec<CopySettled> {
-        video::landing_events(destination, &self.superseded, &self.beside)
-    }
 }
 
 async fn follow_into_home(
@@ -1169,6 +1214,18 @@ async fn series_destination(
         None => Err(scheme.to_path_buf()),
     };
     destination.map_err(|overlong| landing::too_long(&overlong))
+}
+
+// A part, a commentary or a bloopers file named for an episode is smaller than the
+// episode, so it never takes the episode's place first. Files of one size keep
+// their order.
+async fn largest_first(files: Vec<PathBuf>) -> Result<Vec<PathBuf>, ImportError> {
+    let mut sized = Vec::with_capacity(files.len());
+    for file in files {
+        sized.push((landing::file_size(&file).await?, file));
+    }
+    sized.sort_by_key(|(size_bytes, _file)| Reverse(*size_bytes));
+    Ok(sized.into_iter().map(|(_size_bytes, file)| file).collect())
 }
 
 // Judged against no episode, a name is the episodes it numbers.
@@ -1328,7 +1385,7 @@ mod test {
                 supersession: &Supersession {
                     superseded: vec![superseded.clone()],
                     unlinked: Vec::new(),
-                    replaced_episode_ids: BTreeSet::from([episode.id]),
+                    upgraded: BTreeSet::from([episode.id]),
                     previous_quality: None,
                     beside: Vec::new(),
                 },

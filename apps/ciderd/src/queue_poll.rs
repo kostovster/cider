@@ -96,6 +96,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus};
     use cider_search::{QueueItemView, QueueStateView};
+    use cider_storage::GrabbedBy;
     use cider_storage::test_util::{TestStorage, storage};
     use std::collections::HashMap;
 
@@ -198,6 +199,7 @@ mod test {
             external_id: Some("shared-hash".to_owned()),
             target: None,
             media_target: None,
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 10,
         };
@@ -316,6 +318,7 @@ mod test {
                 external_id: Some(HASH.to_owned()),
                 target: None,
                 media_target: None,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 10,
             })

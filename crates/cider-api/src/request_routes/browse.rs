@@ -721,8 +721,8 @@ mod test {
     use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
     use cider_storage::test_util::{TestStorage, at, seed_title, storage};
     use cider_storage::{
-        GrabTarget, NewEpisode, NewGrab, NewMovie, NewQualityProfile, NewRequest, NewRootFolder,
-        NewSeason, NewSeries, Storage,
+        GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewMovie, NewQualityProfile, NewRequest,
+        NewRootFolder, NewSeason, NewSeries, Storage,
     };
     use jiff::{SignedDuration, Timestamp};
     use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -795,6 +795,7 @@ mod test {
                 external_id: Some(handle.to_owned()),
                 target: None,
                 media_target: Some(target),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 2,
             })

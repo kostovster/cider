@@ -139,8 +139,9 @@ pub use episode::{
     SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesListFacets, SeriesMonitoredCounts,
 };
 pub use episode_file::{
-    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, GrabbedEpisodeFile,
-    HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, SettledEpisodeCopy,
+    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, EpisodeUnlink,
+    GrabbedEpisodeFile, HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport,
+    SettledEpisodeCopy,
 };
 pub use episode_history::{
     EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,
@@ -148,8 +149,8 @@ pub use episode_history::{
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
-    GrabHistoryRepo, GrabOutcomes, GrabOutcomesByTarget, GrabRecord, GrabTarget, JudgedRelease,
-    NewGrab, OpenGrabTarget, RetryScope, StuckGrab,
+    GrabHistoryRepo, GrabOutcomes, GrabOutcomesByTarget, GrabRecord, GrabTarget, GrabbedBy,
+    JudgedRelease, NewGrab, OpenGrabTarget, RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
 pub use grab_track::{

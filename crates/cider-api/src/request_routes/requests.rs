@@ -423,7 +423,7 @@ mod test {
     };
     use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{GrabTarget, NewGrab};
+    use cider_storage::{GrabTarget, GrabbedBy, NewGrab};
     use std::sync::Arc;
     use tower::ServiceExt;
 
@@ -647,6 +647,7 @@ mod test {
                     kind: GrabTargetKind::Movie,
                     id: movie_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 2,
             })

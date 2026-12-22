@@ -7815,7 +7815,7 @@
         "description": "Wire view of a `SearchMissingSummary` — the `POST .../search-missing`\nresponse body across all three media types.",
         "properties": {
           "considered": {
-            "description": "Monitored, file-less children examined.",
+            "description": "Searches run: one per wanted child, or, for a movie, the movie itself,\nwanted for a file or for a better copy.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -15339,7 +15339,7 @@
     },
     "/api/movies/{id}/search-missing": {
       "post": {
-        "description": "Searches and grabs as the background movie search does (not the interactive\nsearch, which returns a ranked picker), returning the run tally.",
+        "description": "Searches and grabs as the background movie search does, a better copy of a\nmovie holding a file below its profile's cutoff included (not the interactive\nsearch, which returns a ranked picker), returning the run tally.",
         "operationId": "search_movie_missing",
         "parameters": [
           {
@@ -17267,7 +17267,7 @@
     },
     "/api/series/{id}/episodes/{episode_id}/grab": {
       "post": {
-        "description": "The grab targets the series (the import loop claims TV downloads by series);\nthe episode segment only selects which search the chosen release came from.",
+        "description": "The grab targets the series and names the episode as the one picked, so its\nimport always replaces the files that episode held before.",
         "operationId": "grab_episode",
         "parameters": [
           {
@@ -17311,6 +17311,9 @@
               }
             },
             "description": "Release grabbed"
+          },
+          "400": {
+            "description": "The episode is not of this series"
           },
           "404": {
             "description": "No such series"

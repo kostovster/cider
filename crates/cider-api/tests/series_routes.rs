@@ -1298,11 +1298,12 @@ async fn series_grab_pushes_release_and_returns_201_with_handle() {
     );
     let grabbed = library.grabbed();
     assert_eq!(1, grabbed.len(), "exactly one release grabbed");
-    let (target_id, release) = &grabbed[0];
-    // The recorded grab targets the series row (the import loop claims TV
-    // downloads by series → `GrabTargetKind::Series`, `target_id = series id`).
-    assert_eq!(1, *target_id, "grab targets the series id");
-    assert_eq!("rid", release.release_id);
+    let (series_id, episode_id, release) = &grabbed[0];
+    assert_eq!(
+        (1, None, "rid"),
+        (*series_id, *episode_id, release.release_id.as_str()),
+        "the release is grabbed for the series, for no episode of its own",
+    );
     h.close().await;
 }
 
@@ -1350,13 +1351,16 @@ async fn season_grab_targets_the_series_and_returns_201() {
     );
     let grabbed = library.grabbed();
     assert_eq!(1, grabbed.len(), "exactly one release grabbed");
-    // The season segment selects the search; the grab still targets the series.
-    assert_eq!(1, grabbed[0].0, "season grab targets the series id");
+    assert_eq!(
+        (1, None),
+        (grabbed[0].0, grabbed[0].1),
+        "a pick from a season's list is grabbed for the series and names no episode",
+    );
     h.close().await;
 }
 
 #[tokio::test]
-async fn episode_grab_targets_the_series_and_returns_201() {
+async fn episode_grab_names_its_episode_and_returns_201() {
     let library = Arc::new(FakeSeriesLibrary::default().seed_series(series(1, "Breaking Bad")));
     let h = harness(Arc::clone(&library)).await;
     let (status, body) = h
@@ -1369,8 +1373,11 @@ async fn episode_grab_targets_the_series_and_returns_201() {
     );
     let grabbed = library.grabbed();
     assert_eq!(1, grabbed.len(), "exactly one release grabbed");
-    // The episode segment selects the search; the grab still targets the series.
-    assert_eq!(1, grabbed[0].0, "episode grab targets the series id");
+    assert_eq!(
+        (1, Some(42)),
+        (grabbed[0].0, grabbed[0].1),
+        "a pick from an episode's list is grabbed for the series and names the episode",
+    );
     h.close().await;
 }
 
@@ -1999,7 +2006,7 @@ async fn the_list_and_the_detail_count_the_aired_monitored_episodes_without_a_fi
 
 async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Value) {
     use cider_core::GrabTargetKind;
-    use cider_storage::{GrabTarget, NewEpisodeHistory, NewGrab};
+    use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab};
 
     let library = Arc::new(
         FakeSeriesLibrary::default()
@@ -2022,6 +2029,7 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
                 kind: GrabTargetKind::Series,
                 id: 1,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 200,
         })

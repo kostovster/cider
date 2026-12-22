@@ -82,17 +82,18 @@ pub struct GrabAck {
     pub external_id: Option<String>,
 }
 
-// The route's scope segment (series / season / episode) only selects which search the operator grabbed from; the recorded grab always targets the series.
+// The recorded grab always targets the series; `episode_id` is the episode whose release list the operator grabbed from.
 async fn grab_for_series(
     library: Option<Arc<dyn SeriesLibrary>>,
     series_id: i64,
+    episode_id: Option<i64>,
     body: GrabSeriesRequest,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
     let library = require(library)?;
     grab::validate_download_url(&body.download_url)?;
     let release = body.into_release();
     library
-        .grab(series_id, &release, time::now_whole_second())
+        .grab(series_id, episode_id, &release, time::now_whole_second())
         .await
         .map_err(map_import_error)?
         .map(|external_id| {
@@ -758,7 +759,7 @@ pub async fn grab_series(
     Path(id): Path<i64>,
     body: AppJson<GrabSeriesRequest>,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
-    grab_for_series(library, id, body.into_inner()).await
+    grab_for_series(library, id, None, body.into_inner()).await
 }
 
 /// `POST /api/series/{id}/seasons/{number}/grab` — grab a chosen release.
@@ -788,13 +789,13 @@ pub async fn grab_season(
     Path((id, _number)): Path<(i64, u16)>,
     body: AppJson<GrabSeriesRequest>,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
-    grab_for_series(library, id, body.into_inner()).await
+    grab_for_series(library, id, None, body.into_inner()).await
 }
 
 /// `POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.
 ///
-/// The grab targets the series (the import loop claims TV downloads by series);
-/// the episode segment only selects which search the chosen release came from.
+/// The grab targets the series and names the episode as the one picked, so its
+/// import always replaces the files that episode held before.
 #[utoipa::path(
     post,
     path = "/api/series/{id}/episodes/{episode_id}/grab",
@@ -806,6 +807,7 @@ pub async fn grab_season(
     request_body = GrabSeriesRequest,
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
+        (status = 400, description = "The episode is not of this series"),
         (status = 404, description = "No such series"),
         (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
@@ -815,10 +817,10 @@ pub async fn grab_season(
 )]
 pub async fn grab_episode(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
-    Path((id, _episode_id)): Path<(i64, i64)>,
+    Path((id, episode_id)): Path<(i64, i64)>,
     body: AppJson<GrabSeriesRequest>,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
-    grab_for_series(library, id, body.into_inner()).await
+    grab_for_series(library, id, Some(episode_id), body.into_inner()).await
 }
 
 /// `GET /api/series/{id}/history` — a series' complete episode history, newest

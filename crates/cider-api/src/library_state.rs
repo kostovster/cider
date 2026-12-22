@@ -261,7 +261,7 @@ mod test {
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind};
     use cider_search::{AdapterCache, QueueItemView, QueueSnapshot, QueueStateView};
     use cider_storage::test_util::{TestStorage, seed_title, storage};
-    use cider_storage::{GrabTarget, NewDownloadClient, NewGrab, Storage};
+    use cider_storage::{GrabTarget, GrabbedBy, NewDownloadClient, NewGrab, Storage};
 
     use crate::ws::EventHub;
 
@@ -290,6 +290,7 @@ mod test {
                 external_id: Some(handle.to_owned()),
                 target: None,
                 media_target: Some(target),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 2,
             })
