@@ -163,24 +163,52 @@ function toDownloadClientAuthKind(value: string | undefined): DownloadClientAuth
   return value === "password" || value === "api_key" ? value : "subnet";
 }
 
-export const indexerFormSchema = z
-  .object({
-    name: z.string().min(1, "Required"),
-    kind: z.string().min(1, "Required"),
-    url: z.url("Must be a valid URL"),
-    priority: z.string().regex(/^\d+$/, "Whole number"),
-    categories: z.array(z.string()),
-    editing: z.boolean(),
-    authKind: z.enum(["none", "api_key", "session_cookie", "form_login", "captcha_gated_cookie"]),
-    // The stored auth kind (empty on create). Used to detect a kind change on
-    // edit so the new kind's secret is validated like create.
-    currentAuthKind: z.string(),
-    key: z.string(),
-    cookie: z.string(),
-    username: z.string(),
-    password: z.string(),
-  })
-  .superRefine((values, ctx) => {
+/**
+ * Whether an edit has another address than the stored one (empty on create): cider never sends
+ * a stored secret to a new address, so the secret is typed again.
+ */
+export const leavesStoredAddress = (values: {
+  readonly url: string;
+  readonly stored_url: string;
+}): boolean => values.stored_url !== "" && values.url !== values.stored_url;
+
+/** Said under such an address of a connection with a stored `secret`, named "API key" or the like. */
+export const secretAgain = (secret: string): string => `A new address needs the ${secret} again.`;
+
+const indexerFormFields = z.object({
+  name: z.string().min(1, "Required"),
+  kind: z.string().min(1, "Required"),
+  url: z.url("Must be a valid URL"),
+  stored_url: z.string(),
+  priority: z.string().regex(/^\d+$/, "Whole number"),
+  categories: z.array(z.string()),
+  editing: z.boolean(),
+  authKind: z.enum(["none", "api_key", "session_cookie", "form_login", "captcha_gated_cookie"]),
+  // The stored auth kind (empty on create). Used to detect a kind change on
+  // edit so the new kind's secret is validated like create.
+  currentAuthKind: z.string(),
+  key: z.string(),
+  cookie: z.string(),
+  username: z.string(),
+  password: z.string(),
+  // Asked of a new slskd alone, which is added as a download client too.
+  downloads_dir: z.string(),
+});
+
+/**
+ * An indexer's form. A new slskd says where its downloads land, unless `needsFolder` is false:
+ * one that is a download client already has said it.
+ */
+export const indexerFormSchema = ({ needsFolder }: { needsFolder: boolean }) =>
+  indexerFormFields.superRefine((values, ctx) => {
+    if (
+      needsFolder &&
+      values.kind === "soulseek" &&
+      !values.editing &&
+      !values.downloads_dir.trim()
+    ) {
+      ctx.addIssue({ code: "custom", message: "Required", path: ["downloads_dir"] });
+    }
     // Soulseek authenticates only by slskd API key: reject any other
     // auth for the kind. One-directional — api_key stays valid for the Usenet /
     // torrent kinds that legitimately use it.
@@ -197,9 +225,9 @@ export const indexerFormSchema = z
     // On a same-kind edit, a blank secret means "keep the stored one" — skip
     // required-secret validation. On create OR a kind change, the new kind's
     // secret must be present (a blank would otherwise store an empty secret),
-    // so validate it the same way create does.
+    // so validate it the same way create does. A new address needs it again too.
     const kindChanged = values.authKind !== values.currentAuthKind;
-    if (values.editing && !kindChanged) {
+    if (values.editing && !kindChanged && !leavesStoredAddress(values)) {
       return;
     }
     const require = (field: "key" | "cookie" | "username" | "password") => {
@@ -216,7 +244,10 @@ export const indexerFormSchema = z
         require("cookie");
         break;
       case "form_login":
-        require("username");
+        // A blank username keeps the stored one, which is no secret.
+        if (kindChanged) {
+          require("username");
+        }
         require("password");
         break;
       case "none":
@@ -224,13 +255,14 @@ export const indexerFormSchema = z
     }
   });
 
-export type IndexerFormValues = z.infer<typeof indexerFormSchema>;
+export type IndexerFormValues = z.infer<typeof indexerFormFields>;
 
 export const downloadClientFormSchema = z
   .object({
     kind: z.enum(DOWNLOAD_CLIENT_KIND_VALUES),
     name: z.string().min(1, "Required"),
     url: z.url("Must be a valid URL"),
+    stored_url: z.string(),
     auth_kind: z.enum(["subnet", "password", "api_key"]),
     // The stored auth kind (empty on create). A blank secret keeps the stored
     // one only while the auth kind is unchanged; otherwise it is required.
@@ -259,7 +291,10 @@ export const downloadClientFormSchema = z
     if (values.auth_kind === "password") {
       required("username");
     }
-    if (values.auth_kind !== "subnet" && values.auth_kind !== values.stored_auth_kind) {
+    if (
+      values.auth_kind !== "subnet" &&
+      (values.auth_kind !== values.stored_auth_kind || leavesStoredAddress(values))
+    ) {
       required("password");
     }
   });
@@ -378,6 +413,7 @@ export function indexerDefaults(value?: IndexerView): IndexerFormValues {
     name: value?.name ?? "",
     kind: value?.kind ?? "",
     url: value?.url ?? "",
+    stored_url: value?.url ?? "",
     priority: String(value?.priority ?? 1),
     categories: value?.categories ?? MEDIA_CATEGORIES.flatMap((media) => media.codes),
     editing: value !== undefined,
@@ -387,6 +423,7 @@ export function indexerDefaults(value?: IndexerView): IndexerFormValues {
     cookie: "",
     username: "",
     password: "",
+    downloads_dir: "",
   };
 }
 
@@ -401,6 +438,7 @@ export function downloadClientDefaults(
     kind,
     name: value?.name ?? DOWNLOAD_CLIENT_FORMS[kind].product,
     url: value?.url ?? "",
+    stored_url: value?.url ?? "",
     auth_kind: storedAuthKind ?? DOWNLOAD_CLIENT_FORMS[kind].auth[0],
     stored_auth_kind: storedAuthKind ?? "",
     username: value?.username ?? "",

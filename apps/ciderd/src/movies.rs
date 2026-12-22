@@ -2840,6 +2840,7 @@ mod search_loop_test {
                             enabled: Some(enabled),
                             ..IndexerUpdate::default()
                         },
+                        1_000,
                     )
                     .await
                     .expect("the indexer updates")

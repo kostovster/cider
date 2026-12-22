@@ -1935,6 +1935,7 @@ export const NO_INDEXER_USE = {
   avg_search_ms: null,
   last_search_at: null,
   sit_out: null,
+  download_client_id: null,
 } as const;
 
 // R2-05's indexer: the one that answered the season search.

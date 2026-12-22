@@ -11,6 +11,9 @@ use crate::pool::Pool;
 use crate::repo::indexer_search_outcome::{self, Via};
 use crate::repo::{AnswerCache, IndexerSearchOutcome, SearchOutcomeKind};
 
+#[cfg(feature = "crypto")]
+pub mod edit;
+
 // The third source-fault search failure in a row starts a run.
 const RUN_AFTER_FAILURES: u32 = 3;
 const DETAIL_MAX_CHARS: usize = 500;
@@ -306,13 +309,6 @@ impl SitOut {
         })
     }
 
-    fn due_at(self, at: i64) -> Self {
-        Self {
-            until: at.max(self.since),
-            ..self
-        }
-    }
-
     fn columns(&self) -> SitOutColumns<'_> {
         SitOutColumns {
             cause: Some(self.cause.as_str()),
@@ -470,15 +466,6 @@ pub struct ProbeReport {
     pub verdict: ProbeVerdict,
 }
 
-/// Which of an indexer's dial settings an edit changed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DialEdit {
-    /// Its URL or its credential.
-    pub address: bool,
-    /// Its timeout.
-    pub timeout: bool,
-}
-
 /// The writes that move each indexer's run of failures.
 pub struct SitOutRepo<'pool> {
     pool: &'pool Pool,
@@ -578,26 +565,6 @@ impl<'pool> SitOutRepo<'pool> {
         };
         tx.commit().await?;
         Ok(change)
-    }
-
-    /// Record that an operator's edit at `at` (Unix seconds) changed `edit`'s
-    /// dial settings of indexer `id`, which may make its run due at once; an
-    /// edit never ends a run.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure, or
-    /// [`StorageError::MalformedData`] on a stored run that does not decode.
-    pub async fn note_edit(&self, id: i64, at: i64, edit: DialEdit) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin_immediate().await?;
-        let due = ledger_row(&mut tx, id)
-            .await?
-            .and_then(|row| row.sit_out)
-            .filter(|run| edit_makes_due(run, edit));
-        if let Some(run) = due {
-            write_run(&mut tx, id, Some(&run.due_at(at))).await?;
-            tx.commit().await?;
-        }
-        Ok(())
     }
 }
 
@@ -852,18 +819,6 @@ fn probe_ends(run: &SitOut, report: &ProbeReport) -> bool {
     judged && matches!(report.verdict, ProbeVerdict::Passed { .. })
 }
 
-fn edit_makes_due(run: &SitOut, edit: DialEdit) -> bool {
-    match run.cause() {
-        SourceCause::RateLimited | SourceCause::Blocked => false,
-        SourceCause::TimedOut => edit.address || edit.timeout,
-        SourceCause::Challenged
-        | SourceCause::AuthRefused
-        | SourceCause::Unreachable
-        | SourceCause::Malformed
-        | SourceCause::Failed => edit.address,
-    }
-}
-
 async fn ledger_row(
     conn: &mut SqliteConnection,
     id: i64,
@@ -977,8 +932,8 @@ mod test {
     use crate::test_util::{TestStorage, storage};
 
     use super::{
-        DialEdit, Failure, Judge, ProbeReport, ProbeVerdict, Prober, Rung, SearchDial, SitOut,
-        SitOutChange, SitOutDetail, SitOutNote, SourceCause,
+        Failure, Judge, ProbeReport, ProbeVerdict, Prober, Rung, SearchDial, SitOut, SitOutChange,
+        SitOutDetail, SitOutNote, SourceCause,
     };
 
     const NOW: i64 = 1_000_000;
@@ -1775,10 +1730,15 @@ mod test {
         );
     }
 
+    #[cfg(feature = "crypto")]
     #[tokio::test]
     async fn an_edit_makes_a_run_due_but_never_ends_one_nor_touches_a_rate_limit() {
+        use cider_core::IndexerTimeout;
+
+        use crate::repo::IndexerUpdate;
+
         let TestStorage { storage, dir: _dir } = storage().await;
-        let repo = storage.sit_outs();
+        let repo = storage.indexers();
         let limited = ledger_indexer(&storage, "none").await;
         let refused = ledger_indexer(&storage, "none").await;
         let slow = ledger_indexer(&storage, "none").await;
@@ -1797,17 +1757,23 @@ mod test {
         let refused_before = stored_run(&storage, refused).await;
         let slow_before = stored_run(&storage, slow).await;
         let at = NOW + 5_100;
-        let address = DialEdit {
-            address: true,
-            timeout: false,
+        let address = IndexerUpdate {
+            url: Some("https://moved.example/api".to_owned()),
+            ..IndexerUpdate::default()
         };
-        let timeout = DialEdit {
-            address: false,
-            timeout: true,
+        let timeout = IndexerUpdate {
+            timeout_secs: Some(IndexerTimeout::MAX),
+            ..IndexerUpdate::default()
+        };
+        let name = IndexerUpdate {
+            name: Some("renamed".to_owned()),
+            url: Some("https://indexer.example/api".to_owned()),
+            enabled: Some(false),
+            ..IndexerUpdate::default()
         };
 
         for id in [limited, refused, slow] {
-            repo.note_edit(id, at, DialEdit::default())
+            repo.update(id, &name, at)
                 .await
                 .expect("an edit of no dial setting");
         }
@@ -1816,17 +1782,17 @@ mod test {
             stored_run(&storage, refused).await,
             stored_run(&storage, slow).await,
         );
-        repo.note_edit(limited, at, address)
+        repo.update(limited, &address, at)
             .await
             .expect("an address edit of a rate-limited row");
-        repo.note_edit(refused, at, timeout)
+        repo.update(refused, &timeout, at)
             .await
             .expect("a timeout edit of a refused row");
         let refused_after_timeout = stored_run(&storage, refused).await;
-        repo.note_edit(refused, at, address)
+        repo.update(refused, &address, at)
             .await
             .expect("an address edit of a refused row");
-        repo.note_edit(slow, at, timeout)
+        repo.update(slow, &timeout, at)
             .await
             .expect("a timeout edit of a slow row");
 

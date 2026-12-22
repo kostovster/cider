@@ -15,7 +15,6 @@ import {
   type ClientProtocol,
 } from "@/lib/connections";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
 import { clientChip } from "@/lib/status";
 import {
   DOWNLOAD_CLIENT_FORMS,
@@ -122,7 +121,7 @@ export function DownloadClientsGroup() {
   const addButton = useRef<HTMLButtonElement>(null);
 
   const clients = useQuery(queries.downloadClients());
-  const refresh = useConnectionsChanged(queryKeys.downloadClients());
+  const refresh = useConnectionsChanged();
   const editor = useDownloadClientEditor({
     guardId: "downloading.download-clients",
     listed: clients.data,

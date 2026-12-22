@@ -17,7 +17,6 @@ import {
 } from "@/lib/connections";
 import { formatCount } from "@/lib/format";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
 import { DISABLED, healthChip, sitOutChip } from "@/lib/status";
 import { useFocusOnClose } from "@/components/blocks/connection-editor";
 import { NewConnectionPane } from "@/components/blocks/connection-pane";
@@ -113,7 +112,7 @@ export function IndexersGroup() {
   const addButton = useRef<HTMLButtonElement>(null);
 
   const indexers = useQuery(queries.indexers());
-  const refresh = useConnectionsChanged(queryKeys.indexers());
+  const refresh = useConnectionsChanged();
   const editor = useIndexerEditor({
     listed: indexers.data,
     guardId: (target) =>

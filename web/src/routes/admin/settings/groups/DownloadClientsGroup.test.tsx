@@ -24,6 +24,7 @@ const CLIENT: DownloadClientView = {
   name: "qbit",
   path_mappings: [],
   unread_since: null,
+  indexer_id: null,
   url: "http://192.0.2.20:8080",
   username: "admin",
 };
@@ -39,6 +40,7 @@ const SOULSEEK_CLIENT: DownloadClientView = {
   name: "slskd",
   path_mappings: [],
   unread_since: null,
+  indexer_id: null,
   url: "http://127.0.0.1:5030",
   username: null,
 };
