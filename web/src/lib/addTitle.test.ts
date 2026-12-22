@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { bestNamedFirst, libraryPath, musicGroups, pickKey, pickKind } from "@/lib/addTitle";
+import {
+  addQuestions,
+  bestNamedFirst,
+  libraryPath,
+  musicGroups,
+  obstacleTo,
+  pickKey,
+  pickKind,
+  type AddLists,
+} from "@/lib/addTitle";
 import type { AddPick } from "@/store/add-title";
+import { ALBUMS_ONLY, MOVIES_FOLDER, SEVERANCE } from "@/test/add-title";
+import { METADATA_PROFILE, QUALITY_PROFILE } from "@/test/fixtures";
 
 const ALBUM = {
   mb_id: "rg",
@@ -52,6 +63,95 @@ describe("a pick", () => {
         candidate: { ...ALBUM, title: "Discovery", library: { id: 31, held: false } },
       }),
     ).toBe("/admin/albums/31");
+  });
+});
+
+describe("addQuestions", () => {
+  const one: AddLists = {
+    rootFolders: [MOVIES_FOLDER],
+    profiles: [QUALITY_PROFILE],
+    metadataProfiles: [ALBUMS_ONLY],
+  };
+  const more: AddLists = {
+    rootFolders: [MOVIES_FOLDER, { ...MOVIES_FOLDER, id: 8 }],
+    profiles: [QUALITY_PROFILE, { ...QUALITY_PROFILE, id: 9 }],
+    metadataProfiles: [METADATA_PROFILE, ALBUMS_ONLY],
+  };
+  const none: AddLists = { rootFolders: [], profiles: [], metadataProfiles: [] };
+  const series: AddPick = { kind: "series", candidate: SEVERANCE };
+  const heldArtists: AddPick = {
+    kind: "artist",
+    candidate: { ...ALBUM, title: "Discovery", artist_id: 77 },
+  };
+
+  it.each<[string, AddPick, AddLists, ReturnType<typeof addQuestions>]>([
+    ["a movie, one of each", movie("Silo"), one, []],
+    ["a movie, two of each", movie("Silo"), more, ["rootFolder", "qualityProfile"]],
+    [
+      "a movie, two folders",
+      movie("Silo"),
+      { ...one, rootFolders: more.rootFolders },
+      ["rootFolder"],
+    ],
+    [
+      "a movie, two profiles",
+      movie("Silo"),
+      { ...one, profiles: more.profiles },
+      ["qualityProfile"],
+    ],
+    ["a movie, none of either", movie("Silo"), none, ["rootFolder", "qualityProfile"]],
+    [
+      "a movie, a folder that is gone",
+      movie("Silo"),
+      { ...one, rootFolders: [{ ...MOVIES_FOLDER, state: "missing" }] },
+      ["rootFolder"],
+    ],
+    ["a series, one of each", series, one, ["seasons"]],
+    ["a series, two of each", series, more, ["rootFolder", "qualityProfile", "seasons"]],
+    ["an artist, one of each", artist("Air"), one, []],
+    [
+      "an artist, two album types",
+      artist("Air"),
+      { ...one, metadataProfiles: more.metadataProfiles },
+      ["albumTypes"],
+    ],
+    [
+      "an album of a new artist, two album types",
+      album("Air"),
+      { ...one, metadataProfiles: more.metadataProfiles },
+      [],
+    ],
+    [
+      "an album of a new artist, no default album types",
+      album("Air"),
+      { ...one, metadataProfiles: [METADATA_PROFILE, { ...METADATA_PROFILE, id: 5 }] },
+      ["albumTypes"],
+    ],
+    ["an album of a new artist, two of each", album("Air"), more, ["rootFolder", "qualityProfile"]],
+    ["an album of an artist the library holds", heldArtists, more, []],
+    ["an album of such an artist, none of anything", heldArtists, none, []],
+  ])("%s", (_case, pick, lists, questions) => {
+    expect(addQuestions(pick, lists)).toEqual(questions);
+  });
+});
+
+describe("obstacleTo", () => {
+  it.each<[string, AddPick, ReturnType<typeof obstacleTo>]>([
+    ["a movie", movie("Silo"), null],
+    ["a series", { kind: "series", candidate: SEVERANCE }, null],
+    [
+      "a series without a TMDB id",
+      { kind: "series", candidate: { ...SEVERANCE, tmdb_id: null } },
+      "no_tmdb_id",
+    ],
+    ["an album", album("Air"), null],
+    [
+      "an album without an artist",
+      { kind: "artist", candidate: { ...ALBUM, title: "Air", artist_mb_id: null } },
+      "no_artist",
+    ],
+  ])("%s", (_case, pick, obstacle) => {
+    expect(obstacleTo(pick)).toBe(obstacle);
   });
 });
 

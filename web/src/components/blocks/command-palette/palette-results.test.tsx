@@ -293,21 +293,6 @@ describe("CommandPalette, TMDB and MusicBrainz on request", () => {
     expect(useUiStore.getState().addTitleModal).toBeNull();
   });
 
-  it("opens the Add dialog on a chosen title, with no search in the address", async () => {
-    const candidate = movieCandidate();
-    stubTmdb([candidate]);
-
-    const { user, onClose } = await askTmdb("silo");
-    await user.click(screen.getByRole("option", { name: /Silo.*Add/ }));
-
-    expect(onClose).toHaveBeenCalled();
-    expect(useUiStore.getState().addTitleModal).toEqual({
-      step: "add",
-      pick: { kind: "movie", candidate },
-    });
-    expect(screen.getByTestId("location")).not.toHaveTextContent("q=");
-  });
-
   it("asks again for new words", async () => {
     const lookups = stubTmdb([movieCandidate()]);
 

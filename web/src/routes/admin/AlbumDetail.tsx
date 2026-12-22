@@ -300,7 +300,7 @@ function useAlbumMutations(detail: AlbumDetailView) {
   const queryClient = useQueryClient();
   const reread = () => void invalidateLibrary(queryClient, "music");
   const search = useSearchMissing({ kind: "album", id: album.id, title: album.title });
-  const getAlbum = useGetAlbum(detail.artist_id);
+  const getAlbum = useGetAlbum();
   const monitor = useMutation({
     mutationFn: () => api.setAlbumMonitored(detail.artist_id, album.id, !album.monitored),
     onSuccess: reread,
@@ -312,7 +312,7 @@ function useAlbumMutations(detail: AlbumDetailView) {
       reread();
     },
   });
-  return { search, getAlbum, monitor, refresh };
+  return { artistId: detail.artist_id, search, getAlbum, monitor, refresh };
 }
 
 function useManualImport(albumId: number) {
@@ -358,13 +358,13 @@ const MAIN_BUTTON = {
 function MainButton({
   phone,
   main,
-  actions: { search, getAlbum },
+  actions: { artistId, search, getAlbum },
 }: Pick<ActionRowProps, "actions"> & { phone: boolean; main: AlbumMainAction }) {
   const handleAct = () => {
     if (main.kind === "search") {
       search.mutate();
     } else {
-      getAlbum.mutate(main.releaseGroup);
+      getAlbum.mutate({ artistId, releaseGroup: main.releaseGroup });
     }
   };
   return (

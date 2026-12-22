@@ -47,6 +47,9 @@ export const queryKeys = {
   scanReviewItem: (id: number) => ["scan-review", id, "row"] as const,
   scanReviewFiles: (id: number) => ["scan-review", id, "files"] as const,
 
+  /** Every provider lookup of one kind of title. */
+  lookups: (kind: "movie" | "series" | "artist" | "album") => [`${kind}-lookup`] as const,
+
   librarySearchAll: () => ["library-search"] as const,
   librarySearch: (query: string) => ["library-search", query] as const,
 

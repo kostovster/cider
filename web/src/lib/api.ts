@@ -18,7 +18,6 @@ export type SittingOutSourceView = Schemas["SittingOutSourceView"];
 export type LibraryMediaView = Schemas["LibraryMediaView"];
 /** One title the library has under the words searched for, as its own list serves it. */
 export type LibraryHitView = Schemas["LibraryHitView"];
-export type LibraryRefView = Schemas["LibraryRefView"];
 export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
 export type TitleDayView = Schemas["TitleDayView"];

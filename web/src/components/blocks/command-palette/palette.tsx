@@ -104,7 +104,6 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
   const navigate = useNavigate();
   const phone = useLayout() === "phone";
   const openAddModal = useUiStore((s) => s.openAddModal);
-  const openAddPick = useUiStore((s) => s.openAddPick);
   const setTheme = useUiStore((s) => s.setTheme);
   const theme = useUiStore((s) => s.theme);
 
@@ -124,15 +123,6 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
   const add = (kind: AddTitleKind) => () => {
     onClose();
     openAddModal(kind);
-  };
-  const handlePick = (pick: AddPick) => {
-    const held = libraryPath(pick);
-    if (held !== null) {
-      go(held);
-      return;
-    }
-    onClose();
-    openAddPick(pick);
   };
 
   const library = useLibrarySearch(words);
@@ -315,7 +305,6 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
               media="movies"
               answer={tmdb}
               nothing={`Nothing matched “${words}”.`}
-              onPick={handlePick}
               onLeave={onClose}
             />
           ) : null}
@@ -326,7 +315,6 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
               media="music"
               answer={musicbrainz.artist}
               nothing=""
-              onPick={handlePick}
               onLeave={onClose}
             />
           ) : null}
@@ -351,7 +339,6 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
                       }
                     },
                   }}
-                  onPick={handlePick}
                   onLeave={onClose}
                 />
               ))

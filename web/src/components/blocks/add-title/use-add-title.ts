@@ -1,163 +1,137 @@
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { z } from "zod";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { api, ApiError } from "@/lib/api";
-import type {
-  AddArtistRequest,
-  AddMovieRequest,
-  AddSeriesRequest,
-  AlbumView,
-  SeasonMonitorInput,
-} from "@/lib/api";
-import { searchStartPhrase } from "@/lib/movieMeta";
-import { albumAddedNotice } from "@/lib/musicMeta";
+import { addQuestions, albumOf, obstacleTo, pickKey, pickKind, pickTitle } from "@/lib/addTitle";
+import { ApiError, errorMessage } from "@/lib/api";
+import { TITLE_LIBRARY } from "@/lib/libraryMedia";
 import { queryKeys } from "@/lib/queryKeys";
 import { titlePath } from "@/lib/titlePath";
-import { unreachable } from "@/lib/utils";
-import { addIds, albumOf } from "@/components/blocks/add-title/pick";
-import type { AddPick, AddTitleKind } from "@/store/add-title";
+import { invalidateLibrary } from "@/lib/ws";
+import { useGetAlbum } from "@/hooks/useGetAlbum";
+import { firstAnswers, type AddAnswers } from "@/components/blocks/add-title/answers";
+import {
+  inLibraryMeanwhile,
+  readLists,
+  sendAdd,
+  type Added,
+} from "@/components/blocks/add-title/send-add";
+import type { AddPick } from "@/store/add-title";
 
-export const SEASON_MONITORS = [
-  { value: "LatestOnly", label: "Latest season only" },
-  { value: "All", label: "All seasons" },
-  { value: "None", label: "None" },
-] as const satisfies ReadonlyArray<{ value: SeasonMonitorInput; label: string }>;
+const CONFLICT = 409;
 
-export function configureSchema(kind: AddTitleKind) {
-  return z.object({
-    rootFolderId: z.string().min(1),
-    profileId: z.string().min(1),
-    metadataProfileId: kind === "artist" ? z.string().min(1) : z.string(),
-    seasonMonitor: z.enum(SEASON_MONITORS.map((option) => option.value)),
-    monitored: z.boolean(),
-  });
+type Outcome =
+  | { readonly kind: "asks" }
+  | ({ readonly kind: "added" } & Added)
+  // Its own request has said so in a notice.
+  | { readonly kind: "got"; readonly path: string }
+  | { readonly kind: "held"; readonly path: string; readonly where: string };
+
+function isConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === CONFLICT;
 }
 
-export type ConfigureValues = z.infer<ReturnType<typeof configureSchema>>;
+function refusalMessage(pick: AddPick, error: unknown): string {
+  // The server names the album by its MusicBrainz id alone.
+  return albumOf(pick) !== null && isConflict(error)
+    ? "Another artist in the library has this album, so nothing was added."
+    : errorMessage(error, `Couldn't add ${pickTitle(pick)}.`);
+}
 
-// The server starts the added title's search itself; the toast says when it starts.
-export function useAddTitle(pick: AddPick, onAdded: () => void) {
+/**
+ * Adds one looked-up title. `choose` adds it at once, or calls `onAsk` when there is
+ * something to ask; `add` adds it with the answers given. While an add of the same title
+ * runs, wherever it was started, both do nothing and `adding` holds. What the add ends in
+ * opens the title's page, after `onAdded`, or stays as `refusal`, while the caller is
+ * shown; once it is gone a notice alone says it.
+ */
+export function useAddTitle(
+  pick: AddPick,
+  { onAdded, onAsk }: { onAdded: () => void; onAsk?: () => void },
+) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { kind } = pick;
-  const pickedAlbum = albumOf(pick);
+  const getAlbum = useGetAlbum();
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
 
-  const added = (message: string, path: string) => {
-    // The new title counts toward its quality profile's title count.
-    void queryClient.invalidateQueries({ queryKey: queryKeys.qualityProfiles() });
-    toast.success(message);
-    onAdded();
-    navigate(path);
-  };
-  const searchedNow = (title: string, monitored: boolean) =>
-    monitored ? `Added “${title}”, searching now` : `Added “${title}”`;
-  // The add monitors the picked album alone, and answers the artist.
-  const addedAlbum = async (artistId: number, title: string) => {
-    let album: AlbumView | undefined;
-    try {
-      const detail = await queryClient.fetchQuery({
-        queryKey: queryKeys.artist(artistId),
-        queryFn: ({ signal }) => api.getArtist(artistId, signal),
-        staleTime: 0,
+  const send = async (answers: AddAnswers | null): Promise<Outcome> => {
+    const album = albumOf(pick);
+    if (album !== null && album.artist_id !== null) {
+      const { id } = await getAlbum.mutateAsync({
+        artistId: album.artist_id,
+        releaseGroup: album.mb_id,
       });
-      album = detail.albums.find((candidate) => candidate.monitored);
-    } catch {
-      // The add went through; the artist's page reads the same address and shows what failed.
+      return { kind: "got", path: titlePath("album", id) };
     }
-    if (album === undefined) {
-      added(`Added “${title}”`, titlePath("artist", artistId));
-    } else {
-      added(albumAddedNotice(album), titlePath("album", album.id));
+    if (answers !== null) {
+      return { kind: "added", ...(await sendAdd(queryClient, { pick, answers })) };
     }
+    const lists = await readLists(queryClient, pick);
+    if (obstacleTo(pick) !== null || addQuestions(pick, lists).length > 0) {
+      return { kind: "asks" };
+    }
+    const added = await sendAdd(queryClient, { pick, answers: firstAnswers(lists) });
+    return { kind: "added", ...added };
   };
 
-  const addMovie = useMutation({
-    mutationFn: (body: AddMovieRequest) => api.addMovie(body),
-    onSuccess: (movie) =>
-      added(`Added “${movie.title}”, ${searchStartPhrase(movie)}`, titlePath("movie", movie.id)),
-  });
-  const addSeries = useMutation({
-    mutationFn: (body: AddSeriesRequest) => api.addSeries(body),
-    onSuccess: (series) =>
-      added(searchedNow(series.title, series.monitored), titlePath("series", series.id)),
-  });
-  const addArtist = useMutation({
-    mutationFn: (body: AddArtistRequest) => api.addArtist(body),
-    // Awaited, so the dialog stays pending until the picked album's page can open.
-    onSuccess: (artist) =>
-      pickedAlbum === null
-        ? added(searchedNow(artist.name, artist.monitored), titlePath("artist", artist.id))
-        : addedAlbum(artist.id, pickedAlbum.title),
-    onError: (err: unknown, body) => {
-      // A 409 has two causes. The artist is already tracked (an artist pick of a
-      // held artist, or an album pick while the library's artist list did not yet
-      // show it): that artist opens instead of dead-ending. Or another artist's
-      // album holds the picked release group: no artist matches, and the refusal
-      // stays in the dialog.
-      if (err instanceof ApiError && err.status === 409) {
-        // Fire-and-forget is safe: a failed lookup leaves the 409 shown in the dialog.
-        void api.listArtists().then((artists) => {
-          const existing = artists.find((artist) => artist.mb_id === body.mb_id);
-          if (existing) {
-            toast.info(`“${existing.name}” is already in the library, so it opens instead.`);
-            onAdded();
-            navigate(titlePath("artist", existing.id));
-          }
-        });
+  const mutationKey = ["add-title", pickKey(pick)];
+  const run = useMutation({
+    mutationKey,
+    mutationFn: async (answers: AddAnswers | null): Promise<Outcome> => {
+      try {
+        return await send(answers);
+      } catch (error) {
+        const held = isConflict(error) ? await inLibraryMeanwhile(pick).catch(() => null) : null;
+        if (held === null) {
+          throw error;
+        }
+        return { kind: "held", ...held };
+      }
+    },
+    onSuccess: (outcome) => {
+      if (outcome.kind === "asks") {
+        if (shown.current) {
+          onAsk?.();
+        }
+        return;
+      }
+      void invalidateLibrary(queryClient, TITLE_LIBRARY[pick.kind]);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.lookups(pickKind(pick)) });
+      if (outcome.kind === "added") {
+        toast.success(outcome.notice);
+      } else if (outcome.kind === "held") {
+        const opens = shown.current ? ", so it opens instead" : "";
+        toast.info(`“${pickTitle(pick)}” is already ${outcome.where}${opens}.`);
+      }
+      if (shown.current) {
+        onAdded();
+        navigate(outcome.path);
+      }
+    },
+    onError: (error) => {
+      if (!shown.current) {
+        toast.error(refusalMessage(pick, error));
       }
     },
   });
 
-  const { seriesTmdbId, artistMbId, releaseGroupMbId } = addIds(pick);
-
-  const add = (values: ConfigureValues) => {
-    const placement = {
-      root_folder_id: Number(values.rootFolderId),
-      quality_profile_id: Number(values.profileId),
-    };
-    switch (pick.kind) {
-      case "movie":
-        // A movie is monitored by definition: the modal shows no monitor toggle for it.
-        addMovie.mutate({
-          tmdb_id: pick.candidate.tmdb_id,
-          ...placement,
-          monitored: true,
-        });
-        return;
-      case "series":
-        if (seriesTmdbId === null) {
-          return;
-        }
-        addSeries.mutate({
-          tmdb_id: seriesTmdbId,
-          ...placement,
-          season_monitor: values.seasonMonitor,
-          monitored: values.monitored,
-        });
-        return;
-      case "artist":
-        if (artistMbId === null) {
-          return;
-        }
-        addArtist.mutate({
-          mb_id: artistMbId,
-          ...placement,
-          metadata_profile_id: Number(values.metadataProfileId),
-          monitored: values.monitored,
-          ...(releaseGroupMbId === null ? {} : { release_group_mb_id: releaseGroupMbId }),
-        });
-        return;
-      default:
-        return unreachable(pick, `Unknown add kind: ${JSON.stringify(pick)}`);
+  // The one guard against a second add: every row and dialog of a title shares its key.
+  const start = (answers: AddAnswers | null) => {
+    if (queryClient.isMutating({ mutationKey }) === 0) {
+      run.mutate(answers);
     }
   };
-
   return {
-    add,
-    unaddable: kind === "series" ? seriesTmdbId === null : kind === "artist" && artistMbId === null,
-    pending: addMovie.isPending || addSeries.isPending || addArtist.isPending,
-    failure: addMovie.error ?? addSeries.error ?? addArtist.error,
+    choose: () => start(null),
+    add: (answers: AddAnswers) => start(answers),
+    adding: useIsMutating({ mutationKey }) > 0,
+    refusal: run.error === null ? null : refusalMessage(pick, run.error),
   };
 }

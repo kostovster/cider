@@ -1,7 +1,12 @@
+import { useNavigate } from "react-router";
+
+import { libraryPath, pickKind } from "@/lib/addTitle";
 import { errorMessage, isLibraryOff } from "@/lib/api";
 import type { LibraryMediaView } from "@/lib/api";
-import { pickKind } from "@/lib/addTitle";
+import { useUiStore } from "@/store";
 import type { AddPick } from "@/store/add-title";
+import { AddWord } from "@/components/blocks/add-title/add-word";
+import { useAddTitle } from "@/components/blocks/add-title/use-add-title";
 import {
   GROUP,
   GroupSkeleton,
@@ -33,28 +38,47 @@ function pickRow(pick: AddPick): { title: string; caption: string; imageUrl: str
     : { title: candidate.name, caption: caption(word, candidate.disambiguation), imageUrl: null };
 }
 
-function PickRow({ pick, onPick }: { pick: AddPick; onPick: (pick: AddPick) => void }) {
-  const { library } = pick.candidate;
+// It opens the title the library has, else adds it, or hands it to the Add dialog to ask.
+function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
+  const navigate = useNavigate();
+  const openAddPick = useUiStore((s) => s.openAddPick);
+  const { choose, adding, refusal } = useAddTitle(pick, {
+    onAdded: onLeave,
+    onAsk: () => {
+      onLeave();
+      openAddPick(pick);
+    },
+  });
+  const held = libraryPath(pick);
+  const handleSelect = () => {
+    if (held === null) {
+      choose();
+      return;
+    }
+    onLeave();
+    navigate(held);
+  };
   return (
-    <TitleRow
-      value={pickValue(pick)}
-      kind={pickKind(pick)}
-      {...pickRow(pick)}
-      onSelect={() => onPick(pick)}
-    >
-      {library === null ? (
-        <span className="shrink-0 text-small text-link">Add</span>
-      ) : (
-        <span className="shrink-0 text-small text-muted-foreground">
-          {library.held ? "In library" : "Already added"}
-        </span>
+    <>
+      <TitleRow
+        value={pickValue(pick)}
+        kind={pickKind(pick)}
+        {...pickRow(pick)}
+        onSelect={handleSelect}
+      >
+        <AddWord pick={pick} adding={adding} />
+      </TitleRow>
+      {refusal === null ? null : (
+        <p role="alert" className="px-2 pb-2 text-small text-status-failed">
+          {refusal}
+        </p>
       )}
-    </TitleRow>
+    </>
   );
 }
 
-/** The titles a group shows until all are asked for, and the row that asks. */
-export interface Fold {
+// How many titles a group shows until all are asked for, and the row that asks.
+interface Fold {
   readonly shown: number;
   readonly value: string;
   readonly label: string;
@@ -69,7 +93,6 @@ export function ProviderGroup({
   answer,
   nothing,
   fold = null,
-  onPick,
   onLeave,
 }: {
   provider: string;
@@ -78,7 +101,6 @@ export function ProviderGroup({
   answer: ProviderAnswer;
   nothing: string;
   fold?: Fold | null;
-  onPick: (pick: AddPick) => void;
   onLeave: () => void;
 }) {
   const { picks, loading, error, retry } = answer;
@@ -106,7 +128,7 @@ export function ProviderGroup({
       ) : picks.length === 0 ? (
         <p className="px-2 py-2 text-small text-muted-foreground">{nothing}</p>
       ) : (
-        shown.map((pick) => <PickRow key={pickValue(pick)} pick={pick} onPick={onPick} />)
+        shown.map((pick) => <PickRow key={pickValue(pick)} pick={pick} onLeave={onLeave} />)
       )}
       {fold !== null && picks.length > shown.length ? (
         <CommandItem value={fold.value} onSelect={fold.onOpen} className={ITEM}>
