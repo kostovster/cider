@@ -24,7 +24,7 @@ pub mod where_builder;
 
 pub use config::{DB_FILE_NAME, StorageConfig};
 pub use error::StorageError;
-pub use grab_gate::{GrabClaim, GrabRegistration, SettledGrabs};
+pub use grab_gate::{GrabClaim, GrabMark, GrabRegistration, SettledGrabs};
 pub use migrate::{MIGRATOR, run as run_migrations};
 pub use pool::Pool;
 pub use redact::ClientReportedError;
