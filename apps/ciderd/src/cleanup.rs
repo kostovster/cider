@@ -1282,6 +1282,7 @@ mod tests {
     };
     use cider_common::base_url::BaseUrl;
     use cider_common::config::SecretString;
+    use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
         EpisodeHistoryKind, MediaType, MovieHistoryKind, QualityTier, WatchQuorumRule,
     };
@@ -1314,7 +1315,9 @@ mod tests {
         apply_shared_file_guard, duration_until_next, eligible_keys, group_history, report_date,
         report_to_event, resolve_policy, resolve_schedule,
     };
+    use crate::config::PlexBlock;
     use crate::library_publisher::test::RecordingLibrary;
+    use crate::movies::build_plex;
     use crate::search_budget::test::freeze_clock;
 
     fn settings_row() -> CleanupSettings {
@@ -4420,6 +4423,61 @@ mod tests {
             "the start is answered at once, and the run is recorded however long Plex takes",
         );
         api.storage.close().await;
+    }
+
+    // The pages of 11,508 views at 200 a page, a real library's history.
+    const LONG_HISTORY_PAGES: u64 = 58;
+
+    #[tokio::test]
+    async fn a_report_over_a_long_watch_history_ends_within_seconds() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/accounts"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "MediaContainer": { "size": 1, "Account": [{ "id": OWNER, "name": "owner" }] }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/status/sessions/history/all"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "MediaContainer": { "size": 1, "totalSize": LONG_HISTORY_PAGES, "Metadata": [
+                    { "ratingKey": MOVIE_KEY, "type": "movie", "accountID": OWNER,
+                      "viewedAt": LONG_AGO }
+                ]}
+            })))
+            .expect(LONG_HISTORY_PAGES)
+            .mount(&server)
+            .await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let plex = build_plex(
+            &PlexBlock {
+                url: Some(server.uri()),
+                token: Some(SecretString::new("token")),
+                ..PlexBlock::default()
+            },
+            EgressPolicy::new(true),
+        )
+        .expect("the Plex settings build a client")
+        .map(Arc::new);
+        let engine = CleanupEngine::new(
+            storage.clone(),
+            event_bus(),
+            Arc::new(NoopLibraryPublisher),
+            plex,
+        );
+
+        engine
+            .start_run(CleanupRunMode::Report)
+            .await
+            .expect("the report starts");
+
+        assert_eq!(
+            (ManualCleanupRun::Idle, vec!["report".to_owned()]),
+            (ended(&engine).await, recorded_modes(&storage, 1).await),
+            "cider's own limit on its calls to Plex never holds a report for a minute",
+        );
+        storage.close().await;
     }
 
     #[tokio::test]
