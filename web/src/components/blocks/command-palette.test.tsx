@@ -19,6 +19,7 @@ import {
   makeOdysseyMovie,
   makeReleaseSearch,
   makeReleaseView,
+  makeSeriesView,
 } from "@/test/fixtures";
 import { useUiStore } from "@/store";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
@@ -449,7 +450,7 @@ describe("CommandPalette, R2-06: the library first, TMDB and MusicBrainz on requ
 });
 
 describe("CommandPalette library", () => {
-  it("lists library artists and albums, an album with its artist", async () => {
+  it("lists library artists and albums, an album with its artist and year", async () => {
     stubEmpty();
     stubMusic(
       "radio",
@@ -462,11 +463,62 @@ describe("CommandPalette library", () => {
     await user.type(screen.getByPlaceholderText(/Search library/), "radio");
 
     const library = await screen.findByRole("group", { name: "Library" });
-    expect(
-      (await within(library).findAllByRole("option")).map((o) =>
-        o.textContent?.replace(/(Available|Missing|Upcoming|Downloading)$/, ""),
+    expect((await within(library).findAllByRole("option")).map((o) => o.textContent)).toEqual([
+      "RadioheadArtist",
+      "Radio K.A.O.S.Album · Roger Waters · 2007Complete",
+    ]);
+  });
+
+  it("reads a library hit's status as its list does", async () => {
+    stubEmpty();
+    stubMusic(
+      "house",
+      [
+        makeArtist({
+          id: 3,
+          name: "House of Om",
+          state: "available",
+          held_album_count: 18,
+          complete_album_count: 17,
+        }),
+      ],
+      [
+        makeAlbumListItem({
+          id: 11,
+          title: "House of Om",
+          artist_name: "Kaskade",
+          released_at: "2005-01-01T00:00:00Z",
+          monitored: false,
+          state: "upcoming",
+          track_count: 0,
+          have_track_count: 0,
+        }),
+      ],
+    );
+    server.use(
+      http.get("/api/series", () =>
+        HttpResponse.json([
+          makeSeriesView({
+            title: "House of the Dragon",
+            year: 2022,
+            monitored: false,
+            downloaded_episodes: 1,
+            total_episodes: 18,
+          }),
+        ]),
       ),
-    ).toEqual(["RadioheadArtist", "Radio K.A.O.S.Album · Roger Waters"]);
+    );
+    const user = userEvent.setup();
+    renderBody();
+
+    await user.type(screen.getByPlaceholderText(/Search library/), "house");
+
+    const library = await screen.findByRole("group", { name: "Library" });
+    expect((await within(library).findAllByRole("option")).map((o) => o.textContent)).toEqual([
+      "House of the DragonSeries · 20221 of 18 episodes",
+      "House of OmArtist17 of 18 complete",
+      "House of OmAlbum · Kaskade · 2005Not in library",
+    ]);
   });
 
   it.each([

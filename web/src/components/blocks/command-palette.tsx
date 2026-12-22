@@ -21,15 +21,15 @@ import type {
   AlbumListItemView,
   ArtistCandidateView,
   ArtistView,
-  LibraryState,
   MovieCandidateView,
   MovieView,
   SeriesCandidateView,
   SeriesView,
 } from "@/lib/api";
+import { releaseYear } from "@/lib/musicMeta";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { libraryChip } from "@/lib/status";
+import { albumChip, artistChip, libraryChip, seriesChip, type ChipStatus } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -120,7 +120,7 @@ interface LibraryHit {
   title: string;
   caption: string;
   imageUrl: string | null;
-  state: LibraryState;
+  chip: ChipStatus | null;
 }
 
 function caption(...parts: (string | number | null | undefined)[]): string {
@@ -135,7 +135,7 @@ function fromMovie(m: MovieView): LibraryHit {
     title: m.title,
     caption: caption("Movie", m.year),
     imageUrl: m.poster_url ?? null,
-    state: m.state,
+    chip: libraryChip(m.state),
   };
 }
 
@@ -147,7 +147,7 @@ function fromSeries(s: SeriesView): LibraryHit {
     title: s.title,
     caption: caption("Series", s.year),
     imageUrl: s.poster_url ?? null,
-    state: s.state,
+    chip: seriesChip(s, { progress: null }),
   };
 }
 
@@ -159,7 +159,7 @@ function fromArtist(a: ArtistView): LibraryHit {
     title: a.name,
     caption: "Artist",
     imageUrl: a.image_url ?? null,
-    state: a.state,
+    chip: artistChip(a, { progress: null }),
   };
 }
 
@@ -169,9 +169,9 @@ function fromAlbum(a: AlbumListItemView): LibraryHit {
     kind: "album",
     href: titlePath("album", a.id),
     title: a.title,
-    caption: caption("Album", a.artist_name),
+    caption: caption("Album", a.artist_name, releaseYear(a.released_at)),
     imageUrl: a.cover_art_url ?? null,
-    state: a.state,
+    chip: albumChip(a, { progress: null }),
   };
 }
 
@@ -639,7 +639,7 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
                         {hit.caption}
                       </span>
                     </span>
-                    <StatusChip status={libraryChip(hit.state)} />
+                    {hit.chip ? <StatusChip status={hit.chip} /> : null}
                   </CommandItem>
                 ))
               )}
