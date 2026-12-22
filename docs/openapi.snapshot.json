@@ -3140,6 +3140,36 @@
         ],
         "type": "string"
       },
+      "EpisodeCopyView": {
+        "description": "What became of an episode's copy: gone, as good as cider will make it, or\nsought better. `null` and `false` on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+        "properties": {
+          "best_quality_reached": {
+            "description": "Whether the episode is unmonitored because cider stopped watching it on\nits own, and its best file meets its series' quality profile's cutoff as\nit stands now.",
+            "type": "boolean"
+          },
+          "removal": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EpisodeRemovalView",
+                "description": "The last removal of the episode's file, by hand, by cleanup or outside\ncider, while it holds none; `null` otherwise."
+              }
+            ]
+          },
+          "seeks_better_copy": {
+            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removal",
+          "best_quality_reached",
+          "seeks_better_copy"
+        ],
+        "type": "object"
+      },
       "EpisodeFileView": {
         "description": "Read view of one imported episode file.",
         "properties": {
@@ -3291,113 +3321,98 @@
         "type": "object"
       },
       "EpisodeView": {
-        "description": "Read view of one episode.",
-        "properties": {
-          "absolute_number": {
-            "description": "Series-absolute episode number, when the provider tracks one.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodeCopyView"
           },
-          "aired_at": {
-            "description": "First-aired timestamp (RFC3339), when known.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "best_quality_reached": {
-            "description": "Whether the episode is unmonitored because cider stopped watching it on\nits own, and its best file meets its series' quality profile's cutoff as\nit stands now; `false` on the monitor-toggle response and in calendar\nentries, which do not read it.",
-            "type": "boolean"
-          },
-          "has_file": {
-            "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
-            "type": "boolean"
-          },
-          "id": {
-            "description": "Surrogate primary key.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "monitored": {
-            "description": "Whether the search loop includes this episode.",
-            "type": "boolean"
-          },
-          "number": {
-            "description": "Episode number within its season.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "quality": {
-            "description": "The quality tier of the newest file backing the episode; `null` when it\nhas none or its quality is unknown, on the monitor-toggle response and in\ncalendar entries, which do not read it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "removal": {
-            "oneOf": [
-              {
-                "type": "null"
+          {
+            "properties": {
+              "absolute_number": {
+                "description": "Series-absolute episode number, when the provider tracks one.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
-              {
-                "$ref": "#/components/schemas/EpisodeRemovalView",
-                "description": "The last removal of the episode's file, by hand, by cleanup or outside\ncider, while it holds none; `null` otherwise, on the monitor-toggle\nresponse and in calendar entries, which do not read it."
+              "aired_at": {
+                "description": "First-aired timestamp (RFC3339), when known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "has_file": {
+                "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "Surrogate primary key.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "monitored": {
+                "description": "Whether the search loop includes this episode.",
+                "type": "boolean"
+              },
+              "number": {
+                "description": "Episode number within its season.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "quality": {
+                "description": "The quality tier of the newest file backing the episode; `null` when it\nhas none or its quality is unknown, on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "season_id": {
+                "description": "Owning season.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "series_id": {
+                "description": "Owning series.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "size_bytes": {
+                "description": "Total size in bytes of the files backing the episode, when any are\nattached (the per-episode size the series-detail UI shows).",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "state": {
+                "$ref": "#/components/schemas/LibraryState",
+                "description": "The unified library state of this episode, own-row (computed\nignoring its `monitored` flag): file → available; else an in-flight grab →\ndownloading; else unaired → upcoming; else missing."
+              },
+              "title": {
+                "description": "Episode title, when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
-            ]
-          },
-          "season_id": {
-            "description": "Owning season.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "seeks_better_copy": {
-            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.\n`false` on the monitor-toggle response and in calendar entries.",
-            "type": "boolean"
-          },
-          "series_id": {
-            "description": "Owning series.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "size_bytes": {
-            "description": "Total size in bytes of the files backing the episode, when any are\nattached (the per-episode size the series-detail UI shows).",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/LibraryState",
-            "description": "The unified library state of this episode, own-row (computed\nignoring its `monitored` flag): file → available; else an in-flight grab →\ndownloading; else unaired → upcoming; else missing."
-          },
-          "title": {
-            "description": "Episode title, when present.",
-            "type": [
-              "string",
-              "null"
-            ]
+            },
+            "required": [
+              "id",
+              "series_id",
+              "season_id",
+              "number",
+              "monitored",
+              "has_file",
+              "quality",
+              "state"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "id",
-          "series_id",
-          "season_id",
-          "number",
-          "monitored",
-          "best_quality_reached",
-          "has_file",
-          "quality",
-          "state",
-          "removal",
-          "seeks_better_copy"
         ],
-        "type": "object"
+        "description": "Read view of one episode."
       },
       "EpisodesLine": {
         "allOf": [

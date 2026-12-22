@@ -4500,6 +4500,26 @@ export interface components {
          * @enum {string}
          */
         EditionExtra: "optional" | "wanted";
+        /**
+         * @description What became of an episode's copy: gone, as good as cider will make it, or
+         *     sought better. `null` and `false` on the monitor-toggle response and in
+         *     calendar entries, which do not read it.
+         */
+        EpisodeCopyView: {
+            /**
+             * @description Whether the episode is unmonitored because cider stopped watching it on
+             *     its own, and its best file meets its series' quality profile's cutoff as
+             *     it stands now.
+             */
+            best_quality_reached: boolean;
+            removal: null | components["schemas"]["EpisodeRemovalView"];
+            /**
+             * @description Whether cider searches for a copy better than the episode's files: it is
+             *     monitored and aired, its best file is below its profile's cutoff under a
+             *     profile with upgrades on, and no open grab or failure backoff holds it.
+             */
+            seeks_better_copy: boolean;
+        };
         /** @description Read view of one imported episode file. */
         EpisodeFileView: {
             /**
@@ -4573,7 +4593,7 @@ export interface components {
             number: number;
         };
         /** @description Read view of one episode. */
-        EpisodeView: {
+        EpisodeView: components["schemas"]["EpisodeCopyView"] & {
             /**
              * Format: int32
              * @description Series-absolute episode number, when the provider tracks one.
@@ -4581,13 +4601,6 @@ export interface components {
             absolute_number?: number | null;
             /** @description First-aired timestamp (RFC3339), when known. */
             aired_at?: string | null;
-            /**
-             * @description Whether the episode is unmonitored because cider stopped watching it on
-             *     its own, and its best file meets its series' quality profile's cutoff as
-             *     it stands now; `false` on the monitor-toggle response and in calendar
-             *     entries, which do not read it.
-             */
-            best_quality_reached: boolean;
             /**
              * @description Whether at least one file is attached to the episode (the "downloaded"
              *     marker the series-detail UI shows per episode).
@@ -4611,19 +4624,11 @@ export interface components {
              *     calendar entries, which do not read it.
              */
             quality: string | null;
-            removal: null | components["schemas"]["EpisodeRemovalView"];
             /**
              * Format: int64
              * @description Owning season.
              */
             season_id: number;
-            /**
-             * @description Whether cider searches for a copy better than the episode's files: it is
-             *     monitored and aired, its best file is below its profile's cutoff under a
-             *     profile with upgrades on, and no open grab or failure backoff holds it.
-             *     `false` on the monitor-toggle response and in calendar entries.
-             */
-            seeks_better_copy: boolean;
             /**
              * Format: int64
              * @description Owning series.

@@ -43,8 +43,8 @@ use crate::series_routes::request::{
     SetMonitoredRequest, SetSeriesAliasesRequest, UpdateSeriesRequest,
 };
 use crate::series_routes::view::{
-    EpisodeHistoryView, EpisodeReads, EpisodeView, SeasonReads, SeasonView, SeriesCandidateView,
-    SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView, ToCome,
+    EpisodeCopyView, EpisodeHistoryView, EpisodeRemovalView, EpisodeView, SeasonReads, SeasonView,
+    SeriesCandidateView, SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView, ToCome,
 };
 
 // Equivalent to `rollup`ing the series' monitored episodes, computed from the one aggregate pass instead of per-episode.
@@ -678,12 +678,14 @@ pub async fn list_episodes(
                     now,
                 )
                 .into();
-                let reads = EpisodeReads {
+                let copy = EpisodeCopyView {
+                    removal: removals
+                        .remove(&row.episode.id)
+                        .map(EpisodeRemovalView::from),
                     best_quality_reached: best_quality_reached.contains(&row.episode.id),
-                    removal: removals.remove(&row.episode.id),
                     seeks_better_copy: seeking.contains(&row.episode.id),
                 };
-                EpisodeView::from_with_file(row, state, reads)
+                EpisodeView::from_with_file(row, state, copy)
             })
             .collect(),
     ))

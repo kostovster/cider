@@ -309,11 +309,6 @@ pub struct EpisodeView {
     pub aired_at: Option<String>,
     /// Whether the search loop includes this episode.
     pub monitored: bool,
-    /// Whether the episode is unmonitored because cider stopped watching it on
-    /// its own, and its best file meets its series' quality profile's cutoff as
-    /// it stands now; `false` on the monitor-toggle response and in calendar
-    /// entries, which do not read it.
-    pub best_quality_reached: bool,
     /// Whether at least one file is attached to the episode (the "downloaded"
     /// marker the series-detail UI shows per episode).
     pub has_file: bool,
@@ -329,15 +324,26 @@ pub struct EpisodeView {
     /// ignoring its `monitored` flag): file → available; else an in-flight grab →
     /// downloading; else unaired → upcoming; else missing.
     pub state: LibraryStateView,
+    #[serde(flatten)]
+    pub copy: EpisodeCopyView,
+}
+
+/// What became of an episode's copy: gone, as good as cider will make it, or
+/// sought better. `null` and `false` on the monitor-toggle response and in
+/// calendar entries, which do not read it.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct EpisodeCopyView {
     /// The last removal of the episode's file, by hand, by cleanup or outside
-    /// cider, while it holds none; `null` otherwise, on the monitor-toggle
-    /// response and in calendar entries, which do not read it.
+    /// cider, while it holds none; `null` otherwise.
     #[schema(required = true)]
     pub removal: Option<EpisodeRemovalView>,
+    /// Whether the episode is unmonitored because cider stopped watching it on
+    /// its own, and its best file meets its series' quality profile's cutoff as
+    /// it stands now.
+    pub best_quality_reached: bool,
     /// Whether cider searches for a copy better than the episode's files: it is
     /// monitored and aired, its best file is below its profile's cutoff under a
     /// profile with upgrades on, and no open grab or failure backoff holds it.
-    /// `false` on the monitor-toggle response and in calendar entries.
     pub seeks_better_copy: bool,
 }
 
@@ -363,17 +369,6 @@ impl From<EpisodeRemoval> for EpisodeRemovalView {
     }
 }
 
-/// What the episode list reads of one episode beside its row and files.
-#[derive(Debug, Default)]
-pub(crate) struct EpisodeReads {
-    /// Whether cider stopped watching it at its cutoff and that still holds.
-    pub best_quality_reached: bool,
-    /// The last removal of its file, while it holds none.
-    pub removal: Option<EpisodeRemoval>,
-    /// Whether cider searches for a better copy.
-    pub seeks_better_copy: bool,
-}
-
 impl EpisodeView {
     /// Project an [`Episode`] onto the wire view with an explicit `has_file`
     /// flag, per-episode `size_bytes` and its computed [`LibraryStateView`]. All
@@ -395,28 +390,24 @@ impl EpisodeView {
             title: episode.title,
             aired_at: episode.aired_at.map(rfc3339::print),
             monitored: episode.monitored,
-            best_quality_reached: false,
             has_file,
             size_bytes,
             quality: None,
             state,
-            removal: None,
-            seeks_better_copy: false,
+            copy: EpisodeCopyView::default(),
         }
     }
 
     /// Project an [`EpisodeWithFile`] with its computed [`LibraryStateView`]
-    /// and its reads.
+    /// and what became of its copy.
     pub(crate) fn from_with_file(
         row: EpisodeWithFile,
         state: LibraryStateView,
-        reads: EpisodeReads,
+        copy: EpisodeCopyView,
     ) -> Self {
         Self {
-            best_quality_reached: reads.best_quality_reached,
             quality: row.quality.map(|tier| tier.as_str().to_owned()),
-            removal: reads.removal.map(EpisodeRemovalView::from),
-            seeks_better_copy: reads.seeks_better_copy,
+            copy,
             ..Self::new(row.episode, row.has_file, row.size_bytes, state)
         }
     }
@@ -721,7 +712,7 @@ impl CalendarEntryView {
 mod test {
     #![allow(clippy::expect_used, clippy::panic)]
     use super::{
-        EpisodeReads, EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView, ToCome,
+        EpisodeCopyView, EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView, ToCome,
     };
     use crate::library_state::LibraryStateView;
     use cider_core::{Episode, QualityTier, Series, SeriesStatus, TmdbId, TvdbId};
@@ -855,13 +846,13 @@ mod test {
                 quality: Some(QualityTier::WebDl1080p),
             },
             LibraryStateView::Available,
-            EpisodeReads {
+            EpisodeCopyView {
                 best_quality_reached: true,
-                ..EpisodeReads::default()
+                ..EpisodeCopyView::default()
             },
         );
         assert_eq!(LibraryStateView::Available, view.state);
-        assert!(view.best_quality_reached);
+        assert!(view.copy.best_quality_reached);
         assert_eq!(7, view.number);
         assert_eq!(Some("1970-01-01T00:33:20+00:00".to_owned()), view.aired_at);
         assert!(
