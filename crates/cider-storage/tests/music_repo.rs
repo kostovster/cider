@@ -7,10 +7,10 @@ use cider_core::{
 };
 use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
 use cider_storage::repo::{
-    AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistAlbumRollupCounts, ArtistUpdate,
-    ArtistWrite, EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum,
-    NewArtist, NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack,
-    RecordingFile, ShelfTotals, SourceTrack, TrackUpdate,
+    AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistUpdate, ArtistWrite,
+    EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum, NewArtist,
+    NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack, RecordingFile,
+    ShelfTotals, SourceTrack, TrackUpdate,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
 use cider_storage::{
@@ -5842,17 +5842,13 @@ fn _domain_types_referenced(
 }
 
 #[tokio::test]
-async fn artist_and_album_counts_cover_the_whole_library() {
+async fn the_artist_count_covers_the_whole_library() {
     let TestStorage { storage, dir: _dir } = storage().await;
     assert_eq!(0, storage.artists().count().await.expect("artist count"));
-    assert_eq!(0, storage.albums().count().await.expect("album count"));
 
-    let artist = seed_artist(&storage, ARTIST_MB, "Counted").await;
-    seed_album(&storage, artist, ALBUM_MB, "One").await;
-    seed_album(&storage, artist, ALBUM_MB_2, "Two").await;
+    seed_artist(&storage, ARTIST_MB, "Counted").await;
 
     assert_eq!(1, storage.artists().count().await.expect("artist count"));
-    assert_eq!(2, storage.albums().count().await.expect("album count"));
 }
 
 // allow-reason: a test-fixture builder taking one album's shape inline; grouping the four shape fields into a struct only relocates the arity to the single call site.
@@ -5904,89 +5900,6 @@ async fn seed_album_shaped(
         }
     }
     album_id
-}
-
-#[tokio::test]
-async fn album_rollup_classifies_monitored_albums_by_shape() {
-    // now = at(5_000): released past = at(1_000), future = at(9_000).
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let artist = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
-    // available: released, both tracks filed.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "11111111-1111-4111-8111-111111111111",
-        "AllFiled",
-        Some(at(1_000)),
-        true,
-        2,
-        2,
-    )
-    .await;
-    // missing: released, one of two tracks file-less.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "22222222-2222-4222-8222-222222222222",
-        "PartFiled",
-        Some(at(1_000)),
-        true,
-        2,
-        1,
-    )
-    .await;
-    // upcoming: future release date.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "33333333-3333-4333-8333-333333333333",
-        "Future",
-        Some(at(9_000)),
-        true,
-        2,
-        0,
-    )
-    .await;
-    // upcoming: no tracks known yet.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "44444444-4444-4444-8444-444444444444",
-        "Trackless",
-        Some(at(1_000)),
-        true,
-        0,
-        0,
-    )
-    .await;
-    // excluded: an unmonitored missing-shaped album must not be counted.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "55555555-5555-4555-8555-555555555555",
-        "Unmonitored",
-        Some(at(1_000)),
-        false,
-        2,
-        1,
-    )
-    .await;
-
-    let rollup = storage
-        .albums()
-        .album_rollup_for_artists(&[artist], 5_000)
-        .await
-        .expect("album rollup");
-
-    assert_eq!(
-        Some(&ArtistAlbumRollupCounts {
-            monitored_album_total: 4,
-            albums_missing_released_tracks: 1,
-            albums_future_or_trackless: 2,
-        }),
-        rollup.get(&artist),
-        "one missing-shaped + two upcoming-shaped among four monitored albums",
-    );
 }
 
 // An album holding four tracks — `1-1` filed, `1-2`, `1-3` and `1-4` file-less — whose `1-3` and `1-4` the track refresh found off the standard edition.
@@ -6429,58 +6342,6 @@ async fn an_album_whose_every_track_is_optional_counts_them_all_and_misses_none(
             }),
         ),
         (nothing_held, facets_of(&storage, album).await),
-    );
-}
-
-#[tokio::test]
-async fn an_album_missing_only_optional_tracks_is_not_missing_shaped_in_the_artist_rollup() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let album = seed_edition_album(&storage).await;
-    let artist = storage
-        .albums()
-        .by_id(album.album_id)
-        .await
-        .expect("album")
-        .expect("album exists")
-        .artist_id;
-    storage
-        .track_files()
-        .insert(&new_track_file(album.wanted, "/data/music/ok/02.flac"))
-        .await
-        .expect("file");
-    storage
-        .track_files()
-        .insert(&new_track_file(album.rewanted, "/data/music/ok/04.flac"))
-        .await
-        .expect("file");
-    let before = storage
-        .albums()
-        .album_rollup_for_artists(&[artist], 5_000)
-        .await
-        .expect("rollup")
-        .get(&artist)
-        .copied();
-    storage
-        .tracks()
-        .mark_edition_extras(album.album_id, &[album.extra], at(10))
-        .await
-        .expect("mark");
-
-    let after = storage
-        .albums()
-        .album_rollup_for_artists(&[artist], 5_000)
-        .await
-        .expect("rollup")
-        .get(&artist)
-        .copied();
-
-    assert_eq!(
-        (Some(1), Some(0)),
-        (
-            before.map(|counts| counts.albums_missing_released_tracks),
-            after.map(|counts| counts.albums_missing_released_tracks),
-        ),
-        "the album whose only file-less track is optional stops being missing-shaped",
     );
 }
 

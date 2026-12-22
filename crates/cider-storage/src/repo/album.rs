@@ -89,25 +89,6 @@ pub struct AlbumCounts {
     pub complete: u32,
 }
 
-/// Per-artist album-state rollup inputs.
-///
-/// The artist's unified library state is the worst of its **monitored**
-/// albums' states. `albums_missing_released_tracks` (released, has tracks, ≥1 track file-less)
-/// makes the artist `missing`; `albums_future_or_trackless` (future `released_at`
-/// or no tracks yet) makes it `upcoming`. An artist with neither, and no
-/// downloading album, reads `available`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ArtistAlbumRollupCounts {
-    /// Monitored albums across the artist's discography (unmonitored excluded).
-    pub monitored_album_total: u32,
-    /// Monitored, released (past/NULL `released_at`), tracked albums with at
-    /// least one file-less track — the wanted-now count that reads `missing`.
-    pub albums_missing_released_tracks: u32,
-    /// Monitored albums that are future-dated (`released_at > now`) or have no
-    /// tracks yet — the not-yet-actionable count that reads `upcoming`.
-    pub albums_future_or_trackless: u32,
-}
-
 /// How many artists and albums hold a counted track on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShelfTotals {
@@ -535,18 +516,6 @@ impl<'a> AlbumRepo<'a> {
             .collect()
     }
 
-    /// The number of albums in the library.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn count(&self) -> Result<u64, StorageError> {
-        sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: u32" FROM albums"#)
-            .fetch_one(self.pool.read())
-            .await
-            .map(u64::from)
-            .map_err(StorageError::from)
-    }
-
     /// The monitored albums, title then id.
     ///
     /// # Errors
@@ -633,101 +602,6 @@ impl<'a> AlbumRepo<'a> {
                         monitored: i64_to_u32(monitored, "monitored albums")?,
                         held: i64_to_u32(held, "held albums")?,
                         complete: i64_to_u32(complete, "complete albums")?,
-                    },
-                ))
-            })
-            .collect()
-    }
-
-    /// Per-artist album-state rollup inputs for `artist_ids`, keyed by
-    /// `artist_id` (returned as [`ArtistAlbumRollupCounts`]): the monitored album
-    /// total plus the missing-shaped and upcoming-shaped monitored-album counts
-    /// the unified library state needs to roll an artist up to `missing`
-    /// vs `upcoming`, in one aggregate pass. Unmonitored albums are excluded,
-    /// and so is an [`EditionExtra::Optional`] track from the file-less tracks
-    /// that make an album missing-shaped.
-    /// `now_unix` splits future from released; a NULL `released_at` counts as
-    /// released. An artist with no monitored albums has no entry in the map. An
-    /// empty `artist_ids` slice returns an empty map without touching the
-    /// database.
-    ///
-    /// # Errors
-    /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn album_rollup_for_artists(
-        &self,
-        artist_ids: &[i64],
-        now_unix: i64,
-    ) -> Result<HashMap<i64, ArtistAlbumRollupCounts>, StorageError> {
-        if artist_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let mut builder = QueryBuilder::new(
-            "SELECT a.artist_id AS artist_id, COUNT(*) AS monitored_album_total, \
-                 SUM(CASE WHEN \
-                     (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) > 0 \
-                     AND (a.released_at IS NULL OR a.released_at <= ",
-        );
-        builder.push_bind(now_unix);
-        builder.push(
-            ") AND (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id \
-                     AND t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(
-            " AND NOT EXISTS ( \
-                         SELECT 1 FROM track_files tf WHERE tf.track_id = t.id \
-                     )) > 0 \
-                 THEN 1 ELSE 0 END) AS albums_missing_released_tracks, \
-                 SUM(CASE WHEN \
-                     (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) = 0 \
-                     OR (a.released_at > ",
-        );
-        builder.push_bind(now_unix);
-        builder.push(
-            " AND (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id \
-                     AND t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(
-            " AND NOT EXISTS ( \
-                         SELECT 1 FROM track_files tf WHERE tf.track_id = t.id \
-                     )) > 0) \
-                 THEN 1 ELSE 0 END) AS albums_future_or_trackless \
-             FROM albums a WHERE a.monitored = 1 AND a.artist_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in artist_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY a.artist_id");
-        let rows = builder
-            .build_query_as::<(i64, i64, i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        rows.into_iter()
-            .map(|row| {
-                let (
-                    artist_id,
-                    monitored_album_total,
-                    albums_missing_released_tracks,
-                    albums_future_or_trackless,
-                ) = row;
-                Ok((
-                    artist_id,
-                    ArtistAlbumRollupCounts {
-                        monitored_album_total: i64_to_u32(
-                            monitored_album_total,
-                            "monitored album total",
-                        )?,
-                        albums_missing_released_tracks: i64_to_u32(
-                            albums_missing_released_tracks,
-                            "albums missing released tracks",
-                        )?,
-                        albums_future_or_trackless: i64_to_u32(
-                            albums_future_or_trackless,
-                            "albums future or trackless",
-                        )?,
                     },
                 ))
             })
