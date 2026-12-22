@@ -145,7 +145,17 @@ describe("Home's list", () => {
     expect(within(region).queryByRole("button", { name: /Show the 4 weeks after/ })).toBeNull();
   });
 
-  it("searches for a missing episode's releases from its row", async () => {
+  function findReleasesOf(region: HTMLElement, line: RegExp): Promise<HTMLElement> {
+    return waitFor(() => {
+      const row = within(region)
+        .getAllByRole("listitem")
+        .find((item) => line.test(item.textContent ?? ""));
+      if (row === undefined) throw new Error(`no row reads ${String(line)}`);
+      return within(row).getByRole("button", { name: "Find releases" });
+    });
+  }
+
+  it("offers Find releases on a missing episode", async () => {
     stubDesktop();
     serveHome();
     const searched: string[] = [];
@@ -161,7 +171,7 @@ describe("Home's list", () => {
     renderHome();
 
     const region = await nextWeeks();
-    await user.click(await within(region).findByRole("button", { name: "Search" }));
+    await user.click(await findReleasesOf(region, /S29E5/));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription("South Park · S29E5 · We Be Clubbin’");
@@ -184,12 +194,7 @@ describe("Home's list", () => {
     renderHome();
 
     const region = await nextWeeks();
-    const [find, ...others] = await within(region).findAllByRole("button", {
-      name: "Find releases",
-    });
-    expect(others).toHaveLength(0);
-    if (!find) throw new Error("a Find releases button");
-    await user.click(find);
+    await user.click(await findReleasesOf(region, /^Wildwood/));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(within(dialog).getByText(/Wildwood/)).toBeInTheDocument();
@@ -378,7 +383,7 @@ describe("Home's list on the phone", () => {
     expect(fold).toHaveAttribute("aria-expanded", "false");
     await user.click(fold);
     expect(screen.getByText("Fri 6 Nov")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search: South Park" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Find releases: South Park" })).toBeInTheDocument();
     expect(await within(await libraryPanel()).findByText("12 movies wanted")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Calendar feed" })).toBeInTheDocument();
     const tabs = screen.getByRole("navigation", { name: "Tabs" });

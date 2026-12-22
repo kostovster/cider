@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
 
 import { api, type EpisodeFileView, type EpisodeView, type SeasonDetailView } from "@/lib/api";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, fileName, formatBytes, formatCount } from "@/lib/format";
 import { qualityTierLabel } from "@/lib/movieMeta";
 import { queryKeys } from "@/lib/queryKeys";
-import { seasonName } from "@/lib/seasons";
+import { SPECIALS, seasonName } from "@/lib/seasons";
 import { airDay, episodeCode, episodeNote, episodeRange, isWanted } from "@/lib/seriesMeta";
 import { episodeChip, stoppedWatchingText, TONE_TEXT } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -144,17 +145,17 @@ function SeasonHeader({
         />
         {pack && !phone ? (
           <Button variant="outline" className={cn(HEADER_ACTION, "ml-1")} onClick={handleSearch}>
-            <Search aria-hidden />
-            Search season pack
+            <FindReleasesIcon aria-hidden />
+            Find season pack
           </Button>
         ) : (
           <button
             type="button"
-            aria-label={pack ? `Search ${name.toLowerCase()} pack` : `Search ${name.toLowerCase()}`}
+            aria-label={`${FIND_RELEASES} for ${season.number === SPECIALS ? "the specials" : name.toLowerCase()}`}
             onClick={handleSearch}
             className={ICON_TARGET}
           >
-            <Search className="size-5" aria-hidden />
+            <FindReleasesIcon className="size-5" aria-hidden />
           </button>
         )}
       </div>
@@ -360,11 +361,11 @@ function EpisodeRow({
         />
         <button
           type="button"
-          aria-label={`Search ${code}`}
+          aria-label={`${FIND_RELEASES} for ${episodeCode(seasonNumber, episode.number)}`}
           onClick={handleSearch}
           className={ICON_TARGET}
         >
-          <Search className="size-5" aria-hidden />
+          <FindReleasesIcon className="size-5" aria-hidden />
         </button>
       </div>
       {toggle.isError ? (
@@ -391,15 +392,15 @@ function EpisodeHead() {
       <span>Airs</span>
       <span>File</span>
       <span className="text-right">Size</span>
-      <span className="col-span-2 text-center">Monitor · Search</span>
+      <span className="col-span-2 text-center">Monitor · Find</span>
     </div>
   );
 }
 
 /**
  * One season as a collapsible card: its 64 px header (name, counts, monitor switch and
- * search) over its 64 px episode rows. A season whose next search is a pack offers
- * Search season pack.
+ * release list) over its 64 px episode rows. A season whose next search is a pack offers
+ * Find season pack.
  */
 export function SeasonSection({
   seriesId,

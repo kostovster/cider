@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, HardDrive, Search } from "lucide-react";
+import { Ellipsis, HardDrive } from "lucide-react";
 
 import { api, type AlbumDetailView, type TrackFileView, type TrackView } from "@/lib/api";
 import { commonFolder } from "@/lib/deleteFile";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { fileName, formatBytes, formatDuration } from "@/lib/format";
 import { audioQualityLabel, isMultiDisc, trackNumber } from "@/lib/musicMeta";
 import { libraryChip } from "@/lib/status";
@@ -267,10 +268,10 @@ function TrackAction({ track, files, onFindReleases, onDelete }: TrackActionProp
         variant="ghost"
         size="icon"
         className={ROW_ACTION}
-        aria-label={`Find releases: ${track.title}`}
+        aria-label={`${FIND_RELEASES}: ${track.title}`}
         onClick={onFindReleases}
       >
-        <Search />
+        <FindReleasesIcon />
       </Button>
     );
   }

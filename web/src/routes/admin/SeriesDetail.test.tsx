@@ -279,7 +279,7 @@ describe("Series page", () => {
     expect(await screen.findByRole("list", { name: "Season 1" })).toBeInTheDocument();
   });
 
-  it("says a season falls back to a pack, with Search season pack opening its packs", async () => {
+  it("says a season falls back to a pack, with Find season pack opening its packs", async () => {
     stubDesktop();
     serveSeries();
     let searched = "";
@@ -297,7 +297,7 @@ describe("Series page", () => {
       "0 of 10 with files · 3 wanted · E8 to E10 found nothing twice · season pack next",
     );
     expect(within(one).getByText("3 wanted")).toHaveClass("text-status-missing");
-    await userEvent.click(screen.getByRole("button", { name: "Search season pack" }));
+    await userEvent.click(screen.getByRole("button", { name: "Find season pack" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(within(dialog).getByText(/^MobLand · season 1 packs/)).toBeInTheDocument();
@@ -316,14 +316,16 @@ describe("Series page", () => {
     );
     renderAtRoute();
 
-    await userEvent.click(await screen.findByRole("button", { name: "Search season 1 pack" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Find releases for season 1" }),
+    );
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription("MobLand · season 1 packs");
     await waitFor(() => expect(searched).toBe("1"));
   });
 
-  it("names the pack search on the phone and moves its reason to a line of its own", async () => {
+  it("moves the pack's reason to a line of its own on the phone", async () => {
     serveSeries();
     renderAtRoute();
 
@@ -331,8 +333,30 @@ describe("Series page", () => {
     expect(
       within(one).getByText("E8 to E10 found nothing twice · season pack next"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search season 1 pack" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search season 2" })).toBeInTheDocument();
+  });
+
+  it("names each row's list Find releases for its season or episode", async () => {
+    serveSeries({
+      detail: {
+        ...MOBLAND.detail,
+        seasons: [makeSeasonDetailView({ id: 90, number: 0 }), ...MOBLAND.detail.seasons],
+      },
+    });
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Season 1, expand" }));
+    const names = screen
+      .getAllByRole("button", { name: /^Find releases for/ })
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names.filter((name) => !/E\d/.test(name ?? ""))).toEqual([
+      "Find releases for season 2",
+      "Find releases for season 1",
+      "Find releases for the specials",
+    ]);
+    expect(names).toEqual(
+      expect.arrayContaining(["Find releases for S1E8", "Find releases for S2E8"]),
+    );
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it("draws each episode row with its air day, file chip, size and note", async () => {
@@ -448,7 +472,7 @@ describe("Series page", () => {
     expect(document.querySelector("[data-sonner-toast]")).toBeNull();
   });
 
-  it("opens an episode's releases from its row search", async () => {
+  it("opens an episode's releases from its row", async () => {
     stubDesktop();
     serveSeries();
     server.use(
@@ -459,7 +483,7 @@ describe("Series page", () => {
     );
     renderAtRoute();
 
-    await userEvent.click(await screen.findByRole("button", { name: "Search E9" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Find releases for S2E9" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription(/^MobLand · S2E9 · Nervous Breakdown/);
@@ -476,9 +500,9 @@ describe("Series page", () => {
   }
 
   it.each([
-    ["Search E8", "A copy you pick replaces your WEB-DL 1080p."],
+    ["Find releases for S2E8", "A copy you pick replaces your WEB-DL 1080p."],
     [
-      "Search season 2",
+      "Find releases for season 2",
       "A pack you pick fills what is missing and replaces your files that are no better. A single episode always replaces yours.",
     ],
     ["Find releases", "A season or episode you pick can replace the files you have of it."],
@@ -494,7 +518,7 @@ describe("Series page", () => {
     expect(await within(dialog).findByText(line)).toBeInTheDocument();
   });
 
-  it.each(["Search E9", "Search season pack"])(
+  it.each(["Find releases for S2E9", "Find season pack"])(
     "says nothing of replacing where no file is held: %s",
     async (search) => {
       stubDesktop();
