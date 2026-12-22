@@ -1,8 +1,7 @@
 //! Settling a video file the library scan adopts against the files its movie
 //! or episode set already holds: a copy as good or worse is deleted, a better
 //! copy replaces the held file, any other version is recorded beside it, and a
-//! kept copy takes the scheme's name in the title's folder when it is free. Also
-//! which held files a movie or TV import's copy replaces.
+//! kept copy takes the scheme's name in the title's folder when it is free.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -224,10 +223,13 @@ pub async fn held_outside_extras(
     Ok(held)
 }
 
-/// A recorded video file's row: its path and the tier it records.
+/// A recorded video file's row.
 pub trait VideoRow: Clone + Send + Sync {
     fn path(&self) -> &str;
     fn recorded_tier(&self) -> QualityTier;
+    fn size_bytes(&self) -> u64;
+    fn grab_id(&self) -> Option<i64>;
+    fn recorded_at(&self) -> Timestamp;
 }
 
 impl VideoRow for MovieFile {
@@ -237,6 +239,18 @@ impl VideoRow for MovieFile {
 
     fn recorded_tier(&self) -> QualityTier {
         self.quality
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+
+    fn grab_id(&self) -> Option<i64> {
+        self.grab_id
+    }
+
+    fn recorded_at(&self) -> Timestamp {
+        self.added_at
     }
 }
 
@@ -248,15 +262,17 @@ impl VideoRow for EpisodeFile {
     fn recorded_tier(&self) -> QualityTier {
         self.quality.unwrap_or(QualityTier::Unknown)
     }
-}
 
-impl VideoRow for HeldEpisodeFile {
-    fn path(&self) -> &str {
-        self.file.path()
+    fn size_bytes(&self) -> u64 {
+        self.size_bytes
     }
 
-    fn recorded_tier(&self) -> QualityTier {
-        self.file.recorded_tier()
+    fn grab_id(&self) -> Option<i64> {
+        self.grab_id
+    }
+
+    fn recorded_at(&self) -> Timestamp {
+        self.imported_at
     }
 }
 
@@ -279,10 +295,10 @@ pub fn episode_better_copy(
     held: &[HeldEpisodeFile],
     episode: i64,
 ) -> Option<BetterCopy> {
-    let backing: Vec<HeldEpisodeFile> = held
+    let backing: Vec<EpisodeFile> = held
         .iter()
-        .filter(|file| file.episodes.contains(&episode))
-        .cloned()
+        .filter(|held| held.episodes.contains(&episode))
+        .map(|held| held.file.clone())
         .collect();
     profile
         .best_held(held_tiers(&backing))
@@ -309,71 +325,8 @@ where
         .collect()
 }
 
-/// The held files a landing replaces and the rest, which stay beside it, of rows
-/// outside every extras folder.
-pub struct Replacing<Row> {
-    pub replaced: Vec<Row>,
-    pub beside: Vec<Row>,
-}
-
-impl<Row> Replacing<Row>
-where
-    Row: VideoRow,
-{
-    /// A copy the upgrade gate admitted replaces the files of an effective tier
-    /// `profile` ranks.
-    pub fn of(held: Vec<Row>, profile: &QualityProfile) -> Self {
-        let (replaced, beside) = held
-            .into_iter()
-            .partition(|row| profile.ranks(row_tier(row)));
-        Self { replaced, beside }
-    }
-
-    /// A single copy the operator picked replaces every file.
-    pub const fn all(held: Vec<Row>) -> Self {
-        Self {
-            replaced: held,
-            beside: Vec::new(),
-        }
-    }
-
-    /// A copy of tier `candidate` from a pack the operator picked replaces every
-    /// file but the better ones: those `profile` ranks above it, or ranks while
-    /// it does not rank the copy.
-    pub fn no_better_than(
-        candidate: QualityTier,
-        held: Vec<Row>,
-        profile: &QualityProfile,
-    ) -> Self {
-        let rank = |tier| {
-            profile
-                .ranks(tier)
-                .then(|| profile.preference_rank(tier))
-                .flatten()
-        };
-        let candidate = rank(candidate);
-        let (beside, replaced) = held.into_iter().partition(|row| {
-            rank(row_tier(row)).is_some_and(|held| candidate.is_none_or(|copy| held < copy))
-        });
-        Self { replaced, beside }
-    }
-
-    /// The replaced files of an effective tier `profile` ranks.
-    pub fn ranked(&self, profile: &QualityProfile) -> Vec<&Row> {
-        self.replaced
-            .iter()
-            .filter(|row| profile.ranks(row_tier(*row)))
-            .collect()
-    }
-
-    /// The best tier, by `profile`'s order, among the replaced files of a tier it
-    /// ranks; `None` when it replaces none.
-    pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
-        profile.best_held(self.ranked(profile).into_iter().map(row_tier))
-    }
-}
-
-fn row_tier<Row>(row: &Row) -> QualityTier
+/// The effective tier `row`'s file is weighed at.
+pub fn row_tier<Row>(row: &Row) -> QualityTier
 where
     Row: VideoRow,
 {

@@ -38,6 +38,7 @@ pub mod settle;
 // The scan's reader of a title's sidecar ids; its path is the scan's name for them.
 pub mod sidecar;
 pub mod tv;
+mod weigh;
 
 pub use error::{CopyRefusal, ImportError};
 pub use fs::{FileOpError, HardlinkProbe, OrphanSweepReport, cleanup_orphan_tmps, probe_hardlink};

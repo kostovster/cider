@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
 use wiremock::MockServer;
@@ -3639,10 +3639,18 @@ async fn an_untitled_alias_named_season_one_file_is_judged_against_the_series_se
 
 const HELD: &str = "held";
 const PICKED: &str = "picked";
+// A download's episode, its largest file, and what comes with it.
+const EPISODE: &str = "the whole episode";
+const EXTRA: &str = "extra";
 // A pick from a season's or the series' release list.
 const BY_HAND: GrabbedBy = GrabbedBy::Operator { episode_id: None };
 // The name a WEB-DL 1080p file of episodes 7 and 8 lands under.
 const DOUBLE: &str = "Breaking Bad - S03E07-E08 WEBDL-1080p.mkv";
+const EPISODE_8: &str = "Breaking Bad - S03E08 - Episode 8 WEBDL-1080p.mkv";
+const PACK_OF_TWO: [&str; 2] = [
+    "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP",
+    "Breaking.Bad.S03E08.1080p.WEB-DL.x264-GRP",
+];
 
 // Season 3 of *Breaking Bad* under the seeded profile (Blu-ray 1080p, its
 // cutoff, before WEB-DL 1080p before WEB-DL 720p; no 2160p), every episode
@@ -3710,8 +3718,21 @@ impl HeldSeason {
         by: GrabbedBy,
         covered: &[u16],
     ) -> Result<Vec<TvImportOutcome>, ImportError> {
-        let grab_id = self
-            .storage
+        let grab_id = self.grab(release, by).await;
+        let files: Vec<(&str, &str)> = files.iter().map(|file| (*file, PICKED)).collect();
+        self.import_grab(grab_id, release, &files, covered).await
+    }
+
+    // A pick from the release list of episode `number`.
+    async fn pick_for(&self, number: u16) -> GrabbedBy {
+        GrabbedBy::Operator {
+            episode_id: Some(self.episode(number).await),
+        }
+    }
+
+    // A grab for the series, made after every file `hold` records.
+    async fn grab(&self, release: &str, by: GrabbedBy) -> i64 {
+        self.storage
             .grab_history()
             .insert(&NewGrab {
                 media_target: Some(GrabTarget {
@@ -3719,14 +3740,25 @@ impl HeldSeason {
                     id: self.series_id,
                 }),
                 by,
-                ..cider_storage::test_util::new_grab("rid", release, 1)
+                ..cider_storage::test_util::new_grab("rid", release, 1_000)
             })
             .await
             .expect("the grab")
-            .id;
+            .id
+    }
+
+    // The import of grab `grab_id`'s download of `files`, each a name and what
+    // its bytes end with.
+    async fn import_grab(
+        &self,
+        grab_id: i64,
+        release: &str,
+        files: &[(&str, &str)],
+        covered: &[u16],
+    ) -> Result<Vec<TvImportOutcome>, ImportError> {
         let download = TempDir::new().expect("download dir");
-        for file in files {
-            write_video(&download.path().join(format!("{file}.mkv")), PICKED);
+        for (file, tag) in files {
+            write_video(&download.path().join(format!("{file}.mkv")), tag);
         }
         let client = FakeDownloadClient::completed("bb", release, download.path().to_path_buf());
         let (bus, _disp) = common::quiet_bus();
@@ -3792,7 +3824,7 @@ impl HeldSeason {
             }
             backed.sort_unstable();
             let bytes = std::fs::read(&path).expect("the file reads");
-            let tag = [HELD, PICKED]
+            let tag = [HELD, PICKED, EPISODE, EXTRA]
                 .into_iter()
                 .find(|tag| bytes.ends_with(tag.as_bytes()))
                 .unwrap_or("another");
@@ -3882,7 +3914,11 @@ async fn an_automatic_episode_of_the_same_quality_still_conflicts() {
         matches!(outcomes.as_slice(), [TvImportOutcome::Conflict { .. }]),
         "a copy cider chose never takes a held file's name: {outcomes:?}",
     );
-    assert_eq!(vec![file(name, &[7], HELD)], season.files().await);
+    assert_eq!(
+        vec![file(name, &[7], HELD)],
+        season.files().await,
+        "a copy cider chose never takes a held file's name",
+    );
 }
 
 #[tokio::test]
@@ -3947,7 +3983,11 @@ async fn a_picked_better_episode_reads_upgraded() {
         ),
         "a pick cider would have taken itself is an upgrade: {outcomes:?}",
     );
-    assert_eq!(vec![EpisodeHistoryKind::Upgraded], season.history(7).await);
+    assert_eq!(
+        vec![EpisodeHistoryKind::Upgraded],
+        season.history(7).await,
+        "and its history reads so",
+    );
 }
 
 #[tokio::test]
@@ -3964,14 +4004,9 @@ async fn a_picked_pack_fills_the_missing_episodes_and_leaves_one_held_in_better_
             &[7],
         )
         .await;
-    // The profile does not list 2160p.
-    season
-        .hold(
-            "Breaking Bad - S03E08 - Episode 8 WEBDL-2160p.mkv",
-            QualityTier::WebDl2160p,
-            &[8],
-        )
-        .await;
+    // The profile does not list 2160p, so the gate lands a listed copy beside it.
+    let unlisted = "Breaking Bad - S03E08 - Episode 8 WEBDL-2160p.mkv";
+    season.hold(unlisted, QualityTier::WebDl2160p, &[8]).await;
 
     let outcomes = season
         .import(
@@ -4023,6 +4058,7 @@ async fn a_picked_pack_fills_the_missing_episodes_and_leaves_one_held_in_better_
                 &[8],
                 PICKED
             ),
+            file(unlisted, &[8], HELD),
             file(
                 "Breaking Bad - S03E09 - Episode 9 WEBDL-1080p.mkv",
                 &[9],
@@ -4030,12 +4066,13 @@ async fn a_picked_pack_fills_the_missing_episodes_and_leaves_one_held_in_better_
             ),
         ],
         season.files().await,
-        "equal, worse and unlisted files are replaced, the missing episode is filled",
+        "equal and worse files are replaced, better ones stay, the missing episode is filled",
     );
 }
 
 #[tokio::test]
-async fn a_picked_pack_of_a_quality_the_profile_does_not_list_replaces_no_listed_file() {
+async fn a_picked_pack_of_a_quality_the_profile_does_not_list_replaces_what_the_ladder_puts_below()
+{
     let season = HeldSeason::seed(&[7, 8]).await;
     let listed = "Breaking Bad - S03E07 - Episode 7 WEBDL-720p.mkv";
     let unlisted = "Breaking Bad - S03E08 - Episode 8 WEBDL-2160p.mkv";
@@ -4056,10 +4093,16 @@ async fn a_picked_pack_of_a_quality_the_profile_does_not_list_replaces_no_listed
         .expect("the pack lands");
 
     assert_eq!(
-        vec![file(listed, &[7], HELD), file(unlisted, &[8], PICKED)],
+        vec![
+            file(
+                "Breaking Bad - S03E07 - Episode 7 WEBDL-2160p.mkv",
+                &[7],
+                PICKED
+            ),
+            file(unlisted, &[8], PICKED),
+        ],
         season.files().await,
-        "the profile ranks the held 720p file and not the pack's, so it stays; the unlisted one \
-         is replaced",
+        "a 720p file and one as good are no better than the pack's 2160p",
     );
 }
 
@@ -4131,7 +4174,11 @@ async fn a_picked_episode_never_takes_the_name_of_a_file_that_backs_another_epis
         matches!(outcomes.as_slice(), [TvImportOutcome::Conflict { .. }]),
         "a file another episode still needs keeps its name: {outcomes:?}",
     );
-    assert_eq!(vec![file(shared, &[7, 8], HELD)], season.files().await);
+    assert_eq!(
+        vec![file(shared, &[7, 8], HELD)],
+        season.files().await,
+        "the shared file keeps its name and both its episodes",
+    );
 }
 
 #[tokio::test]
@@ -4224,6 +4271,7 @@ async fn a_picked_grab_keeps_the_gate_for_an_episode_it_does_not_cover() {
             file(held, &[8], HELD),
         ],
         season.files().await,
+        "the picked episode takes the copy and the other keeps its file",
     );
 }
 
@@ -4316,7 +4364,7 @@ async fn a_picked_pack_s_double_file_keeps_a_file_as_good_of_the_episode_it_does
 }
 
 #[tokio::test]
-async fn a_picked_episode_keeps_a_better_double_file_that_holds_an_episode_nobody_picked() {
+async fn a_picked_episode_leaves_a_better_double_file_to_the_episode_nobody_picked() {
     let season = HeldSeason::seed(&[7, 8]).await;
     let better = "Breaking Bad - S03E07-E08 Bluray-1080p.mkv";
     season.hold(better, QualityTier::BluRay1080p, &[7, 8]).await;
@@ -4324,9 +4372,331 @@ async fn a_picked_episode_keeps_a_better_double_file_that_holds_an_episode_nobod
     season.import_double_picked_as("S03E07").await;
 
     assert_eq!(
-        vec![file(better, &[7, 8], HELD), file(DOUBLE, &[7, 8], PICKED),],
+        vec![file(better, &[8], HELD), file(DOUBLE, &[7, 8], PICKED)],
         season.files().await,
-        "a file the unpicked episode needs goes only for a better copy, so the pick lands beside",
+        "the picked episode leaves the older file, which stays for the other one",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_download_s_other_file_of_an_episode_never_replaces_the_episode_it_landed() {
+    let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+    let name = "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv";
+    for other in [
+        "Breaking.Bad.S03E07.Bloopers",
+        "Breaking.Bad.S03E07.1080p.Commentary",
+        "Breaking.Bad.S03E07.480p.WEB-DL.x264-GRP",
+    ] {
+        for (picked_as, covered) in [
+            (release, vec![7]),
+            ("Breaking.Bad.S03.1080p.WEB-DL.x264-GRP", vec![7, 8]),
+        ] {
+            let season = HeldSeason::seed(&[7, 8]).await;
+            season.hold(name, QualityTier::WebDl1080p, &[7]).await;
+            let grab_id = season.grab(picked_as, BY_HAND).await;
+
+            season
+                .import_grab(
+                    grab_id,
+                    picked_as,
+                    &[(release, EPISODE), (other, EXTRA)],
+                    &covered,
+                )
+                .await
+                .expect("the pick lands");
+
+            assert_eq!(
+                vec![file(name, &[7], EPISODE)],
+                season.files().await,
+                "{other} of {picked_as} leaves the episode the download just landed",
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_second_file_of_the_same_name_in_a_picked_download_is_a_conflict() {
+    let season = HeldSeason::seed(&[7]).await;
+    let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+    let grab_id = season.grab(release, BY_HAND).await;
+
+    let outcomes = season
+        .import_grab(
+            grab_id,
+            release,
+            &[
+                (release, EPISODE),
+                (
+                    "Breaking.Bad.S03E07.Alternate.Ending.1080p.WEB-DL.x264-GRP",
+                    EXTRA,
+                ),
+            ],
+            &[7],
+        )
+        .await
+        .expect("the pick lands");
+
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [
+                TvImportOutcome::Imported { .. },
+                TvImportOutcome::Conflict { .. }
+            ]
+        ),
+        "the download's second file of the episode finds the first one's name taken: {outcomes:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_download_s_files_land_largest_first_whoever_chose_it() {
+    for by in [GrabbedBy::Cider, BY_HAND] {
+        let season = HeldSeason::seed(&[7]).await;
+        let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+        let grab_id = season.grab(release, by).await;
+
+        season
+            .import_grab(
+                grab_id,
+                release,
+                &[
+                    ("Breaking.Bad.S03E07.1080p.Commentary", EXTRA),
+                    (release, EPISODE),
+                ],
+                &[7],
+            )
+            .await
+            .expect("the download lands");
+
+        assert_eq!(
+            vec![file(
+                "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv",
+                &[7],
+                EPISODE
+            )],
+            season.files().await,
+            "the commentary sorts first and never takes the episode's place: {by:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_picked_pack_named_by_its_episodes_leaves_an_episode_held_in_better_quality() {
+    let better = "Breaking Bad - S03E07 - Episode 7 Bluray-1080p.mkv";
+    for release in [
+        "Breaking.Bad.S03E07-E08.1080p.WEB-DL.x264-GRP",
+        "Breaking Bad / S3E7-8 of 8 [2010, WEB-DL 1080p] MVO + Original + Sub (Rus, Eng)",
+        "Breaking.Bad.S03.(E07-08).COMPLETE.1080p.WEB-DL.x264-GRP",
+    ] {
+        let season = HeldSeason::seed(&[7, 8]).await;
+        season.hold(better, QualityTier::BluRay1080p, &[7]).await;
+
+        season
+            .import(release, &PACK_OF_TWO, BY_HAND, &[7, 8])
+            .await
+            .expect("the pack lands");
+
+        assert_eq!(
+            vec![file(better, &[7], HELD), file(EPISODE_8, &[8], PICKED)],
+            season.files().await,
+            "{release} fills episode 8 and leaves the better episode 7",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pack_picked_from_an_episode_s_list_always_replaces_that_episode_alone() {
+    let season = HeldSeason::seed(&[7, 8]).await;
+    let better_8 = "Breaking Bad - S03E08 - Episode 8 Bluray-1080p.mkv";
+    season
+        .hold(
+            "Breaking Bad - S03E07 - Episode 7 Bluray-1080p.mkv",
+            QualityTier::BluRay1080p,
+            &[7],
+        )
+        .await;
+    season.hold(better_8, QualityTier::BluRay1080p, &[8]).await;
+    let by = season.pick_for(7).await;
+
+    season
+        .import(
+            "Breaking.Bad.S03E07-E08.1080p.WEB-DL.x264-GRP",
+            &PACK_OF_TWO,
+            by,
+            &[7, 8],
+        )
+        .await
+        .expect("the pack lands");
+
+    assert_eq!(
+        vec![
+            file(
+                "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv",
+                &[7],
+                PICKED
+            ),
+            file(better_8, &[8], HELD),
+        ],
+        season.files().await,
+        "the episode whose list it was takes the copy, the other keeps its better file",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_pack_weighs_a_file_the_profile_does_not_list_by_the_quality_ladder() {
+    for (held, tier, stays) in [
+        ("WEBDL-2160p", QualityTier::WebDl2160p, true),
+        ("WEBDL-480p", QualityTier::WebDl480p, false),
+        ("copy", QualityTier::Unknown, true),
+    ] {
+        let season = HeldSeason::seed(&[7, 8]).await;
+        let name = format!("Breaking Bad - S03E07 - Episode 7 {held}.mkv");
+        season.hold(&name, tier, &[7]).await;
+
+        season
+            .import(
+                "Breaking.Bad.S03.1080p.WEB-DL.x264-GRP",
+                &PACK_OF_TWO,
+                BY_HAND,
+                &[7, 8],
+            )
+            .await
+            .expect("the pack lands");
+
+        assert_eq!(
+            stays,
+            season.files().await.contains(&file(&name, &[7], HELD)),
+            "a file of {tier:?} stays only when it is better or cider cannot tell",
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_older_pick_that_ends_later_leaves_the_newer_pick_s_file() {
+    let season = HeldSeason::seed(&[7]).await;
+    let (older, newer) = (
+        "Breaking.Bad.S03E07.720p.WEB-DL.x264-GRP",
+        "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP",
+    );
+    let older_grab = season.grab(older, BY_HAND).await;
+    let newer_grab = season.grab(newer, BY_HAND).await;
+    season
+        .import_grab(newer_grab, newer, &[(newer, EPISODE)], &[7])
+        .await
+        .expect("the newer pick lands first");
+
+    let outcomes = season
+        .import_grab(older_grab, older, &[(older, PICKED)], &[7])
+        .await
+        .expect("the older pick is judged");
+
+    assert!(
+        matches!(outcomes.as_slice(), [TvImportOutcome::NotAnUpgrade { .. }]),
+        "the older pick no longer speaks for the episode: {outcomes:?}",
+    );
+    assert_eq!(
+        vec![file(
+            "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv",
+            &[7],
+            EPISODE
+        )],
+        season.files().await,
+        "the latest decision wins",
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_came_after_the_pick_keeps_the_gate() {
+    let season = HeldSeason::seed(&[7]).await;
+    let release = "Breaking.Bad.S03E07.720p.WEB-DL.x264-GRP";
+    let grab_id = season.grab(release, BY_HAND).await;
+    let later = "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv";
+    season.hold(later, QualityTier::WebDl1080p, &[7]).await;
+    sqlx::query("UPDATE episode_files SET imported_at = 1001")
+        .execute(season.storage.pool().write())
+        .await
+        .expect("the file is taken in after the pick");
+
+    season
+        .import_grab(grab_id, release, &[(release, PICKED)], &[7])
+        .await
+        .expect("the pick is judged");
+
+    assert_eq!(
+        vec![file(later, &[7], HELD)],
+        season.files().await,
+        "the operator picked before that file was there",
+    );
+}
+
+#[tokio::test]
+async fn a_landing_stopped_before_its_rename_is_finished_by_the_next_pass() {
+    let season = HeldSeason::seed(&[7]).await;
+    let name = "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv";
+    let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+    season.hold(name, QualityTier::WebDl1080p, &[7]).await;
+    let grab_id = season.grab(release, BY_HAND).await;
+    let sized = season.folder().join("the source");
+    write_video(&sized, EPISODE);
+    let size = std::fs::metadata(&sized).expect("the source's size").len();
+    std::fs::remove_file(&sized).expect("only its size was needed");
+    sqlx::query("UPDATE episode_files SET grab_id = ?1, size_bytes = ?2")
+        .bind(grab_id)
+        .bind(i64::try_from(size).expect("a small file"))
+        .execute(season.storage.pool().write())
+        .await
+        .expect("the pick is recorded and its file never took the name");
+    std::fs::File::options()
+        .write(true)
+        .open(season.folder().join(name))
+        .expect("the held file opens")
+        .set_modified(SystemTime::UNIX_EPOCH)
+        .expect("the held file is older than its new row");
+
+    let outcomes = season
+        .import_grab(grab_id, release, &[(release, EPISODE)], &[7])
+        .await
+        .expect("the next pass finishes the landing");
+
+    assert!(
+        matches!(outcomes.as_slice(), [TvImportOutcome::Imported { .. }]),
+        "the finished landing is told like any: {outcomes:?}",
+    );
+    assert_eq!(
+        (vec![file(name, &[7], EPISODE)], Vec::new()),
+        (season.files().await, season.history(7).await),
+        "the picked file takes the name under the row it already had",
+    );
+}
+
+#[tokio::test]
+async fn a_landed_file_changed_on_disk_since_is_never_landed_over_again() {
+    let season = HeldSeason::seed(&[7]).await;
+    let name = "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv";
+    let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+    let grab_id = season.grab(release, BY_HAND).await;
+    let files = [(release, EPISODE)];
+    season
+        .import_grab(grab_id, release, &files, &[7])
+        .await
+        .expect("the pick lands");
+    let landed = season.folder().join(name);
+    std::fs::remove_file(&landed).expect("another tool takes the file");
+    write_video(&landed, HELD);
+
+    let outcomes = season
+        .import_grab(grab_id, release, &files, &[7])
+        .await
+        .expect("the download is seen again");
+
+    assert!(
+        matches!(outcomes.as_slice(), [TvImportOutcome::Conflict { .. }]),
+        "its landing was finished, so the changed file is a conflict: {outcomes:?}",
+    );
+    assert_eq!(
+        vec![file(name, &[7], HELD)],
+        season.files().await,
+        "what the other tool wrote stays",
     );
 }
 

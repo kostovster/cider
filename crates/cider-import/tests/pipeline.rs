@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
 use wiremock::MockServer;
@@ -2313,8 +2313,13 @@ impl HeldMovie {
         release: &str,
         by: GrabbedBy,
     ) -> Result<Vec<ImportOutcome>, ImportError> {
-        let grab_id = self
-            .storage
+        let grab_id = self.grab(release, by).await;
+        self.import_grab(grab_id, release).await
+    }
+
+    // A grab for the movie, made after every file `hold` records.
+    async fn grab(&self, release: &str, by: GrabbedBy) -> i64 {
+        self.storage
             .grab_history()
             .insert(&NewGrab {
                 media_target: Some(GrabTarget {
@@ -2322,11 +2327,18 @@ impl HeldMovie {
                     id: self.movie_id,
                 }),
                 by,
-                ..test_util::new_grab("rid", release, 1)
+                ..test_util::new_grab("rid", release, 10)
             })
             .await
             .expect("the grab")
-            .id;
+            .id
+    }
+
+    async fn import_grab(
+        &self,
+        grab_id: i64,
+        release: &str,
+    ) -> Result<Vec<ImportOutcome>, ImportError> {
         let download = TempDir::new().expect("download dir");
         mkv(download.path().join(format!("{release}.mkv")), PICKED);
         let client = FakeDownloadClient::completed("heat", release, download.path().to_path_buf());
@@ -2703,6 +2715,100 @@ async fn a_picked_copy_under_another_name_whose_record_fails_leaves_the_held_fil
 }
 
 #[tokio::test]
+async fn an_older_pick_of_a_movie_that_ends_later_leaves_the_newer_pick_s_file() {
+    let movie = HeldMovie::seed().await;
+    let (older, newer) = (
+        "Heat.1999.720p.WEB-DL.x264-GRP",
+        "Heat.1999.1080p.WEB-DL.x264-GRP",
+    );
+    let older_grab = movie.grab(older, BY_HAND).await;
+    let newer_grab = movie.grab(newer, BY_HAND).await;
+    movie
+        .import_grab(newer_grab, newer)
+        .await
+        .expect("the newer pick lands first");
+
+    let refused = movie.import_grab(older_grab, older).await;
+
+    assert!(
+        matches!(refused, Err(ImportError::NotAnUpgrade { .. })),
+        "the older pick no longer speaks for the movie: {refused:?}",
+    );
+    assert_eq!(
+        vec![(
+            "Heat (1999) WEBDL-1080p.mkv".to_owned(),
+            QualityTier::WebDl1080p
+        )],
+        movie.state().await.recorded,
+        "the latest decision wins",
+    );
+}
+
+#[tokio::test]
+async fn a_movie_file_that_came_after_the_pick_keeps_the_gate() {
+    let movie = HeldMovie::seed().await;
+    let release = "Heat.1999.720p.WEB-DL.x264-GRP";
+    let grab_id = movie.grab(release, BY_HAND).await;
+    let later = "Heat (1999) WEBDL-1080p.mkv";
+    movie.hold(later, QualityTier::WebDl1080p).await;
+    sqlx::query("UPDATE movie_files SET added_at = 11")
+        .execute(movie.storage.pool().write())
+        .await
+        .expect("the file is taken in after the pick");
+
+    let refused = movie.import_grab(grab_id, release).await;
+
+    assert!(
+        matches!(refused, Err(ImportError::NotAnUpgrade { .. })),
+        "the operator picked before that file was there: {refused:?}",
+    );
+    assert_eq!(
+        MovieState::holding(&[(later, QualityTier::WebDl1080p, HELD)]),
+        movie.state().await,
+        "the later file stays as it was",
+    );
+}
+
+#[tokio::test]
+async fn a_movie_landing_stopped_before_its_rename_is_finished_by_the_next_pass() {
+    let movie = HeldMovie::seed().await;
+    let name = "Heat (1999) WEBDL-1080p.mkv";
+    let release = "Heat.1999.1080p.WEB-DL.x264-GRP";
+    movie.hold(name, QualityTier::WebDl1080p).await;
+    let grab_id = movie.grab(release, BY_HAND).await;
+    let sized = movie.library.path().join("the source");
+    mkv(&sized, PICKED);
+    let size = std::fs::metadata(&sized).expect("the source's size").len();
+    sqlx::query("UPDATE movie_files SET grab_id = ?1, size_bytes = ?2")
+        .bind(grab_id)
+        .bind(i64::try_from(size).expect("a small file"))
+        .execute(movie.storage.pool().write())
+        .await
+        .expect("the pick is recorded and its file never took the name");
+    std::fs::File::options()
+        .write(true)
+        .open(movie.library.path().join("Heat (1999)").join(name))
+        .expect("the held file opens")
+        .set_modified(SystemTime::UNIX_EPOCH)
+        .expect("the held file is older than its new row");
+
+    let outcomes = movie
+        .import_grab(grab_id, release)
+        .await
+        .expect("the next pass finishes the landing");
+
+    assert!(
+        matches!(outcomes.as_slice(), [ImportOutcome::Imported { .. }]),
+        "the finished landing is told like any: {outcomes:?}",
+    );
+    assert_eq!(
+        MovieState::holding(&[(name, QualityTier::WebDl1080p, PICKED)]),
+        movie.state().await,
+        "the picked file takes the name under the row it already had",
+    );
+}
+
+#[tokio::test]
 async fn a_picked_copy_never_takes_a_name_its_movie_does_not_record() {
     let movie = HeldMovie::seed().await;
     movie
@@ -2770,7 +2876,6 @@ async fn a_picked_copy_never_takes_a_name_another_movie_records() {
     );
 }
 
-// Every file below `folder`, sorted, and which bytes it holds.
 fn tagged_files(folder: &Path) -> Vec<(String, &'static str)> {
     let mut found = Vec::new();
     let mut folders = vec![folder.to_path_buf()];

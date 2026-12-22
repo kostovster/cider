@@ -139,8 +139,9 @@ pub use episode::{
     SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesListFacets, SeriesMonitoredCounts,
 };
 pub use episode_file::{
-    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, GrabbedEpisodeFile,
-    HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, SettledEpisodeCopy,
+    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, EpisodeUnlink,
+    GrabbedEpisodeFile, HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport,
+    SettledEpisodeCopy,
 };
 pub use episode_history::{
     EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,

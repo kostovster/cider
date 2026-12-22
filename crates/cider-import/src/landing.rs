@@ -1,13 +1,15 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use cider_core::{HeldStays, MediaType, QualityProfile, QualityTier};
 use cider_download::{DownloadClient, QueueItem};
-use cider_storage::{GrabRecord, GrabbedBy, Storage};
+use cider_storage::Storage;
 
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError, Move};
-use crate::settle::video;
+use crate::settle::video::{self, VideoRow};
+use crate::weigh::{Held, Pick};
 
 // Matched case-insensitively against the file name, so a sample clip is never
 // imported as the feature.
@@ -188,26 +190,48 @@ pub fn preference_rank(tier: QualityTier, profile: &QualityProfile) -> usize {
         .unwrap_or(profile.preferred_order.len())
 }
 
-// The grab `grab_id` names when the operator picked its release from a release
-// list, `None` for one cider chose and for a download no grab is behind.
-pub async fn picked_grab(
-    storage: &Storage,
-    grab_id: Option<i64>,
-) -> Result<Option<GrabRecord>, ImportError> {
-    match grab_id {
-        Some(id) => Ok(storage
-            .grab_history()
-            .by_id(id)
-            .await?
-            .filter(|grab| matches!(grab.by, GrabbedBy::Operator { .. }))),
-        None => Ok(None),
-    }
+// The row of a landing `land_over` recorded and a stop kept from taking the name
+// `destination`: the pick's own, of `source`'s size, over a file of another size
+// that was there before it. A file written since is one another tool changed.
+pub async fn unfinished<Row>(
+    pick: Option<&Pick>,
+    held: &[Held<Row>],
+    source: &Path,
+    destination: &Path,
+) -> Result<Option<Row>, ImportError>
+where
+    Row: VideoRow,
+{
+    let recorded = pick.and_then(|pick| {
+        held.iter()
+            .map(|held| &held.row)
+            .find(|row| pick.landed(*row) && Path::new(row.path()) == destination)
+    });
+    Ok(match recorded {
+        Some(row) if fs::exists(destination).await? => {
+            let (source, on_disk) = (file_size(source).await?, file_size(destination).await?);
+            let was_there = written_at(destination).await? <= SystemTime::from(row.recorded_at());
+            (was_there && row.size_bytes() == source && row.size_bytes() != on_disk)
+                .then(|| row.clone())
+        }
+        Some(_) | None => None,
+    })
+}
+
+async fn written_at(path: &Path) -> Result<SystemTime, ImportError> {
+    let target = path.to_path_buf();
+    fs::blocking(path, move || {
+        std::fs::metadata(&target)
+            .and_then(|meta| meta.modified())
+            .map_err(|err| ImportError::File(FileOpError::from_io(&target, err)))
+    })
+    .await
 }
 
 // Land `source` at `destination`, a name one of the files it replaces holds:
 // staged beside it, recorded at the staged copy's size, then renamed over it. A
 // failed record leaves the held file and no staged copy; a failed rename leaves
-// the held file under the new row, which the download's next pass lands again.
+// the held file under the new row, which the download's next pass finishes.
 pub async fn land_over<R, F, Recording>(
     storage: &Storage,
     media: MediaType,

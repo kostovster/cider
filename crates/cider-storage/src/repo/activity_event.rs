@@ -143,8 +143,8 @@ const ELLIPSIS: char = '…';
 pub enum CopySettled {
     /// A copy at `copy` was deleted; the file at `kept` holds its content.
     RemovedCopy { copy: String, kept: String },
-    /// The recorded file at `replaced` was deleted; the better copy at `kept`
-    /// took its place.
+    /// The recorded file at `replaced` was deleted; the copy at `kept` took its
+    /// place, a better one or one the operator picked.
     Replaced { replaced: String, kept: String },
     /// A file moved from `from` into its title's folder at `to`.
     Moved { from: String, to: String },

@@ -46,10 +46,9 @@ pub struct NewEpisodeImport<'import> {
     /// The files the landing replaces, each backing only episodes of
     /// `episode_ids`, as the caller read them; their rows go.
     pub superseded: &'import [EpisodeFile],
-    /// The files the landing replaces for `episode_ids` that also back another
-    /// episode, as the caller read them; only their links to `episode_ids` go,
-    /// and each file and its other links stay.
-    pub unlinked: &'import [EpisodeFile],
+    /// The files the landing replaces for some of their episodes alone; each
+    /// file and its other links stay.
+    pub unlinked: &'import [EpisodeUnlink],
     /// Whether the landing monitors each backed episode, its season, and that
     /// season's episodes airing after the file's import time.
     pub monitors_landed: bool,
@@ -57,6 +56,13 @@ pub struct NewEpisodeImport<'import> {
     /// of every backed episode; written only while every superseded row still
     /// matched.
     pub settled: &'import [CopySettled],
+}
+
+/// A recorded file, as the caller read it, and the episodes it no longer backs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeUnlink {
+    pub file: EpisodeFile,
+    pub episodes: BTreeSet<i64>,
 }
 
 /// A recorded episode import: the stored file, and the superseded rows deleted.
@@ -204,7 +210,6 @@ impl<'a> EpisodeFileRepo<'a> {
         &self,
         import: &NewEpisodeImport<'_>,
     ) -> Result<RecordedEpisodeImport, StorageError> {
-        let episode_ids_json = serde_json::to_string(import.episode_ids)?;
         let mut tx = self.pool.begin_immediate().await?;
         let mut removed_superseded_ids = BTreeSet::new();
         for previous in import.superseded {
@@ -220,8 +225,8 @@ impl<'a> EpisodeFileRepo<'a> {
             }
         }
         let mut unlinked_every_file = true;
-        for shared in import.unlinked {
-            unlinked_every_file &= unlink_landed(&mut *tx, shared, &episode_ids_json).await?;
+        for unlink in import.unlinked {
+            unlinked_every_file &= unlink_with(&mut *tx, unlink).await?;
         }
         let file = create_with(&mut *tx, &import.file).await?;
         attach_with(&mut tx, file.id, import.episode_ids).await?;
@@ -966,24 +971,22 @@ where
     Ok(deleted.rows_affected() != 0)
 }
 
-// A shared file keeps its row and its other episodes; only its links to the
-// landed episodes go, while the file still holds the id and path it was read
-// with.
-async fn unlink_landed<'executor, E>(
+// Only while the file still holds the id and path it was read with.
+async fn unlink_with<'executor, E>(
     executor: E,
-    shared: &EpisodeFile,
-    episode_ids_json: &str,
+    unlink: &EpisodeUnlink,
 ) -> Result<bool, StorageError>
 where
     E: Executor<'executor, Database = Sqlite>,
 {
+    let episode_ids_json = serde_json::to_string(&unlink.episodes)?;
     let unlinked = sqlx::query!(
         "DELETE FROM episode_file_episodes
           WHERE episode_file_id = ?1
             AND episode_id IN (SELECT value FROM json_each(?3))
             AND EXISTS (SELECT 1 FROM episode_files WHERE id = ?1 AND path = ?2)",
-        shared.id,
-        shared.path,
+        unlink.file.id,
+        unlink.file.path,
         episode_ids_json,
     )
     .execute(executor)
@@ -995,8 +998,8 @@ where
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
-        EpisodeCopyChange, EpisodeRefile, EpisodeRelocation, HeldEpisodeFile, NewEpisodeFile,
-        NewEpisodeImport, SettledEpisodeCopy, StorageError,
+        EpisodeCopyChange, EpisodeRefile, EpisodeRelocation, EpisodeUnlink, HeldEpisodeFile,
+        NewEpisodeFile, NewEpisodeImport, SettledEpisodeCopy, StorageError,
     };
     use crate::repo::activity_event::CopySettled;
     use crate::repo::episode::NewEpisode;
@@ -1969,16 +1972,19 @@ mod test {
     }
 
     #[tokio::test]
-    async fn record_import_unlinks_a_shared_file_from_the_landed_episodes_only() {
+    async fn record_import_unlinks_a_shared_file_from_the_named_episodes_only() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (e1, e2) = two_episodes(&storage).await;
         let e3 = third_episode(&storage, e1).await;
         let files = storage.episode_files();
         let shared = files
-            .create(&sample("/data/tv/Series/S01E02-E03 720p.mkv"))
+            .create(&sample("/data/tv/Series/S01E01-E03 720p.mkv"))
             .await
             .expect("the shared file");
-        files.attach(shared.id, &[e2, e3]).await.expect("attach");
+        files
+            .attach(shared.id, &[e1, e2, e3])
+            .await
+            .expect("attach");
 
         let recorded = files
             .record_import(&NewEpisodeImport {
@@ -1986,7 +1992,10 @@ mod test {
                 episode_ids: &[e1, e2],
                 upgraded_episode_ids: &BTreeSet::from([e2]),
                 superseded: &[],
-                unlinked: std::slice::from_ref(&shared),
+                unlinked: &[EpisodeUnlink {
+                    file: shared.clone(),
+                    episodes: BTreeSet::from([e2]),
+                }],
                 monitors_landed: false,
                 settled: &[],
             })
@@ -1996,7 +2005,7 @@ mod test {
         assert_eq!(
             (
                 vec![shared.clone()],
-                vec![e3],
+                vec![e1, e3],
                 vec![e1, e2],
                 vec![EpisodeHistoryKind::Imported],
                 vec![EpisodeHistoryKind::Upgraded],
@@ -2013,8 +2022,8 @@ mod test {
                 history_kinds(&storage, e2).await,
                 recorded.removed_superseded_ids,
             ),
-            "the shared file keeps its row and its other episode, losing only its link to the \
-             landed one, whose history reads upgraded",
+            "the shared file keeps its row, its other episode and the landed one it stays for, \
+             losing only its link to the named one, whose history reads upgraded",
         );
     }
 
@@ -2047,7 +2056,10 @@ mod test {
                 episode_ids: &[e1, e2],
                 upgraded_episode_ids: &BTreeSet::from([e2]),
                 superseded: &[],
-                unlinked: std::slice::from_ref(&shared),
+                unlinked: &[EpisodeUnlink {
+                    file: shared.clone(),
+                    episodes: BTreeSet::from([e2]),
+                }],
                 monitors_landed: false,
                 settled: &settled,
             })
