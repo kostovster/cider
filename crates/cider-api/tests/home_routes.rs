@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -13,7 +14,8 @@ use cider_core::{
 use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
-    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewGrab, NewIndexer, NewMovieFile,
+    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewEpisode, NewEpisodeFile,
+    NewEpisodeImport, NewGrab, NewIndexer, NewMovieFile, NewMovieImport, NewSeason, NewTrackFile,
     ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
 };
 use jiff::Timestamp;
@@ -182,6 +184,7 @@ async fn an_empty_library_needs_nothing() {
                     "movies_missing": null,
                     "albums_missing": null,
                 },
+                "arrived": { "movies": [], "series": [], "albums": 0 },
                 "library": {
                     "movies": 0,
                     "series": 0,
@@ -194,7 +197,161 @@ async fn an_empty_library_needs_nothing() {
             }),
         ),
         (status, body),
-        "an empty library holds no attention condition and every total is zero",
+        "an empty library holds no attention condition, nothing arrived and every total is zero",
+    );
+}
+
+impl Harness {
+    // A series "Seeded series <id>" holding episodes 1 to `episodes` of its season 4, each
+    // downloaded at `at`; answers the last episode's id.
+    async fn arrived_series(&self, id: i64, episodes: u16, grab: i64, at: i64) -> i64 {
+        seed_title(
+            &self.storage,
+            GrabTarget {
+                kind: GrabTargetKind::Series,
+                id,
+            },
+        )
+        .await;
+        let season = self
+            .storage
+            .seasons()
+            .create(&NewSeason {
+                series_id: id,
+                number: 4,
+                monitored: true,
+            })
+            .await
+            .expect("season");
+        let mut last = 0;
+        for number in 1..=episodes {
+            last = self
+                .storage
+                .episodes()
+                .create(&NewEpisode {
+                    series_id: id,
+                    season_id: season.id,
+                    number,
+                    absolute_number: None,
+                    title: None,
+                    aired_at: None,
+                    monitored: true,
+                })
+                .await
+                .expect("episode")
+                .id;
+            self.storage
+                .episode_files()
+                .record_import(&NewEpisodeImport {
+                    file: NewEpisodeFile {
+                        path: format!("/data/tv/{id}/{number}.mkv"),
+                        size_bytes: 1,
+                        quality: None,
+                        parsed: None,
+                        imported_at: Timestamp::from_second(at).expect("time"),
+                        grab_id: Some(grab),
+                    },
+                    episode_ids: &[last],
+                    upgraded_episode_ids: &BTreeSet::new(),
+                    superseded: &[],
+                    unlinked: &[],
+                    monitors_landed: false,
+                    settled: &[],
+                })
+                .await
+                .expect("the episode lands");
+        }
+        last
+    }
+}
+
+#[tokio::test]
+async fn home_lists_what_arrived_in_the_last_seven_days() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let at = now() - 6 * DAY;
+    let movie = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: 7,
+    };
+    let grab = h
+        .ended_grab(Some(movie), "movie", GrabStatus::Imported, at)
+        .await;
+    h.storage
+        .movie_files()
+        .record_import(NewMovieImport {
+            file: NewMovieFile {
+                movie_id: movie.id,
+                path: "/movies/Dune.mkv".to_owned(),
+                size_bytes: 1,
+                quality: QualityTier::WebDl1080p,
+                added_at: Timestamp::from_second(at).expect("time"),
+                grab_id: Some(grab),
+            },
+            replaced: &[],
+            is_upgrade: false,
+            detail: None,
+            monitors_movie: false,
+            settled: &[],
+        })
+        .await
+        .expect("the movie lands");
+    let lone = h.arrived_series(1, 1, grab, at).await;
+    h.arrived_series(2, 2, grab, at + 1).await;
+    h.arrived_series(3, 1, grab, now() - 8 * DAY).await;
+    let [album, ..] = seed_music_library(&h).await;
+    let tracks = h.storage.tracks().by_album(album).await.expect("tracks");
+    let landed: Vec<_> = tracks
+        .iter()
+        .map(|track| NewTrackFile {
+            track_id: track.id,
+            path: format!("/data/music/{}.flac", track.id),
+            size_bytes: 1,
+            quality: None,
+            parsed: None,
+            imported_at: Timestamp::from_second(at).expect("time"),
+            grab_id: Some(grab),
+        })
+        .collect();
+    h.storage
+        .track_files()
+        .record_landed(&landed, None)
+        .await
+        .expect("the album lands");
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "movies": [{
+                    "id": 7,
+                    "title": "Seeded movie 7",
+                    "poster_url": null,
+                    "arrived_at": at,
+                }],
+                "series": [
+                    {
+                        "id": 2,
+                        "title": "Seeded series 2",
+                        "poster_url": null,
+                        "episodes": { "kind": "several", "count": 2 },
+                    },
+                    {
+                        "id": 1,
+                        "title": "Seeded series 1",
+                        "poster_url": null,
+                        "episodes": {
+                            "kind": "one", "id": lone, "season_number": 4, "number": 1,
+                        },
+                    },
+                ],
+                "albums": 1,
+            }),
+        ),
+        (status, body["arrived"].clone()),
+        "an album's two tracks are one album, and what came eight days ago is not listed",
     );
 }
 
@@ -645,7 +802,7 @@ async fn seed_music_artist(h: &Harness) -> i64 {
 // Returns the album ids in that order.
 async fn seed_music_library(h: &Harness) -> [i64; 3] {
     use cider_core::ReleaseType;
-    use cider_storage::repo::{NewAlbum, NewTrack, NewTrackFile};
+    use cider_storage::repo::{NewAlbum, NewTrack};
     let storage = &h.storage;
     let artist = seed_music_artist(h).await;
     let mut ids = [0; 3];

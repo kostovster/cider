@@ -3569,6 +3569,58 @@ export interface components {
              */
             sweep_id?: string | null;
         };
+        /** @description Which of a series' episodes arrived. */
+        ArrivedEpisodesView: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "one";
+            /** Format: int32 */
+            number: number;
+            /** Format: int32 */
+            season_number: number;
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "several";
+        };
+        /** @description A movie that arrived. */
+        ArrivedMovieView: {
+            /**
+             * Format: int64
+             * @description When it last arrived, Unix seconds.
+             */
+            arrived_at: number;
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /** @description A series with an episode that arrived. */
+        ArrivedSeriesView: {
+            episodes: components["schemas"]["ArrivedEpisodesView"];
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /**
+         * @description The movies, episodes and albums that arrived in the last 7 days, each once.
+         *     A file the library scan adopted, a better copy of a held title and a file
+         *     deleted since are no arrivals.
+         */
+        ArrivedView: {
+            /**
+             * Format: int32
+             * @description How many albums got a track.
+             */
+            albums: number;
+            /** @description Newest arrival first. */
+            movies: components["schemas"]["ArrivedMovieView"][];
+            /** @description The series with an episode that arrived, newest arrival first. */
+            series: components["schemas"]["ArrivedSeriesView"][];
+        };
         /** @description Read view of an artist metadata search candidate (MusicBrainz). */
         ArtistCandidateView: {
             /** @description ISO 3166-1 alpha-2 country code, when known. */
@@ -4934,6 +4986,8 @@ export interface components {
         };
         /** @description Everything Home shows. */
         HomeView: {
+            /** @description What cider's downloads brought in during the last 7 days. */
+            arrived: components["schemas"]["ArrivedView"];
             /** @description The conditions that need the operator. */
             attention: components["schemas"]["AttentionView"];
             /** @description What the library holds on disk. */

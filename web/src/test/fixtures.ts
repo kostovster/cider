@@ -55,6 +55,7 @@ import type {
   SeriesBrowseDetailView,
   SeriesCardView,
 } from "@/lib/requestApi";
+import type { ArrivedSeries } from "@/lib/arrived";
 import type { components } from "@/types/api.gen";
 import type { ReviewCandidate } from "@/lib/scanReview";
 
@@ -1311,7 +1312,37 @@ export function makeScanIdle(): Schemas["ScanStatusView"] {
 
 const TERABYTE = 1_000_000_000_000;
 
-// A Home with no condition, over the Home mockups' library.
+export function makeArrived(overrides: Partial<HomeView["arrived"]> = {}): HomeView["arrived"] {
+  return { movies: [], series: [], albums: 0, ...overrides };
+}
+
+// The drawn week: two movies, eleven episodes of four series and 30 albums.
+export function makeArrivedMockup(now: Date): HomeView["arrived"] {
+  const movie = (id: number, title: string) => ({
+    id,
+    title,
+    poster_url: null,
+    arrived_at: unixDaysFrom(now, -4),
+  });
+  const series = (id: number, title: string, episodes: ArrivedSeries["episodes"]) => ({
+    id,
+    title,
+    poster_url: null,
+    episodes,
+  });
+  return {
+    movies: [movie(42, "Dune"), movie(43, "Dune: Part Two")],
+    series: [
+      series(52, "The Promised Land", { kind: "several", count: 8 }),
+      series(13, "MobLand", { kind: "one", id: 13_210, season_number: 2, number: 10 }),
+      series(12, "Tulsa King", { kind: "one", id: 12_410, season_number: 4, number: 10 }),
+      series(47, "12 12 12", { kind: "one", id: 47_107, season_number: 1, number: 7 }),
+    ],
+    albums: 30,
+  };
+}
+
+// A Home with no condition and nothing new, over the Home mockups' library.
 export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   return {
     attention: {
@@ -1326,6 +1357,7 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
       movies_missing: null,
       albums_missing: null,
     },
+    arrived: makeArrived(),
     library: {
       movies: 23,
       series: 43,

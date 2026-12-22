@@ -1237,6 +1237,153 @@
         ],
         "type": "object"
       },
+      "ArrivedEpisodesView": {
+        "description": "Which of a series' episodes arrived.",
+        "oneOf": [
+          {
+            "description": "One.",
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "one"
+                ],
+                "type": "string"
+              },
+              "number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "season_number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "season_number",
+              "number",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Two or more.",
+            "properties": {
+              "count": {
+                "format": "int32",
+                "minimum": 2,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "several"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ArrivedMovieView": {
+        "description": "A movie that arrived.",
+        "properties": {
+          "arrived_at": {
+            "description": "When it last arrived, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "arrived_at"
+        ],
+        "type": "object"
+      },
+      "ArrivedSeriesView": {
+        "description": "A series with an episode that arrived.",
+        "properties": {
+          "episodes": {
+            "$ref": "#/components/schemas/ArrivedEpisodesView"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "episodes"
+        ],
+        "type": "object"
+      },
+      "ArrivedView": {
+        "description": "The movies, episodes and albums that arrived in the last 7 days, each once.\nA file the library scan adopted, a better copy of a held title and a file\ndeleted since are no arrivals.",
+        "properties": {
+          "albums": {
+            "description": "How many albums got a track.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "movies": {
+            "description": "Newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedMovieView"
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "The series with an episode that arrived, newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedSeriesView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "movies",
+          "series",
+          "albums"
+        ],
+        "type": "object"
+      },
       "ArtistCandidateView": {
         "description": "Read view of an artist metadata search candidate (MusicBrainz).",
         "properties": {
@@ -3989,6 +4136,10 @@
       "HomeView": {
         "description": "Everything Home shows.",
         "properties": {
+          "arrived": {
+            "$ref": "#/components/schemas/ArrivedView",
+            "description": "What cider's downloads brought in during the last 7 days."
+          },
           "attention": {
             "$ref": "#/components/schemas/AttentionView",
             "description": "The conditions that need the operator."
@@ -4004,6 +4155,7 @@
         },
         "required": [
           "attention",
+          "arrived",
           "library",
           "settings_health"
         ],
