@@ -173,6 +173,38 @@ describe("Series list", () => {
     ]);
   });
 
+  it.each([
+    ["phone", () => {}],
+    ["desktop", stubDesktop],
+  ] as const)(
+    "says an announced season has no date and sorts it after the dated ones on the %s",
+    async (_layout, stubLayout) => {
+      stubLayout();
+      serveSeries([
+        makeSeriesView({ id: 1, title: "Another Show" }),
+        makeSeriesView({ id: 2, title: "Strange New Worlds", announced_season: 5 }),
+        makeSeriesView({ id: 3, title: "MobLand", announced_season: 3 }),
+        makeSeriesView({
+          id: 4,
+          title: "The Rookie",
+          next_airing: { at: NOW.toISOString(), season_number: 8, episode_number: 1 },
+          announced_season: 9,
+        }),
+      ]);
+      renderSeries();
+
+      expect(await screen.findByText("Season 5, no date")).toBeInTheDocument();
+      expect(screen.getByText("Season 3, no date")).toBeInTheDocument();
+      expect(screen.queryByText("Season 9, no date")).toBeNull();
+      expect(inPageOrder(["Another Show", "Strange New Worlds", "MobLand", "The Rookie"])).toEqual([
+        "The Rookie",
+        "MobLand",
+        "Strange New Worlds",
+        "Another Show",
+      ]);
+    },
+  );
+
   it("sorts by title from the sort menu, replacing the URL", async () => {
     serveSeries();
     renderSeries();

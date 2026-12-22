@@ -195,9 +195,7 @@ mod test {
             })
             .await
             .expect("series");
-        // Top-level monitored is now derived from the
-        // children, so a "monitored" series needs a monitored season or episode
-        // for list_episode_sync_candidates' EXISTS filter to pick it up.
+        // Monitored is derived, here from a monitored season.
         storage
             .seasons()
             .create(&cider_storage::NewSeason {
@@ -293,10 +291,6 @@ mod test {
 
         assert_eq!(1, metrics.considered);
         assert_eq!(1, metrics.refreshed);
-        // To be a candidate the series must already
-        // carry a monitored season or episode (seed_series seeds season 1), so the refresh
-        // finds season 1 present and inserts no new season — but the provider's
-        // pilot episode IS new.
         assert_eq!(
             0, metrics.new_seasons,
             "the monitored marker season 1 already existed"

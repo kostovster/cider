@@ -49,8 +49,9 @@ impl CalendarItemView {
 /// A movie's cinema release or its first home release.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CalendarMovieView {
-    /// The movie. Its `state` ignores downloads in flight, and its
-    /// `auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`.
+    /// The movie. Its `state` ignores downloads in flight, its
+    /// `best_quality_reached` is `false`, and its `next_search_at` and
+    /// `search_tier` are `null`.
     pub movie: MovieView,
     /// The release that comes out.
     pub release: CalendarReleaseView,

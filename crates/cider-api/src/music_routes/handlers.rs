@@ -107,9 +107,9 @@ async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, 
         .map(|album| album.id)
         .collect();
     Ok(AlbumNotes {
-        auto_unmonitored_at: storage
-            .activity_events()
-            .auto_unmonitored_at(ActivitySubjectKind::Album, &unmonitored)
+        best_quality_reached: storage
+            .cutoff()
+            .best_quality_reached(ActivitySubjectKind::Album, &unmonitored)
             .await?,
         edition_judged_at: storage.albums().edition_judged_at(&ids).await?,
     })

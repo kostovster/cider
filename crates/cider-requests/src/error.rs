@@ -1,8 +1,8 @@
 //! Error type for the requests orchestrator. Storage and port failures keep
 //! their cause; the REST status of each: `NotRequestable` and
-//! `IllegalTransition` 409, `UnknownTarget` 422, the not-found variants 404, a library that is not
-//! set up 503 with its sentence, a library store failure 500, any other port
-//! failure 502.
+//! `IllegalTransition` 409, `UnknownTarget` and a season the provider does not
+//! list 422, the not-found variants 404, a library that is not set up 503 with
+//! its sentence, a library store failure 500, any other port failure 502.
 
 use cider_core::{RequestStatus, RequestTargetKind};
 use cider_storage::StorageError;
@@ -79,6 +79,9 @@ impl From<RequestError> for cider_common::error::CiderError {
             E::Storage(storage) | E::Library(LibraryError::Storage(storage)) => storage.into(),
             E::Metadata(MetadataLookupError::Unconfigured(sentence))
             | E::Library(LibraryError::Unconfigured(sentence)) => Self::Unavailable(sentence),
+            E::Library(refused @ LibraryError::SeasonNotListed { .. }) => {
+                Self::Unprocessable(refused.to_string())
+            }
             E::Metadata(_) | E::Library(_) => Self::Upstream(err.to_string()),
             E::UnknownTarget { .. } => Self::Unprocessable(err.to_string()),
             E::NotRequestable | E::IllegalTransition { .. } => Self::Conflict(err.to_string()),
@@ -132,6 +135,20 @@ mod test {
                 (err.status().as_u16(), err.public_message()),
             );
         }
+    }
+
+    #[test]
+    fn a_season_the_provider_does_not_list_answers_422_naming_it() {
+        let err = CiderError::from(RequestError::Library(LibraryError::SeasonNotListed {
+            number: 9,
+        }));
+        assert_eq!(
+            (
+                422,
+                "the metadata provider lists no season 9 of this series".to_owned(),
+            ),
+            (err.status().as_u16(), err.public_message()),
+        );
     }
 
     #[test]

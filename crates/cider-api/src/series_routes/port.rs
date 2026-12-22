@@ -23,13 +23,14 @@ use cider_storage::{AliasWrite, EpisodeWithFile, NextAiring, SeasonEpisodeCounts
 /// The default is [`Self::LatestOnly`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SeasonMonitor {
-    /// Monitor only the latest season (the currently-airing one for a
-    /// `Continuing` series, else the last season with any aired episode).
+    /// Monitor the latest season (the currently-airing one for a `Continuing`
+    /// series, else the last season with any aired episode) and every season yet
+    /// to start, those the series gains later included.
     #[default]
     LatestOnly,
-    /// Monitor every season.
+    /// Monitor every season, those the series gains later included.
     All,
-    /// Monitor no season.
+    /// Monitor no season, now or later.
     None,
 }
 
@@ -60,14 +61,18 @@ pub struct AddSeries {
     pub season_monitor: SeasonMonitor,
 }
 
-/// A partial update to a series' editable placement.
+/// A partial update to a series' monitoring and editable placement.
 ///
 /// A `None` field is left unchanged (PATCH semantics). Identity / metadata /
 /// file-derived state is not editable here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeriesPatch {
-    /// New monitored flag, or `None` to leave unchanged.
+    /// New monitored flag of every season and episode, new seasons included, or
+    /// `None` to leave unchanged.
     pub monitored: Option<bool>,
+    /// Whether the seasons yet to start download, or `None` to leave unchanged.
+    /// Applied after `monitored`.
+    pub new_seasons: Option<bool>,
     /// New quality profile, or `None` to leave unchanged. Must reference an
     /// existing TV-type profile (validated by the orchestration).
     pub quality_profile_id: Option<i64>,
@@ -93,6 +98,9 @@ pub enum SearchScope {
 pub struct SeriesDetail {
     /// The tracked series.
     pub series: Series,
+    /// Whether the seasons it gains later arrive monitored, as stored; an ended
+    /// series ignores it.
+    pub monitors_new_seasons: bool,
     /// The series' seasons, each paired with its episode counts.
     pub seasons: Vec<SeasonWithCounts>,
     /// Recent episode history across the series, newest first.
@@ -117,6 +125,8 @@ pub struct SeriesWithCounts {
     /// The episode airing next across the series, `None` when no episode is yet
     /// to air — the list's "next airing" cell.
     pub next_airing: Option<NextAiring>,
+    /// The first regular season that lists episodes and a date for none of them.
+    pub announced_season: Option<u16>,
 }
 
 /// One season paired with its episode counts.
@@ -208,13 +218,14 @@ pub trait SeriesLibrary: Send + Sync {
     /// on a persistence failure.
     async fn episodes(&self, series_id: i64) -> Result<Vec<EpisodeWithFile>, ImportError>;
 
-    /// Apply a partial update to a series' editable placement, `None` when no
-    /// series has `id`. A `None` field in the patch is left unchanged.
+    /// Apply a partial update to a series, `None` when no series has `id`; a
+    /// `None` field is left unchanged. Turning its new seasons on refreshes its
+    /// metadata first, and changes nothing when that fails.
     ///
     /// # Errors
-    /// Returns [`ImportError::InvalidReference`] when the patch names a root
-    /// folder / quality profile that is absent or of the wrong media type, or
-    /// [`ImportError`] on a persistence failure.
+    /// [`ImportError::InvalidReference`] on an absent root folder or quality
+    /// profile or one of the wrong media type, [`ImportError::Metadata`] on a
+    /// failed refresh, or [`ImportError`] on a persistence failure.
     async fn update(&self, id: i64, patch: &SeriesPatch) -> Result<Option<Series>, ImportError>;
 
     /// Replace series `id`'s release names with `aliases`, in their order, unless
@@ -239,17 +250,17 @@ pub trait SeriesLibrary: Send + Sync {
     async fn delete(&self, id: i64, delete_from_disk: bool) -> Result<(), ImportError>;
 
     /// Set a season's monitored flag, cascading to that season's episodes.
-    /// Returns the updated season, or `None` when the series /
-    /// season is absent.
+    /// Returns the updated season.
     ///
     /// # Errors
-    /// Returns [`ImportError`] on a persistence failure.
+    /// [`ImportError::SeasonNotFound`] when the series or the season is absent,
+    /// or [`ImportError`] on a persistence failure.
     async fn set_season_monitored(
         &self,
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError>;
+    ) -> Result<Season, ImportError>;
 
     /// Set an episode's monitored flag. Returns the updated episode, or `None`
     /// when the series / episode is absent.
