@@ -1661,10 +1661,10 @@ async fn store_series(storage: &Storage) -> ([i64; 2], [i64; 2]) {
 }
 
 #[tokio::test]
-async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmonitored() {
-    // Season 1 and episode 1 are unmonitored because their imports reached the
-    // cutoff. Season 2 has the same event but is monitored now; episode 2 was
-    // unmonitored by hand.
+async fn series_detail_and_episode_list_say_best_quality_only_of_what_cider_stopped_watching() {
+    // Both episodes hold a copy at the cutoff. Season 1 and episode 1 are
+    // unmonitored because their imports reached it. Season 2 has the same event
+    // but is monitored now; episode 2 was unmonitored by hand.
     use cider_storage::{ActivitySubject, AutoUnmonitorReason};
 
     let mut stopped = episode_with_file(1, 1, 1, 1, true);
@@ -1695,6 +1695,25 @@ async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmon
     let h = harness(library).await;
     let stored = store_series(&h.storage).await;
     assert_eq!(([1, 2], [1, 2]), stored, "the stored ids match the fake's");
+    for episode_id in stored.1 {
+        let file = h
+            .storage
+            .episode_files()
+            .create(&test_util::episode_file(
+                format!("/data/tv/{episode_id}.mkv"),
+                1,
+                Some(QualityTier::WebDl1080p),
+                None,
+                at(6_000),
+            ))
+            .await
+            .expect("episode file");
+        h.storage
+            .episode_files()
+            .attach(file.id, &[episode_id])
+            .await
+            .expect("attach");
+    }
     for subject in [
         ActivitySubject::Season(1),
         ActivitySubject::Season(2),
@@ -1718,18 +1737,15 @@ async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmon
         rows.as_array()
             .expect("array")
             .iter()
-            .map(|row| row.get("auto_unmonitored_at").cloned())
+            .map(|row| row.get("best_quality_reached").cloned())
             .collect()
     };
 
-    let note = Some(json!(rfc3339::print(at(7_000))));
+    let said = vec![Some(json!(true)), Some(json!(false))];
     assert_eq!(
-        (
-            vec![note.clone(), Some(Value::Null)],
-            vec![note, Some(Value::Null)],
-        ),
+        (said.clone(), said),
         (notes(&detail["seasons"]), notes(&episodes)),
-        "only an unmonitored season or episode cider unmonitored carries the note",
+        "neither the season watched again nor the episode unmonitored by hand says it",
     );
     h.close().await;
 }

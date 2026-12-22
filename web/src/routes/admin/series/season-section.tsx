@@ -9,7 +9,7 @@ import { qualityTierLabel } from "@/lib/movieMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { SPECIALS, seasonName } from "@/lib/seasons";
 import { airDay, episodeCode, episodeNote, episodeRange, isWanted } from "@/lib/seriesMeta";
-import { episodeChip, stoppedWatchingText, TONE_TEXT } from "@/lib/status";
+import { BEST_QUALITY, episodeChip, TONE_TEXT } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteFile } from "@/hooks/useDeleteFile";
@@ -56,7 +56,7 @@ function seasonSummary({
       season.pack_fallback && wanted.length > 0
         ? `${episodeRange(wanted)} found nothing twice · season pack next`
         : null,
-    note: season.auto_unmonitored_at ? stoppedWatchingText(season.auto_unmonitored_at) : null,
+    note: season.best_quality_reached ? BEST_QUALITY : null,
   };
 }
 

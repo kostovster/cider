@@ -1013,12 +1013,5 @@ export function requestLine(
   return unservedLine(subject);
 }
 
-/**
- * The note for an item cider stopped watching on its own — a grab's import
- * brought it to its quality profile's cutoff, so it was unmonitored —
- * from its served `auto_unmonitored_at`: "Stopped watching on
- * 1 Oct: best quality reached".
- */
-export function stoppedWatchingText(at: string, nowMs: number = Date.now()): string {
-  return `Stopped watching on ${formatDayMonth(at, nowMs)}: best quality reached`;
-}
+/** What a page says of a title, season or album served `best_quality_reached`. */
+export const BEST_QUALITY = "Best quality reached";

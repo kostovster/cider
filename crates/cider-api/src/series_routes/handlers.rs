@@ -43,8 +43,8 @@ use crate::series_routes::request::{
     SetMonitoredRequest, SetSeriesAliasesRequest, UpdateSeriesRequest,
 };
 use crate::series_routes::view::{
-    EpisodeHistoryView, EpisodeView, SeasonReads, SeasonView, SeriesCandidateView, SeriesCounts,
-    SeriesDetailView, SeriesRefreshView, SeriesView,
+    EpisodeHistoryView, EpisodeReads, EpisodeView, SeasonReads, SeasonView, SeriesCandidateView,
+    SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView,
 };
 
 // Equivalent to `rollup`ing the series' monitored episodes, computed from the one aggregate pass instead of per-episode.
@@ -319,9 +319,9 @@ pub async fn get_series(
         .filter(|season| !season.season.monitored)
         .map(|season| season.season.id)
         .collect();
-    let notes = storage
-        .activity_events()
-        .auto_unmonitored_at(ActivitySubjectKind::Season, &unmonitored_seasons)
+    let best_quality_reached = storage
+        .cutoff()
+        .best_quality_reached(ActivitySubjectKind::Season, &unmonitored_seasons)
         .await?;
     let new_seasons = new_seasons_of(&detail, &air_dates, now);
     Ok(Json(SeriesDetailView::assemble(
@@ -332,7 +332,7 @@ pub async fn get_series(
         new_seasons,
         &SeasonReads {
             states,
-            notes,
+            best_quality_reached,
             pack_fallbacks,
         },
     )))
@@ -602,16 +602,15 @@ pub async fn set_episode_monitored(
     else {
         return Err(CiderError::NotFound);
     };
-    // The monitor toggle answers just the episode it flipped, without file
-    // presence or the activity log: `has_file` is `false`, `size_bytes` and the
-    // auto-unmonitor note are `None`, and the state is computed from that same
-    // file-less view (its airing vs now). The per-episode list endpoint carries
-    // the real download marker, size, note, and live state.
+    // The monitor toggle answers just the episode it flipped, without its files or
+    // its history: `has_file` is `false`, `size_bytes` is `None`, and the state is
+    // computed from that same file-less view (its airing vs now). The per-episode
+    // list endpoint carries what the episode holds and its live state.
     let siblings = library.episodes(id).await.map_err(map_import_error)?;
     let air_dates = SeasonAirDates::from_episodes(siblings.iter().map(|row| &row.episode));
     let airing = air_dates.airing(episode.season_id, episode.aired_at);
     let state = episode_state(false, false, airing, time::now_whole_second()).into();
-    Ok(Json(EpisodeView::new(episode, false, None, state, None)))
+    Ok(Json(EpisodeView::new(episode, false, None, state)))
 }
 
 /// `GET /api/series/{id}/episodes` — list a series' episodes.
@@ -649,9 +648,9 @@ pub async fn list_episodes(
         .filter(|row| !row.episode.monitored)
         .map(|row| row.episode.id)
         .collect();
-    let notes = storage
-        .activity_events()
-        .auto_unmonitored_at(ActivitySubjectKind::Episode, &unmonitored)
+    let best_quality_reached = storage
+        .cutoff()
+        .best_quality_reached(ActivitySubjectKind::Episode, &unmonitored)
         .await?;
     let file_less: Vec<i64> = episodes
         .iter()
@@ -676,10 +675,12 @@ pub async fn list_episodes(
                     now,
                 )
                 .into();
-                let seeks_better_copy = seeking.contains(&row.episode.id);
-                let note = notes.get(&row.episode.id).copied();
-                let removal = removals.remove(&row.episode.id);
-                EpisodeView::from_with_file(row, state, note, removal, seeks_better_copy)
+                let reads = EpisodeReads {
+                    best_quality_reached: best_quality_reached.contains(&row.episode.id),
+                    removed_after_watching: removals.remove(&row.episode.id),
+                    seeks_better_copy: seeking.contains(&row.episode.id),
+                };
+                EpisodeView::from_with_file(row, state, reads)
             })
             .collect(),
     ))

@@ -729,9 +729,10 @@ async fn an_unmonitored_or_upcoming_movie_has_no_next_search() {
 }
 
 #[tokio::test]
-async fn get_and_list_carry_the_stopped_watching_note_only_for_a_movie_cider_unmonitored() {
-    // Movie 1 is unmonitored because an import reached its cutoff; movie 2 was
-    // unmonitored by hand; movie 3 has the same event but is monitored now.
+async fn get_and_list_say_best_quality_only_of_a_movie_cider_stopped_watching() {
+    // Each holds a copy at its cutoff. Movie 1 is unmonitored because an import
+    // reached it; movie 2 was unmonitored by hand; movie 3 has the same event but
+    // is monitored now.
     use cider_storage::{ActivitySubject, AutoUnmonitorReason};
 
     let mut by_cider = movie(1);
@@ -750,6 +751,19 @@ async fn get_and_list_carry_the_stopped_watching_note_only_for_a_movie_cider_unm
     let h = harness(library, Vec::new()).await;
     let stored = store_movies(&h.storage, &[550, 603, 604]).await;
     assert_eq!(vec![1, 2, 3], stored, "the stored ids match the fake's");
+    for id in &stored {
+        h.storage
+            .movie_files()
+            .insert(&test_util::movie_file(
+                *id,
+                format!("/data/movies/{id}.mkv"),
+                1,
+                QualityTier::WebDl1080p,
+                at(6_000),
+            ))
+            .await
+            .expect("movie file");
+    }
     for id in [1, 3] {
         h.storage
             .activity_events()
@@ -777,27 +791,26 @@ async fn get_and_list_carry_the_stopped_watching_note_only_for_a_movie_cider_unm
         .map(|m| {
             (
                 m["id"].as_i64().expect("id"),
-                m.get("auto_unmonitored_at").cloned(),
+                m.get("best_quality_reached").cloned(),
             )
         })
         .collect();
     assert_eq!(
         (
-            (StatusCode::OK, json!(rfc3339::print(at(7_000)))),
+            (StatusCode::OK, json!(true)),
             StatusCode::OK,
             HashMap::from([
-                (1, Some(json!(rfc3339::print(at(7_000))))),
-                (2, Some(Value::Null)),
-                (3, Some(Value::Null)),
+                (1, Some(json!(true))),
+                (2, Some(json!(false))),
+                (3, Some(json!(false))),
             ]),
         ),
         (
-            (detail_status, detail["auto_unmonitored_at"].clone()),
+            (detail_status, detail["best_quality_reached"].clone()),
             list_status,
             notes,
         ),
-        "only the unmonitored movie cider unmonitored carries the note; the key is \
-         present and null on the others",
+        "neither a movie unmonitored by hand nor one watched again says it",
     );
 }
 

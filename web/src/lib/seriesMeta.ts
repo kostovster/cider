@@ -5,6 +5,7 @@ import type { EpisodeHistoryView, EpisodeView, SeasonDetailView, SeriesView } fr
 import { formatCountOf, formatDayHeading, formatDayMonth, formatList } from "@/lib/format";
 import { qualityTierLabel } from "@/lib/movieMeta";
 import { seasonName } from "@/lib/seasons";
+import { BEST_QUALITY } from "@/lib/status";
 
 /** An episode's short code: "S2E9". */
 export function episodeCode(seasonNumber: number, episodeNumber: number): string {
@@ -49,14 +50,14 @@ export function isWanted(episode: Pick<EpisodeView, "monitored" | "state">): boo
 
 /**
  * The line under an episode's title on the wide layout: cleanup's removal after it was
- * watched ("Had WEB-DL 1080p · removed after watching"), the cutoff its file
- * reached ("WEB-DL 1080p · cutoff reached, no longer monitored"), or the search for a
- * better copy ("Looking for a better copy"); `null` otherwise.
+ * watched ("Had WEB-DL 1080p · removed after watching"), the best quality cider stopped
+ * watching it at ("WEB-DL 1080p · best quality"), or the search for a better copy ("Looking
+ * for a better copy"); `null` otherwise.
  */
 export function episodeNote(
   episode: Pick<
     EpisodeView,
-    "removed_after_watching" | "auto_unmonitored_at" | "quality" | "seeks_better_copy"
+    "removed_after_watching" | "best_quality_reached" | "quality" | "seeks_better_copy"
   >,
 ): string | null {
   const removal = episode.removed_after_watching;
@@ -65,10 +66,8 @@ export function episodeNote(
       ? `Had ${qualityTierLabel(removal.quality)} · removed after watching`
       : "Removed after watching";
   }
-  if (episode.auto_unmonitored_at) {
-    return episode.quality
-      ? `${qualityTierLabel(episode.quality)} · cutoff reached, no longer monitored`
-      : "Cutoff reached, no longer monitored";
+  if (episode.best_quality_reached) {
+    return episode.quality ? `${qualityTierLabel(episode.quality)} · best quality` : BEST_QUALITY;
   }
   return episode.seeks_better_copy ? "Looking for a better copy" : null;
 }

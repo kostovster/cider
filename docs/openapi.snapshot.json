@@ -1063,12 +1063,9 @@
             "format": "int64",
             "type": "integer"
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the album on its own because a grab's import\nbrought every wanted track to its quality profile's cutoff (RFC3339),\nwhile that is why it is unmonitored; `null` for a monitored album, one\ncider never unmonitored, one monitored again since, and one unmonitored\nbefore this was recorded. `null` on the monitor-toggle\nresponse, which reads neither this nor `edition_judged_at`.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the album is unmonitored because cider stopped watching it on its\nown, and every wanted track has a file meeting its artist's quality\nprofile's cutoff as it stands now; `false` on the monitor-toggle\nresponse, which reads neither this nor `edition_judged_at`.",
+            "type": "boolean"
           },
           "cover_art_url": {
             "description": "Cover Art Archive front-cover URL, derived from `mb_id`; `None` until\nderived at album create or a rescan refresh.",
@@ -1138,7 +1135,7 @@
           "title",
           "release_type",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "edition_judged_at",
           "track_count",
           "have_track_count",
@@ -2212,7 +2209,7 @@
           },
           "movie": {
             "$ref": "#/components/schemas/MovieView",
-            "description": "The movie. Its `state` ignores downloads in flight, and its\n`auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`."
+            "description": "The movie. Its `state` ignores downloads in flight, its\n`best_quality_reached` is `false`, and its `next_search_at` and\n`search_tier` are `null`."
           },
           "release": {
             "$ref": "#/components/schemas/CalendarReleaseView",
@@ -3286,12 +3283,9 @@
               "null"
             ]
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the episode on its own because a grab's\nimport brought it to its quality profile's cutoff (RFC3339), while that\nis why it is unmonitored; `null` for a monitored episode, one cider\nnever unmonitored, one monitored again since, and one unmonitored before\nthis was recorded. `null` on the monitor-toggle response and\nin calendar entries, which do not read it.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the episode is unmonitored because cider stopped watching it on\nits own, and its best file meets its series' quality profile's cutoff as\nit stands now; `false` on the monitor-toggle response and in calendar\nentries, which do not read it.",
+            "type": "boolean"
           },
           "has_file": {
             "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
@@ -3370,7 +3364,7 @@
           "season_id",
           "number",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "has_file",
           "quality",
           "state",
@@ -5559,19 +5553,16 @@
             "description": "When the movie was added (RFC3339).",
             "type": "string"
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the movie on its own because a grab's import\nbrought it to its quality profile's cutoff (RFC3339), while that is why\nit is unmonitored; `null` for a monitored movie, one cider never\nunmonitored, one monitored again since, and one unmonitored before this\nwas recorded. `null` on the add response.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "backdrop_url": {
             "description": "Backdrop artwork URL, when present.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "best_quality_reached": {
+            "description": "Whether the movie is unmonitored because cider stopped watching it on its\nown, and its best file meets its quality profile's cutoff as it stands\nnow; `false` on the add response and in the calendar.",
+            "type": "boolean"
           },
           "digital_release_at": {
             "description": "Digital release date (RFC3339), when known.",
@@ -5768,7 +5759,7 @@
           "title",
           "genres",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "root_folder_id",
           "quality_profile_id",
           "added_at",
@@ -8737,12 +8728,9 @@
       "SeasonDetailView": {
         "description": "Read view of one season paired with its episode counts (series detail).",
         "properties": {
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the season on its own because every episode\nof the ended series' season reached its quality profile's cutoff\n(RFC3339), while that is why it is unmonitored; `null` for a monitored\nseason, one cider never unmonitored, one monitored again since, and one\nunmonitored before this was recorded.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the season is unmonitored because cider stopped watching it on\nits own, and every episode of it has a file meeting its series' quality\nprofile's cutoff as it stands now.",
+            "type": "boolean"
           },
           "downloaded_episodes": {
             "description": "Episodes with at least one attached file.",
@@ -8790,7 +8778,7 @@
           "series_id",
           "number",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "total_episodes",
           "downloaded_episodes",
           "state",

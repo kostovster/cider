@@ -16,7 +16,7 @@ describe("airDay", () => {
 describe("episodeNote", () => {
   const base = {
     removed_after_watching: null,
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     quality: null,
     seeks_better_copy: false,
   };
@@ -36,14 +36,10 @@ describe("episodeNote", () => {
     ).toBe("Had WEB-DL 1080p · removed after watching");
   });
 
-  it("says the file reached the cutoff, with its quality when known", () => {
-    const at = "2026-10-01T00:00:00Z";
-    expect(episodeNote({ ...base, auto_unmonitored_at: at, quality: "WebDl1080p" })).toBe(
-      "WEB-DL 1080p · cutoff reached, no longer monitored",
-    );
-    expect(episodeNote({ ...base, auto_unmonitored_at: at })).toBe(
-      "Cutoff reached, no longer monitored",
-    );
+  it("says the file is the best quality, naming it when known", () => {
+    const finished = { ...base, best_quality_reached: true };
+    expect(episodeNote({ ...finished, quality: "WebDl2160p" })).toBe("WEB-DL 2160p · best quality");
+    expect(episodeNote(finished)).toBe("Best quality reached");
   });
 
   it("says cider is looking for a better copy of the file", () => {

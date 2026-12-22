@@ -154,7 +154,7 @@ export const QUALITY_PROFILE: QualityProfileView = {
 export function makeMovie(overrides: Partial<MovieView> = {}): MovieView {
   return {
     added_at: "2024-01-01T00:00:00Z",
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     genres: ["Science Fiction"],
     id: 1,
     monitored: true,
@@ -415,7 +415,7 @@ export function makeArtist(overrides: Partial<ArtistView> = {}): ArtistView {
 export function makeAlbum(overrides: Partial<AlbumView> = {}): AlbumView {
   return {
     artist_id: 1,
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     edition_judged_at: null,
     id: 1,
     monitored: true,
@@ -528,7 +528,7 @@ export function makeSeriesView(overrides: Partial<SeriesView> = {}): SeriesView 
 export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeView {
   return {
     aired_at: "2024-01-19T00:00:00Z",
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     has_file: false,
     id: 1,
     monitored: true,
@@ -547,7 +547,7 @@ export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeVi
 
 export function makeSeasonDetailView(overrides: Partial<SeasonDetailView> = {}): SeasonDetailView {
   return {
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     downloaded_episodes: 0,
     id: 1,
     monitored: true,
@@ -2134,7 +2134,7 @@ function mobLandSeason2(now: Date): EpisodeView[] {
       has_file: filed,
       size_bytes: filed ? Math.round(gb * GB) : null,
       quality: filed ? "WebDl1080p" : null,
-      auto_unmonitored_at: filed ? localDay(now, { days: days + 1 }) : null,
+      best_quality_reached: filed,
       removed_after_watching:
         number <= 4
           ? { at: localDay(now, { days: days + 3 }), quality: number === 4 ? "WebDl1080p" : null }

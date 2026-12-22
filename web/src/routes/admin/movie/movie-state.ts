@@ -7,7 +7,7 @@ import type {
 import { dotJoin, formatDayMonth, formatNearTime, wholePercent } from "@/lib/format";
 import { outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
 import { searchResultSentence } from "@/lib/musicMeta";
-import { inCinemasSince, stoppedWatchingText } from "@/lib/status";
+import { BEST_QUALITY, inCinemasSince, notMonitored } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
 
 interface MovieSentence {
@@ -78,12 +78,6 @@ function betterCopyLine(movie: MovieView, progress: number | undefined, nowMs: n
   ]);
 }
 
-function unmonitoredNote(movie: MovieView, nowMs: number): string {
-  return movie.auto_unmonitored_at
-    ? stoppedWatchingText(movie.auto_unmonitored_at, nowMs)
-    : "Not monitored";
-}
-
 /**
  * The movie's sentence from what is served: its state, the release it waits for, how its
  * last search ended and when the next runs, the better copy it is sought for, or what its
@@ -100,7 +94,7 @@ export function movieSentence({
   progress: number | undefined;
   nowMs?: number;
 }): MovieSentence {
-  const unwatched = movie.monitored ? null : unmonitoredNote(movie, nowMs);
+  const unwatched = movie.best_quality_reached ? BEST_QUALITY : notMonitored(movie);
   switch (movie.state) {
     case "available":
       return {

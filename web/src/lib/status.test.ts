@@ -50,18 +50,8 @@ import {
   skippedFolders,
   seriesChip,
   sitOutChip,
-  stoppedWatchingText,
   type ChipStatus,
 } from "@/lib/status";
-
-describe("stoppedWatchingText", () => {
-  it("says when cider stopped watching and why", () => {
-    const oct1 = new Date(2026, 9, 1, 9).toISOString();
-    const now = new Date(2026, 9, 2, 12).getTime();
-
-    expect(stoppedWatchingText(oct1, now)).toBe("Stopped watching on 1 Oct: best quality reached");
-  });
-});
 
 const word = (status: ChipStatus | null) =>
   status === null ? null : { tone: status.tone, word: status.word };

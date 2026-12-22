@@ -3465,14 +3465,12 @@ export interface components {
              */
             artist_id: number;
             /**
-             * @description When cider stopped watching the album on its own because a grab's import
-             *     brought every wanted track to its quality profile's cutoff (RFC3339),
-             *     while that is why it is unmonitored; `null` for a monitored album, one
-             *     cider never unmonitored, one monitored again since, and one unmonitored
-             *     before this was recorded. `null` on the monitor-toggle
+             * @description Whether the album is unmonitored because cider stopped watching it on its
+             *     own, and every wanted track has a file meeting its artist's quality
+             *     profile's cutoff as it stands now; `false` on the monitor-toggle
              *     response, which reads neither this nor `edition_judged_at`.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * @description Cover Art Archive front-cover URL, derived from `mb_id`; `None` until
              *     derived at album create or a rescan refresh.
@@ -3992,8 +3990,9 @@ export interface components {
             /** @description The day it comes out (RFC3339). */
             date: string;
             /**
-             * @description The movie. Its `state` ignores downloads in flight, and its
-             *     `auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`.
+             * @description The movie. Its `state` ignores downloads in flight, its
+             *     `best_quality_reached` is `false`, and its `next_search_at` and
+             *     `search_tier` are `null`.
              */
             movie: components["schemas"]["MovieView"];
             /** @description The release that comes out. */
@@ -4574,14 +4573,12 @@ export interface components {
             /** @description First-aired timestamp (RFC3339), when known. */
             aired_at?: string | null;
             /**
-             * @description When cider stopped watching the episode on its own because a grab's
-             *     import brought it to its quality profile's cutoff (RFC3339), while that
-             *     is why it is unmonitored; `null` for a monitored episode, one cider
-             *     never unmonitored, one monitored again since, and one unmonitored before
-             *     this was recorded. `null` on the monitor-toggle response and
-             *     in calendar entries, which do not read it.
+             * @description Whether the episode is unmonitored because cider stopped watching it on
+             *     its own, and its best file meets its series' quality profile's cutoff as
+             *     it stands now; `false` on the monitor-toggle response and in calendar
+             *     entries, which do not read it.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * @description Whether at least one file is attached to the episode (the "downloaded"
              *     marker the series-detail UI shows per episode).
@@ -5698,16 +5695,14 @@ export interface components {
         MovieView: {
             /** @description When the movie was added (RFC3339). */
             added_at: string;
-            /**
-             * @description When cider stopped watching the movie on its own because a grab's import
-             *     brought it to its quality profile's cutoff (RFC3339), while that is why
-             *     it is unmonitored; `null` for a monitored movie, one cider never
-             *     unmonitored, one monitored again since, and one unmonitored before this
-             *     was recorded. `null` on the add response.
-             */
-            auto_unmonitored_at: string | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
+            /**
+             * @description Whether the movie is unmonitored because cider stopped watching it on its
+             *     own, and its best file meets its quality profile's cutoff as it stands
+             *     now; `false` on the add response and in the calendar.
+             */
+            best_quality_reached: boolean;
             /** @description Digital release date (RFC3339), when known. */
             digital_release_at?: string | null;
             /** @description TMDB genre names. */
@@ -7099,13 +7094,11 @@ export interface components {
         /** @description Read view of one season paired with its episode counts (series detail). */
         SeasonDetailView: {
             /**
-             * @description When cider stopped watching the season on its own because every episode
-             *     of the ended series' season reached its quality profile's cutoff
-             *     (RFC3339), while that is why it is unmonitored; `null` for a monitored
-             *     season, one cider never unmonitored, one monitored again since, and one
-             *     unmonitored before this was recorded.
+             * @description Whether the season is unmonitored because cider stopped watching it on
+             *     its own, and every episode of it has a file meeting its series' quality
+             *     profile's cutoff as it stands now.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * Format: int32
              * @description Episodes with at least one attached file.

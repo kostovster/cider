@@ -235,13 +235,10 @@ pub struct SeasonDetailView {
     pub number: u16,
     /// Whether the search loop includes this season.
     pub monitored: bool,
-    /// When cider stopped watching the season on its own because every episode
-    /// of the ended series' season reached its quality profile's cutoff
-    /// (RFC3339), while that is why it is unmonitored; `null` for a monitored
-    /// season, one cider never unmonitored, one monitored again since, and one
-    /// unmonitored before this was recorded.
-    #[schema(required = true)]
-    pub auto_unmonitored_at: Option<String>,
+    /// Whether the season is unmonitored because cider stopped watching it on
+    /// its own, and every episode of it has a file meeting its series' quality
+    /// profile's cutoff as it stands now.
+    pub best_quality_reached: bool,
     /// Total episodes in the season.
     pub total_episodes: u32,
     /// Episodes with at least one attached file.
@@ -256,26 +253,22 @@ pub struct SeasonDetailView {
 }
 
 impl SeasonDetailView {
-    /// Project a season-with-counts onto the wire view with its computed
-    /// [`LibraryStateView`] (the rollup of the season's monitored episodes),
-    /// the time cider unmonitored it on its own, when that is why it is
-    /// unmonitored, and whether its next automatic search is a season pack.
-    pub(crate) fn with_state(
-        season: &SeasonWithCounts,
-        state: LibraryStateView,
-        auto_unmonitored_at: Option<Timestamp>,
-        pack_fallback: bool,
-    ) -> Self {
+    fn new(season: &SeasonWithCounts, reads: &SeasonReads) -> Self {
+        let id = season.season.id;
         Self {
-            id: season.season.id,
+            id,
             series_id: season.season.series_id,
             number: season.season.number,
             monitored: season.season.monitored,
-            auto_unmonitored_at: auto_unmonitored_at.map(rfc3339::print),
+            best_quality_reached: reads.best_quality_reached.contains(&id),
             total_episodes: season.total_episodes,
             downloaded_episodes: season.downloaded_episodes,
-            state,
-            pack_fallback,
+            state: reads
+                .states
+                .get(&id)
+                .copied()
+                .unwrap_or(LibraryStateView::Available),
+            pack_fallback: reads.pack_fallbacks.contains(&id),
         }
     }
 }
@@ -299,14 +292,11 @@ pub struct EpisodeView {
     pub aired_at: Option<String>,
     /// Whether the search loop includes this episode.
     pub monitored: bool,
-    /// When cider stopped watching the episode on its own because a grab's
-    /// import brought it to its quality profile's cutoff (RFC3339), while that
-    /// is why it is unmonitored; `null` for a monitored episode, one cider
-    /// never unmonitored, one monitored again since, and one unmonitored before
-    /// this was recorded. `null` on the monitor-toggle response and
-    /// in calendar entries, which do not read it.
-    #[schema(required = true)]
-    pub auto_unmonitored_at: Option<String>,
+    /// Whether the episode is unmonitored because cider stopped watching it on
+    /// its own, and its best file meets its series' quality profile's cutoff as
+    /// it stands now; `false` on the monitor-toggle response and in calendar
+    /// entries, which do not read it.
+    pub best_quality_reached: bool,
     /// Whether at least one file is attached to the episode (the "downloaded"
     /// marker the series-detail UI shows per episode).
     pub has_file: bool,
@@ -353,18 +343,28 @@ impl From<RemovedAfterWatching> for RemovedAfterWatchingView {
     }
 }
 
+/// What the episode list reads of one episode beside its row and files.
+#[derive(Debug, Default)]
+pub(crate) struct EpisodeReads {
+    /// Whether cider stopped watching it at its cutoff and that still holds.
+    pub best_quality_reached: bool,
+    /// Cleanup's removal of its file after it was watched.
+    pub removed_after_watching: Option<RemovedAfterWatching>,
+    /// Whether cider searches for a better copy.
+    pub seeks_better_copy: bool,
+}
+
 impl EpisodeView {
     /// Project an [`Episode`] onto the wire view with an explicit `has_file`
-    /// flag, per-episode `size_bytes`, its computed [`LibraryStateView`], and the
-    /// time cider unmonitored it on its own. All four are supplied by the caller
-    /// rather than read from the `Episode` (which carries no file link) so the
-    /// source of the signals is always visible at the call site.
+    /// flag, per-episode `size_bytes` and its computed [`LibraryStateView`]. All
+    /// three are supplied by the caller rather than read from the `Episode`
+    /// (which carries no file link) so the source of the signals is always
+    /// visible at the call site.
     pub(crate) fn new(
         episode: Episode,
         has_file: bool,
         size_bytes: Option<i64>,
         state: LibraryStateView,
-        auto_unmonitored_at: Option<Timestamp>,
     ) -> Self {
         Self {
             id: episode.id,
@@ -375,7 +375,7 @@ impl EpisodeView {
             title: episode.title,
             aired_at: episode.aired_at.map(rfc3339::print),
             monitored: episode.monitored,
-            auto_unmonitored_at: auto_unmonitored_at.map(rfc3339::print),
+            best_quality_reached: false,
             has_file,
             size_bytes,
             quality: None,
@@ -385,27 +385,21 @@ impl EpisodeView {
         }
     }
 
-    /// Project an [`EpisodeWithFile`] with its computed [`LibraryStateView`],
-    /// the time cider unmonitored it on its own, cleanup's removal of its file
-    /// after it was watched, and whether cider searches for a better copy.
+    /// Project an [`EpisodeWithFile`] with its computed [`LibraryStateView`]
+    /// and its reads.
     pub(crate) fn from_with_file(
         row: EpisodeWithFile,
         state: LibraryStateView,
-        auto_unmonitored_at: Option<Timestamp>,
-        removed_after_watching: Option<RemovedAfterWatching>,
-        seeks_better_copy: bool,
+        reads: EpisodeReads,
     ) -> Self {
         Self {
+            best_quality_reached: reads.best_quality_reached,
             quality: row.quality.map(|tier| tier.as_str().to_owned()),
-            removed_after_watching: removed_after_watching.map(RemovedAfterWatchingView::from),
-            seeks_better_copy,
-            ..Self::new(
-                row.episode,
-                row.has_file,
-                row.size_bytes,
-                state,
-                auto_unmonitored_at,
-            )
+            removed_after_watching: reads
+                .removed_after_watching
+                .map(RemovedAfterWatchingView::from),
+            seeks_better_copy: reads.seeks_better_copy,
+            ..Self::new(row.episode, row.has_file, row.size_bytes, state)
         }
     }
 }
@@ -536,8 +530,9 @@ impl From<NewSeasons> for NewSeasonsView {
 pub(crate) struct SeasonReads {
     /// Each season's state; one with no entry has no episode and is `available`.
     pub states: HashMap<i64, LibraryStateView>,
-    /// When cider unmonitored a season on its own.
-    pub notes: HashMap<i64, Timestamp>,
+    /// The unmonitored seasons cider stopped watching at their cutoff that still
+    /// meet it.
+    pub best_quality_reached: HashSet<i64>,
     /// The seasons searched next as a season pack.
     pub pack_fallbacks: HashSet<i64>,
 }
@@ -587,20 +582,7 @@ impl SeriesDetailView {
             seasons: detail
                 .seasons
                 .iter()
-                .map(|season| {
-                    let state = reads
-                        .states
-                        .get(&season.season.id)
-                        .copied()
-                        .unwrap_or(LibraryStateView::Available);
-                    let note = reads.notes.get(&season.season.id).copied();
-                    SeasonDetailView::with_state(
-                        season,
-                        state,
-                        note,
-                        reads.pack_fallbacks.contains(&season.season.id),
-                    )
-                })
+                .map(|season| SeasonDetailView::new(season, reads))
                 .collect(),
             recent_history: detail
                 .recent_history
@@ -708,7 +690,6 @@ impl CalendarEntryView {
                 entry.has_file,
                 entry.size_bytes,
                 episode_state,
-                None,
             ),
             series: SeriesView::from(entry.series),
             season_number: entry.season_number,
@@ -721,7 +702,7 @@ impl CalendarEntryView {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::panic)]
-    use super::{EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView};
+    use super::{EpisodeReads, EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView};
     use crate::library_state::LibraryStateView;
     use cider_core::{Episode, QualityTier, Series, SeriesStatus, TmdbId, TvdbId};
     use jiff::Timestamp;
@@ -828,16 +809,13 @@ mod test {
                 quality: Some(QualityTier::WebDl1080p),
             },
             LibraryStateView::Available,
-            Timestamp::from_second(3_000).ok(),
-            None,
-            false,
+            EpisodeReads {
+                best_quality_reached: true,
+                ..EpisodeReads::default()
+            },
         );
         assert_eq!(LibraryStateView::Available, view.state);
-        assert_eq!(
-            Some("1970-01-01T00:50:00+00:00".to_owned()),
-            view.auto_unmonitored_at,
-            "the note time is rendered as RFC3339",
-        );
+        assert!(view.best_quality_reached);
         assert_eq!(7, view.number);
         assert_eq!(Some("1970-01-01T00:33:20+00:00".to_owned()), view.aired_at);
         assert!(

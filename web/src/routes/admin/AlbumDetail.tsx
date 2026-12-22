@@ -19,7 +19,7 @@ import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumStateChip, isMissing, stoppedWatchingText } from "@/lib/status";
+import { albumStateChip, BEST_QUALITY, isMissing } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
@@ -168,8 +168,8 @@ function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
 
 function AcquisitionLine({ detail, error }: { detail: AlbumDetailView; error: unknown }) {
   const album = detail.album;
-  if (!album.monitored && album.auto_unmonitored_at) {
-    return stoppedWatchingText(album.auto_unmonitored_at);
+  if (album.best_quality_reached) {
+    return BEST_QUALITY;
   }
   if (error) {
     return <ReadFailed error={error} fallback="Couldn't read whether cider is searching for it." />;

@@ -40,13 +40,10 @@ pub struct MovieView {
     pub backdrop_url: Option<String>,
     /// Whether the search loop includes this movie.
     pub monitored: bool,
-    /// When cider stopped watching the movie on its own because a grab's import
-    /// brought it to its quality profile's cutoff (RFC3339), while that is why
-    /// it is unmonitored; `null` for a monitored movie, one cider never
-    /// unmonitored, one monitored again since, and one unmonitored before this
-    /// was recorded. `null` on the add response.
-    #[schema(required = true)]
-    pub auto_unmonitored_at: Option<String>,
+    /// Whether the movie is unmonitored because cider stopped watching it on its
+    /// own, and its best file meets its quality profile's cutoff as it stands
+    /// now; `false` on the add response and in the calendar.
+    pub best_quality_reached: bool,
     /// Root folder the movie's files live under.
     pub root_folder_id: i64,
     /// Quality profile the grab/upgrade decision uses.
@@ -114,7 +111,7 @@ impl MovieView {
         now: Timestamp,
     ) -> Self {
         let Searches {
-            auto_unmonitored_at,
+            best_quality_reached,
             schedule:
                 MovieSchedule {
                     next_search,
@@ -142,7 +139,7 @@ impl MovieView {
             poster_url: movie.poster_url.map(|u| u.to_string()),
             backdrop_url: movie.backdrop_url.map(|u| u.to_string()),
             monitored: movie.monitored,
-            auto_unmonitored_at: auto_unmonitored_at.map(rfc3339::print),
+            best_quality_reached,
             root_folder_id: movie.root_folder_id,
             quality_profile_id: movie.quality_profile_id,
             in_cinemas_at: movie.in_cinemas_at.map(rfc3339::print),
@@ -331,8 +328,8 @@ impl From<MovieDetail> for MovieDetailView {
 /// What a movie's reads say about its searches, for its view.
 #[derive(Debug, Default)]
 pub(crate) struct Searches {
-    /// When cider unmonitored it on its own, while that is why it is unmonitored.
-    pub auto_unmonitored_at: Option<Timestamp>,
+    /// Whether cider stopped watching it at its cutoff and that still holds.
+    pub best_quality_reached: bool,
     /// What its acquisition read says of its automatic search.
     pub schedule: MovieSchedule,
     /// How its last search ended.
@@ -390,7 +387,7 @@ mod test {
         // The `from_movie` (write) path carries no file aggregates and no note.
         assert_eq!(None, view.size_bytes);
         assert_eq!(None, view.quality);
-        assert_eq!(None, view.auto_unmonitored_at);
+        assert!(!view.best_quality_reached);
         assert_eq!(None, view.last_outcome);
     }
 

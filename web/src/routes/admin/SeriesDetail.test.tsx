@@ -419,9 +419,7 @@ describe("Series page", () => {
       within(episodeRow("E4")).getByText("Had WEB-DL 1080p · removed after watching"),
     ).toBeInTheDocument();
     const e5 = episodeRow("E5");
-    expect(
-      within(e5).getByText("WEB-DL 1080p · cutoff reached, no longer monitored"),
-    ).toBeInTheDocument();
+    expect(within(e5).getByText("WEB-DL 1080p · best quality")).toBeInTheDocument();
     expect(within(e5).getByText("Available")).toBeInTheDocument();
     expect(within(e5).getByText("2.9 GB")).toBeInTheDocument();
     const e9 = episodeRow("E9");
@@ -434,7 +432,7 @@ describe("Series page", () => {
   it("notes an episode below its cutoff is looking for a better copy, on the desktop and the phone", async () => {
     const seeking = MOBLAND.episodes.map((episode) =>
       episode.id === 205
-        ? { ...episode, monitored: true, auto_unmonitored_at: null, seeks_better_copy: true }
+        ? { ...episode, monitored: true, best_quality_reached: false, seeks_better_copy: true }
         : episode,
     );
     stubDesktop();
