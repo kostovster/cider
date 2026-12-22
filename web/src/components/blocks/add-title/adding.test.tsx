@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +29,7 @@ import {
   QUALITY_PROFILE,
 } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
+import { testQueryClient } from "@/test/render";
 import { server } from "@/test/server";
 import { useUiStore } from "@/store";
 import type { AddPick, AddTitleKind } from "@/store/add-title";
@@ -46,8 +48,8 @@ function openSearch(kind: AddTitleKind, query: string) {
   return openAddDialog({ step: "search", kind, query });
 }
 
-function openPick(pick: AddPick) {
-  return openAddDialog({ step: "add", pick });
+function openPick(pick: AddPick, queryClient: QueryClient = testQueryClient()) {
+  return openAddDialog({ step: "add", pick }, queryClient);
 }
 
 function stubPost(route: string, answer: () => Response | Promise<Response>) {
@@ -605,6 +607,39 @@ describe("what stands in an add's way", () => {
     expectText("obstacle", classesOf(note), surfaceOf(note));
     expect(screen.queryByText(/gets only this album/)).toBeNull();
     expect(screen.getByRole("button", { name: add })).toBeDisabled();
+  });
+});
+
+describe("lists that change while the questions stand", () => {
+  it.each([
+    [
+      "the folder that was missing",
+      { folders: [], profiles: [QUALITY_PROFILE, SECOND_PROFILE] },
+      { profiles: [QUALITY_PROFILE, SECOND_PROFILE] },
+    ],
+    ["the profile that was missing", { profiles: [] }, { profiles: [QUALITY_PROFILE] }],
+    [
+      "two folders where there was none",
+      { folders: [] },
+      { folders: [MOVIES_FOLDER, SECOND_FOLDER] },
+    ],
+  ])("adds with %s", async (_case, before, after) => {
+    stubLists(before);
+    const sent = stubPost("/api/movies", added({ id: 42, title: "Dune", release_gate: null }));
+    const queryClient = testQueryClient();
+    const user = userEvent.setup();
+    openPick({ kind: "movie", candidate: DUNE }, queryClient);
+    await screen.findByText(/^No (root folder is configured|quality profile is set up)/);
+
+    stubLists(after);
+    await act(() => queryClient.invalidateQueries());
+
+    await waitFor(() => expect(screen.queryByText(/^No (root folder|quality profile)/)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Add movie" }));
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/movies/42"));
+    expect(sent).toEqual([
+      { tmdb_id: 693_134, root_folder_id: 1, quality_profile_id: 1, monitored: true },
+    ]);
   });
 });
 

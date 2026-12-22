@@ -22,6 +22,7 @@ import { queries } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import {
   answersSchema,
+  currentAnswers,
   firstAnswers,
   SEASON_CHOICES,
   type AddAnswers,
@@ -123,13 +124,13 @@ function QuestionsForm({
   onLeave,
 }: QuestionsStepProps & { lists: AddLists }) {
   const questions = addQuestions(pick, lists);
-  const schema = answersSchema(questions);
+  const schema = answersSchema(questions, lists);
   const form = useForm<AddAnswers>({
     resolver: zodResolver(schema),
     defaultValues: firstAnswers(lists),
   });
   const { add, adding, refusal } = useAddTitle(pick, { onAdded: onLeave });
-  const answers = form.watch();
+  const answers = currentAnswers(questions, lists, form.watch());
   const folder = lists.rootFolders.find(({ id }) => String(id) === answers.rootFolder);
   const obstacle = obstacleTo(pick);
   // Judged at once: a button still off as it appears could not take the focus.
@@ -142,7 +143,13 @@ function QuestionsForm({
       >
         <Notices pick={pick} obstacle={obstacle} lists={lists} folder={folder} onLeave={onLeave} />
         {questions.map((question) => (
-          <QuestionField key={question} question={question} control={form.control} lists={lists} />
+          <QuestionField
+            key={question}
+            question={question}
+            control={form.control}
+            lists={lists}
+            answers={answers}
+          />
         ))}
         {refusal === null ? null : (
           <p
@@ -290,10 +297,12 @@ function QuestionField({
   question,
   control,
   lists,
+  answers,
 }: {
   question: Question;
   control: Control<AddAnswers>;
   lists: AddLists;
+  answers: AddAnswers;
 }) {
   if (question === "seasons") {
     return (
@@ -322,11 +331,12 @@ function QuestionField({
       control={control}
       name={question}
       render={({ field }) => {
-        const { id, label, choices, hint, mono } = selectOf(question, lists, field.value);
+        const answer = answers[question];
+        const { id, label, choices, hint, mono } = selectOf(question, lists, answer);
         return (
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={id}>{label}</Label>
-            <Select value={field.value} onValueChange={field.onChange}>
+            <Select value={answer} onValueChange={field.onChange}>
               <SelectTrigger id={id} className={cn("w-full", mono && "font-mono")}>
                 <SelectValue placeholder="Select…" />
               </SelectTrigger>
