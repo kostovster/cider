@@ -2,7 +2,6 @@ import { http, HttpResponse } from "msw";
 
 import type {
   AcquisitionStatusView,
-  ActivityEntryView,
   AdminRequestView,
   AlbumDetailView,
   AlbumListItemView,
@@ -42,6 +41,7 @@ import type {
   SetupStatusView,
   SkippedSourceView,
   StuckGrabView,
+  TitleDayView,
   TrackFileAggregateView,
   TrackFileView,
   TrackView,
@@ -56,6 +56,7 @@ import type {
   SeriesCardView,
 } from "@/lib/requestApi";
 import type { ArrivedSeries } from "@/lib/arrived";
+import { addDays, dayKey } from "@/lib/calendarDates";
 import type { components } from "@/types/api.gen";
 import type { ReviewCandidate } from "@/lib/scanReview";
 
@@ -1352,10 +1353,10 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
       review_pending: null,
       scan_waiting: null,
       grabs_stuck: null,
-      grabs_failed: null,
       hardlinks_unavailable: [],
       movies_missing: null,
       albums_missing: null,
+      titles_got_nothing: null,
     },
     arrived: makeArrived(),
     library: {
@@ -1398,10 +1399,10 @@ export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
     kinds: ["album", "album", "album"],
     never_moved: true,
   },
-  grabs_failed: { albums_failed: 74, albums_imported: 53 },
   hardlinks_unavailable: [{ root_folder_id: 3, path: "/music", clients: ["qBittorrent"] }],
   movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
   albums_missing: { count: 194 },
+  titles_got_nothing: { count: 37 },
 };
 
 export function makeHomeMockup(): HomeView {
@@ -1580,22 +1581,22 @@ export function makeStuckGrab(overrides: Partial<StuckGrabView> = {}): StuckGrab
   };
 }
 
-export function makeActivityEntry(overrides: Partial<ActivityEntryView> = {}): ActivityEntryView {
+export function makeTitleDay(overrides: Partial<TitleDayView> = {}): TitleDayView {
   return {
     key: "1.1.1",
-    at: "2026-11-01T12:00:00Z",
-    kind: "imported",
+    day: "2026-11-01",
     mediaType: "movie",
     titleId: 1,
-    episodeId: null,
     title: "Title",
     artist: null,
+    episodeId: null,
     seasonNumber: null,
     episodeNumber: null,
     episodeTitle: null,
+    outcome: "imported",
     count: 1,
-    release: null,
-    reason: null,
+    copies: 0,
+    reasons: [],
     ...overrides,
   };
 }
@@ -1675,7 +1676,7 @@ export function makeSearchMissingView(
   };
 }
 
-// The R2-08 mockup's stuck grabs and 30-day totals, `now` being the day it was drawn.
+// The R2-08 mockup's stuck grabs, `now` being the day it was drawn, and the titles that got nothing.
 export function makeDownloadsMockup(now: Date): DownloadsView {
   return {
     stuck: STUCK_MOCKUP.map(({ id, artist, album, days }) =>
@@ -1688,91 +1689,94 @@ export function makeDownloadsMockup(now: Date): DownloadsView {
         grabbed_at: unixDaysFrom(now, -days),
       }),
     ),
-    last_30_days: { imported: 87, failed: 81 },
+    titles_got_nothing: 37,
   };
 }
 
-// The R2-08 mockup's History rows, newest first.
-export function makeHistoryMockup(now: Date): ActivityEntryView[] {
-  const at = (days: number) => new Date(now.getTime() + days * DAY_SECS * 1000).toISOString();
+const NO_SONG = "the download holds no copy of the wanted track";
+const REFUSED_BY_PEER =
+  "download client reported an error: no file transferred: 5 rejected by the peer";
+
+// The drawn History, newest first: every way a day ends, for each library.
+export function makeHistoryMockup(now: Date): TitleDayView[] {
+  const album = (artist: string, title: string, rest: Partial<TitleDayView>) =>
+    makeTitleDay({ mediaType: "album", artist, title, ...rest });
+  const on = (days: number) => dayKey(addDays(now, days));
   return [
-    makeActivityEntry({
-      key: "h1",
-      at: at(0),
-      kind: "imported",
-      mediaType: "series",
-      titleId: 31,
-      episodeId: 311,
-      title: "VisionQuest",
-      seasonNumber: 1,
-      episodeNumber: 7,
-    }),
-    makeActivityEntry({
+    album("CASCADE", "MONSTER'S CAMP", { key: "h1", day: on(0), titleId: 31, count: 12 }),
+    album("La Fine Équipe", "Just a Lil’ Beat, Vol. 1", {
       key: "h2",
-      at: at(-3),
-      kind: "failed",
-      mediaType: "album",
+      day: on(0),
       titleId: 32,
-      title: "Space Is the Place",
-      artist: "Sun Ra",
-      reason: "A file in the Soulseek batch failed to transfer",
+      count: 16,
     }),
-    makeActivityEntry({
+    album("Mr. Scruff", "Mr. Scruff", {
       key: "h3",
-      at: at(-4),
-      kind: "imported",
-      mediaType: "album",
+      day: on(0),
       titleId: 33,
-      title: "Icarus",
-      artist: "Syncopix",
+      outcome: "looking",
+      count: 0,
+      copies: 2,
+      reasons: [
+        { reason: NO_SONG, copies: 1 },
+        { reason: "completed download imported no new files across repeated ticks", copies: 1 },
+      ],
     }),
-    makeActivityEntry({
+    album("La Fine Équipe", "Moral D'Acier", {
       key: "h4",
-      at: at(-5),
-      kind: "failed",
-      mediaType: "album",
+      day: on(0),
       titleId: 34,
-      title: "Afrika",
-      artist: "Blu",
-      reason: "Stalled with no progress",
+      outcome: "looking",
+      count: 0,
+      copies: 1,
+      reasons: [{ reason: REFUSED_BY_PEER, copies: 1 }],
     }),
-    makeActivityEntry({
+    album("Nightmares on Wax", "The EXP Tapes 86–97: Volume 7", {
       key: "h5",
-      at: at(-6),
-      kind: "imported",
+      day: on(-1),
       titleId: 35,
-      title: "The Odyssey",
+      copies: 1,
     }),
-    makeActivityEntry({
+    makeTitleDay({
       key: "h6",
-      at: at(-6),
-      kind: "imported",
-      mediaType: "album",
-      titleId: 36,
-      title: "Venom",
-      artist: "Restless Leg Syndrome",
-    }),
-    makeActivityEntry({
-      key: "h7",
-      at: at(-6),
-      kind: "failed",
-      mediaType: "album",
-      titleId: 37,
-      title: "Dixie Chicken",
-      artist: "Little Feat",
-      reason: "Downloaded files matched no track of the album",
-    }),
-    makeActivityEntry({
-      key: "h8",
-      at: at(-7),
-      kind: "imported",
+      day: on(-1),
       mediaType: "series",
-      titleId: 38,
-      episodeId: 381,
+      titleId: 36,
+      episodeId: 361,
       title: "Tulsa King",
       seasonNumber: 4,
       episodeNumber: 4,
       episodeTitle: "Square One",
+    }),
+    makeTitleDay({
+      key: "h7",
+      day: on(-2),
+      mediaType: "series",
+      titleId: 37,
+      title: "The Promised Land",
+      count: 8,
+    }),
+    makeTitleDay({ key: "h8", day: on(-3), titleId: 38, title: "Dune", outcome: "upgraded" }),
+    album("Furney", "Every Word", {
+      key: "h9",
+      day: on(-3),
+      titleId: 39,
+      outcome: "arrived_later",
+      count: 0,
+      copies: 2,
+      reasons: [
+        { reason: "download client reported an error: no file transferred", copies: 1 },
+        { reason: NO_SONG, copies: 1 },
+      ],
+    }),
+    album("Blu", "Afrika", {
+      key: "h10",
+      day: on(-4),
+      titleId: 40,
+      outcome: "got_nothing",
+      count: 0,
+      copies: 3,
+      reasons: [{ reason: "stalled: no download progress within the stall TTL", copies: 3 }],
     }),
   ];
 }

@@ -179,7 +179,7 @@ async fn an_empty_library_needs_nothing() {
                     "review_pending": null,
                     "scan_waiting": null,
                     "grabs_stuck": null,
-                    "grabs_failed": null,
+                    "titles_got_nothing": null,
                     "hardlinks_unavailable": [],
                     "movies_missing": null,
                     "albums_missing": null,
@@ -917,7 +917,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn the_music_library_raises_its_missing_and_failed_rows() {
+async fn the_music_library_raises_its_missing_and_got_nothing_rows() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
     let [animals, meddle, _complete] = seed_music_library(&h).await;
@@ -959,17 +959,13 @@ async fn the_music_library_raises_its_missing_and_failed_rows() {
     let (status, body) = h.get("/api/home", Some(&bearer)).await;
 
     assert_eq!(
-        (
-            StatusCode::OK,
-            json!({ "count": 2 }),
-            json!({ "albums_failed": 2, "albums_imported": 1 }),
-        ),
+        (StatusCode::OK, json!({ "count": 2 }), json!({ "count": 1 }),),
         (
             status,
             body["attention"]["albums_missing"].clone(),
-            body["attention"]["grabs_failed"].clone(),
+            body["attention"]["titles_got_nothing"].clone(),
         ),
-        "two albums miss a track, two album grabs failed and one imported in 30 days",
+        "two albums miss a track, and one album's two failed grabs brought it nothing",
     );
 }
 
@@ -1317,48 +1313,51 @@ async fn a_source_slowed_down_is_never_listed_however_long_its_wait_holds() {
 }
 
 #[tokio::test]
-async fn the_downloads_screen_totals_typed_grabs_that_ended_in_30_days() {
+async fn home_and_downloads_count_the_titles_that_got_nothing() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
     let target = |kind, id| Some(GrabTarget { kind, id });
-    h.ended_grab(
-        target(GrabTargetKind::Movie, 7),
-        "movie",
-        GrabStatus::Imported,
-        now() - DAY,
-    )
-    .await;
-    h.ended_grab(
-        target(GrabTargetKind::Series, 8),
-        "series",
-        GrabStatus::Failed,
-        now() - DAY,
-    )
-    .await;
-    h.ended_grab(
-        target(GrabTargetKind::Album, 9),
-        "album",
-        GrabStatus::Failed,
-        now() - 2 * DAY,
-    )
-    .await;
-    h.ended_grab(None, "untargeted", GrabStatus::Imported, now() - DAY)
-        .await;
-    h.ended_grab(
-        target(GrabTargetKind::Album, 9),
-        "old",
-        GrabStatus::Failed,
-        now() - 31 * DAY,
-    )
-    .await;
+    for (title, handle, days) in [
+        (target(GrabTargetKind::Series, 8), "series", 1),
+        (target(GrabTargetKind::Album, 9), "album", 2),
+        (target(GrabTargetKind::Album, 9), "album again", 3),
+        (target(GrabTargetKind::Album, 10), "too long ago", 31),
+        (target(GrabTargetKind::Movie, 7), "arrived since", 6),
+        (None, "for no title", 1),
+    ] {
+        h.ended_grab(title, handle, GrabStatus::Failed, now() - days * DAY)
+            .await;
+    }
+    h.storage
+        .movie_files()
+        .record_import(NewMovieImport {
+            file: NewMovieFile {
+                movie_id: 7,
+                path: "/movies/7.mkv".to_owned(),
+                size_bytes: 1,
+                quality: QualityTier::WebDl1080p,
+                added_at: Timestamp::from_second(now() - 4 * DAY).expect("time"),
+                grab_id: None,
+            },
+            replaced: &[],
+            is_upgrade: false,
+            detail: None,
+            monitors_movie: false,
+            settled: &[],
+        })
+        .await
+        .expect("the movie lands");
 
-    let (status, body) = h.get("/api/downloads", Some(&bearer)).await;
+    let (_, home) = h.get("/api/home", Some(&bearer)).await;
+    let (_, downloads) = h.get("/api/downloads", Some(&bearer)).await;
 
     assert_eq!(
-        (StatusCode::OK, json!({ "imported": 1, "failed": 2 })),
-        (status, body["last_30_days"].clone()),
-        "grabs made for a library title that ended in the last 30 days count by how they \
-         ended; an untargeted grab and an older one do not",
+        (json!({ "count": 2 }), json!(2)),
+        (
+            home["attention"]["titles_got_nothing"].clone(),
+            downloads["titles_got_nothing"].clone(),
+        ),
+        "a title counts once whatever it tried, and not once something of it arrived",
     );
 }
 

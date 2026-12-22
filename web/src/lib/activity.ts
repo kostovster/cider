@@ -1,81 +1,83 @@
-import type { ActivityEntryView, ActivityKindView } from "@/lib/api";
+import type { DayOutcomeView, TitleDayView } from "@/lib/api";
+import { triedSentence } from "@/lib/failure-reasons";
+import { dotJoin, formatCount } from "@/lib/format";
+import { trackCountLabel } from "@/lib/musicMeta";
 import { seasonName } from "@/lib/seasons";
 import { episodeCode } from "@/lib/seriesMeta";
 import type { StatusTone } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
+import { unreachable } from "@/lib/utils";
 
-interface ActivityOutcome {
+interface DayOutcome {
   readonly word: string;
   readonly tone: StatusTone;
 }
 
-export const ACTIVITY_OUTCOMES: Readonly<Record<ActivityKindView, ActivityOutcome>> = {
-  grabbed: { word: "Grabbed", tone: "downloading" },
+export const DAY_OUTCOMES: Readonly<Record<DayOutcomeView, DayOutcome>> = {
   imported: { word: "Imported", tone: "available" },
   upgraded: { word: "Upgraded", tone: "available" },
-  failed: { word: "Failed", tone: "failed" },
-  deleted: { word: "Deleted", tone: "off" },
-  auto_unmonitored: { word: "Stopped watching", tone: "off" },
+  looking: { word: "Still looking", tone: "missing" },
+  got_nothing: { word: "Got nothing", tone: "off" },
+  arrived_later: { word: "Arrived later", tone: "off" },
 };
 
-/** The title an entry is about: artist and album, an episode code and title, a season, a count. */
-export function activitySubject(entry: ActivityEntryView): string {
-  if (entry.mediaType === "album") {
-    return entry.artist ? `${entry.artist} · ${entry.title}` : entry.title;
+function seriesSubject(day: TitleDayView): string {
+  if (day.count > 1) {
+    return `${day.title} · ${formatCount(day.count)} episodes`;
   }
-  if (entry.mediaType === "series") {
-    if (entry.count > 1) {
-      return `${entry.title} · ${entry.count} episodes`;
-    }
-    if (entry.seasonNumber != null && entry.episodeNumber != null) {
-      const code = `${entry.title} ${episodeCode(entry.seasonNumber, entry.episodeNumber)}`;
-      return entry.episodeTitle ? `${code} · ${entry.episodeTitle}` : code;
-    }
-    if (entry.seasonNumber != null) {
-      return `${entry.title} ${seasonName(entry.seasonNumber).toLowerCase()}`;
-    }
+  if (day.seasonNumber === null) {
+    return day.title;
   }
-  return entry.title;
+  if (day.episodeNumber === null) {
+    return `${day.title} ${seasonName(day.seasonNumber).toLowerCase()}`;
+  }
+  return dotJoin([
+    `${day.title} ${episodeCode(day.seasonNumber, day.episodeNumber)}`,
+    day.episodeTitle,
+  ]);
 }
 
-/** The muted second line: a failure's reason, an album's track count, or a release that differs from the title. */
-export function activityDetail(entry: ActivityEntryView): string | null {
-  if (entry.kind === "failed" && entry.reason) {
-    return entry.reason;
+/** The title a day is about: artist and album, an episode's code and title, a season, a count. */
+export function daySubject(day: TitleDayView): string {
+  switch (day.mediaType) {
+    case "movie":
+      return day.title;
+    case "series":
+      return seriesSubject(day);
+    case "album":
+      return dotJoin([day.artist, day.title]);
+    default:
+      return unreachable(day.mediaType, `unknown media: ${String(day.mediaType)}`);
   }
-  if (entry.mediaType === "album" && entry.count > 1) {
-    return `${entry.count} tracks`;
+}
+
+function arrivedTracks({ mediaType, count }: TitleDayView): string | null {
+  if (mediaType !== "album") {
+    return null;
   }
-  if (entry.release && entry.release !== entry.title) {
-    return entry.release;
+  return count === 1 ? "1 song" : trackCountLabel(count);
+}
+
+function triesBefore(failed: number): string | null {
+  if (failed === 0) {
+    return null;
   }
-  return null;
+  return failed === 1 ? "second try" : `${formatCount(failed + 1)} tries`;
 }
 
 /**
- * The detail page an entry links to; `null` for a grab with no library title
- * or a movie cleanup removed.
+ * The line under a day's title: how many tracks came and at which try, or how many copies
+ * were tried and why none served; `null` with nothing to add.
  */
-export function activityRoute(entry: ActivityEntryView): string | null {
-  if (entry.titleId == null) {
-    return null;
-  }
-  switch (entry.mediaType) {
-    case "movie":
-      return titlePath("movie", entry.titleId);
-    case "series":
-      return titlePath(
-        "series",
-        entry.titleId,
-        entry.episodeId != null ? { episode: entry.episodeId } : {},
-      );
-    case "album":
-      return titlePath("album", entry.titleId);
-    case null:
-      return null;
-    default: {
-      const exhaustive: never = entry.mediaType;
-      return exhaustive;
-    }
-  }
+export function dayDetail(day: TitleDayView): string | null {
+  return day.count > 0
+    ? dotJoin([arrivedTracks(day), triesBefore(day.copies)]) || null
+    : triedSentence(day.copies, day.reasons);
+}
+
+/** The page of the title a day is about, opened on its one episode. */
+export function dayRoute({ mediaType, titleId, episodeId }: TitleDayView): string {
+  return mediaType === "series"
+    ? titlePath("series", titleId, episodeId === null ? {} : { episode: episodeId })
+    : titlePath(mediaType, titleId);
 }

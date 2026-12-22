@@ -1,5 +1,5 @@
 import type {
-  ActivityKindView,
+  DayShow,
   AlbumListFilters,
   ArtistListFilters,
   CalendarRange,
@@ -26,7 +26,7 @@ export const queryKeys = {
   home: () => ["home"] as const,
   downloads: () => ["downloads"] as const,
   activityAll: () => ["activity"] as const,
-  activity: (kinds: readonly ActivityKindView[]) => ["activity", kinds.join(",")] as const,
+  activity: (show: DayShow) => ["activity", show] as const,
   queue: () => ["queue"] as const,
   blocklist: () => ["blocklist"] as const,
   indexers: () => ["indexers"] as const,

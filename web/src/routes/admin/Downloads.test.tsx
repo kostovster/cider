@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse, ws } from "msw";
 
-import type { ActivityEntryView, DownloadsView, QueueItemView } from "@/lib/api";
+import type { DownloadsView, QueueItemView, TitleDayView } from "@/lib/api";
 import { App } from "@/App";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
@@ -29,7 +29,7 @@ function answer(value: DownloadsView | (() => Response)): Response {
 
 interface Served {
   downloads?: DownloadsView | (() => Response);
-  history?: ActivityEntryView[] | (() => Response);
+  history?: TitleDayView[] | (() => Response);
   queue?: QueueItemView[];
 }
 
@@ -37,8 +37,8 @@ function serveDownloads({
   downloads = makeDownloadsMockup(NOW),
   history = makeHistoryMockup(NOW),
   queue = makeDownloadsQueueMockup(),
-}: Served = {}): string[] {
-  const kinds: string[] = [];
+}: Served = {}): (string | null)[] {
+  const shown: (string | null)[] = [];
   server.use(
     http.get("/api/me", () => HttpResponse.json(makeIdentity({ username: "owner" }))),
     http.get("/api/admin/requests", () => HttpResponse.json([])),
@@ -48,23 +48,17 @@ function serveDownloads({
     ),
     http.get("/api/calendar", () => HttpResponse.json([])),
     http.get("/api/downloads", () => answer(downloads)),
-    http.get("/api/activity", ({ request }) => {
-      const kind = new URL(request.url).searchParams.get("kind") ?? "";
-      kinds.push(kind);
-      if (typeof history === "function") {
-        return history();
-      }
-      const wanted = kind.split(",");
-      return HttpResponse.json({
-        items: history.filter((entry) => wanted.includes(entry.kind)),
-        nextCursor: null,
-      });
+    http.get("/api/activity/days", ({ request }) => {
+      shown.push(new URL(request.url).searchParams.get("show"));
+      return typeof history === "function"
+        ? history()
+        : HttpResponse.json({ items: history, nextCursor: null });
     }),
     queueSocket.addEventListener("connection", ({ client }) => {
       client.send(JSON.stringify({ type: "queue.update", payload: queue }));
     }),
   );
-  return kinds;
+  return shown;
 }
 
 function renderDownloads(path = "/admin/downloads") {
@@ -93,7 +87,7 @@ describe("Downloads", () => {
     expect(await screen.findByText("2 downloading · 3 stuck")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Downloads");
     expect(await section("Downloading")).toHaveTextContent(/^Downloading5/);
-    expect(await section("History")).toHaveTextContent("Last 30 days: 87 imported · 81 failed");
+    expect(await section("History")).toHaveTextContent("Last 30 days: 37 titles got nothing");
     expect(screen.queryByRole("region", { name: /^Needs a hand/ })).toBeNull();
     expect(screen.queryByText(/need a hand/)).toBeNull();
   });
@@ -212,59 +206,40 @@ describe("Downloads", () => {
     expect(await within(dialog).findByText("slskd did not answer")).toBeInTheDocument();
   });
 
-  it("lists imports and failures, each with its outcome word, linked title and reason", async () => {
-    const kinds = serveDownloads();
+  it.each([
+    [1, "Last 30 days: 1 title got nothing"],
+    [0, null],
+  ])("says at the history's end that %i titles got nothing", async (count, text) => {
+    serveDownloads({
+      downloads: { stuck: [], titles_got_nothing: count },
+      queue: [makeQueueItem({ state: { kind: "downloading" } })],
+    });
     renderDownloads();
 
-    const history = await screen.findByRole("list", { name: "History" });
-    expect(kinds).toEqual(["imported,upgraded,failed"]);
-    expect(within(history).getAllByRole("listitem")).toHaveLength(8);
-    const failed = rowOf(history, "Space Is the Place");
-    expect(failed).toHaveTextContent(
-      "Failed · Sun Ra · Space Is the PlaceA file in the Soulseek batch failed to transfer",
-    );
-    expect(
-      within(failed).getByRole("link", { name: "Sun Ra · Space Is the Place" }),
-    ).toHaveAttribute("href", "/admin/albums/32");
-    expect(rowOf(history, "VisionQuest S1E7")).toHaveTextContent(
-      "Imported · VisionQuest S1E7Today",
-    );
-  });
-
-  it("names a single episode by its code and title, or by its code alone when it has none", async () => {
-    serveDownloads();
-    renderDownloads();
-
-    const history = await screen.findByRole("list", { name: "History" });
-    const episode = rowOf(history, "Tulsa King");
-    expect(
-      within(episode).getByRole("link", { name: "Tulsa King S4E4 · Square One" }),
-    ).toHaveAttribute("href", "/admin/series/38?episode=381");
-    expect(
-      within(rowOf(history, "VisionQuest")).getByRole("link", { name: "VisionQuest S1E7" }),
-    ).toBeInTheDocument();
+    await screen.findByText("1 downloading");
+    const history = await section("History");
+    if (text === null) {
+      expect(history).not.toHaveTextContent("Last 30 days");
+    } else {
+      expect(history).toHaveTextContent(text);
+    }
   });
 
   it("narrows the history with the segment and keeps the choice in the URL", async () => {
     const user = userEvent.setup();
-    const kinds = serveDownloads();
+    const shown = serveDownloads();
     renderDownloads();
 
     await screen.findByRole("list", { name: "History" });
     await user.click(screen.getByRole("radio", { name: "Failed" }));
 
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("list", { name: "History" })).getAllByRole("listitem"),
-      ).toHaveLength(3),
-    );
-    expect(kinds).toEqual(["imported,upgraded,failed", "failed"]);
+    await waitFor(() => expect(shown).toEqual([null, "failed"]));
     expect(screen.getByRole("radio", { name: "Failed" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("says each section is empty when nothing is in it", async () => {
     serveDownloads({
-      downloads: { stuck: [], last_30_days: { imported: 0, failed: 0 } },
+      downloads: { stuck: [], titles_got_nothing: 0 },
       history: [],
       queue: [],
     });

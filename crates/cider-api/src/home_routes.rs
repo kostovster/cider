@@ -1,6 +1,6 @@
 //! `GET /api/home` and `GET /api/downloads`: the conditions Home's attention
 //! list shows, what arrived this week, the library totals beside them, and the
-//! stuck grabs and 30-day totals of the Downloads screen.
+//! stuck grabs and the count of titles that got nothing of the Downloads screen.
 //!
 //! The server decides which conditions hold and their counts; the client owns
 //! each row's copy, route and order. A condition that does not hold is `null`
@@ -26,6 +26,7 @@ use utoipa::ToSchema;
 
 use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
+use crate::config_routes::time;
 use crate::library_state::{self, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::ws::{
@@ -34,7 +35,7 @@ use crate::ws::{
 };
 
 const STUCK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 3);
-const OUTCOME_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
+const GOT_NOTHING_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
 const ARRIVED_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 7);
 // A shorter run is cider waiting by itself; only a longer one is worth the operator's look on Home.
 const SITTING_OUT_ATTENTION_AFTER: SignedDuration = SignedDuration::from_hours(6);
@@ -75,9 +76,10 @@ pub struct AttentionView {
     /// Open grabs whose bytes have not moved for over three days.
     #[schema(required = true)]
     pub grabs_stuck: Option<GrabsStuckView>,
-    /// Album grabs that failed in the last 30 days.
+    /// Titles whose downloads failed in the last 30 days and that got nothing on
+    /// that day or since.
     #[schema(required = true)]
-    pub grabs_failed: Option<GrabsFailedView>,
+    pub titles_got_nothing: Option<TitlesGotNothingView>,
     /// Root folders imports copy into from at least one download client, but
     /// those whose copies the operator accepted and those in
     /// `root_folders_unusable`.
@@ -188,14 +190,12 @@ pub struct GrabsStuckView {
     pub never_moved: bool,
 }
 
-/// Album grabs that ended in the last 30 days.
+/// Titles that got nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct GrabsFailedView {
-    /// Failed.
+pub struct TitlesGotNothingView {
+    /// How many.
     #[schema(value_type = u32, minimum = 1)]
-    pub albums_failed: NonZeroU32,
-    /// Imported.
-    pub albums_imported: u32,
+    pub count: NonZeroU32,
 }
 
 /// A root folder imports copy into.
@@ -361,8 +361,9 @@ pub struct SettingsHealthView {
 pub struct DownloadsView {
     /// Open grabs whose bytes have not moved for over three days, oldest first.
     pub stuck: Vec<StuckGrabView>,
-    /// Grabs made for a library title that ended in the last 30 days.
-    pub last_30_days: GrabTotalsView,
+    /// How many titles got nothing: their downloads failed in the last 30 days and
+    /// nothing of them arrived on that day or since.
+    pub titles_got_nothing: u32,
 }
 
 /// A stuck grab.
@@ -415,15 +416,6 @@ pub struct GrabTargetView {
     pub id: i64,
 }
 
-/// Imported and failed grab totals.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct GrabTotalsView {
-    /// Imported.
-    pub imported: u64,
-    /// Failed.
-    pub failed: u64,
-}
-
 /// `GET /api/home`: Home's attention conditions and library totals.
 #[utoipa::path(
     get,
@@ -459,7 +451,8 @@ pub async fn home(
         review_pending: review_pending(&storage).await?,
         scan_waiting: scan_waiting(&storage, &hub).await?,
         grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
-        grabs_failed: grabs_failed(&storage, now).await?,
+        titles_got_nothing: NonZeroU32::new(titles_got_nothing(&storage, now).await?)
+            .map(|count| TitlesGotNothingView { count }),
         hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hub.hardlinks()),
         movies_missing: movies_missing(&movies, &downloading, now),
         albums_missing: albums_missing(&storage, &downloading, now).await?,
@@ -477,7 +470,7 @@ pub async fn home(
     }))
 }
 
-/// `GET /api/downloads`: the stuck grabs and the last 30 days' grab totals.
+/// `GET /api/downloads`: the stuck grabs and how many titles got nothing.
 #[utoipa::path(
     get,
     path = "/api/downloads",
@@ -498,17 +491,9 @@ pub async fn downloads(State(storage): State<Storage>) -> Result<Json<DownloadsV
         .into_iter()
         .map(StuckGrabView::from)
         .collect();
-    let typed = storage
-        .grab_history()
-        .outcomes_since((now - OUTCOME_WINDOW).as_second())
-        .await?
-        .typed();
     Ok(Json(DownloadsView {
         stuck,
-        last_30_days: GrabTotalsView {
-            imported: typed.imported,
-            failed: typed.failed,
-        },
+        titles_got_nothing: titles_got_nothing(&storage, now).await?,
     }))
 }
 
@@ -670,21 +655,15 @@ fn grabs_stuck(stuck: &[StuckGrab]) -> Option<GrabsStuckView> {
     })
 }
 
-async fn grabs_failed(
-    storage: &Storage,
-    now: Timestamp,
-) -> Result<Option<GrabsFailedView>, CiderError> {
-    let album = storage
-        .grab_history()
-        .outcomes_since((now - OUTCOME_WINDOW).as_second())
-        .await?
-        .album;
-    Ok(
-        NonZeroU32::new(album.failed).map(|albums_failed| GrabsFailedView {
-            albums_failed,
-            albums_imported: album.imported,
-        }),
-    )
+async fn titles_got_nothing(storage: &Storage, now: Timestamp) -> Result<u32, CiderError> {
+    storage
+        .activity()
+        .titles_without_arrival_since(
+            (now - GOT_NOTHING_WINDOW).as_second(),
+            time::day_offset(now),
+        )
+        .await
+        .map_err(CiderError::from)
 }
 
 fn root_folders_unusable(root_folders: &[ReadFolder]) -> Vec<UnusableRootFolderView> {

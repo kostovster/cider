@@ -213,8 +213,8 @@ describe("Home's Library panel", () => {
         "/admin/artists?lens=missing",
       ],
       [
-        /^53 imported/,
-        "53 imported · 74 failedLast 30 days",
+        /^37 titles/,
+        "37 titles got nothingLast 30 days",
         "/admin/downloads?history=failed#history",
       ],
     ] as const;
@@ -238,29 +238,25 @@ describe("Home's Library panel", () => {
   it("opens the failed history from the 30-day line", async () => {
     stubDesktop();
     serveHome();
-    const kinds: string[] = [];
+    const shown: (string | null)[] = [];
     server.use(
-      http.get("/api/downloads", () =>
-        HttpResponse.json({ stuck: [], last_30_days: { imported: 0, failed: 0 } }),
-      ),
-      http.get("/api/activity", ({ request }) => {
-        kinds.push(new URL(request.url).searchParams.get("kind") ?? "");
+      http.get("/api/downloads", () => HttpResponse.json({ stuck: [], titles_got_nothing: 37 })),
+      http.get("/api/activity/days", ({ request }) => {
+        shown.push(new URL(request.url).searchParams.get("show"));
         return HttpResponse.json({ items: [], nextCursor: null });
       }),
     );
     const user = userEvent.setup();
     renderHome();
 
-    await user.click(
-      await within(await libraryPanel()).findByRole("link", { name: /^53 imported/ }),
-    );
+    await user.click(await within(await libraryPanel()).findByRole("link", { name: /^37 titles/ }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "Downloads" })).toBeInTheDocument();
     expect(await screen.findByRole("radio", { name: "Failed" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await waitFor(() => expect(kinds).toEqual(["failed"]));
+    await waitFor(() => expect(shown).toEqual(["failed"]));
   });
 });
 

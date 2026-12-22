@@ -945,7 +945,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/downloads`: the stuck grabs and the last 30 days' grab totals. */
+        /** `GET /api/downloads`: the stuck grabs and how many titles got nothing. */
         get: operations["getDownloads"];
         put?: never;
         post?: never;
@@ -3781,7 +3781,6 @@ export interface components {
              *     not read their queue for a minute, or a Test got no answer.
              */
             clients_not_answering: components["schemas"]["SilentClientView"][];
-            grabs_failed: null | components["schemas"]["GrabsFailedView"];
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
              * @description Root folders imports copy into from at least one download client, but
@@ -3803,6 +3802,7 @@ export interface components {
              *     challenge parks is never listed.
              */
             source_sitting_out: components["schemas"]["SittingOutSourceView"][];
+            titles_got_nothing: null | components["schemas"]["TitlesGotNothingView"];
         };
         /**
          * @description Write-only discriminated auth input on the indexer create / update path.
@@ -4576,10 +4576,14 @@ export interface components {
         };
         /** @description The Downloads screen's server half. */
         DownloadsView: {
-            /** @description Grabs made for a library title that ended in the last 30 days. */
-            last_30_days: components["schemas"]["GrabTotalsView"];
             /** @description Open grabs whose bytes have not moved for over three days, oldest first. */
             stuck: components["schemas"]["StuckGrabView"][];
+            /**
+             * Format: int32
+             * @description How many titles got nothing: their downloads failed in the last 30 days and
+             *     nothing of them arrived on that day or since.
+             */
+            titles_got_nothing: number;
         };
         /**
          * @description The standing of a track that is not on its album's standard edition.
@@ -4920,32 +4924,6 @@ export interface components {
             id: number;
             /** @description Its library. */
             kind: components["schemas"]["ActivityMediaView"];
-        };
-        /** @description Imported and failed grab totals. */
-        GrabTotalsView: {
-            /**
-             * Format: int64
-             * @description Failed.
-             */
-            failed: number;
-            /**
-             * Format: int64
-             * @description Imported.
-             */
-            imported: number;
-        };
-        /** @description Album grabs that ended in the last 30 days. */
-        GrabsFailedView: {
-            /**
-             * Format: int32
-             * @description Failed.
-             */
-            albums_failed: number;
-            /**
-             * Format: int32
-             * @description Imported.
-             */
-            albums_imported: number;
         };
         /** @description Stuck grabs. */
         GrabsStuckView: {
@@ -7880,6 +7858,14 @@ export interface components {
             items: components["schemas"]["TitleDayView"][];
             /** @description Pass back as `cursor` for the next, older page; `null` on the last page. */
             nextCursor: string | null;
+        };
+        /** @description Titles that got nothing. */
+        TitlesGotNothingView: {
+            /**
+             * Format: int32
+             * @description How many.
+             */
+            count: number;
         };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
         TrackFileAggregateView: {

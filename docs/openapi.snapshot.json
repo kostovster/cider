@@ -1664,17 +1664,6 @@
             },
             "type": "array"
           },
-          "grabs_failed": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/GrabsFailedView",
-                "description": "Album grabs that failed in the last 30 days."
-              }
-            ]
-          },
           "grabs_stuck": {
             "oneOf": [
               {
@@ -1739,6 +1728,17 @@
               "$ref": "#/components/schemas/SittingOutSourceView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TitlesGotNothingView",
+                "description": "Titles whose downloads failed in the last 30 days and that got nothing on\nthat day or since."
+              }
+            ]
           }
         },
         "required": [
@@ -1748,7 +1748,7 @@
           "review_pending",
           "scan_waiting",
           "grabs_stuck",
-          "grabs_failed",
+          "titles_got_nothing",
           "hardlinks_unavailable",
           "movies_missing",
           "albums_missing"
@@ -3300,21 +3300,23 @@
       "DownloadsView": {
         "description": "The Downloads screen's server half.",
         "properties": {
-          "last_30_days": {
-            "$ref": "#/components/schemas/GrabTotalsView",
-            "description": "Grabs made for a library title that ended in the last 30 days."
-          },
           "stuck": {
             "description": "Open grabs whose bytes have not moved for over three days, oldest first.",
             "items": {
               "$ref": "#/components/schemas/StuckGrabView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "description": "How many titles got nothing: their downloads failed in the last 30 days and\nnothing of them arrived on that day or since.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "stuck",
-          "last_30_days"
+          "titles_got_nothing"
         ],
         "type": "object"
       },
@@ -3967,50 +3969,6 @@
         "required": [
           "kind",
           "id"
-        ],
-        "type": "object"
-      },
-      "GrabTotalsView": {
-        "description": "Imported and failed grab totals.",
-        "properties": {
-          "failed": {
-            "description": "Failed.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "imported": {
-            "description": "Imported.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "imported",
-          "failed"
-        ],
-        "type": "object"
-      },
-      "GrabsFailedView": {
-        "description": "Album grabs that ended in the last 30 days.",
-        "properties": {
-          "albums_failed": {
-            "description": "Failed.",
-            "format": "int32",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "albums_imported": {
-            "description": "Imported.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "albums_failed",
-          "albums_imported"
         ],
         "type": "object"
       },
@@ -10238,6 +10196,21 @@
         ],
         "type": "object"
       },
+      "TitlesGotNothingView": {
+        "description": "Titles that got nothing.",
+        "properties": {
+          "count": {
+            "description": "How many.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "TrackFileAggregateView": {
         "description": "Read view of the files backing an album — one roll-up, not per-file rows.",
         "properties": {
@@ -14067,7 +14040,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/downloads`: the stuck grabs and the last 30 days' grab totals.",
+        "summary": "`GET /api/downloads`: the stuck grabs and how many titles got nothing.",
         "tags": [
           "home"
         ]

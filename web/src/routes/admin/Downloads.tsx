@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api, errorMessage, type DownloadsView, type QueueItemView } from "@/lib/api";
+import { gotNothingText } from "@/lib/attention";
 import { dotJoin, formatCount } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { inListOrder, NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgress";
@@ -193,13 +194,7 @@ function Downloading({
   );
 }
 
-function History({
-  totals,
-  layout,
-}: {
-  totals: DownloadsView["last_30_days"] | undefined;
-  layout: Layout;
-}) {
+function History({ gotNothing, layout }: { gotNothing: number; layout: Layout }) {
   const [params, setParams] = useSearchParams();
   const filter = historyFilter(params.get(HISTORY_PARAM));
   const handleFilterChange = (next: HistoryFilter) => {
@@ -211,9 +206,7 @@ function History({
     }
     setParams(merged, { replace: true, preventScrollReset: true });
   };
-  const end = totals
-    ? `Last 30 days: ${formatCount(totals.imported)} imported · ${formatCount(totals.failed)} failed`
-    : undefined;
+  const end = gotNothing > 0 ? `Last 30 days: ${gotNothingText(gotNothing)}` : undefined;
   return (
     <Section id="history" title="History" end={end} layout={layout}>
       <div className={layout === "desktop" ? "mb-3" : "mb-2"}>
@@ -286,7 +279,7 @@ export function Downloads() {
         layout={layout}
         onRemove={(target) => void remove(target)}
       />
-      <History totals={downloads.data?.last_30_days} layout={layout} />
+      <History gotNothing={downloads.data?.titles_got_nothing ?? 0} layout={layout} />
       {dialog}
     </ContentContainer>
   );

@@ -181,9 +181,6 @@ function Line({ line }: { line: LibraryLine }) {
     >
       <span className="text-body">
         <span className="font-medium">{line.lead}</span>
-        {line.rest === null ? null : (
-          <span className="text-muted-foreground">{` · ${line.rest}`}</span>
-        )}
         <span className="block text-small text-muted-foreground">{line.detail}</span>
       </span>
       {CHEVRON}
