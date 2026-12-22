@@ -29,6 +29,20 @@ function serveRoots(roots: RootFolderView[]) {
   server.use(http.get("/api/root-folders", () => HttpResponse.json(roots)));
 }
 
+// The folders the picker lists under each path; `""` holds the ones cider sees.
+function serveFolders(folders: Readonly<Record<string, readonly string[]>> = { "": [] }) {
+  server.use(
+    http.get("/api/fs/browse", ({ request }) =>
+      HttpResponse.json(
+        (folders[new URL(request.url).searchParams.get("path") ?? ""] ?? []).map((path) => ({
+          name: path.slice(path.lastIndexOf("/") + 1),
+          path,
+        })),
+      ),
+    ),
+  );
+}
+
 function rowOf(path: string): HTMLElement {
   const row = screen.getByText(path).closest<HTMLElement>("[data-testid^=root-folder-row]");
   if (row === null) {
@@ -289,6 +303,7 @@ describe("RootFoldersGroup below lg", () => {
   it("opens Add root folder from its link row", async () => {
     const user = userEvent.setup();
     serveRoots(makeLibraryRoots());
+    serveFolders();
     renderWithProviders(<RootFoldersGroup />);
 
     await user.click(await screen.findByRole("button", { name: "Add root folder" }));
@@ -444,19 +459,14 @@ describe("RootFolderPage", () => {
 });
 
 describe("AddRootFolderDialog", () => {
+  beforeEach(() => {
+    serveFolders();
+  });
+
   it("browses to a directory and creates a root folder from the chosen path", async () => {
     const user = userEvent.setup();
-    server.use(
-      http.get("/api/root-folders", () => HttpResponse.json([])),
-      http.get("/api/fs/browse", ({ request }) => {
-        const url = new URL(request.url);
-        const path = url.searchParams.get("path");
-        if (path === "/mnt") {
-          return HttpResponse.json([{ name: "movies", path: "/mnt/movies" }]);
-        }
-        return HttpResponse.json([{ name: "mnt", path: "/mnt" }]);
-      }),
-    );
+    serveRoots([]);
+    serveFolders({ "": ["/mnt", "/media"], "/mnt": ["/mnt/movies"] });
     let body: Record<string, unknown> | null = null;
     server.use(
       http.post("/api/root-folders", async ({ request }) => {
@@ -468,10 +478,9 @@ describe("AddRootFolderDialog", () => {
     renderWithProviders(<RootFoldersGroup />);
     await user.click(await screen.findByRole("button", { name: "Add root folder" }));
     const addDialog = await screen.findByRole("dialog");
-    await user.click(within(addDialog).getByRole("button", { name: "Browse" }));
+    await user.click(await within(addDialog).findByRole("button", { name: "Browse" }));
 
-    // The browse picker dialog selects /mnt then "Use this folder".
-    await user.click(await screen.findByRole("option", { name: "mnt" }));
+    await user.click(await screen.findByRole("button", { name: "mnt" }));
     await user.click(await screen.findByRole("button", { name: "Use this folder" }));
 
     const pathInput = within(addDialog).getByLabelText("Path");
@@ -524,24 +533,93 @@ describe("AddRootFolderDialog", () => {
     expect(within(addDialog).getByRole("button", { name: "Add" })).toBeDisabled();
   });
 
-  it("keeps a refused add inside the dialog", async () => {
+  // Opens the dialog, types a path and presses Add; the server answers `refusal`.
+  async function addRefused(refusal: () => Response) {
     const user = userEvent.setup();
-    server.use(
-      http.get("/api/root-folders", () => HttpResponse.json([])),
-      http.post("/api/root-folders", () =>
-        apiError(400, "bad_request", "root folder path must be absolute"),
-      ),
-    );
-
+    serveRoots([]);
+    server.use(http.post("/api/root-folders", refusal));
     renderWithProviders(<RootFoldersGroup />);
     await user.click(await screen.findByRole("button", { name: "Add root folder" }));
-    const addDialog = await screen.findByRole("dialog", { name: "Add root folder" });
-    await user.type(within(addDialog).getByLabelText("Path"), "/srv/media");
-    await user.click(within(addDialog).getByRole("button", { name: "Add" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add root folder" });
+    await user.type(within(dialog).getByLabelText("Path"), "/mnt/media/movies");
+    await user.click(within(dialog).getByRole("button", { name: "Add" }));
+    return { user, dialog, alert: await within(dialog).findByRole("alert") };
+  }
 
-    expect(await within(addDialog).findByRole("alert")).toHaveTextContent(
-      "root folder path must be absolute",
+  const NOT_FOUND = () =>
+    apiError(400, "bad_request", "cider can't find the folder /mnt/media/movies.");
+
+  it("keeps a folder that is not there in the dialog, with at most six cider sees", async () => {
+    const seen = ["a", "b", "c", "d", "e", "f", "g"].map((name) => `/${name}`);
+    serveFolders({ "": seen, "/b": ["/b/movies"] });
+    const { user, dialog, alert } = await addRefused(NOT_FOUND);
+
+    expect(alert).toHaveTextContent("cider can't find the folder /mnt/media/movies.");
+    const offered = (await within(dialog).findByText("cider sees")).parentElement;
+    if (offered === null) {
+      throw new Error("the folders follow their lead");
+    }
+    expect(
+      within(offered)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(seen.slice(0, 6));
+
+    await user.click(within(offered).getByRole("button", { name: "/b" }));
+    await user.click(await screen.findByRole("button", { name: "movies" }));
+    await user.click(await screen.findByRole("button", { name: "Use this folder" }));
+
+    await waitFor(() => expect(within(dialog).getByLabelText("Path")).toHaveValue("/b/movies"));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("clears the refusal once the path is typed on", async () => {
+    const { user, dialog } = await addRefused(NOT_FOUND);
+
+    await user.type(within(dialog).getByLabelText("Path"), "-4k");
+
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("offers no other folder for one that is already added", async () => {
+    serveFolders({ "": ["/media"] });
+    const { dialog, alert } = await addRefused(() =>
+      apiError(409, "conflict", "/mnt/media/movies is already added for Movies."),
     );
+
+    expect(alert).toHaveTextContent("/mnt/media/movies is already added for Movies.");
+    expect(within(dialog).getByRole("button", { name: "Browse" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("cider sees")).toBeNull();
+  });
+
+  it.each([
+    ["lists nothing", () => serveFolders()],
+    [
+      "cannot be read",
+      () => server.use(http.get("/api/fs/browse", () => apiError(403, "forbidden", "forbidden"))),
+    ],
+  ])("has no Browse and no word about it while the picker %s", async (_case, serve) => {
+    serve();
+    const { dialog } = await addRefused(NOT_FOUND);
+
+    expect(within(dialog).queryByRole("button", { name: "Browse" })).toBeNull();
+    expect(within(dialog).queryByText("cider sees")).toBeNull();
+    expect(within(dialog).queryByText("forbidden")).toBeNull();
+  });
+
+  it("shows a path of the chosen library as its example", async () => {
+    const user = userEvent.setup();
+    serveRoots([]);
+    renderWithProviders(<RootFoldersGroup />);
+    await user.click(await screen.findByRole("button", { name: "Add root folder" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add root folder" });
+    const path = within(dialog).getByLabelText("Path");
+    expect(path).toHaveAttribute("placeholder", "/media/movies");
+
+    await user.click(within(dialog).getByRole("combobox", { name: "Media type" }));
+    await user.click(await screen.findByRole("option", { name: "Series" }));
+
+    expect(path).toHaveAttribute("placeholder", "/media/tv");
   });
 
   describe("closing", () => {

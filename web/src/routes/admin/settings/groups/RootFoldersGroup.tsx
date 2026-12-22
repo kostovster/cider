@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Ellipsis, Plus, Trash2 } from "lucide-react";
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type {
   CreateRootFolderRequest,
   LibraryMediaView,
@@ -43,7 +43,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -64,6 +63,16 @@ import {
 import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const DEFAULT_MEDIA_TYPE: LibraryMediaView = "movies";
+
+const EXAMPLE_PATHS = {
+  movies: "/media/movies",
+  tv: "/media/tv",
+  music: "/media/music",
+} as const satisfies Record<LibraryMediaView, string>;
+
+// A refused path is answered with this many of the folders cider sees.
+const OFFERED_FOLDERS = 6;
+const BAD_REQUEST = 400;
 
 const LIBRARY_PATH = settingsSection("library").path;
 const ROOT_PAGE = `${LIBRARY_PATH}/root-folders`;
@@ -578,6 +587,9 @@ export function AddRootFolderDialog({
   const [mediaType, setMediaType] = useState(DEFAULT_MEDIA_TYPE);
   const [path, setPath] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseAt, setBrowseAt] = useState<string>();
+  // The path field works without the picker, so a list that is empty or fails says nothing.
+  const folders = useQuery({ ...queries.browse(""), enabled: open }).data ?? [];
   const trimmedPath = path.trim();
   const pathIsRelative = trimmedPath.length > 0 && !trimmedPath.startsWith("/");
 
@@ -602,6 +614,18 @@ export function AddRootFolderDialog({
       close();
     },
   });
+  const offered =
+    create.error instanceof ApiError && create.error.status === BAD_REQUEST
+      ? folders.slice(0, OFFERED_FOLDERS)
+      : [];
+  const handlePath = (next: string) => {
+    setPath(next);
+    create.reset();
+  };
+  const handleBrowse = (at?: string) => {
+    setBrowseAt(at);
+    setBrowseOpen(true);
+  };
 
   return (
     <>
@@ -614,12 +638,12 @@ export function AddRootFolderDialog({
           }
         }}
       >
-        <DialogContent {...(create.isPending ? {} : guard.contentProps)}>
+        <DialogContent
+          aria-describedby={undefined}
+          {...(create.isPending ? {} : guard.contentProps)}
+        >
           <DialogHeader>
             <DialogTitle>Add root folder</DialogTitle>
-            <DialogDescription>
-              Browse to a directory inside an allowed root, or type an absolute path.
-            </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
@@ -652,20 +676,44 @@ export function AddRootFolderDialog({
                 <Input
                   id="root-path"
                   value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                  placeholder="/mnt/media/movies"
+                  onChange={(e) => handlePath(e.target.value)}
+                  placeholder={EXAMPLE_PATHS[mediaType]}
+                  className="font-mono"
                 />
-                <Button type="button" variant="outline" onClick={() => setBrowseOpen(true)}>
-                  Browse
-                </Button>
+                {folders.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="max-lg:h-11"
+                    onClick={() => handleBrowse()}
+                  >
+                    Browse
+                  </Button>
+                ) : null}
               </div>
               {pathIsRelative ? (
                 <p className="text-sm text-destructive">Path must be absolute (start with /).</p>
               ) : null}
+              {create.isError ? (
+                <RowError error={create.error} fallback="The root folder could not be added." />
+              ) : null}
+              {offered.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="w-full text-small text-muted-foreground">cider sees</p>
+                  {offered.map((folder) => (
+                    <Button
+                      key={folder.path}
+                      type="button"
+                      variant="outline"
+                      className="h-11 max-w-full font-mono lg:h-8"
+                      onClick={() => handleBrowse(folder.path)}
+                    >
+                      <span className="truncate">{folder.path}</span>
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            {create.isError ? (
-              <RowError error={create.error} fallback="The root folder could not be added." />
-            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={guard.requestClose} disabled={create.isPending}>
@@ -683,8 +731,8 @@ export function AddRootFolderDialog({
         <BrowsePicker
           open={browseOpen}
           onOpenChange={setBrowseOpen}
-          startPath={trimmedPath || ""}
-          onSelect={(picked) => setPath(picked)}
+          onSelect={handlePath}
+          {...(browseAt === undefined ? {} : { openAt: browseAt })}
         />
       </Dialog>
       {guard.discardDialog}

@@ -119,13 +119,14 @@ describe("SetupWizardGate", () => {
 
   it("opens the reused root-folder editor from its step CTA", async () => {
     const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
+    server.use(
+      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
+      http.get("/api/fs/browse", () => HttpResponse.json([])),
+    );
     renderWizard();
 
     await user.click(await screen.findByRole("button", { name: "Add root folder" }));
-    expect(
-      await screen.findByText(/Browse to a directory inside an allowed root/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Add root folder" })).toBeInTheDocument();
   });
 
   it("opens the shared Add Title modal via the store, not a URL", async () => {
