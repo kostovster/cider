@@ -13,7 +13,13 @@ import type {
   TrackView,
 } from "@/lib/api";
 import type { MovieCardView } from "@/lib/requestApi";
-import { EMPTY_ROOT_FOLDER, makeAlbum, makeArtist, makeSeriesView } from "@/test/fixtures";
+import {
+  EMPTY_ROOT_FOLDER,
+  makeAlbum,
+  makeArtist,
+  makeEpisodesReady,
+  makeSeriesView,
+} from "@/test/fixtures";
 import {
   albumChip,
   albumStateChip,
@@ -31,9 +37,11 @@ import {
   KEEPS_ITS_FILE,
   libraryChip,
   movieChip,
+  nextEpisodeText,
   portalChip,
   portalSeasonChip,
   probeChip,
+  readyText,
   REFUSED,
   releaseDayChip,
   requestLine,
@@ -386,10 +394,32 @@ describe("releaseDayChip", () => {
   });
 });
 
+describe("readyText", () => {
+  it.each([
+    [8, 9, "8 of 9 episodes ready"],
+    [128, 1163, "128 of 1,163 episodes ready"],
+    [3, 3, "3 episodes ready"],
+    [1, 1, "1 episode ready"],
+  ])("reads %i of %i as %j", (ready, aired, text) => {
+    expect(readyText({ ready, aired })).toBe(text);
+  });
+});
+
+describe("nextEpisodeText", () => {
+  const nowMs = Date.parse("2026-12-22T12:00:00");
+  it.each([
+    [9, "2026-12-25T12:00:00", "Next one Fri 25 Dec"],
+    [0, "2026-12-25T12:00:00", "Starts Fri 25 Dec"],
+    [9, null, null],
+  ])("with %i aired and the next one at %s reads %j", (aired, next, text) => {
+    expect(nextEpisodeText({ aired, next_airs_at: next }, nowMs)).toBe(text);
+  });
+});
+
 describe("portalChip", () => {
   const SERVED = {
     have: { tone: "available", word: "In library" },
-    partial: { tone: "available", word: "In library" },
+    partial: { tone: "available", word: "8 of 9 ready" },
     downloading: { tone: "downloading", word: "Downloading" },
     requested: { tone: "upcoming", word: "Requested" },
     in_library: { tone: "upcoming", word: "Coming" },
@@ -397,42 +427,52 @@ describe("portalChip", () => {
   } as const satisfies Record<MovieCardView["state"], unknown>;
 
   it.each(Object.entries(SERVED))("maps the served %s state", (state, expected) => {
-    expect(
-      word(portalChip({ state: state as keyof typeof SERVED, requested_by_me: false })),
-    ).toEqual(expected);
+    const title = {
+      state: state as keyof typeof SERVED,
+      requested_by_me: false,
+      episodes: state === "partial" ? makeEpisodesReady(8, 9) : null,
+    };
+    expect(word(portalChip(title))).toEqual(expected);
   });
 
   it("says You requested for the caller's own request", () => {
-    expect(word(portalChip({ state: "requested", requested_by_me: true }))).toEqual({
-      tone: "upcoming",
-      word: "You requested",
-    });
+    expect(word(portalChip({ state: "requested", requested_by_me: true, episodes: null }))).toEqual(
+      {
+        tone: "upcoming",
+        word: "You requested",
+      },
+    );
   });
 
   it("adds the live percent to Downloading only", () => {
-    expect(
-      word(portalChip({ state: "downloading", requested_by_me: false, download_progress: 0.62 })),
-    ).toEqual({ tone: "downloading", word: "Downloading 62%" });
-    expect(
-      word(portalChip({ state: "partial", requested_by_me: false, download_progress: 0.62 })),
-    ).toEqual({ tone: "available", word: "In library" });
+    const downloading = { requested_by_me: false, download_progress: 0.62 };
+    expect([
+      word(portalChip({ ...downloading, state: "downloading", episodes: null })),
+      word(portalChip({ ...downloading, state: "partial", episodes: makeEpisodesReady(8, 9) })),
+    ]).toEqual([
+      { tone: "downloading", word: "Downloading 62%" },
+      { tone: "available", word: "8 of 9 ready" },
+    ]);
   });
 });
 
 describe("closedSeriesChip", () => {
   it.each([
     ["have", { tone: "available", word: "In library" }],
-    ["partial", { tone: "available", word: "In library" }],
     ["downloading", { tone: "downloading", word: "Downloading" }],
     ["requested", { tone: "upcoming", word: "Requested" }],
     ["in_library", { tone: "upcoming", word: "Coming" }],
     ["missing", { tone: "upcoming", word: "Coming" }],
   ] as const)("reads the served %s state", (state, expected) => {
-    expect(word(closedSeriesChip({ state, requested_by_me: false }))).toEqual(expected);
+    expect(word(closedSeriesChip({ state, requested_by_me: false, episodes: null }))).toEqual(
+      expected,
+    );
   });
 
   it("says You requested for the caller's own request", () => {
-    expect(word(closedSeriesChip({ state: "requested", requested_by_me: true }))).toEqual({
+    expect(
+      word(closedSeriesChip({ state: "requested", requested_by_me: true, episodes: null })),
+    ).toEqual({
       tone: "upcoming",
       word: "You requested",
     });
@@ -441,7 +481,12 @@ describe("closedSeriesChip", () => {
   it("adds the live percent to Downloading", () => {
     expect(
       word(
-        closedSeriesChip({ state: "downloading", requested_by_me: false, download_progress: 0.4 }),
+        closedSeriesChip({
+          state: "downloading",
+          requested_by_me: false,
+          download_progress: 0.4,
+          episodes: null,
+        }),
       ),
     ).toEqual({ tone: "downloading", word: "Downloading 40%" });
   });
@@ -450,19 +495,19 @@ describe("closedSeriesChip", () => {
 describe("portalSeasonChip", () => {
   it.each([
     [
-      { downloaded: true, requested: true, wanted: true },
-      { tone: "available", word: "Downloaded" },
+      { episodes: makeEpisodesReady(5, 6), requested: true, wanted: true },
+      { tone: "available", word: "5 of 6 episodes ready" },
     ],
     [
-      { downloaded: false, requested: true, wanted: true },
+      { episodes: makeEpisodesReady(0, 6), requested: true, wanted: true },
       { tone: "upcoming", word: "Requested" },
     ],
     [
-      { downloaded: false, requested: false, wanted: true },
+      { episodes: makeEpisodesReady(0, 6), requested: false, wanted: true },
       { tone: "upcoming", word: "Coming" },
     ],
-    [{ downloaded: false, requested: false, wanted: false }, null],
-  ] as const)("maps the season %o", (season, expected) => {
+    [{ episodes: null, requested: false, wanted: false }, null],
+  ])("maps the season %o", (season, expected) => {
     expect(word(portalSeasonChip(season))).toEqual(expected);
   });
 });
@@ -702,24 +747,39 @@ describe("requestLine", () => {
   const nowMs = Date.parse("2026-11-15T12:00:00");
   const daysAgo = (days: number) => new Date(nowMs - days * 86_400_000).toISOString();
   type Progress = NonNullable<AdminRequestView["progress"]>;
-  const lineOf = (
+  const DECIDED_AT = Date.parse("2026-10-28T10:00:00") / 1000;
+  const fullLineOf = (
     progress: Progress | null,
-    { year = 2026, libraryId = 7 }: { year?: number; libraryId?: number | null } = {},
-  ) => {
-    const result = requestLine(
+    {
+      year = 2026,
+      libraryId = 7,
+      status = "approved",
+    }: { year?: number; libraryId?: number | null; status?: AdminRequestView["status"] } = {},
+  ) =>
+    requestLine(
       {
         audience: "operator",
-        request: { status: "approved", progress, year, library_id: libraryId },
+        request: { status, progress, year, library_id: libraryId, decided_at: DECIDED_AT },
       },
       nowMs,
     );
+  const lineOf = (...args: Parameters<typeof fullLineOf>) => {
+    const result = fullLineOf(...args);
     return result === null ? null : { ...word(result.status), condition: result.condition };
   };
+  const episodes = (
+    [ready, aired]: readonly [number, number],
+    { next = null, download = null }: { next?: string | null; download?: number | null } = {},
+  ): Progress => ({
+    kind: "episodes",
+    ...makeEpisodesReady(ready, aired, next),
+    download_progress: download,
+    complete_seasons: 2,
+  });
 
   it("reads each approved condition as one word on its tone", () => {
     expect([
       lineOf({ kind: "downloading", progress: 0.624 }),
-      lineOf({ kind: "seasons", complete: 1, requested: 2 }),
       lineOf({ kind: "waiting_for_release", release: "digital", on: "2026-12-03T00:00:00Z" }),
       lineOf({ kind: "waiting_for_release", release: null, on: null }),
       lineOf({ kind: "waiting_for_release", release: null, on: null }, { year: 2029 }),
@@ -728,7 +788,6 @@ describe("requestLine", () => {
       lineOf({ kind: "in_cinemas", since: "2026-11-06T00:00:00Z" }),
     ]).toEqual([
       { tone: "downloading", word: "Downloading", condition: "downloading" },
-      { tone: "downloading", word: "Partly downloaded", condition: "seasons" },
       { tone: "upcoming", word: "Waiting", condition: "waiting_for_release" },
       { tone: "upcoming", word: "Waiting", condition: "release_undated" },
       { tone: "off", word: "Not released", condition: "not_released" },
@@ -738,13 +797,45 @@ describe("requestLine", () => {
     ]);
   });
 
-  it("reads a series with no requested season complete as still searching", () => {
+  it("reads an approved series by what is ready, its download ahead of it", () => {
     expect([
-      lineOf({ kind: "seasons", complete: 0, requested: 3 }),
-      lineOf({ kind: "seasons", complete: 1, requested: 3 }),
+      lineOf(episodes([0, 9])),
+      lineOf(episodes([8, 9])),
+      lineOf(episodes([8, 9], { download: 0.62 })),
+      lineOf(episodes([9, 9])),
     ]).toEqual([
       { tone: "off", word: "Searching", condition: "searching" },
-      { tone: "downloading", word: "Partly downloaded", condition: "seasons" },
+      { tone: "missing", word: "Partly downloaded", condition: "partly_ready" },
+      { tone: "downloading", word: "Downloading", condition: "downloading" },
+      { tone: "available", word: "Available", condition: "available" },
+    ]);
+  });
+
+  it("gives a bar only to a line that reports a download", () => {
+    expect(
+      [
+        fullLineOf({ kind: "downloading", progress: 0.4 }),
+        fullLineOf(episodes([8, 9], { download: 0.62 })),
+        fullLineOf(episodes([8, 9])),
+        fullLineOf(episodes([8, 9], { download: 0.62 }), { status: "completed" }),
+      ].map((result) => result?.download),
+    ).toEqual([0.4, 0.62, null, null]);
+  });
+
+  it("reads a completed series by what it holds, or what it still waits for", () => {
+    const completed = (progress: Progress) => lineOf(progress, { status: "completed" });
+    expect([
+      completed(episodes([9, 9])),
+      completed(episodes([1, 7])),
+      completed(episodes([0, 7], { next: "2026-12-24T00:00:00Z" })),
+      completed(episodes([0, 7])),
+      completed({ kind: "gone" }),
+    ]).toEqual([
+      { tone: "available", word: "Available since 28 Oct · 2 seasons", condition: "available" },
+      { tone: "available", word: "1 of 7 episodes ready", condition: "partly_ready" },
+      { tone: "upcoming", word: "Waiting", condition: "waiting_to_air" },
+      { tone: "off", word: "Searching", condition: "searching" },
+      { tone: "off", word: "No longer in the library", condition: "gone" },
     ]);
   });
 
@@ -756,16 +847,12 @@ describe("requestLine", () => {
     expect(waits).toEqual(["Waiting", "Waiting", "Waiting"]);
   });
 
-  it("keeps the day a completed request became available", () => {
-    expect([
-      lineOf({ kind: "available", since: "2026-11-02T10:00:00Z", seasons: null }),
-      lineOf({ kind: "available", since: "2026-10-28T10:00:00Z", seasons: 2 }),
-      lineOf({ kind: "available", since: "2026-10-21T10:00:00Z", seasons: 1 }),
-    ]).toEqual([
-      { tone: "available", word: "Available since 2 Nov", condition: "available" },
-      { tone: "available", word: "Available since 28 Oct · 2 seasons", condition: "available" },
-      { tone: "available", word: "Available since 21 Oct · 1 season", condition: "available" },
-    ]);
+  it("keeps the day a completed movie request became available", () => {
+    expect(lineOf({ kind: "available", since: "2026-11-02T10:00:00Z" })).toEqual({
+      tone: "available",
+      word: "Available since 2 Nov",
+      condition: "available",
+    });
   });
 
   it("reads a search by how it ended: searching, grabbed, nothing found or failed", () => {
@@ -840,20 +927,106 @@ describe("requestLine for the requester", () => {
     return result === null ? null : { ...word(result.status), condition: result.condition };
   };
 
-  it("says a completed request is in the library since it arrived", () => {
+  it("says a completed movie request is in the library since it arrived", () => {
+    expect(
+      lineOf({
+        status: "completed",
+        progress: { kind: "available", since: "2026-11-02T10:00:00Z" },
+      }),
+    ).toEqual({ tone: "available", word: "In library since 2 Nov", condition: "available" });
+  });
+
+  it("says a completed request's title is gone, and nothing while its line cannot be read", () => {
     expect([
-      lineOf({
-        status: "completed",
-        progress: { kind: "available", since: "2026-11-02T10:00:00Z", seasons: null },
-      }),
-      lineOf({
-        status: "completed",
-        progress: { kind: "available", since: "2026-10-14T10:00:00Z", seasons: 2 },
-      }),
-    ]).toEqual([
-      { tone: "available", word: "In library since 2 Nov", condition: "available" },
-      { tone: "available", word: "In library since 14 Oct · 2 seasons", condition: "available" },
-    ]);
+      lineOf({ status: "completed", progress: { kind: "gone" } }),
+      lineOf({ status: "completed", progress: null }),
+    ]).toEqual([{ tone: "off", word: "No longer in the library", condition: "gone" }, null]);
+  });
+
+  it.each<{
+    name: string;
+    status: "approved" | "completed";
+    ready: readonly [number, number];
+    next?: string;
+    download?: number;
+    expected: { tone: string; word: string; detail: string | null; download: number | null };
+  }>([
+    {
+      name: "leads with what is ready, then the next one",
+      status: "approved",
+      ready: [8, 9],
+      next: "2026-12-25T00:00:00Z",
+      expected: {
+        tone: "available",
+        word: "8 of 9 episodes ready",
+        detail: "Next one Fri 25 Dec",
+        download: null,
+      },
+    },
+    {
+      name: "puts a download under what is ready",
+      status: "approved",
+      ready: [8, 9],
+      next: "2026-12-25T00:00:00Z",
+      download: 0.62,
+      expected: {
+        tone: "available",
+        word: "8 of 9 episodes ready",
+        detail: "Downloading, 62%",
+        download: 0.62,
+      },
+    },
+    {
+      name: "looks for a series with nothing ready",
+      status: "approved",
+      ready: [0, 9],
+      next: "2026-12-25T00:00:00Z",
+      expected: {
+        tone: "off",
+        word: "Looking for it",
+        detail: "Next one Fri 25 Dec",
+        download: null,
+      },
+    },
+    {
+      name: "counts a finished series the same way",
+      status: "completed",
+      ready: [9, 9],
+      expected: { tone: "available", word: "9 episodes ready", detail: null, download: null },
+    },
+    {
+      name: "waits for the next one of a finished series with nothing ready",
+      status: "completed",
+      ready: [0, 7],
+      next: "2026-12-24T00:00:00Z",
+      expected: { tone: "upcoming", word: "Next one Thu 24 Dec", detail: null, download: null },
+    },
+    {
+      name: "looks for the undated season of a finished series with nothing ready",
+      status: "completed",
+      ready: [0, 7],
+      expected: { tone: "off", word: "Looking for it", detail: null, download: null },
+    },
+  ])("$name", ({ status, ready, next = null, download = null, expected }) => {
+    const result = requestLine(
+      {
+        audience: "requester",
+        request: {
+          status,
+          progress: {
+            kind: "episodes",
+            ...makeEpisodesReady(ready[0], ready[1], next),
+            download_progress: download,
+          },
+        },
+      },
+      nowMs,
+    );
+    expect({
+      ...word(result?.status ?? null),
+      detail: result?.detail,
+      download: result?.download,
+    }).toEqual(expected);
   });
 
   it("tells the requester no source was available for the last search", () => {
@@ -906,19 +1079,11 @@ describe("requestLine for the requester", () => {
     ]);
   });
 
-  it("keeps the season count of a series with no requested season complete", () => {
-    expect(
-      lineOf({ status: "approved", progress: { kind: "seasons", complete: 0, requested: 3 } }),
-    ).toEqual({ tone: "off", word: "0 of 3 seasons complete", condition: "searching" });
-  });
-
   it("keeps a sentence for every kind of progress", () => {
     const approved = (progress: NonNullable<Subject["progress"]>, year = 2026) =>
       lineOf({ status: "approved", year, progress })?.word;
     const twoDaysAgo = new Date(nowMs - 2 * 86_400_000).toISOString();
     expect([
-      approved({ kind: "seasons", complete: 1, requested: 2 }),
-      approved({ kind: "seasons", complete: 0, requested: 1 }),
       approved({ kind: "waiting_for_release", release: "cinema", on: "2026-12-03T00:00:00Z" }),
       approved({ kind: "waiting_for_release", release: "physical", on: "2026-12-03T00:00:00Z" }),
       approved({
@@ -935,13 +1100,11 @@ describe("requestLine for the requester", () => {
       approved({ kind: "searching", last_search_at: twoDaysAgo, outcome: null }),
       approved({ kind: "searching", last_search_at: null, outcome: null }),
     ]).toEqual([
-      "1 of 2 seasons complete",
-      "0 of 1 season complete",
       "Waiting for cinema release on 3 Dec",
       "Waiting for physical release on 3 Dec",
       "Waiting for digital and physical release on 3 Dec",
       "Not released, expected 2029",
-      "Waiting to air on 8 Jan",
+      "Starts Fri 8 Jan",
       "Waiting to air, no date yet",
       "In cinemas since 6 Nov",
       "Grabbed 2 days ago",

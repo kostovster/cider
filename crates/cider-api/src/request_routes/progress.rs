@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
-use cider_core::{GrabTargetKind, Movie, Request, RequestStatus, RequestTarget};
-use cider_requests::SeriesRequestDelivery;
+use cider_core::{GrabTargetKind, Movie, Request, RequestStatus, RequestTarget, SeasonDelivery};
+use cider_requests::{Eligibility, SeriesRequestDelivery};
 use cider_search::AdapterCache;
-use cider_storage::Storage;
+use cider_storage::{Storage, TrackedMovie};
 use jiff::Timestamp;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -54,24 +54,56 @@ pub struct WaitingToAirLine {
     pub on: Option<String>,
 }
 
-/// A series with an aired requested season.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-pub struct SeasonsLine {
-    /// Requested seasons holding every aired episode.
-    pub complete: u32,
-    /// Seasons the request asks for.
-    pub requested: u32,
+/// How many episodes can be watched, of those that have aired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct EpisodesReadyView {
+    /// Aired episodes holding a file.
+    pub ready: u32,
+    /// Episodes that have aired.
+    pub aired: u32,
+    /// When the next episode airs (RFC3339); `null` when none is dated to air
+    /// later.
+    #[schema(required = true)]
+    pub next_airs_at: Option<String>,
 }
 
-/// The request is complete.
+impl From<SeasonDelivery> for EpisodesReadyView {
+    fn from(episodes: SeasonDelivery) -> Self {
+        Self {
+            ready: episodes.ready(),
+            aired: episodes.aired(),
+            next_airs_at: episodes.next_airing().map(rfc3339::print),
+        }
+    }
+}
+
+/// A series an episode of whose requested seasons has aired.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct EpisodesLine {
+    /// The episodes of the requested seasons.
+    #[serde(flatten)]
+    pub episodes: EpisodesReadyView,
+    /// The highest completion fraction of the series' downloads in flight, in
+    /// `0.0..=1.0`; `null` when none is, or the downloads cannot be read.
+    #[schema(required = true)]
+    pub download_progress: Option<f32>,
+}
+
+/// A series an episode of whose requested seasons has aired, as the operator
+/// reads it.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct OperatorEpisodesLine {
+    #[serde(flatten)]
+    pub line: EpisodesLine,
+    /// Requested seasons holding every aired episode.
+    pub complete_seasons: u32,
+}
+
+/// A completed movie that holds a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AvailableLine {
-    /// When it completed (RFC3339).
+    /// When the request completed (RFC3339).
     pub since: String,
-    /// Requested seasons holding every aired episode, for a series still in
-    /// the library; `null` otherwise.
-    #[schema(required = true)]
-    pub seasons: Option<u32>,
 }
 
 /// What an approved or completed request's title is doing now, as the
@@ -92,8 +124,11 @@ pub enum RequestProgressView {
         #[schema(required = true)]
         outcome: Option<SearchResultView>,
     },
-    Seasons(SeasonsLine),
+    Episodes(OperatorEpisodesLine),
     Available(AvailableLine),
+    /// A completed request whose title left the library, or holds nothing of
+    /// what was asked for with none of it wanted.
+    Gone,
 }
 
 /// What a requester's approved or completed request is doing now: the
@@ -114,8 +149,11 @@ pub enum PortalProgressView {
         #[schema(required = true)]
         outcome: Option<SearchEndView>,
     },
-    Seasons(SeasonsLine),
+    Episodes(EpisodesLine),
     Available(AvailableLine),
+    /// A completed request whose title left the library, or holds nothing of
+    /// what was asked for with none of it wanted.
+    Gone,
 }
 
 /// How a movie's last search ended, without the releases it saw.
@@ -187,8 +225,9 @@ impl From<RequestProgressView> for PortalProgressView {
                 last_search_at,
                 outcome: outcome.as_ref().map(SearchEndView::from),
             },
-            RequestProgressView::Seasons(line) => Self::Seasons(line),
+            RequestProgressView::Episodes(episodes) => Self::Episodes(episodes.line),
             RequestProgressView::Available(line) => Self::Available(line),
+            RequestProgressView::Gone => Self::Gone,
         }
     }
 }
@@ -198,8 +237,8 @@ pub struct ProgressReads<'reads> {
     storage: &'reads Storage,
     clients: &'reads AdapterCache,
     hub: &'reads EventHub,
-    // `None` when the queue or open-grab read failed: an approved row then has
-    // no line, never "not downloading".
+    // `None` when the queue or open-grab read failed: an approved row with
+    // nothing ready then has no line, never "not downloading".
     downloading: Option<HashMap<(GrabTargetKind, i64), f32>>,
     now: Timestamp,
 }
@@ -248,60 +287,88 @@ impl<'reads> ProgressReads<'reads> {
         })
     }
 
-    async fn progress(&self, request: &Request) -> Result<Option<RequestProgressView>, CiderError> {
-        match (request.status, self.downloading.as_ref()) {
-            (RequestStatus::Pending | RequestStatus::Declined, _)
-            | (RequestStatus::Approved, None) => Ok(None),
-            (RequestStatus::Approved, Some(downloading)) => match request.target {
-                RequestTarget::Movie { tmdb_id } => {
-                    match self.storage.movies().by_tmdb_id(tmdb_id).await? {
-                        Some(found) => self.movie(&found, downloading).await.map(Some),
-                        None => Ok(None),
-                    }
-                }
-                RequestTarget::Series { tvdb_id, .. } => {
-                    match self.storage.series().by_tvdb_id(tvdb_id).await? {
-                        Some(series) => {
-                            self.series(series.id, request, downloading).await.map(Some)
-                        }
-                        None => Ok(None),
-                    }
-                }
+    /// Whether what `request` asks for is open to a request again; a failed
+    /// read is logged and says no.
+    pub async fn admits_again(&self, request: &Request) -> bool {
+        let nothing = HashMap::new();
+        Eligibility::read(
+            self.storage,
+            request.target,
+            self.downloading.as_ref().unwrap_or(&nothing),
+            self.now,
+        )
+        .await
+        .map_or_else(
+            |err| {
+                tracing::warn!(request_id = request.id, error = %err, "failed to read whether a request can be made again");
+                false
             },
-            (RequestStatus::Completed, _) => {
-                let seasons = match request.target {
-                    RequestTarget::Movie { .. } => None,
-                    RequestTarget::Series { tvdb_id, .. } => {
-                        match self.storage.series().by_tvdb_id(tvdb_id).await? {
-                            Some(series) => {
-                                Some(self.delivery(series.id, request).await?.complete())
-                            }
-                            None => None,
-                        }
-                    }
-                };
-                Ok(request
-                    .decided_at
-                    .and_then(|at| Timestamp::from_second(at).ok())
-                    .map(|since| {
-                        RequestProgressView::Available(AvailableLine {
-                            since: rfc3339::print(since),
-                            seasons,
-                        })
-                    }))
+            |eligibility| eligibility.admits(request.partial.as_ref()),
+        )
+    }
+
+    async fn progress(&self, request: &Request) -> Result<Option<RequestProgressView>, CiderError> {
+        let completed = match request.status {
+            RequestStatus::Pending | RequestStatus::Declined => return Ok(None),
+            RequestStatus::Approved => false,
+            RequestStatus::Completed => true,
+        };
+        let line = match request.target {
+            RequestTarget::Movie { tmdb_id } => {
+                match self.storage.movies().tracked_by_tmdb_id(tmdb_id).await? {
+                    Some(tracked) if completed => self.completed_movie(request, &tracked).await?,
+                    Some(tracked) => self.sought_movie(&tracked.movie, false).await?,
+                    None => completed.then_some(RequestProgressView::Gone),
+                }
             }
+            RequestTarget::Series { tvdb_id, .. } => {
+                match self.storage.series().by_tvdb_id(tvdb_id).await? {
+                    Some(series) => self.series(series.id, request, completed).await?,
+                    None => completed.then_some(RequestProgressView::Gone),
+                }
+            }
+        };
+        Ok(line)
+    }
+
+    fn download(&self, kind: GrabTargetKind, id: i64) -> Option<f32> {
+        self.downloading
+            .as_ref()
+            .and_then(|downloading| downloading.get(&(kind, id)).copied())
+    }
+
+    async fn completed_movie(
+        &self,
+        request: &Request,
+        tracked: &TrackedMovie,
+    ) -> Result<Option<RequestProgressView>, CiderError> {
+        if tracked.last_imported_at.is_some() {
+            Ok(request
+                .decided_at
+                .and_then(|at| Timestamp::from_second(at).ok())
+                .map(|since| {
+                    RequestProgressView::Available(AvailableLine {
+                        since: rfc3339::print(since),
+                    })
+                }))
+        } else if tracked.movie.monitored {
+            self.sought_movie(&tracked.movie, true).await
+        } else {
+            Ok(Some(RequestProgressView::Gone))
         }
     }
 
-    async fn movie(
+    async fn sought_movie(
         &self,
         movie: &Movie,
-        downloading: &HashMap<(GrabTargetKind, i64), f32>,
-    ) -> Result<RequestProgressView, CiderError> {
-        if let Some(&progress) = downloading.get(&(GrabTargetKind::Movie, movie.id)) {
-            Ok(RequestProgressView::Downloading(DownloadingLine {
+        completed: bool,
+    ) -> Result<Option<RequestProgressView>, CiderError> {
+        if let Some(progress) = self.download(GrabTargetKind::Movie, movie.id) {
+            Ok(Some(RequestProgressView::Downloading(DownloadingLine {
                 progress,
-            }))
+            })))
+        } else if self.downloading.is_none() && !completed {
+            Ok(None)
         } else {
             let status =
                 movie::movie_status(self.storage, self.clients, self.hub, movie.id, self.now)
@@ -327,38 +394,60 @@ impl<'reads> ProgressReads<'reads> {
                         since: rfc3339::print(since),
                     })
                 });
-            Ok(waiting
-                .or(only_in_cinemas)
-                .unwrap_or(RequestProgressView::Searching {
+            Ok(Some(waiting.or(only_in_cinemas).unwrap_or(
+                RequestProgressView::Searching {
                     last_search_at: status.last_search_at,
                     outcome,
-                }))
+                },
+            )))
         }
     }
 
+    // What is ready leads, whatever else goes on: it is what can be watched, and
+    // it holds while the downloads cannot be read.
     async fn series(
         &self,
         id: i64,
         request: &Request,
-        downloading: &HashMap<(GrabTargetKind, i64), f32>,
-    ) -> Result<RequestProgressView, CiderError> {
-        if let Some(&progress) = downloading.get(&(GrabTargetKind::Series, id)) {
-            Ok(RequestProgressView::Downloading(DownloadingLine {
+        completed: bool,
+    ) -> Result<Option<RequestProgressView>, CiderError> {
+        let delivery = self.delivery(id, request).await?;
+        let episodes = delivery.episodes();
+        let download_progress = self.download(GrabTargetKind::Series, id);
+        let nothing_ready = episodes.ready() == 0;
+        let line = if let Some(progress) = download_progress.filter(|_progress| nothing_ready) {
+            Some(RequestProgressView::Downloading(DownloadingLine {
                 progress,
             }))
+        } else if nothing_ready && completed && !self.wants_any(id, request).await? {
+            Some(RequestProgressView::Gone)
+        } else if nothing_ready && !completed && self.downloading.is_none() {
+            None
+        } else if episodes.has_aired() {
+            Some(RequestProgressView::Episodes(OperatorEpisodesLine {
+                line: EpisodesLine {
+                    episodes: episodes.into(),
+                    download_progress,
+                },
+                complete_seasons: delivery.complete_seasons(),
+            }))
         } else {
-            let delivery = self.delivery(id, request).await?;
-            Ok(if delivery.has_aired() {
-                RequestProgressView::Seasons(SeasonsLine {
-                    complete: delivery.complete(),
-                    requested: delivery.requested(),
-                })
-            } else {
-                RequestProgressView::WaitingToAir(WaitingToAirLine {
-                    on: delivery.next_airing().map(rfc3339::print),
-                })
-            })
-        }
+            Some(RequestProgressView::WaitingToAir(WaitingToAirLine {
+                on: episodes.next_airing().map(rfc3339::print),
+            }))
+        };
+        Ok(line)
+    }
+
+    async fn wants_any(&self, series_id: i64, request: &Request) -> Result<bool, CiderError> {
+        let wanted = self
+            .storage
+            .episodes()
+            .seasons_wanting_an_episode(series_id)
+            .await?;
+        Ok(wanted
+            .into_iter()
+            .any(|number| cider_requests::asks_for(request.partial.as_ref(), number)))
     }
 
     async fn delivery(

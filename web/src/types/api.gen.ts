@@ -2075,7 +2075,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/request/me/requests` — the caller's own requests, newest first.
+         * `GET /api/request/me/requests` — the caller's own requests, newest first,
+         *     of several for the same title and seasons only the newest.
          * @description Scoped to the session user via `RequestRepo::history`, so another user's
          *     requests are never visible.
          */
@@ -3766,15 +3767,9 @@ export interface components {
             /** @enum {string} */
             kind: "captcha_gated_cookie";
         };
-        /** @description The request is complete. */
+        /** @description A completed movie that holds a file. */
         AvailableLine: {
-            /**
-             * Format: int32
-             * @description Requested seasons holding every aired episode, for a series still in
-             *     the library; `null` otherwise.
-             */
-            seasons: number | null;
-            /** @description When it completed (RFC3339). */
+            /** @description When the request completed (RFC3339). */
             since: string;
         };
         /**
@@ -4608,6 +4603,33 @@ export interface components {
             /** @description Episode title, when present. */
             title?: string | null;
         };
+        /** @description A series an episode of whose requested seasons has aired. */
+        EpisodesLine: components["schemas"]["EpisodesReadyView"] & {
+            /**
+             * Format: float
+             * @description The highest completion fraction of the series' downloads in flight, in
+             *     `0.0..=1.0`; `null` when none is, or the downloads cannot be read.
+             */
+            download_progress: number | null;
+        };
+        /** @description How many episodes can be watched, of those that have aired. */
+        EpisodesReadyView: {
+            /**
+             * Format: int32
+             * @description Episodes that have aired.
+             */
+            aired: number;
+            /**
+             * @description When the next episode airs (RFC3339); `null` when none is dated to air
+             *     later.
+             */
+            next_airs_at: string | null;
+            /**
+             * Format: int32
+             * @description Aired episodes holding a file.
+             */
+            ready: number;
+        };
         /** @description One grab of the item that was retired as failed. */
         FailedGrabView: {
             /**
@@ -5092,6 +5114,7 @@ export interface components {
              *     none is in flight.
              */
             download_progress?: number | null;
+            episodes: null | components["schemas"]["EpisodesReadyView"];
             /**
              * @description Whether the library row is monitored (`false` when the title has no
              *     library row).
@@ -5738,6 +5761,17 @@ export interface components {
             season_number: number;
         };
         /**
+         * @description A series an episode of whose requested seasons has aired, as the operator
+         *     reads it.
+         */
+        OperatorEpisodesLine: components["schemas"]["EpisodesLine"] & {
+            /**
+             * Format: int32
+             * @description Requested seasons holding every aired episode.
+             */
+            complete_seasons: number;
+        };
+        /**
          * @description The operator account behind the presented api key. Carries only the
          *     account's id, name, and role.
          */
@@ -5862,13 +5896,16 @@ export interface components {
             /** @description When it was last searched (RFC3339); `null` when it never was. */
             last_search_at: string | null;
             outcome: null | components["schemas"]["SearchEndView"];
-        } | (components["schemas"]["SeasonsLine"] & {
+        } | (components["schemas"]["EpisodesLine"] & {
             /** @enum {string} */
-            kind: "seasons";
+            kind: "episodes";
         }) | (components["schemas"]["AvailableLine"] & {
             /** @enum {string} */
             kind: "available";
-        });
+        }) | {
+            /** @enum {string} */
+            kind: "gone";
+        };
         /**
          * @description Body of `POST /api/download-clients/test`: download-client settings to probe
          *     without saving them, either a whole new client or unsaved changes to a
@@ -6298,6 +6335,11 @@ export interface components {
             quality: string | null;
         };
         /**
+         * @description What a requester can do with a request of their own.
+         * @enum {string}
+         */
+        RequestActionView: "cancel" | "ask_again";
+        /**
          * @description What a request asks for on the wire.
          * @enum {string}
          */
@@ -6324,13 +6366,16 @@ export interface components {
             /** @description When it was last searched (RFC3339); `null` when it never was. */
             last_search_at: string | null;
             outcome: null | components["schemas"]["SearchResultView"];
-        } | (components["schemas"]["SeasonsLine"] & {
+        } | (components["schemas"]["OperatorEpisodesLine"] & {
             /** @enum {string} */
-            kind: "seasons";
+            kind: "episodes";
         }) | (components["schemas"]["AvailableLine"] & {
             /** @enum {string} */
             kind: "available";
-        });
+        }) | {
+            /** @enum {string} */
+            kind: "gone";
+        };
         /**
          * @description A request's lifecycle status on the wire, spelled as the storage contract
          *     spells it.
@@ -6342,6 +6387,7 @@ export interface components {
          *     portal UI.
          */
         RequestView: {
+            action: null | components["schemas"]["RequestActionView"];
             /**
              * Format: int64
              * @description Creation time, Unix seconds.
@@ -6966,21 +7012,6 @@ export interface components {
          * @enum {string}
          */
         SearchTierView: "regular" | "daily";
-        /**
-         * @description What already covers one season of a series; any of it makes the season
-         *     not `requestable`.
-         */
-        SeasonCoverageView: {
-            /** @description Whether every episode of this season is already imported. */
-            downloaded: boolean;
-            /** @description Whether an active request (any user) already covers this season. */
-            requested: boolean;
-            /**
-             * @description Whether the library still wants an episode of this season: one
-             *     monitored with no file, aired or not.
-             */
-            wanted: boolean;
-        };
         /** @description Read view of one season paired with its episode counts (series detail). */
         SeasonDetailView: {
             /**
@@ -7041,19 +7072,27 @@ export interface components {
          *     A season is selectable in the per-season request selector only when it is
          *     `requestable`.
          */
-        SeasonRequestState: components["schemas"]["SeasonCoverageView"] & {
+        SeasonRequestState: {
             /** @description The season's episodes the metadata provider lists. */
             episode_count: number;
+            episodes: null | components["schemas"]["EpisodesReadyView"];
             /**
              * Format: int32
              * @description The season number (`0` is the specials season).
              */
             number: number;
             /**
-             * @description Whether a request may ask for this season: the series takes requests
-             *     and nothing covers the season.
+             * @description Whether a request may ask for this season: the series takes requests,
+             *     and the season is neither `requested`, `wanted` nor ready whole.
              */
             requestable: boolean;
+            /** @description Whether an active request (any user) already covers this season. */
+            requested: boolean;
+            /**
+             * @description Whether the library still wants an episode of this season: one
+             *     monitored with no file, aired or not.
+             */
+            wanted: boolean;
         };
         /** @description Read view of one season. */
         SeasonView: {
@@ -7074,19 +7113,6 @@ export interface components {
              * @description Owning series.
              */
             series_id: number;
-        };
-        /** @description A series with an aired requested season. */
-        SeasonsLine: {
-            /**
-             * Format: int32
-             * @description Requested seasons holding every aired episode.
-             */
-            complete: number;
-            /**
-             * Format: int32
-             * @description Seasons the request asks for.
-             */
-            requested: number;
         };
         /** @description The security-status response body. */
         SecurityStatusView: {

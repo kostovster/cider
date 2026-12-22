@@ -18,6 +18,7 @@ import {
   type SeriesBrowseDetailView,
   type SeriesCardView,
 } from "@/lib/requestApi";
+import { requestPlace } from "@/lib/requestPlace";
 import { requestKeys } from "@/lib/requestQueryKeys";
 
 // No `/ws` frame tells a page that a request or a download moved, so what can
@@ -106,27 +107,27 @@ export function useSeriesDetail(tvdbId: number): UseQueryResult<SeriesBrowseDeta
     queryKey: requestKeys.seriesDetail(tvdbId),
     queryFn: ({ signal }) => requestApi.seriesDetail(tvdbId, signal),
     retry: retryUnlessAuth,
-    refetchInterval: pollWhile(isDownloading),
+    // Its page shows a download under what is ready too, whatever the state.
+    refetchInterval: pollWhile(
+      (series: SeriesBrowseDetailView) => series.download_progress != null,
+    ),
   });
 }
+
+const isOnTheWay = (request: RequestView): boolean => requestPlace(request) === "on_the_way";
 
 export function useMyRequests(): UseQueryResult<RequestView[], unknown> {
   return useQuery({
     queryKey: requestKeys.myRequests(),
     queryFn: ({ signal }) => requestApi.myRequests(signal),
     retry: retryUnlessAuth,
-    refetchInterval: pollWhile((requests: RequestView[]) => requests.some(isOpenRequest)),
+    refetchInterval: pollWhile((requests: RequestView[]) => requests.some(isOnTheWay)),
   });
 }
 
-/** Whether a request is still on its way: waiting for approval or approved. */
-export function isOpenRequest(request: Pick<RequestView, "status">): boolean {
-  return request.status === "pending" || request.status === "approved";
-}
-
-/** The caller's requests still on their way; `undefined` until they load. */
-export function useOpenRequestCount(): number | undefined {
-  return useMyRequests().data?.filter(isOpenRequest).length;
+/** The caller's requests still on their way, as My requests counts them; `undefined` until they load. */
+export function useOnTheWayCount(): number | undefined {
+  return useMyRequests().data?.filter(isOnTheWay).length;
 }
 
 export function useCreateMovieRequest(): UseMutationResult<
@@ -152,6 +153,28 @@ export function useCreateSeriesRequest(): UseMutationResult<
   return useMutation({
     mutationFn: (body: CreateSeriesRequest) => requestApi.createSeriesRequest(body),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() });
+    },
+  });
+}
+
+function sameAsk({ kind, tmdb_id, tvdb_id, season_partial }: RequestView): Promise<RequestView> {
+  if (kind === "series" && tvdb_id != null) {
+    return requestApi.createSeriesRequest({ tvdb_id, season_partial });
+  }
+  if (kind === "movie" && tmdb_id != null) {
+    return requestApi.createMovieRequest({ tmdb_id });
+  }
+  throw new Error(`a ${kind} request without its title's id`);
+}
+
+/** Makes a request's ask again, as a request of its own. */
+export function useAskAgain(): UseMutationResult<RequestView, unknown, RequestView> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (request: RequestView) => sameAsk(request),
+    // A refusal means the row is out of date too.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() });
     },
   });

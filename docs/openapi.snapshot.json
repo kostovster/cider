@@ -1782,25 +1782,15 @@
         ]
       },
       "AvailableLine": {
-        "description": "The request is complete.",
+        "description": "A completed movie that holds a file.",
         "properties": {
-          "seasons": {
-            "description": "Requested seasons holding every aired episode, for a series still in\nthe library; `null` otherwise.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "since": {
-            "description": "When it completed (RFC3339).",
+            "description": "When the request completed (RFC3339).",
             "type": "string"
           }
         },
         "required": [
-          "since",
-          "seasons"
+          "since"
         ],
         "type": "object"
       },
@@ -3356,6 +3346,61 @@
         ],
         "type": "object"
       },
+      "EpisodesLine": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodesReadyView",
+            "description": "The episodes of the requested seasons."
+          },
+          {
+            "properties": {
+              "download_progress": {
+                "description": "The highest completion fraction of the series' downloads in flight, in\n`0.0..=1.0`; `null` when none is, or the downloads cannot be read.",
+                "format": "float",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "download_progress"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A series an episode of whose requested seasons has aired."
+      },
+      "EpisodesReadyView": {
+        "description": "How many episodes can be watched, of those that have aired.",
+        "properties": {
+          "aired": {
+            "description": "Episodes that have aired.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_airs_at": {
+            "description": "When the next episode airs (RFC3339); `null` when none is dated to air\nlater.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ready": {
+            "description": "Aired episodes holding a file.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ready",
+          "aired",
+          "next_airs_at"
+        ],
+        "type": "object"
+      },
       "FailedGrabView": {
         "description": "One grab of the item that was retired as failed.",
         "properties": {
@@ -4274,6 +4319,17 @@
               "null"
             ]
           },
+          "episodes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EpisodesReadyView",
+                "description": "How many of a series' regular episodes can be watched; `null` for a\nmovie and for a series the library does not hold."
+              }
+            ]
+          },
           "monitored": {
             "description": "Whether the library row is monitored (`false` when the title has no\nlibrary row).",
             "type": "boolean"
@@ -4295,7 +4351,8 @@
           "state",
           "monitored",
           "requested_by_me",
-          "requestable"
+          "requestable",
+          "episodes"
         ],
         "type": "object"
       },
@@ -5603,6 +5660,28 @@
         ],
         "type": "object"
       },
+      "OperatorEpisodesLine": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodesLine"
+          },
+          {
+            "properties": {
+              "complete_seasons": {
+                "description": "Requested seasons holding every aired episode.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "complete_seasons"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A series an episode of whose requested seasons has aired, as the operator\nreads it."
+      },
       "OperatorIdentity": {
         "description": "The operator account behind the presented api key. Carries only the\naccount's id, name, and role.",
         "properties": {
@@ -5962,13 +6041,13 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SeasonsLine"
+                "$ref": "#/components/schemas/EpisodesLine"
               },
               {
                 "properties": {
                   "kind": {
                     "enum": [
-                      "seasons"
+                      "episodes"
                     ],
                     "type": "string"
                   }
@@ -6000,6 +6079,21 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "description": "A completed request whose title left the library, or holds nothing of\nwhat was asked for with none of it wanted.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "gone"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -6799,6 +6893,14 @@
         ],
         "type": "object"
       },
+      "RequestActionView": {
+        "description": "What a requester can do with a request of their own.",
+        "enum": [
+          "cancel",
+          "ask_again"
+        ],
+        "type": "string"
+      },
       "RequestKindView": {
         "description": "What a request asks for on the wire.",
         "enum": [
@@ -6932,13 +7034,13 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SeasonsLine"
+                "$ref": "#/components/schemas/OperatorEpisodesLine"
               },
               {
                 "properties": {
                   "kind": {
                     "enum": [
-                      "seasons"
+                      "episodes"
                     ],
                     "type": "string"
                   }
@@ -6970,6 +7072,21 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "description": "A completed request whose title left the library, or holds nothing of\nwhat was asked for with none of it wanted.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "gone"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -6986,6 +7103,17 @@
       "RequestView": {
         "description": "The wire view of one request — the caller's own request row projected for the\nportal UI.",
         "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RequestActionView",
+                "description": "What the caller can do with it now; `null` when nothing."
+              }
+            ]
+          },
           "created_at": {
             "description": "Creation time, Unix seconds.",
             "format": "int64",
@@ -7076,7 +7204,8 @@
           "title",
           "season_partial",
           "status",
-          "created_at"
+          "created_at",
+          "action"
         ],
         "type": "object"
       },
@@ -8401,29 +8530,6 @@
         ],
         "type": "string"
       },
-      "SeasonCoverageView": {
-        "description": "What already covers one season of a series; any of it makes the season\nnot `requestable`.",
-        "properties": {
-          "downloaded": {
-            "description": "Whether every episode of this season is already imported.",
-            "type": "boolean"
-          },
-          "requested": {
-            "description": "Whether an active request (any user) already covers this season.",
-            "type": "boolean"
-          },
-          "wanted": {
-            "description": "Whether the library still wants an episode of this season: one\nmonitored with no file, aired or not.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "downloaded",
-          "requested",
-          "wanted"
-        ],
-        "type": "object"
-      },
       "SeasonDetailView": {
         "description": "Read view of one season paired with its episode counts (series detail).",
         "properties": {
@@ -8498,38 +8604,52 @@
         "type": "string"
       },
       "SeasonRequestState": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/SeasonCoverageView",
-            "description": "What already covers the season."
+        "description": "One season's request-gating state on a series detail.\n\nA season is selectable in the per-season request selector only when it is\n`requestable`.",
+        "properties": {
+          "episode_count": {
+            "description": "The season's episodes the metadata provider lists.",
+            "minimum": 0,
+            "type": "integer"
           },
-          {
-            "properties": {
-              "episode_count": {
-                "description": "The season's episodes the metadata provider lists.",
-                "minimum": 0,
-                "type": "integer"
+          "episodes": {
+            "oneOf": [
+              {
+                "type": "null"
               },
-              "number": {
-                "description": "The season number (`0` is the specials season).",
-                "format": "int32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "requestable": {
-                "description": "Whether a request may ask for this season: the series takes requests\nand nothing covers the season.",
-                "type": "boolean"
+              {
+                "$ref": "#/components/schemas/EpisodesReadyView",
+                "description": "How many of the season's episodes can be watched; `null` for a season\nthe library does not hold."
               }
-            },
-            "required": [
-              "number",
-              "episode_count",
-              "requestable"
-            ],
-            "type": "object"
+            ]
+          },
+          "number": {
+            "description": "The season number (`0` is the specials season).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requestable": {
+            "description": "Whether a request may ask for this season: the series takes requests,\nand the season is neither `requested`, `wanted` nor ready whole.",
+            "type": "boolean"
+          },
+          "requested": {
+            "description": "Whether an active request (any user) already covers this season.",
+            "type": "boolean"
+          },
+          "wanted": {
+            "description": "Whether the library still wants an episode of this season: one\nmonitored with no file, aired or not.",
+            "type": "boolean"
           }
+        },
+        "required": [
+          "number",
+          "episode_count",
+          "episodes",
+          "requested",
+          "wanted",
+          "requestable"
         ],
-        "description": "One season's request-gating state on a series detail.\n\nA season is selectable in the per-season request selector only when it is\n`requestable`."
+        "type": "object"
       },
       "SeasonView": {
         "description": "Read view of one season.",
@@ -8560,28 +8680,6 @@
           "series_id",
           "number",
           "monitored"
-        ],
-        "type": "object"
-      },
-      "SeasonsLine": {
-        "description": "A series with an aired requested season.",
-        "properties": {
-          "complete": {
-            "description": "Requested seasons holding every aired episode.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "requested": {
-            "description": "Seasons the request asks for.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "complete",
-          "requested"
         ],
         "type": "object"
       },
@@ -16342,7 +16440,7 @@
             "description": "No active request session"
           }
         },
-        "summary": "`GET /api/request/me/requests` — the caller's own requests, newest first.",
+        "summary": "`GET /api/request/me/requests` — the caller's own requests, newest first,\nof several for the same title and seasons only the newest.",
         "tags": [
           "request-portal"
         ]

@@ -2,7 +2,7 @@ import { useRef, type MouseEvent, type RefObject } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Inbox, LogOut, Search, User, UserRound, type LucideIcon } from "lucide-react";
 
-import { useOpenRequestCount, useRequestIdentity } from "@/hooks/useRequestPortal";
+import { useOnTheWayCount, useRequestIdentity } from "@/hooks/useRequestPortal";
 import { BrandMark } from "@/components/shell/brand-mark";
 import {
   DropdownMenu,
@@ -212,7 +212,7 @@ function SignedOutShell() {
 function SignedInShell({ username }: { username: string }) {
   const { pathname } = useLocation();
   const selected = portalSectionFor(pathname);
-  const open = useOpenRequestCount() ?? 0;
+  const open = useOnTheWayCount() ?? 0;
   const mainRef = useRef<HTMLElement>(null);
 
   return (

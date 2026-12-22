@@ -104,7 +104,7 @@ describe("Browse", () => {
       ),
     ).toEqual([
       "You requested",
-      "In library",
+      "8 of 9 ready",
       "Downloading 62%",
       "Requested",
       "Series",

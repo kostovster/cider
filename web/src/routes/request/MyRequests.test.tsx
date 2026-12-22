@@ -3,10 +3,11 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { http, HttpResponse } from "msw";
+import { Toaster } from "sonner";
 
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { apiError, makePortalRequests, makeRequestView } from "@/test/fixtures";
+import { apiError, makeEpisodesReady, makePortalRequests, makeRequestView } from "@/test/fixtures";
 import type { RequestView } from "@/lib/requestApi";
 import { MyRequests } from "@/routes/request/MyRequests";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
@@ -24,13 +25,27 @@ function serve(requests: RequestView[] | (() => Response)) {
 
 function renderPage() {
   return renderWithProviders(
-    <Routes>
-      <Route path="/request/me" element={<MyRequests />} />
-      <Route path="/request/browse" element={<div>Browse page</div>} />
-    </Routes>,
+    <>
+      <Routes>
+        <Route path="/request/me" element={<MyRequests />} />
+        <Route path="/request/browse" element={<div>Browse page</div>} />
+      </Routes>
+      <Toaster />
+    </>,
     ["/request/me"],
   );
 }
+
+const GONE_STARGATE = makeRequestView({
+  id: 2,
+  title: "Stargate",
+  year: 1994,
+  tmdb_id: 2164,
+  poster_url: null,
+  status: "completed",
+  progress: { kind: "gone" },
+  action: "ask_again",
+});
 
 const rowsOf = (group: string) =>
   within(screen.getByRole("region", { name: group }))
@@ -56,8 +71,183 @@ describe("MyRequests", () => {
     ]);
     expect(rowsOf("In library")).toEqual([
       "Ali G: Who Iz I?Movie · 2026In library since 2 Nov",
-      "Avatar: The Last AirbenderSeries · 2024In library since 14 Oct · 2 seasons",
+      "Avatar: The Last AirbenderSeries · 202416 episodes ready",
     ]);
+  });
+
+  it("stands each request where what it brought is, each group the newest first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-22T12:00:00Z"));
+    const series = { kind: "series", tmdb_id: null, poster_url: null } as const;
+    serve([
+      makeRequestView({
+        ...series,
+        id: 6,
+        tvdb_id: 361,
+        title: "The Promised Land",
+        status: "approved",
+        progress: {
+          kind: "episodes",
+          ...makeEpisodesReady(8, 9, "2026-12-25T00:00:00Z"),
+          download_progress: null,
+        },
+      }),
+      makeRequestView({
+        ...series,
+        id: 5,
+        tvdb_id: 362,
+        title: "Harry Potter",
+        status: "approved",
+        progress: { kind: "waiting_to_air", on: "2026-12-25T00:00:00Z" },
+      }),
+      makeRequestView({
+        ...series,
+        id: 1,
+        tvdb_id: 363,
+        title: "12 12 12",
+        status: "completed",
+        progress: {
+          kind: "episodes",
+          ...makeEpisodesReady(1, 7, "2026-12-24T00:00:00Z"),
+          download_progress: null,
+        },
+      }),
+      GONE_STARGATE,
+    ]);
+    renderPage();
+
+    expect(await screen.findByText("2 on the way")).toBeInTheDocument();
+    expect(rowsOf("On the way")).toEqual([
+      "The Promised LandSeries · 20248 of 9 episodes readyNext one Fri 25 Dec",
+      "Harry PotterSeries · 2024Starts Fri 25 Dec",
+    ]);
+    expect(rowsOf("In library")).toEqual([
+      "12 12 12Series · 20241 of 7 episodes readyNext one Thu 24 Dec",
+    ]);
+    expect(rowsOf("Earlier")).toEqual(["StargateMovie · 1994No longer in the libraryAsk again"]);
+  });
+
+  it("opens each request's title from its row", async () => {
+    serve([
+      makeRequestView({ id: 2, title: "Stargate", tmdb_id: 2164 }),
+      makeRequestView({ id: 3, kind: "series", title: "Andor", tmdb_id: null, tvdb_id: 393189 }),
+    ]);
+    renderPage();
+
+    expect(await screen.findByRole("link", { name: "Stargate" })).toHaveAttribute(
+      "href",
+      "/request/browse/movies/2164",
+    );
+    expect(screen.getByRole("link", { name: "Andor" })).toHaveAttribute(
+      "href",
+      "/request/browse/series/393189",
+    );
+  });
+
+  it("says a gone title muted, with no dot", async () => {
+    serve([GONE_STARGATE]);
+    renderPage();
+
+    const line = await screen.findByText("No longer in the library");
+    expect(line).toHaveClass("text-muted-foreground");
+    expect(line.childElementCount).toBe(0);
+  });
+
+  it("asks again for the same seasons and takes the request back with Undo", async () => {
+    const user = userEvent.setup();
+    const gone = makeRequestView({
+      id: 4,
+      kind: "series",
+      title: "Severance",
+      tmdb_id: null,
+      tvdb_id: 371980,
+      season_partial: [1, 2],
+      status: "completed",
+      progress: { kind: "gone" },
+      action: "ask_again",
+    });
+    const again = { ...gone, id: 9, status: "pending", progress: null, action: "cancel" } as const;
+    let listed: RequestView[] = [gone];
+    const posted: unknown[] = [];
+    serve(() => HttpResponse.json(listed));
+    server.use(
+      http.post("/api/request/series", async ({ request }) => {
+        posted.push(await request.json());
+        listed = [again];
+        return HttpResponse.json(again, { status: 201 });
+      }),
+      http.delete("/api/request/me/requests/9", () => {
+        listed = [gone];
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Ask again" }));
+
+    expect(await screen.findByText("Requested “Severance”")).toBeInTheDocument();
+    expect(posted).toEqual([{ tvdb_id: 371980, season_partial: [1, 2] }]);
+    expect(await screen.findByRole("region", { name: "On the way" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Earlier" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Cancelled “Severance”")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Earlier" })).toBeInTheDocument();
+  });
+
+  it("offers no Undo for a request that was approved at once", async () => {
+    const user = userEvent.setup();
+    serve([GONE_STARGATE]);
+    server.use(
+      http.post("/api/request/movies", () =>
+        HttpResponse.json(
+          { ...GONE_STARGATE, id: 9, status: "approved", progress: null, action: null },
+          { status: 201 },
+        ),
+      ),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Ask again" }));
+
+    expect(await screen.findByText("Requested “Stargate”")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("re-reads the list without a word when the title is not open to a request any more", async () => {
+    const user = userEvent.setup();
+    let taken = false;
+    serve(() => HttpResponse.json([{ ...GONE_STARGATE, action: taken ? null : "ask_again" }]));
+    server.use(
+      http.post("/api/request/movies", () => {
+        taken = true;
+        return apiError(409, "conflict", "Already requested.");
+      }),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Ask again" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Ask again" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("No longer in the library")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows any other failure to ask again under the row", async () => {
+    const user = userEvent.setup();
+    serve([GONE_STARGATE]);
+    server.use(
+      http.post("/api/request/movies", () => apiError(502, "upstream", "TMDB timed out.")),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Ask again" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("TMDB timed out.");
+    expect(alert.closest("li")).toHaveTextContent("Stargate");
   });
 
   it("draws the download's bar under its status line", async () => {
@@ -77,13 +267,12 @@ describe("MyRequests", () => {
         year: 2022,
         status: "approved",
         season_partial: [1, 2],
-        progress: { kind: "seasons", complete: 1, requested: 2 },
+        progress: null,
       }),
     ]);
     renderPage();
 
     expect(await screen.findByText("Series · 2022 · Seasons 1 and 2")).toBeInTheDocument();
-    expect(screen.getByText("1 of 2 seasons complete")).toBeInTheDocument();
   });
 
   it("names a requested Specials season as the title page does", async () => {

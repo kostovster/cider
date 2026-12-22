@@ -10,7 +10,7 @@
 //! so a body that tries to set a different requester is structurally ignored
 //! (there is no such field on the DTOs).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -101,6 +101,16 @@ impl From<RequestTargetKind> for RequestKindView {
     }
 }
 
+/// What a requester can do with a request of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestActionView {
+    /// Take it back.
+    Cancel,
+    /// Make the same request again, since what it brought is gone.
+    AskAgain,
+}
+
 /// The wire view of one request — the caller's own request row projected for the
 /// portal UI.
 #[derive(Debug, Serialize, ToSchema)]
@@ -130,10 +140,30 @@ pub struct RequestView {
     /// What the title is doing now, for an approved or completed request;
     /// `null` otherwise, and when a read fails.
     pub progress: Option<PortalProgressView>,
+    /// What the caller can do with it now; `null` when nothing.
+    #[schema(required = true)]
+    pub action: Option<RequestActionView>,
 }
 
 impl RequestView {
-    fn new(request: Request, progress: Option<PortalProgressView>) -> Self {
+    async fn read(request: Request, reads: &ProgressReads<'_>) -> Self {
+        let progress = reads.of(&request).await.map(PortalProgressView::from);
+        let action = match (request.status, &progress) {
+            (RequestStatus::Pending, _) => Some(RequestActionView::Cancel),
+            (_, Some(PortalProgressView::Gone)) => reads
+                .admits_again(&request)
+                .await
+                .then_some(RequestActionView::AskAgain),
+            _ => None,
+        };
+        Self::new(request, progress, action)
+    }
+
+    fn new(
+        request: Request,
+        progress: Option<PortalProgressView>,
+        action: Option<RequestActionView>,
+    ) -> Self {
         let target = TargetIds::from(request.target);
         let season_partial = season_numbers(request.partial);
         Self {
@@ -149,6 +179,7 @@ impl RequestView {
             created_at: request.created_at,
             decline_reason: request.decline_reason,
             progress,
+            action,
         }
     }
 }
@@ -309,18 +340,28 @@ async fn create(
             time::now_whole_second(),
         )
         .await?;
-    let progress = ProgressReads::read(storage, clients, hub, time::now_whole_second())
-        .await
-        .of(&created)
-        .await
-        .map(PortalProgressView::from);
+    let reads = ProgressReads::read(storage, clients, hub, time::now_whole_second()).await;
     Ok((
         StatusCode::CREATED,
-        Json(RequestView::new(created, progress)),
+        Json(RequestView::read(created, &reads).await),
     ))
 }
 
-/// `GET /api/request/me/requests` — the caller's own requests, newest first.
+// What a request asks for, by the title's own key: a series is known by its
+// TVDB id alone, whatever cross-reference a request carries.
+fn asked(request: &Request) -> (RequestTarget, Option<SeasonPartial>) {
+    let target = match request.target {
+        RequestTarget::Movie { .. } => request.target,
+        RequestTarget::Series { tvdb_id, .. } => RequestTarget::Series {
+            tvdb_id,
+            tmdb_id: None,
+        },
+    };
+    (target, request.partial.clone())
+}
+
+/// `GET /api/request/me/requests` — the caller's own requests, newest first,
+/// of several for the same title and seasons only the newest.
 ///
 /// Scoped to the session user via `RequestRepo::history`, so another user's
 /// requests are never visible.
@@ -344,10 +385,12 @@ pub async fn my_requests(
         .history(session.user_id, ME_HISTORY_LIMIT)
         .await?;
     let reads = ProgressReads::read(&storage, &clients, &hub, time::now_whole_second()).await;
+    let mut listed = HashSet::new();
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
-        let progress = reads.of(&row).await.map(PortalProgressView::from);
-        views.push(RequestView::new(row, progress));
+        if listed.insert(asked(&row)) {
+            views.push(RequestView::read(row, &reads).await);
+        }
     }
     Ok(Json(views))
 }
@@ -465,7 +508,7 @@ mod test {
             decided_by: None,
             decline_reason: None,
         };
-        let view = RequestView::new(request, None);
+        let view = RequestView::new(request, None, None);
         assert_eq!("Breaking Bad", view.title);
         assert_eq!(Some(2008), view.year);
         assert_eq!(
@@ -498,8 +541,8 @@ mod test {
             tmdb_id: None,
         };
         for (target, kind) in [(movie, "movie"), (series, "series")] {
-            let served =
-                serde_json::to_value(RequestView::new(request(target), None)).expect("serialize");
+            let served = serde_json::to_value(RequestView::new(request(target), None, None))
+                .expect("serialize");
             assert_eq!(serde_json::json!(kind), served["kind"]);
         }
     }

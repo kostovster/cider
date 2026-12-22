@@ -35,7 +35,7 @@ const APPROVED_ORDER: readonly RequestCondition[] = [
   "not_in_library",
   "searching",
   "downloading",
-  "seasons",
+  "partly_ready",
   "waiting_to_air",
   "in_cinemas",
   "waiting_for_release",
@@ -64,6 +64,13 @@ function approvedInOrder(requests: readonly AdminRequestView[], nowMs: number): 
 
 function latestFirst(requests: readonly AdminRequestView[]): AdminRequestView[] {
   return [...requests].sort((a, b) => (b.decided_at ?? 0) - (a.decided_at ?? 0));
+}
+
+// What is still in the library first, then what is gone from it.
+function completedInOrder(requests: readonly AdminRequestView[]): AdminRequestView[] {
+  const isGone = (request: AdminRequestView) => request.progress?.kind === "gone";
+  const latest = latestFirst(requests);
+  return [...latest.filter((request) => !isGone(request)), ...latest.filter(isGone)];
 }
 
 function newestFirst(requests: readonly AdminRequestView[]): AdminRequestView[] {
@@ -234,7 +241,7 @@ function CompletedList({
   nowMs,
 }: ListProps & { requests: readonly AdminRequestView[]; nowMs: number }) {
   const [all, setAll] = useState(false);
-  const ordered = latestFirst(requests);
+  const ordered = completedInOrder(requests);
   const shown = all ? ordered : ordered.slice(0, COMPLETED_SHOWN[layout]);
   return (
     <div className={CARD_SURFACE}>

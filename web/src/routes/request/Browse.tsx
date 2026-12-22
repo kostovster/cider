@@ -30,7 +30,7 @@ function isBrowseKind(value: string | null): value is BrowseKind {
 
 type CardTitle = Pick<
   MovieCardView,
-  "title" | "poster_url" | "state" | "requested_by_me" | "download_progress"
+  "title" | "poster_url" | "state" | "requested_by_me" | "download_progress" | "episodes"
 >;
 
 interface Card {

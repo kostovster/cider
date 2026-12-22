@@ -596,6 +596,7 @@ dependencies = [
  "cider-storage",
  "cider-test-support",
  "jiff",
+ "proptest",
  "reqwest",
  "tempfile",
  "thiserror",

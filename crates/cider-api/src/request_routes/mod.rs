@@ -30,8 +30,9 @@ use crate::state::ApiState;
 pub use browse::{BrowseError, BrowseProvider};
 pub use ops::{RequestOps, require_request_ops};
 pub use progress::{
-    AvailableLine, DownloadingLine, InCinemasLine, PortalProgressView, RequestProgressView,
-    SearchEndView, SeasonsLine, WaitingForReleaseLine, WaitingToAirLine,
+    AvailableLine, DownloadingLine, EpisodesLine, EpisodesReadyView, InCinemasLine,
+    OperatorEpisodesLine, PortalProgressView, RequestProgressView, SearchEndView,
+    WaitingForReleaseLine, WaitingToAirLine,
 };
 
 const ROUTE_LOGOUT: &str = "/api/request/logout";

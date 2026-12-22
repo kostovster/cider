@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
@@ -8,6 +8,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import {
   apiError,
+  makeEpisodesReady,
   makeMovieBrowseDetail,
   makeRookieDetail,
   makeSeriesBrowseDetail,
@@ -28,16 +29,20 @@ function renderAt(path: string | { pathname: string; state: unknown }) {
   );
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 type Season = SeriesBrowseDetailView["season_states"][number];
 
 function season(number: number, overrides: Partial<Season> = {}): Season {
-  const taken = [overrides.downloaded, overrides.requested, overrides.wanted].some(
-    (flag) => flag === true,
-  );
+  const { episodes = null, requested = false, wanted = false } = overrides;
+  const whole = episodes !== null && episodes.aired > 0 && episodes.ready === episodes.aired;
+  const taken = whole || requested || wanted;
   return {
     number,
     episode_count: 10,
-    downloaded: false,
+    episodes: null,
     requested: false,
     wanted: false,
     requestable: !taken,
@@ -263,8 +268,9 @@ describe("SeriesDetail", () => {
       makeSeriesBrowseDetail({
         state: "partial",
         season_count: 4,
+        episodes: makeEpisodesReady(10, 30),
         season_states: [
-          season(1, { downloaded: true }),
+          season(1, { episodes: makeEpisodesReady(10, 10) }),
           season(2, { requested: true }),
           season(3, { wanted: true }),
           season(4),
@@ -279,7 +285,7 @@ describe("SeriesDetail", () => {
       screen.queryByRole("button", { name: "Request the whole series instead" }),
     ).not.toBeInTheDocument();
     for (const [n, note] of [
-      [1, "Downloaded"],
+      [1, "10 episodes ready"],
       [2, "Requested"],
       [3, "Coming"],
     ] as const) {
@@ -312,14 +318,76 @@ describe("SeriesDetail", () => {
       makeSeriesBrowseDetail({
         state: "partial",
         requestable: true,
-        season_states: [season(1, { downloaded: true }), season(2, { wanted: true })],
+        episodes: makeEpisodesReady(10, 11, "2026-12-25T00:00:00Z"),
+        season_states: [
+          season(1, { episodes: makeEpisodesReady(10, 10) }),
+          season(2, { wanted: true }),
+        ],
       }),
     );
     renderAt("/request/browse/series/371980");
 
-    expect(await screen.findByText("In library")).toBeInTheDocument();
+    expect(await screen.findByText("10 of 11 episodes ready")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("says what can be watched of a series held in part above what can still be asked for", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-22T12:00:00Z"));
+    serveSeries(
+      makeSeriesBrowseDetail({
+        state: "partial",
+        episodes: makeEpisodesReady(8, 9, "2026-12-25T00:00:00Z"),
+        download_progress: 0.62,
+        season_states: [
+          season(1, { episodes: makeEpisodesReady(5, 6) }),
+          season(2, { episodes: makeEpisodesReady(3, 3, "2026-12-25T00:00:00Z") }),
+          season(3, { episodes: makeEpisodesReady(0, 0, "2027-02-05T00:00:00Z"), wanted: true }),
+          season(4, { episodes: makeEpisodesReady(0, 0, "2027-03-05T00:00:00Z") }),
+        ],
+      }),
+    );
+    renderAt("/request/browse/series/371980");
+
+    const ready = await screen.findByText("8 of 9 episodes ready");
+    expect(ready.parentElement).toHaveTextContent(
+      /^8 of 9 episodes readyNext one Fri 25 DecDownloading 62%$/,
+    );
+    expect(ready).toHaveClass("text-status-available");
+    expect(screen.getByRole("progressbar", { name: "Download progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "62",
+    );
+    expect(screen.getByRole("button", { name: "Request 2 seasons" })).toBeInTheDocument();
+    const rows = within(screen.getByRole("region", { name: "Seasons" }))
+      .getAllByRole("listitem")
+      .slice(1);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Season 15 of 6 episodes ready10 episodes",
+      "Season 23 episodes readyNext one Fri 25 Dec10 episodes",
+      "Season 3ComingStarts Fri 5 Feb10 episodes",
+      "Season 410 episodes",
+    ]);
+    expect(screen.getByRole("checkbox", { name: "Season 1" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Season 2" })).toBeDisabled();
+  });
+
+  it("says when a requested series starts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-22T12:00:00Z"));
+    serveSeries(
+      makeRookieDetail({
+        state: "requested",
+        requested_by_me: true,
+        requestable: false,
+        episodes: makeEpisodesReady(0, 0, "2026-12-25T00:00:00Z"),
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    const state = await screen.findByText("You requested");
+    expect(state.parentElement).toHaveTextContent(/^You requestedStarts Fri 25 Dec$/);
   });
 
   it("asks for a season to be ticked once every season is unticked", async () => {
@@ -337,10 +405,16 @@ describe("SeriesDetail", () => {
   });
 
   it("shows the state of a series that cannot be requested, with no choice", async () => {
-    serveSeries(makeRookieDetail({ state: "have", requestable: false }));
+    serveSeries(
+      makeRookieDetail({
+        state: "have",
+        requestable: false,
+        episodes: makeEpisodesReady(135, 135),
+      }),
+    );
     renderAt("/request/browse/series/204");
 
-    expect(await screen.findByText("In library")).toBeInTheDocument();
+    expect(await screen.findByText("135 episodes ready")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
@@ -421,7 +495,7 @@ describe("SeriesDetail with no season left open", () => {
         monitored: true,
         requestable: true,
         season_states: [
-          season(0, { downloaded: true }),
+          season(0, { episodes: makeEpisodesReady(4, 4) }),
           season(1, { wanted: true }),
           season(2, { wanted: true }),
         ],
@@ -474,15 +548,20 @@ describe("Portal detail palette A contrast", () => {
   it("keeps the facts, the whole-series line and each season note at AA", async () => {
     serveSeries(
       makeRookieDetail({
-        season_states: [season(1), season(2, { downloaded: true }), season(3, { wanted: true })],
+        season_states: [
+          season(1),
+          season(2, { episodes: makeEpisodesReady(10, 10) }),
+          season(3, { wanted: true }),
+        ],
         state: "partial",
+        episodes: makeEpisodesReady(10, 20),
       }),
     );
     renderAt("/request/browse/series/204");
 
     const facts = await screen.findByText(/^Series · 2018/);
     expectText("facts", classesOf(facts), surfaceOf(facts));
-    for (const word of ["Downloaded", "Coming"]) {
+    for (const word of ["10 episodes ready", "Coming"]) {
       const note = screen.getByText(word);
       expectText(`${word} season note`, classesOf(note), surfaceOf(note));
     }
