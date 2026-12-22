@@ -342,16 +342,20 @@ export function phoneLines(
   return { line: rowLine(row, { now, network: afterState === null }), afterState };
 }
 
-function counted(
-  count: number,
-  { one, many, what }: { one: string; many: string; what: string },
-): string[] {
-  return count > 0 ? [`${formatCountOf(count, { one, many })} ${what}`] : [];
-}
-
-/** The episodes among `items` that arrived: they hold their file. */
-export function arrivedCount(items: readonly CalendarItemView[]): number {
-  return items.filter((item) => item.kind === "episode" && item.episode.has_file).length;
+/** The items of a past window that never came: served `missing`, but a movie out in cinemas alone. */
+export function stillMissing(items: readonly CalendarItemView[]): CalendarItemView[] {
+  return items.filter((item) => {
+    switch (item.kind) {
+      case "episode":
+        return item.episode.state === "missing";
+      case "movie":
+        return item.movie.state === "missing" && item.movie.only_in_cinemas_since === null;
+      case "album":
+        return item.state === "missing";
+      default:
+        return unreachable(item, `unknown calendar item: ${String(item)}`);
+    }
+  });
 }
 
 /** The items that come out before `day`'s local midnight, and the rest, each in the served order. */
@@ -364,45 +368,4 @@ export function splitAtDay(
     before: items.filter((item) => itemDate(item).getTime() < cut),
     from: items.filter((item) => itemDate(item).getTime() >= cut),
   };
-}
-
-/**
- * What came out in a past window: "3 episodes arrived · 1 movie reached cinemas"; `short`
- * counts movies and albums without their verb ("3 episodes arrived · 1 movie").
- */
-export function pastSummary(
-  items: readonly CalendarItemView[],
-  { short = false }: { short?: boolean } = {},
-): string {
-  const episodes = items.filter((item): item is Episode => item.kind === "episode");
-  const movies = items.filter((item) => item.kind === "movie");
-  const arrived = arrivedCount(items);
-  const cinemas = movies.filter((item) => item.release === "cinema").length;
-  const missing = counted(episodes.length - arrived, {
-    one: "episode",
-    many: "episodes",
-    what: "still missing",
-  });
-  const albums = items.length - episodes.length - movies.length;
-  if (short) {
-    return [
-      ...counted(arrived, { one: "episode", many: "episodes", what: "arrived" }),
-      ...missing,
-      ...(movies.length > 0
-        ? [formatCountOf(movies.length, { one: "movie", many: "movies" })]
-        : []),
-      ...(albums > 0 ? [formatCountOf(albums, { one: "album", many: "albums" })] : []),
-    ].join(" · ");
-  }
-  return [
-    ...counted(arrived, { one: "episode", many: "episodes", what: "arrived" }),
-    ...missing,
-    ...counted(cinemas, { one: "movie", many: "movies", what: "reached cinemas" }),
-    ...counted(movies.length - cinemas, { one: "movie", many: "movies", what: "released" }),
-    ...counted(albums, {
-      one: "album",
-      many: "albums",
-      what: "released",
-    }),
-  ].join(" · ");
 }

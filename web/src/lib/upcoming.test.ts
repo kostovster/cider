@@ -3,15 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { LibraryState, MovieView } from "@/lib/api";
 import { dayKey } from "@/lib/calendarDates";
 import {
-  arrivedCount,
   keeps,
-  pastSummary,
   phoneLines,
   rowChip,
   rowLine,
   rowReason,
   rowTitle,
   splitAtDay,
+  stillMissing,
   upcomingDays,
   type UpcomingRow,
 } from "@/lib/upcoming";
@@ -294,40 +293,25 @@ describe("rowChip", () => {
   });
 });
 
-describe("pastSummary", () => {
-  it("counts what arrived and what reached cinemas", () => {
-    expect(pastSummary(makeUpcomingMockup(NOW).past)).toBe(
-      "3 episodes arrived · 1 movie reached cinemas",
-    );
-  });
-
-  it("counts movies and albums without their verb in the phone's short form", () => {
-    expect(pastSummary(makeUpcomingMockup(NOW).past, { short: true })).toBe(
-      "3 episodes arrived · 1 movie",
-    );
-  });
-
-  it("counts what is still missing, home releases and albums", () => {
+describe("stillMissing", () => {
+  it("keeps what never came, in the served order", () => {
+    const episode = makeCalendarEntry({ episode: makeEpisodeView({ state: "missing" }) });
+    const movie = makeCalendarMovie({ release: "digital", movie: makeMovie({ state: "missing" }) });
+    const album = makeCalendarAlbum({ state: "missing" });
     expect(
-      pastSummary([
-        makeCalendarEntry({ episode: makeEpisodeView({ has_file: false }) }),
-        makeCalendarMovie({ release: "digital", movie: makeMovie() }),
-        makeCalendarAlbum(),
-        makeCalendarAlbum({ id: 32 }),
+      stillMissing([
+        makeCalendarEntry({ episode: makeEpisodeView({ state: "available" }) }),
+        movie,
+        makeCalendarMovie({ movie: makeMovie({ state: "available" }) }),
+        episode,
+        makeCalendarAlbum({ state: "upcoming" }),
+        album,
       ]),
-    ).toBe("1 episode still missing · 1 movie released · 2 albums released");
+    ).toEqual([movie, episode, album]);
   });
-});
 
-describe("arrivedCount", () => {
-  it("counts the episodes that hold their file, nothing else", () => {
-    expect(arrivedCount(makeUpcomingMockup(NOW).past)).toBe(3);
-    expect(
-      arrivedCount([
-        makeCalendarEntry({ episode: makeEpisodeView({ has_file: false }) }),
-        makeCalendarMovie({ release: "digital", movie: makeMovie() }),
-      ]),
-    ).toBe(0);
+  it("leaves out a movie that only reached cinemas", () => {
+    expect(stillMissing(makeUpcomingMockup(NOW).past)).toEqual([]);
   });
 });
 

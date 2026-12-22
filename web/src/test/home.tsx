@@ -6,6 +6,7 @@ import type { CalendarItemView, HomeView, QueueItemView } from "@/lib/api";
 import { App } from "@/App";
 import { dayWindow } from "@/lib/calendarDates";
 import {
+  makeArrivedMockup,
   makeCalendarTokenView,
   makeHomeMockup,
   makeIdentity,
@@ -27,9 +28,9 @@ function answer(value: Answer): Response {
   return typeof value === "function" ? value() : HttpResponse.json(value);
 }
 
-// Serves every read Home makes, signed in: its conditions (the Home mockup's), the calendar windows around homeToday (the Upcoming mockup's), one feed link and the first queue frame.
+// Serves every read Home makes, signed in: its conditions and what arrived (the Home mockup's), the calendar windows around homeToday (the Upcoming mockup's), one feed link and the first queue frame.
 export function serveHome({
-  home = makeHomeMockup(),
+  home = { ...makeHomeMockup(), arrived: makeArrivedMockup(homeToday) },
   queue = [],
   calendar = makeUpcomingMockup(homeToday),
 }: {

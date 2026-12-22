@@ -321,9 +321,7 @@ describe("Needs you on the phone", () => {
     serveHome({ home: makeHomeView() });
     renderHome();
 
-    expect(
-      await screen.findByText("30 in the next 4 weeks · 3 arrived this week"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("30 in the next 4 weeks")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /needs? you$/ })).toBeNull();
   });
 });
