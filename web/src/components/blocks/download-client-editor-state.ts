@@ -16,6 +16,8 @@ import {
   type DownloadClientFormValues,
 } from "@/components/blocks/connection-editor-schema";
 import {
+  downloadClientFirstTest,
+  indexerFirstTest,
   useConnectionEditor,
   type ConnectionEditor,
   type EditorTarget,
@@ -131,8 +133,10 @@ export function useDownloadClientEditor({
         id: stored.id,
         changes: updateBody(values, stored),
       }),
-    // The queue poll reads a new client within seconds.
-    healthByTestOnly: false,
+    firstTests: (created) => [
+      downloadClientFirstTest(created.id),
+      ...(created.indexer_id === null ? [] : [indexerFirstTest(created.indexer_id)]),
+    ],
     listKey: queryKeys.downloadClients(),
     saveFailed: () => "Failed to save client.",
     listed,

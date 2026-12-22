@@ -3,6 +3,7 @@ import { Controller } from "react-hook-form";
 import { Rss } from "lucide-react";
 
 import {
+  DOWNLOAD_CLIENT_FORMS,
   INDEXER_AUTH_KINDS,
   INDEXER_KINDS,
   indexerKind,
@@ -13,6 +14,7 @@ import {
   ConnectionEditorDialog,
   ConnectionPaneFoot,
   PaneSecret,
+  SlskdNote,
   StoredKind,
 } from "@/components/blocks/connection-pane";
 import { submitWord } from "@/components/blocks/connection-editor";
@@ -38,6 +40,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+
+const SLSKD_FORM = DOWNLOAD_CLIENT_FORMS.soulseek;
 
 // Newznab groups a thousand-block under its `N000` parent (2000 Movies, …).
 const NEWZNAB_GROUP_SIZE = 1000;
@@ -121,6 +125,7 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
   const kind = form.watch("kind");
   const currentAuthKind = form.watch("currentAuthKind");
   const isSoulseek = kind === "soulseek";
+  const asksSlskd = isSoulseek && stored === undefined;
   const isPublicSite = indexerKind(kind)?.isPublicSite ?? false;
   const asksWhere = stored !== undefined || !isPublicSite;
   const hasSecret = stored !== undefined && stored.has_secret && authKind === currentAuthKind;
@@ -176,11 +181,12 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
       {asksWhere ? (
         <>
           <TextField control={form.control} name="name" label="Name" />
+          {asksSlskd || stored?.download_client_id != null ? <SlskdNote isNew={asksSlskd} /> : null}
           <TextField
             control={form.control}
             name="url"
             label="Address"
-            placeholder="https://"
+            placeholder={isSoulseek ? SLSKD_FORM.urlPlaceholder : "https://"}
             className="font-mono"
           />
         </>
@@ -270,6 +276,20 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
             )}
           />
         </>
+      ) : null}
+      {asksSlskd ? (
+        <TextField
+          control={form.control}
+          name="downloads_dir"
+          label="Downloads directory"
+          placeholder="/downloads"
+          className="font-mono"
+          description={
+            editor.slskdLacksSource
+              ? "Leave it empty for the slskd that is already a download client."
+              : SLSKD_FORM.downloadsDir
+          }
+        />
       ) : null}
       {!isSoulseek ? (
         <Controller

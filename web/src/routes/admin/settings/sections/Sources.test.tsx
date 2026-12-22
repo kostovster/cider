@@ -26,7 +26,10 @@ const INDEXER: IndexerView = {
 };
 
 describe("Sources section", () => {
-  beforeEach(() => stubDesktop());
+  beforeEach(() => {
+    stubDesktop();
+    server.use(http.get("/api/download-clients", () => HttpResponse.json([])));
+  });
 
   it("renders each Sources anchor as a named group holding its settings", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));

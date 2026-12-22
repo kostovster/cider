@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api, type DownloadClientView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import { server } from "@/test/server";
+import { serveList, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import type { DownloadClientKind } from "@/components/blocks/connection-editor-schema";
 import {
@@ -710,6 +710,83 @@ describe("a new client is tested before it is added", () => {
     await user.type(within(editor()).getByLabelText("Address"), "0");
 
     expect(within(editor()).queryByRole("button", { name: "Add anyway" })).toBeNull();
+  });
+});
+
+const SLSKD_CLIENT: DownloadClientView = {
+  ...SABNZBD_CLIENT,
+  downloads_dir: "/downloads",
+  id: 7,
+  kind: "soulseek",
+  name: "slskd",
+  url: "http://127.0.0.1:5030",
+};
+
+describe("slskd in the download-client pane", () => {
+  it("adds a source too, and gives the source its health before it closes", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    const passing = (call: string) => () => {
+      calls.push(call);
+      return HttpResponse.json({ status: "healthy" });
+    };
+    server.use(
+      http.post("/api/download-clients/test", passing("test")),
+      http.post("/api/download-clients", () => {
+        calls.push("add");
+        return HttpResponse.json({ ...SLSKD_CLIENT, indexer_id: 4 }, { status: 201 });
+      }),
+      http.post("/api/indexers/4/test", passing("test source 4")),
+    );
+    renderWithProviders(<Harness kind="soulseek" />);
+
+    expect(
+      within(editor()).getByText("Sets slskd up as a source and as a download client."),
+    ).toBeInTheDocument();
+    await user.type(within(editor()).getByLabelText("Address"), "http://127.0.0.1:5030");
+    await user.type(within(editor()).getByLabelText("API key"), "k3y");
+    await user.type(within(editor()).getByLabelText("Downloads directory"), "/downloads");
+    await user.click(within(editor()).getByRole("button", { name: "Add client" }));
+
+    await closed();
+    expect(calls).toEqual(["test", "add", "test source 4"]);
+  });
+
+  it.each([
+    ["one that is a source too", 4, true],
+    ["one that is a client alone", null, false],
+  ])("says before the save what an edit of %s changes", (_case, source, said) => {
+    renderWithProviders(<Harness value={{ ...SLSKD_CLIENT, indexer_id: source }} />);
+
+    const note = within(editor()).queryByText(
+      "This slskd is a source and a download client. A new address or key changes both.",
+    );
+    expect(note !== null).toBe(said);
+  });
+
+  it("re-reads the sources once a save may have changed one", async () => {
+    const user = userEvent.setup();
+    const loads = serveList("/api/indexers", []);
+    server.use(
+      http.patch("/api/download-clients/7", () => HttpResponse.json(SLSKD_CLIENT)),
+      http.get("/api/setup/status", () => HttpResponse.json({})),
+    );
+    function Sources() {
+      useQuery({ queryKey: queryKeys.indexers(), queryFn: () => api.listIndexers() });
+      return null;
+    }
+    renderWithProviders(
+      <>
+        <Sources />
+        <Harness value={{ ...SLSKD_CLIENT, indexer_id: 4 }} />
+      </>,
+    );
+    await waitFor(() => expect(loads).toHaveLength(1));
+
+    await user.type(within(editor()).getByLabelText("Name"), " 2");
+    await user.click(within(editor()).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(loads).toHaveLength(2));
   });
 });
 

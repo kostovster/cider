@@ -15,6 +15,7 @@ import {
   ConnectionEditorDialog,
   ConnectionPaneFoot,
   PaneSecret,
+  SlskdNote,
   StoredKind,
 } from "@/components/blocks/connection-pane";
 import { submitWord } from "@/components/blocks/connection-editor";
@@ -153,6 +154,7 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
   const authKind = form.watch("auth_kind");
   const storedAuthKind = form.watch("stored_auth_kind");
   const kindForm = DOWNLOAD_CLIENT_FORMS[kind];
+  const asksSlskd = kind === "soulseek" && stored === undefined;
   const hasSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
 
   return (
@@ -204,6 +206,7 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
         <StoredKind label={kindForm.label} />
       )}
       <TextField control={form.control} name="name" label="Name" />
+      {asksSlskd || stored?.indexer_id != null ? <SlskdNote isNew={asksSlskd} /> : null}
       <TextField
         control={form.control}
         name="url"

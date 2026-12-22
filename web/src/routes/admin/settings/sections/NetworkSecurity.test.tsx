@@ -33,9 +33,9 @@ describe("Network section", () => {
     expect(
       await within(localNetwork).findByRole("switch", { name: "Allow local-network addresses" }),
     ).toBeChecked();
-    // R5-06 draws five: slskd as a source and as a download client, on the same local address.
+    // R5-06 draws five; slskd, a source and a download client at one address, is one of them.
     expect(
-      await within(localNetwork).findByRole("region", { name: "Connections that use it 5" }),
+      await within(localNetwork).findByRole("region", { name: "Connections that use it 4" }),
     ).toBeInTheDocument();
   });
 
@@ -58,7 +58,7 @@ describe("Network section", () => {
     renderWithProviders(<NetworkSecurity />);
 
     const localNetwork = screen.getByRole("region", { name: "Local network" });
-    await within(localNetwork).findByRole("region", { name: "Connections that use it 5" });
+    await within(localNetwork).findByRole("region", { name: "Connections that use it 4" });
     expect(
       within(localNetwork).getByText(
         "Lets your connections reach this machine and your home network.",

@@ -76,6 +76,20 @@ export function PaneSecret({
   );
 }
 
+/**
+ * What an slskd's address and key are for, above where they are typed: a new one is added as a
+ * source and a download client at once, and an edit of one that is both changes both.
+ */
+export function SlskdNote({ isNew }: { isNew: boolean }) {
+  return (
+    <p className="text-small text-muted-foreground lg:col-span-2">
+      {isNew
+        ? "Sets slskd up as a source and as a download client."
+        : "This slskd is a source and a download client. A new address or key changes both."}
+    </p>
+  );
+}
+
 interface ConnectionPaneFootProps {
   /** The address as typed, which the home network's question names. */
   readonly url: string;

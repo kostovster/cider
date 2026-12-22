@@ -163,24 +163,39 @@ function toDownloadClientAuthKind(value: string | undefined): DownloadClientAuth
   return value === "password" || value === "api_key" ? value : "subnet";
 }
 
-export const indexerFormSchema = z
-  .object({
-    name: z.string().min(1, "Required"),
-    kind: z.string().min(1, "Required"),
-    url: z.url("Must be a valid URL"),
-    priority: z.string().regex(/^\d+$/, "Whole number"),
-    categories: z.array(z.string()),
-    editing: z.boolean(),
-    authKind: z.enum(["none", "api_key", "session_cookie", "form_login", "captcha_gated_cookie"]),
-    // The stored auth kind (empty on create). Used to detect a kind change on
-    // edit so the new kind's secret is validated like create.
-    currentAuthKind: z.string(),
-    key: z.string(),
-    cookie: z.string(),
-    username: z.string(),
-    password: z.string(),
-  })
-  .superRefine((values, ctx) => {
+const indexerFormFields = z.object({
+  name: z.string().min(1, "Required"),
+  kind: z.string().min(1, "Required"),
+  url: z.url("Must be a valid URL"),
+  priority: z.string().regex(/^\d+$/, "Whole number"),
+  categories: z.array(z.string()),
+  editing: z.boolean(),
+  authKind: z.enum(["none", "api_key", "session_cookie", "form_login", "captcha_gated_cookie"]),
+  // The stored auth kind (empty on create). Used to detect a kind change on
+  // edit so the new kind's secret is validated like create.
+  currentAuthKind: z.string(),
+  key: z.string(),
+  cookie: z.string(),
+  username: z.string(),
+  password: z.string(),
+  // Asked of a new slskd alone, which is added as a download client too.
+  downloads_dir: z.string(),
+});
+
+/**
+ * An indexer's form. A new slskd says where its downloads land, unless `needsFolder` is false:
+ * one that is a download client already has said it.
+ */
+export const indexerFormSchema = ({ needsFolder }: { needsFolder: boolean }) =>
+  indexerFormFields.superRefine((values, ctx) => {
+    if (
+      needsFolder &&
+      values.kind === "soulseek" &&
+      !values.editing &&
+      !values.downloads_dir.trim()
+    ) {
+      ctx.addIssue({ code: "custom", message: "Required", path: ["downloads_dir"] });
+    }
     // Soulseek authenticates only by slskd API key: reject any other
     // auth for the kind. One-directional — api_key stays valid for the Usenet /
     // torrent kinds that legitimately use it.
@@ -224,7 +239,7 @@ export const indexerFormSchema = z
     }
   });
 
-export type IndexerFormValues = z.infer<typeof indexerFormSchema>;
+export type IndexerFormValues = z.infer<typeof indexerFormFields>;
 
 export const downloadClientFormSchema = z
   .object({
@@ -387,6 +402,7 @@ export function indexerDefaults(value?: IndexerView): IndexerFormValues {
     cookie: "",
     username: "",
     password: "",
+    downloads_dir: "",
   };
 }
 
