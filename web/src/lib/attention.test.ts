@@ -95,14 +95,16 @@ const EVERY_CONDITION: Attention = {
   ...HOME_MOCKUP_ATTENTION,
   clients_not_answering: [SILENT_CLIENT],
   root_folders_unusable: [GONE_ROOT],
+  setup_gaps: ["indexer"],
   scan_waiting: SCAN,
 };
 
 describe("needsYou", () => {
-  it("lists the seven conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
+  it("lists the eight conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
     expect(rows(EVERY_CONDITION).map((item) => item.kind)).toEqual([
       "clients_not_answering",
       "root_folders_unusable",
+      "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -131,11 +133,58 @@ describe("needsYou", () => {
     ).toEqual([
       "qBittorrent not answering",
       "Movies folder",
+      "indexer",
       "library scan",
       "RuTracker login",
       "5 folders",
       "3 stuck grabs",
       "1 root copying",
+    ]);
+  });
+
+  it("gives each setup gap a row of its own, with no status, leading to where it is set", () => {
+    const gaps = rows({
+      setup_gaps: [
+        "root_folder",
+        "tmdb_api_key",
+        "musicbrainz_user_agent",
+        "download_client",
+        "indexer",
+      ],
+    });
+    expect(gaps.map((item) => item.status)).toEqual([null, null, null, null, null]);
+    expect(
+      gaps.map((item) => [item.title, item.detail, item.action, item.to, item.summary]),
+    ).toEqual([
+      [
+        "No library folder",
+        "cider has nowhere to put files",
+        "Add",
+        "/admin/settings/library#root-folders",
+        "library folder",
+      ],
+      [
+        "No TMDB key",
+        "Movies and series are off",
+        "Add TMDB key",
+        "/admin/settings/plex#metadata",
+        "TMDB key",
+      ],
+      [
+        "No MusicBrainz email",
+        "Music is off",
+        "Add MusicBrainz email",
+        "/admin/settings/plex#metadata",
+        "MusicBrainz email",
+      ],
+      [
+        "No download client",
+        "Nothing can be downloaded",
+        "Add",
+        "/admin/settings/downloading#download-clients",
+        "download client",
+      ],
+      ["No indexer", "Nothing can be found", "Add", "/admin/settings/sources#indexers", "indexer"],
     ]);
   });
 
@@ -402,6 +451,7 @@ describe("ATTENTION_ORDER", () => {
     expect(ATTENTION_ORDER).toEqual([
       "clients_not_answering",
       "root_folders_unusable",
+      "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",

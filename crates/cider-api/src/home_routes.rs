@@ -26,6 +26,7 @@ use utoipa::ToSchema;
 
 use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
+use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
 use crate::library_state::{self, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::ws::{
@@ -59,6 +60,9 @@ pub struct AttentionView {
     /// Root folders that are not there, or that cider may not list, enter or
     /// write to, in root-folder order.
     pub root_folders_unusable: Vec<UnusableRootFolderView>,
+    /// What the installation lacks and cannot work without, but a setting
+    /// `scan_waiting` already names.
+    pub setup_gaps: Vec<SetupGapView>,
     /// Enabled indexers whose run of failures began six hours ago or more, while
     /// it holds, by indexer id; a source a rate limit slows down or a bot
     /// challenge parks is never listed.
@@ -353,12 +357,14 @@ pub async fn home(
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
     let root_folders = root_folders::read_all(&storage, &hub).await?;
+    let scan_waiting = scan_waiting(&storage, &hub).await?;
     let attention = AttentionView {
         clients_not_answering: clients_not_answering(&download_clients),
         root_folders_unusable: root_folders_unusable(&root_folders),
+        setup_gaps: setup_gaps(&SetupFacts::read(&storage).await?, scan_waiting.as_ref()),
         source_sitting_out: sources.listed,
         review_pending: review_pending(&storage).await?,
-        scan_waiting: scan_waiting(&storage, &hub).await?,
+        scan_waiting,
         grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
         grabs_failed: grabs_failed(&storage, now).await?,
         hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hub.hardlinks()),
@@ -549,6 +555,17 @@ async fn scan_waiting(
         roots,
         sent_to_review: run.needs_review,
     }))
+}
+
+fn setup_gaps(facts: &SetupFacts, scan: Option<&ScanWaitingView>) -> Vec<SetupGapView> {
+    facts
+        .gaps()
+        .into_iter()
+        .filter(|gap| {
+            gap.setting()
+                .is_none_or(|setting| scan.is_none_or(|scan| !scan.waiting_for.contains(&setting)))
+        })
+        .collect()
 }
 
 fn grabs_stuck(stuck: &[StuckGrab]) -> Option<GrabsStuckView> {

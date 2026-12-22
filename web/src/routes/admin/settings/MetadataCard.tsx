@@ -325,7 +325,7 @@ export function MetadataCard({
       toValues,
       fetchFresh: () => api.getMetadataSettings(),
       save: (values, fresh) => api.updateMetadataSettings(buildBody(values, fresh)),
-      invalidate: [queryKeys.metadataSettings()],
+      invalidate: [queryKeys.metadataSettings(), queryKeys.setupStatus(), queryKeys.home()],
       onSaved: () => {
         resetChecks();
         panes.tmdb.close();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -15,7 +15,6 @@ import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";
 import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 import { AddRootFolderDialog } from "@/routes/admin/settings/groups/RootFoldersGroup";
-import { useUiStore } from "@/store";
 import type { ScanStatusView } from "@/lib/api";
 
 const IDLE_SCAN = {
@@ -56,13 +55,6 @@ function renderWizard() {
 }
 
 describe("SetupWizardGate", () => {
-  beforeEach(() => {
-    useUiStore.setState({ addTitleModal: null });
-  });
-  afterEach(() => {
-    useUiStore.setState({ addTitleModal: null });
-  });
-
   it("renders every prerequisite step from the setup status", async () => {
     server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
     renderWizard();
@@ -71,7 +63,6 @@ describe("SetupWizardGate", () => {
     expect(screen.getByText("Add a root folder")).toBeInTheDocument();
     expect(screen.getByText("Connect a download client")).toBeInTheDocument();
     expect(screen.getByText("Add an indexer")).toBeInTheDocument();
-    expect(screen.getByText("Add your first title")).toBeInTheDocument();
     // The wizard takes over the route — the home content is not rendered.
     expect(screen.queryByText("home content")).toBeNull();
   });
@@ -129,19 +120,6 @@ describe("SetupWizardGate", () => {
     expect(await screen.findByRole("dialog", { name: "Add root folder" })).toBeInTheDocument();
   });
 
-  it("opens the shared Add Title modal via the store, not a URL", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: /add a movie/i }));
-    expect(useUiStore.getState().addTitleModal).toEqual({
-      step: "search",
-      kind: "movie",
-      query: "",
-    });
-  });
-
   it("latches completion and closes the wizard on Finish", async () => {
     const user = userEvent.setup();
     let puts = 0;
@@ -152,7 +130,6 @@ describe("SetupWizardGate", () => {
             has_root_folder: true,
             has_download_client: true,
             has_indexer: true,
-            has_titles: true,
           }),
         ),
       ),
@@ -163,7 +140,6 @@ describe("SetupWizardGate", () => {
             has_root_folder: true,
             has_download_client: true,
             has_indexer: true,
-            has_titles: true,
             completed_at: 1_700_000_000,
           }),
         );
@@ -245,34 +221,11 @@ describe("SetupWizardGate — connect step", () => {
     );
   });
 
-  it("renders the metadata-provider step before the first-title step (its search prerequisite)", async () => {
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await screen.findByText("Welcome to cider");
-    const steps = screen.getAllByRole("listitem");
-    expect(steps).toHaveLength(6);
-    const metadataIndex = steps.findIndex((step) =>
-      within(step as HTMLElement).queryByText("Connect metadata providers"),
-    );
-    const titleIndex = steps.findIndex((step) =>
-      within(step as HTMLElement).queryByText("Add your first title"),
-    );
-    expect(metadataIndex).toBeGreaterThanOrEqual(0);
-    expect(metadataIndex).toBeLessThan(titleIndex);
-    expect(
-      within(steps[metadataIndex] as HTMLElement).getByText(
-        /or a MusicBrainz contact email \(under Advanced\) for music\./,
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("marks the connect step done from the has_metadata_provider flag", async () => {
-    server.use(
-      http.get("/api/setup/status", () =>
-        HttpResponse.json(makeSetupStatus({ has_metadata_provider: true })),
-      ),
-    );
+  it.each([
+    ["TMDB key", { has_tmdb_key: true }],
+    ["MusicBrainz contact", { has_musicbrainz_contact: true }],
+  ])("marks the connect step done once the %s is set", async (_setting, set) => {
+    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus(set))));
     renderWizard();
 
     const step = (await screen.findByText("Connect metadata providers")).closest(
@@ -303,7 +256,7 @@ describe("SetupWizardGate — connect step", () => {
     let plexPuts = 0;
     server.use(
       http.get("/api/setup/status", () =>
-        HttpResponse.json(makeSetupStatus({ has_metadata_provider: hasMetadata })),
+        HttpResponse.json(makeSetupStatus({ has_tmdb_key: hasMetadata })),
       ),
       http.put("/api/metadata-settings", async ({ request }) => {
         await request.json();
@@ -621,7 +574,6 @@ describe("SetupWizardGate — connect step", () => {
     await user.click(within(jellyfinForm).getByRole("button", { name: "Save and restart" }));
     await waitFor(() => expect(within(jellyfinForm).queryByText("Unsaved changes")).toBeNull());
 
-    // The save re-reads the setup status; done-ness stays has_metadata_provider.
     await waitFor(() => expect(statusReads).toBeGreaterThan(readsBeforeSave));
     expect(within(step).queryByText("Done")).not.toBeInTheDocument();
   });

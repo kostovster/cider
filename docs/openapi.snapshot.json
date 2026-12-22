@@ -1586,6 +1586,13 @@
               }
             ]
           },
+          "setup_gaps": {
+            "description": "What the installation lacks and cannot work without, but a setting\n`scan_waiting` already names.",
+            "items": {
+              "$ref": "#/components/schemas/SetupGapView"
+            },
+            "type": "array"
+          },
           "source_sitting_out": {
             "description": "Enabled indexers whose run of failures began six hours ago or more, while\nit holds, by indexer id; a source a rate limit slows down or a bot\nchallenge parks is never listed.",
             "items": {
@@ -1597,6 +1604,7 @@
         "required": [
           "clients_not_answering",
           "root_folders_unusable",
+          "setup_gaps",
           "source_sitting_out",
           "review_pending",
           "scan_waiting",
@@ -9615,8 +9623,19 @@
         ],
         "type": "object"
       },
+      "SetupGapView": {
+        "description": "Something an installation lacks and cannot work without.",
+        "enum": [
+          "root_folder",
+          "tmdb_api_key",
+          "musicbrainz_user_agent",
+          "download_client",
+          "indexer"
+        ],
+        "type": "string"
+      },
       "SetupStatusView": {
-        "description": "Onboarding progress as the first-run wizard reads it.\n\nThe flags are computed live from the current tables; `completed_at` is the\npersisted latch. Wizard visibility derives from `completed_at` (done when\nset) with the flags driving per-step done/pending state.",
+        "description": "Onboarding progress as the first-run wizard and Home's welcome read it.\n\nThe flags are computed live from the current tables; `completed_at` is the\npersisted latch. Wizard visibility derives from `completed_at` (done when\nset) with the flags driving per-step done/pending state.",
         "properties": {
           "completed_at": {
             "description": "When the operator finished or dismissed the wizard, Unix seconds, or\n`None` while it has never been completed. One-way: once set it is never\ncleared, so an emptied library does not resurrect the wizard.",
@@ -9634,16 +9653,16 @@
             "description": "At least one enabled indexer exists.",
             "type": "boolean"
           },
-          "has_metadata_provider": {
-            "description": "At least one metadata-provider key is configured.",
+          "has_musicbrainz_contact": {
+            "description": "A MusicBrainz contact is set, which music needs.",
             "type": "boolean"
           },
           "has_root_folder": {
             "description": "At least one root folder exists.",
             "type": "boolean"
           },
-          "has_titles": {
-            "description": "The library holds at least one title (a movie or a series).",
+          "has_tmdb_key": {
+            "description": "A TMDB API key is set, which movies and series need.",
             "type": "boolean"
           }
         },
@@ -9651,8 +9670,8 @@
           "has_root_folder",
           "has_download_client",
           "has_indexer",
-          "has_metadata_provider",
-          "has_titles"
+          "has_tmdb_key",
+          "has_musicbrainz_contact"
         ],
         "type": "object"
       },

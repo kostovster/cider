@@ -1,23 +1,21 @@
 /**
  * The first-run flow that walks a freshly
  * bootstrapped admin from an empty install to a working library: root folder →
- * download client → indexer → metadata providers → first title.
+ * download client → indexer → metadata providers → library scan.
  *
  * `SetupWizardGate` shows the wizard only for an admin whose setup is
  * incomplete (`completed_at` null).
  */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Clapperboard,
-  Film,
   FolderTree,
   Plug,
   Rss,
   ScanSearch,
-  Tv,
   type LucideIcon,
 } from "lucide-react";
 
@@ -26,7 +24,6 @@ import type { SetupStatusView } from "@/lib/api";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { skippedFolders } from "@/lib/status";
-import { useUiStore } from "@/store";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/primitives/page-header";
 import { Section } from "@/components/primitives/section";
@@ -56,10 +53,7 @@ import { PlexCard } from "@/routes/admin/settings/PlexCard";
 import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 
 export function SetupWizardGate({ children }: { children: React.ReactNode }) {
-  const status = useQuery({
-    queryKey: queryKeys.setupStatus(),
-    queryFn: ({ signal }) => api.getSetupStatus(signal),
-  });
+  const status = useQuery(queries.setupStatus());
 
   if (status.isPending || status.isError || status.data.completed_at != null) {
     return <>{children}</>;
@@ -79,8 +73,6 @@ interface WizardStep {
 
 function SetupWizard({ status }: { status: SetupStatusView }) {
   const queryClient = useQueryClient();
-  const openAddModal = useUiStore((s) => s.openAddModal);
-  const addTitleModal = useUiStore((s) => s.addTitleModal);
   const [rootOpen, setRootOpen] = useState(false);
   const [clientOpen, setClientOpen] = useState(false);
   const [indexerOpen, setIndexerOpen] = useState(false);
@@ -117,18 +109,7 @@ function SetupWizard({ status }: { status: SetupStatusView }) {
   const { data: scan } = useQuery(queries.scanStatus());
   const scanCompleted = scan?.state === "completed" && skippedFolders(scan) === null;
 
-  // The Add Title modal is owned by the admin shell, not this surface, so watch
-  // the store slice: when it closes, re-read status so a title added through it
-  // flips the final step without a manual refresh.
-  const modalWasOpen = useRef(false);
-  useEffect(() => {
-    const open = addTitleModal !== null;
-    if (modalWasOpen.current && !open) {
-      // invalidateQueries never rejects; a failed refetch shows in that query's own error state.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() });
-    }
-    modalWasOpen.current = open;
-  }, [addTitleModal, queryClient]);
+  const hasMetadata = status.has_tmdb_key || status.has_musicbrainz_contact;
 
   const steps: WizardStep[] = [
     {
@@ -182,36 +163,11 @@ function SetupWizard({ status }: { status: SetupStatusView }) {
       title: "Connect metadata providers",
       description:
         "Add a TMDB key so search and browse return results, or a MusicBrainz contact email (under Advanced) for music. Plex or Jellyfin is optional. Connect Plex for watch-history cleanup and section mapping, or Jellyfin so it picks up each import.",
-      done: status.has_metadata_provider,
+      done: hasMetadata,
       action: (
-        <Button
-          variant={status.has_metadata_provider ? "outline" : "default"}
-          onClick={() => setConnectOpen(true)}
-        >
+        <Button variant={hasMetadata ? "outline" : "default"} onClick={() => setConnectOpen(true)}>
           Connect providers
         </Button>
-      ),
-    },
-    {
-      id: "title",
-      icon: Film,
-      title: "Add your first title",
-      description: "Search the catalog and start monitoring a movie or series.",
-      done: status.has_titles,
-      action: (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant={status.has_titles ? "outline" : "default"}
-            onClick={() => openAddModal("movie")}
-          >
-            <Film className="size-4" aria-hidden />
-            Add a movie
-          </Button>
-          <Button variant="outline" onClick={() => openAddModal("series")}>
-            <Tv className="size-4" aria-hidden />
-            Add a series
-          </Button>
-        </div>
       ),
     },
     {
@@ -231,7 +187,7 @@ function SetupWizard({ status }: { status: SetupStatusView }) {
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8">
       <PageHeader
         title="Welcome to cider"
-        description="Six steps to a working library. cider handles the rest — monitor, grab, import, notify."
+        description="Five steps to a working library. cider handles the rest — monitor, grab, import, notify."
       />
       <Section title="Get started">
         <ol className="flex flex-col gap-4">

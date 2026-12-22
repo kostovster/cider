@@ -1,5 +1,5 @@
 // The step is appended to the wizard flow, is skippable, and NEVER blocks completion (completion is the one-way setup latch, orthogonal to any per-step flag).
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -8,7 +8,6 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { makeSetupStatus } from "@/test/fixtures";
 import { SetupWizardGate } from "@/components/blocks/setup-wizard";
-import { useUiStore } from "@/store";
 
 const IDLE_SCAN = {
   state: "idle",
@@ -59,8 +58,7 @@ const ALL_PREREQS_DONE = {
   has_root_folder: true,
   has_download_client: true,
   has_indexer: true,
-  has_metadata_provider: true,
-  has_titles: true,
+  has_tmdb_key: true,
 };
 
 function renderWizard() {
@@ -73,14 +71,7 @@ function renderWizard() {
 }
 
 describe("SetupWizardGate — scan step", () => {
-  beforeEach(() => {
-    useUiStore.setState({ addTitleModal: null });
-  });
-  afterEach(() => {
-    useUiStore.setState({ addTitleModal: null });
-  });
-
-  it("renders the scan step as a sixth wizard step", async () => {
+  it("renders the scan step as a fifth wizard step", async () => {
     server.use(
       http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
       http.get("/api/library/scan", () => HttpResponse.json(IDLE_SCAN)),
@@ -88,7 +79,7 @@ describe("SetupWizardGate — scan step", () => {
     renderWizard();
 
     await screen.findByText("Welcome to cider");
-    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
   });
 
   it("updates the wizard header copy for the added step", async () => {
@@ -98,7 +89,7 @@ describe("SetupWizardGate — scan step", () => {
     );
     renderWizard();
 
-    expect(await screen.findByText(/Six steps/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Five steps/i)).toBeInTheDocument();
   });
 
   it("embeds the shared ScanPanel in the scan step", async () => {

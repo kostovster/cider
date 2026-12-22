@@ -1,4 +1,5 @@
 import {
+  CirclePlus,
   CircleX,
   Clock,
   Disc3,
@@ -19,6 +20,7 @@ import { cn } from "@/lib/utils";
 const ICONS: Record<AttentionKind, LucideIcon> = {
   clients_not_answering: Unplug,
   root_folders_unusable: FolderX,
+  setup_gaps: CirclePlus,
   scan_waiting: FolderSearch,
   source_sitting_out: Rss,
   review_pending: FolderSearch,

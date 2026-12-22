@@ -21,6 +21,10 @@ import {
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
 
+const EMPTY_HOME = makeHomeView({
+  library: { movies: 0, series: 0, artists: 0, albums: 0, has_titles: false, free_bytes: 0 },
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ now: homeToday, toFake: ["Date"] });
 });
@@ -262,24 +266,69 @@ describe("Home's list", () => {
     serveHome({
       home: makeHomeView({
         attention: { ...makeHomeMockup().attention },
-        library: {
-          movies: 0,
-          series: 0,
-          artists: 0,
-          albums: 0,
-          has_titles: false,
-          free_bytes: 0,
-        },
+        library: EMPTY_HOME.library,
       }),
       calendar: { past: [], next: [], after: [] },
     });
     renderHome();
 
     expect(await screen.findByText("Welcome to cider")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add a movie" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The next 4 weeks" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Show" })).toBeNull();
     expect(await needsYouRows()).toHaveLength(4);
+  });
+
+  it.each([
+    {
+      set: "the TMDB key",
+      setup: { has_tmdb_key: true },
+      offers: ["Add a movie", "Add a series"],
+    },
+    {
+      set: "the MusicBrainz email",
+      setup: { has_musicbrainz_contact: true },
+      offers: ["Add an artist"],
+    },
+    {
+      set: "both",
+      setup: { has_tmdb_key: true, has_musicbrainz_contact: true },
+      offers: ["Add a movie", "Add a series", "Add an artist"],
+    },
+  ])("offers only the titles that can be added with $set set", async ({ setup, offers }) => {
+    stubDesktop();
+    serveHome({ home: EMPTY_HOME, setup });
+    renderHome();
+
+    const buttons = await screen.findAllByRole("button", { name: /^Add an? / });
+    expect(buttons.map((button) => button.textContent)).toEqual(offers);
+    expect(buttons.map((button) => button.getAttribute("data-variant"))).toEqual(
+      offers.map((_, index) => (index === 0 ? "default" : "outline")),
+    );
+  });
+
+  it("offers the TMDB key while neither is set, and lists what is not set up", async () => {
+    stubDesktop();
+    serveHome({
+      home: {
+        ...EMPTY_HOME,
+        attention: {
+          ...EMPTY_HOME.attention,
+          setup_gaps: ["root_folder", "tmdb_api_key", "download_client", "indexer"],
+        },
+      },
+    });
+    renderHome();
+
+    const needs = await needsYouRows();
+    expect(needs.map((row) => row.getAttribute("href"))).toEqual([
+      "/admin/settings/library#root-folders",
+      "/admin/settings/plex#metadata",
+      "/admin/settings/downloading#download-clients",
+      "/admin/settings/sources#indexers",
+    ]);
+    const key = await screen.findByRole("link", { name: "Add TMDB key" });
+    expect(key).toHaveAttribute("href", "/admin/settings/plex#metadata");
+    expect(screen.queryByRole("button", { name: /^Add an? / })).toBeNull();
   });
 
   it("keeps the list while titles are known and nothing is on disk", async () => {

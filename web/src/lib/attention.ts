@@ -48,6 +48,7 @@ export interface LibraryLine {
 export const ATTENTION_ORDER = [
   "clients_not_answering",
   "root_folders_unusable",
+  "setup_gaps",
   "scan_waiting",
   "source_sitting_out",
   "review_pending",
@@ -58,11 +59,14 @@ export const ATTENTION_ORDER = [
   "grabs_failed",
 ] as const satisfies readonly AttentionKind[];
 
-/** Where each condition's action leads. */
+/** Where the TMDB key and the MusicBrainz contact are set, both fields open. */
+export const SETTING_ROUTE = settingsHref("plex", "metadata");
+
+/** Where each condition's action leads; a setup gap's is its own. */
 export const ATTENTION_ROUTES = {
   clients_not_answering: settingsHref("downloading", "download-clients"),
   root_folders_unusable: settingsHref("library", "root-folders"),
-  scan_waiting: settingsHref("plex", "metadata"),
+  scan_waiting: SETTING_ROUTE,
   source_sitting_out: settingsHref("sources", "indexers"),
   review_pending: "/admin/library/review",
   grabs_stuck: "/admin/downloads#downloading",
@@ -70,7 +74,7 @@ export const ATTENTION_ROUTES = {
   hardlinks_unavailable: settingsHref("library", "root-folders"),
   movies_missing: "/admin/movies?lens=missing",
   albums_missing: "/admin/artists?lens=missing",
-} as const satisfies Record<AttentionKind, string>;
+} as const satisfies Record<Exclude<AttentionKind, "setup_gaps">, string>;
 
 /** How a sentence names a setting the scan waits for, and the action that supplies it. */
 export const SETTING_NAMES = {
@@ -108,6 +112,56 @@ function rootFoldersUnusable(folders: AttentionView["root_folders_unusable"]): A
       summary: name,
     };
   });
+}
+
+const SETUP_GAPS = {
+  root_folder: {
+    to: settingsHref("library", "root-folders"),
+    title: "No library folder",
+    detail: "cider has nowhere to put files",
+    action: "Add",
+    summary: "library folder",
+  },
+  tmdb_api_key: {
+    to: SETTING_ROUTE,
+    title: "No TMDB key",
+    detail: "Movies and series are off",
+    action: SETTING_NAMES.tmdb_api_key.action,
+    summary: "TMDB key",
+  },
+  musicbrainz_user_agent: {
+    to: SETTING_ROUTE,
+    title: "No MusicBrainz email",
+    detail: "Music is off",
+    action: SETTING_NAMES.musicbrainz_user_agent.action,
+    summary: "MusicBrainz email",
+  },
+  download_client: {
+    to: settingsHref("downloading", "download-clients"),
+    title: "No download client",
+    detail: "Nothing can be downloaded",
+    action: "Add",
+    summary: "download client",
+  },
+  indexer: {
+    to: settingsHref("sources", "indexers"),
+    title: "No indexer",
+    detail: "Nothing can be found",
+    action: "Add",
+    summary: "indexer",
+  },
+} as const satisfies Record<
+  AttentionView["setup_gaps"][number],
+  Pick<AttentionItem, "to" | "title" | "detail" | "action" | "summary">
+>;
+
+function setupGaps(gaps: AttentionView["setup_gaps"]): AttentionItem[] {
+  return gaps.map((gap) => ({
+    kind: "setup_gaps",
+    key: `setup_gaps:${gap}`,
+    status: null,
+    ...SETUP_GAPS[gap],
+  }));
 }
 
 function scanWaiting(scan: AttentionView["scan_waiting"]): AttentionItem[] {
@@ -326,6 +380,7 @@ type Condition<V> =
 const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> } = {
   clients_not_answering: { place: "needs_you", rows: clientsNotAnswering },
   root_folders_unusable: { place: "needs_you", rows: rootFoldersUnusable },
+  setup_gaps: { place: "needs_you", rows: setupGaps },
   scan_waiting: { place: "needs_you", rows: scanWaiting },
   source_sitting_out: { place: "needs_you", rows: sourceSittingOut },
   review_pending: { place: "needs_you", rows: reviewPending },
@@ -347,7 +402,7 @@ function lineOf<K extends AttentionKind>(kind: K, attention: AttentionView): Lib
   return line ? [line] : [];
 }
 
-/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed client, root folder and source). */
+/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed client, root folder, setup gap and source). */
 export function needsYou(home: HomeView): AttentionItem[] {
   return ATTENTION_ORDER.flatMap((kind) => rowsOf(kind, home.attention));
 }
