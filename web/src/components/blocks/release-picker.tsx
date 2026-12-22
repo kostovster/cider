@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox, Package, Settings, TriangleAlert, X } from "lucide-react";
 import { Link } from "react-router";
 
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, isConflict } from "@/lib/api";
 import type {
   GrabAlbumRequest,
   GrabSeriesRequest,
@@ -63,8 +63,6 @@ const PHONE_ACTION = "h-11 px-4 py-0 text-body-m font-medium";
 const GRABBING = "Grabbing…";
 const GRABBED = "Grabbed";
 const INTERNAL_ERROR = 500;
-// The one refusal a grab route answers 409: the copy is already downloading for the title.
-const CONFLICT = 409;
 
 function targetQueryKey(target: ReleaseTarget): readonly unknown[] {
   switch (target.kind) {
@@ -78,6 +76,8 @@ function targetQueryKey(target: ReleaseTarget): readonly unknown[] {
       return queryKeys.releasePicker.episode(target.seriesId, target.episodeId);
     case "album":
       return queryKeys.releasePicker.album(target.artistId, target.albumId);
+    default:
+      return unreachable(target, `Unknown release target: ${JSON.stringify(target)}`);
   }
 }
 
@@ -93,6 +93,8 @@ function runSearch(target: ReleaseTarget): Promise<ReleaseSearchView> {
       return api.searchEpisode(target.seriesId, target.episodeId);
     case "album":
       return api.searchAlbum(target.artistId, target.albumId);
+    default:
+      return unreachable(target, `Unknown release target: ${JSON.stringify(target)}`);
   }
 }
 
@@ -213,6 +215,8 @@ function targetLabel(target: ReleaseTarget): string {
       return "this episode";
     case "album":
       return "this album";
+    default:
+      return unreachable(target, `Unknown release target: ${JSON.stringify(target)}`);
   }
 }
 
@@ -560,9 +564,8 @@ function ReleaseItem({
   );
 }
 
-function isAlreadyDownloading(error: unknown): boolean {
-  return error instanceof ApiError && error.status === CONFLICT;
-}
+// The one refusal a grab route answers 409.
+const isAlreadyDownloading = isConflict;
 
 // A row stays Grabbed until the search answers again after its grab ended, while a grab still
 // running survives any re-read: the row is never remounted for one.
@@ -594,8 +597,8 @@ function useGrab({
     onSuccess: () => {
       setDoneFor(shownAnswer.current);
       notifyDownload(`Downloading ${subject}`);
+      // Neither re-read rejects; a failed one shows in that query's own error state.
       void invalidateLibrary(queryClient, TITLE_LIBRARY[target.kind]);
-      // invalidateQueries never rejects; a failed refetch shows in that query's own error state.
       void queryClient.invalidateQueries({ queryKey: queryKeys.queue() });
     },
   });

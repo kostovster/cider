@@ -22,6 +22,7 @@ export function useGetAlbum() {
     mutationFn: ({ artistId, releaseGroup }: HeldArtistAlbum) =>
       api.addArtistAlbum(artistId, { release_group_mb_id: releaseGroup }),
     onSuccess: (album) => {
+      // Never rejects: a failed re-read shows in that query's own error state.
       void invalidateLibrary(queryClient, "music");
       toast.success(albumAddedNotice(album));
     },

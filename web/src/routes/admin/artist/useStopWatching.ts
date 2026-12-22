@@ -12,6 +12,8 @@ import { invalidateLibrary } from "@/lib/ws";
  */
 export function useStopWatching(artistId: number) {
   const queryClient = useQueryClient();
+  // Never rejects: a failed re-read shows in that query's own error state.
+  const reread = () => void invalidateLibrary(queryClient, "music");
   const watchAgain = async (albumIds: number[]) => {
     const { failed } = await runBulk({
       ids: albumIds,
@@ -22,7 +24,7 @@ export function useStopWatching(artistId: number) {
     if (failed.length > 0) {
       toast.error(`Couldn't watch ${failed.length} of ${albumCountLabel(albumIds.length)} again.`);
     }
-    void invalidateLibrary(queryClient, "music");
+    reread();
   };
   return useMutation({
     mutationFn: async () => {
@@ -33,7 +35,7 @@ export function useStopWatching(artistId: number) {
       return watched;
     },
     onSuccess: (watched) => {
-      void invalidateLibrary(queryClient, "music");
+      reread();
       toast(`Stopped watching ${albumCountLabel(watched.length)}`, {
         // Fire-and-forget is safe: watchAgain reports every failure.
         action: { label: "Undo", onClick: () => void watchAgain(watched) },

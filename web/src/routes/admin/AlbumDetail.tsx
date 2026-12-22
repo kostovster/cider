@@ -296,6 +296,7 @@ function AlbumMenu({
 function useAlbumMutations(detail: AlbumDetailView) {
   const album = detail.album;
   const queryClient = useQueryClient();
+  // Never rejects: a failed re-read shows in that query's own error state.
   const reread = () => void invalidateLibrary(queryClient, "music");
   const search = useSearchMissing({ kind: "album", id: album.id, title: album.title });
   const getAlbum = useGetAlbum();
@@ -423,6 +424,7 @@ function AlbumActionRow({
         {...(phone && offersMonitor ? { onMonitor: handleMonitor } : {})}
         onRefresh={() => refresh.mutate()}
         refreshing={refresh.isPending}
+        // handleDelete settles its own failures in the delete dialog.
         onDelete={() => void handleDelete()}
       />
     </>

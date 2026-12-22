@@ -1,8 +1,7 @@
 import type { LibraryHitView } from "@/lib/api";
 import { byMatch, nameQuery } from "@/lib/names";
 
-/** The group that stands first in the palette, its first row the one Enter runs. */
-export type LeadingGroup = "library" | "actions" | "settings" | "provider";
+type LeadingGroup = "library" | "actions" | "settings" | "provider";
 
 interface Leaders {
   readonly library: Pick<LibraryHitView, "match" | "held"> | undefined;

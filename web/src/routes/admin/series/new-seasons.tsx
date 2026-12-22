@@ -22,6 +22,7 @@ export function NewSeasonsCard({
   const queryClient = useQueryClient();
   const toggle = useMutation({
     mutationFn: (monitored: boolean) => api.setNewSeasonsMonitored(seriesId, monitored),
+    // Never rejects: a failed re-read shows in that query's own error state.
     onSuccess: () => void invalidateLibrary(queryClient, "tv"),
   });
   const { monitored } = newSeasons;

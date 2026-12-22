@@ -124,7 +124,6 @@ function DayHeading({ day, now, layout }: { day: Date; now: Date; layout: Layout
   );
 }
 
-// How far each row's download is, for the rows whose pages and lists say it too.
 function useRowProgress(): (row: UpcomingRow) => number | null {
   const { items } = useQueueContext();
   const movies = downloadProgressByMovie(items ?? []);

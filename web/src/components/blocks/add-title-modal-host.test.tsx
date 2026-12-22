@@ -41,7 +41,8 @@ describe("AddTitleModalHost", () => {
     act(() => useUiStore.getState().openAddPick({ kind: "series", candidate: SEVERANCE }));
 
     expect(await screen.findByRole("dialog", { name: "Severance" })).toBeInTheDocument();
-    expect(await screen.findByText("Series · 2022 · TMDB")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Add series" })).toBeInTheDocument();
+    expect(screen.getByText("Series · 2022 · TMDB")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox")).toBeNull();
   });
 

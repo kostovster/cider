@@ -68,7 +68,7 @@ function AdminTabBar() {
 }
 
 /**
- * The signed-in operator's layout:the sidebar from `lg` (1024 px), the phone tab
+ * The signed-in operator's layout: the sidebar from `lg` (1024 px), the phone tab
  * bar below it, hidden on a task screen.
  */
 export function AdminShell() {

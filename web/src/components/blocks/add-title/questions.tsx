@@ -19,7 +19,7 @@ import { errorMessage, type RootFolderView } from "@/lib/api";
 import { ignoreHeldEnter } from "@/lib/heldEnter";
 import { profileWantsLabel } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
-import { cn } from "@/lib/utils";
+import { cn, unreachable } from "@/lib/utils";
 import {
   answersSchema,
   currentAnswers,
@@ -77,11 +77,16 @@ export function QuestionsStep({ pick, phone, onBack, onLeave }: QuestionsStepPro
     enabled: pick.kind === "artist",
   });
   const error = rootFolders.error ?? profiles.error ?? metadataProfiles.error;
-  const title = pickTitle(pick);
+  const heading = (
+    <>
+      <DialogTitle className="sr-only">{pickTitle(pick)}</DialogTitle>
+      <DialogDescription className="sr-only">{pickMeta(pick)}</DialogDescription>
+    </>
+  );
   if (error !== null) {
     return (
       <div className="p-6">
-        <DialogTitle className="sr-only">{title}</DialogTitle>
+        {heading}
         <ErrorState
           message={errorMessage(error, "Couldn't load the settings.")}
           onRetry={() => {
@@ -100,7 +105,7 @@ export function QuestionsStep({ pick, phone, onBack, onLeave }: QuestionsStepPro
   if (!rootFolders.data || !profiles.data || (pick.kind === "artist" && !metadataProfiles.data)) {
     return (
       <div className="flex flex-col gap-4 p-6" aria-busy>
-        <DialogTitle className="sr-only">{title}</DialogTitle>
+        {heading}
         <Skeleton className="h-21 w-full rounded-md" />
         <Skeleton className="h-9 w-full rounded-md" />
       </div>
@@ -199,7 +204,7 @@ function PickHeader({
           thumb.shape === "poster" ? "h-21 w-14" : "size-14",
           thumb.shape === "round" && "rounded-full",
         )}
-        glyphClassName="size-[40%]"
+        glyphClassName="size-2/5"
       />
       <div className="min-w-0 flex-1">
         <DialogTitle className="text-section">{pickTitle(pick)}</DialogTitle>
@@ -386,6 +391,8 @@ function selectOf(question: Exclude<Question, "seasons">, lists: AddLists, chose
         hint: null,
         mono: false,
       };
+    default:
+      return unreachable(question, `Unknown question: ${String(question)}`);
   }
 }
 

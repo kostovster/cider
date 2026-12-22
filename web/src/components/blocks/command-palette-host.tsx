@@ -1,12 +1,3 @@
-/**
- * Lazy boundary for the ⌘K palette: the `cmdk`
- * dep + the palette body live in a separate chunk, loaded once the page is idle
- * or when the palette opens, whichever comes first.
- *
- * Once loaded, `CommandPalette` stays mounted (its inner Dialog owns the
- * open/close + exit transition); unmounting on close would cut the close
- * animation and re-pay the chunk cost on every re-open.
- */
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import { reloadIfRestarted } from "@/lib/restart";
@@ -60,9 +51,11 @@ export function CommandPaletteHost() {
       }
       setMounted(true);
     };
+    // loadAhead catches its own failure.
     return onceIdle(() => void loadAhead());
   }, []);
 
+  // Mounted once and for good: an unmount on close would cut the dialog's exit short.
   if (!mounted) {
     return null;
   }

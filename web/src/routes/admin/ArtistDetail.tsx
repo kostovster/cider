@@ -193,6 +193,7 @@ function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
             Get all studio albums ({formatCount(lacking)} more)
           </DropdownMenuItem>
         ) : null}
+        {/* handleDelete settles its own failures in the delete dialog. */}
         <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
           <Trash2 />
           Delete artist

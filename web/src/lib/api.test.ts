@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 
 import { loginRateLimited } from "@/test/fixtures";
 import { server } from "@/test/server";
-import { api, ApiError, errorMessage, isLibraryOff, isNotFound } from "@/lib/api";
+import { api, ApiError, errorMessage, isConflict, isLibraryOff, isNotFound } from "@/lib/api";
 
 // Every request rides `credentials: "include"` (cookie auth) and every MUTATION echoes the session-bound CSRF token from the `cider_csrf` cookie in `X-CSRF-Token`.
 function stubCsrfCookie(value: string): void {
@@ -91,6 +91,14 @@ describe("isNotFound", () => {
     expect(isNotFound(new ApiError(500, "internal", "boom"))).toBe(false);
     expect(isNotFound(new Error("network down"))).toBe(false);
     expect(isNotFound(null)).toBe(false);
+  });
+});
+
+describe("isConflict", () => {
+  it("is true only for an ApiError carrying a 409", () => {
+    expect(isConflict(new ApiError(409, "conflict", "already there"))).toBe(true);
+    expect(isConflict(new ApiError(404, "not_found", "gone"))).toBe(false);
+    expect(isConflict(new Error("network down"))).toBe(false);
   });
 });
 

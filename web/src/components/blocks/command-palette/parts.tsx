@@ -27,7 +27,7 @@ function Thumb({ url, kind }: { url: string | null; kind: PickKind }) {
             : "size-10",
         thumb.shape === "round" && "rounded-full",
       )}
-      glyphClassName="size-[40%]"
+      glyphClassName="size-2/5"
     />
   );
 }

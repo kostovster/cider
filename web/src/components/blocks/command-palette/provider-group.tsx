@@ -39,7 +39,6 @@ function pickRow(pick: AddPick): { title: string; caption: string; imageUrl: str
     : { title: candidate.name, caption: caption(word, candidate.disambiguation), imageUrl: null };
 }
 
-// It opens the title the library has, else adds it, or hands it to the Add dialog to ask.
 function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
   const navigate = useNavigate();
   const openAddPick = useUiStore((s) => s.openAddPick);
@@ -78,7 +77,6 @@ function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
   );
 }
 
-// How many titles a group shows until all are asked for, and the row that asks.
 interface Fold {
   readonly shown: number;
   readonly value: string;

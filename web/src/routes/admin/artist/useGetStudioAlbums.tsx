@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { api, ApiError, type ArtistView } from "@/lib/api";
+import { api, isConflict, type ArtistView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
@@ -52,7 +52,7 @@ export function useGetStudioAlbums({ id, name }: Pick<ArtistView, "id" | "name">
           got = (await api.getStudioAlbums(id, { albums: lacking })).albums;
           return undefined;
         } catch (error) {
-          if (!(error instanceof ApiError && error.status === 409)) {
+          if (!isConflict(error)) {
             throw error;
           }
           const now = await readLacking();
@@ -89,6 +89,7 @@ export function useGetStudioAlbums({ id, name }: Pick<ArtistView, "id" | "name">
       if (got === null) {
         return;
       }
+      // Never rejects: a failed re-read shows in that query's own error state.
       void invalidateLibrary(queryClient, "music");
       if (got === 0) {
         toast(`Nothing left to get by ${name}`);

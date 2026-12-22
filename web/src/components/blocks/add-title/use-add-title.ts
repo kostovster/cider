@@ -4,7 +4,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { toast } from "sonner";
 
 import { addQuestions, albumOf, obstacleTo, pickKey, pickTitle } from "@/lib/addTitle";
-import { ApiError, errorMessage } from "@/lib/api";
+import { errorMessage, isConflict } from "@/lib/api";
 import { TITLE_LIBRARY } from "@/lib/libraryMedia";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
@@ -20,18 +20,12 @@ import {
 } from "@/components/blocks/add-title/send-add";
 import type { AddPick } from "@/store/add-title";
 
-const CONFLICT = 409;
-
 type Outcome =
   | { readonly kind: "asks" }
   | ({ readonly kind: "added" } & Added)
   // Its own request has said so in a notice.
   | { readonly kind: "got"; readonly place: LibraryPlace }
   | Held;
-
-function isConflict(error: unknown): boolean {
-  return error instanceof ApiError && error.status === CONFLICT;
-}
 
 function refusalMessage(pick: AddPick, error: unknown): string {
   // The server names the album by its MusicBrainz id alone.
@@ -104,6 +98,7 @@ export function useAddTitle(
         }
         return;
       }
+      // Never rejects: a failed re-read shows in that query's own error state.
       void invalidateLibrary(queryClient, TITLE_LIBRARY[pick.kind]);
       markInLibrary(queryClient, pick, outcome.place);
       if (outcome.kind === "added") {

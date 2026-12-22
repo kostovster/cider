@@ -34,7 +34,7 @@ export function SearchStep({
   kind: AddTitleKind;
   phone: boolean;
   typed: string;
-  /** The words searched for, behind `typed` while he types. */
+  /** The words searched for, behind `typed` while the operator types. */
   words: string;
   onType: (typed: string) => void;
   onEnter: () => void;

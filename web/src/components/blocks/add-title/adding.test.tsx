@@ -394,10 +394,10 @@ describe("what an add asks", () => {
     openPick({ kind: "movie", candidate: DUNE });
 
     const dialog = await screen.findByRole("dialog", { name: "Dune: Part Two" });
-    expect(await within(dialog).findByText("Movie · 2024 · TMDB")).toBeInTheDocument();
-    expect(within(dialog).getByRole("combobox", { name: "Quality profile" })).toHaveTextContent(
-      "HD English",
-    );
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Quality profile" }),
+    ).toHaveTextContent("HD English");
+    expect(within(dialog).getByText("Movie · 2024 · TMDB")).toBeInTheDocument();
     expect(within(dialog).getByText("Wants WEB-DL 1080p in English")).toBeInTheDocument();
     expect(within(dialog).queryByRole("combobox", { name: "Root folder" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /Back to results/ })).toBeNull();
@@ -531,6 +531,7 @@ describe("what an add asks", () => {
     openPick({ kind: "movie", candidate: DUNE });
 
     expect(await screen.findByText("The library is locked.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Movie · 2024 · TMDB");
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", { name: "Add movie" })).toBeEnabled();

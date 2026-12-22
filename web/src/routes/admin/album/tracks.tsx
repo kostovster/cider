@@ -219,6 +219,7 @@ function TrackTable({ detail, discs, folder, onFindReleases }: TrackTableProps) 
                   row={row}
                   detail={detail}
                   onFindReleases={onFindReleases}
+                  // handleDelete settles its own failures in the delete dialog.
                   onDelete={(file) => void handleDelete(file)}
                 />
               ))}

@@ -23,7 +23,6 @@ export const KIND_COPY: Readonly<Record<AddTitleKind, KindCopy>> = {
   },
 };
 
-/** The Add button's words for each kind of pick. */
 export const ADD_LABEL: Readonly<Record<PickKind, string>> = {
   movie: "Add movie",
   series: "Add series",
@@ -53,7 +52,6 @@ export function resultLine(pick: AddPick): string {
     : artistLine(candidate);
 }
 
-/** The year beside a pick's name. */
 export function pickYear({ candidate }: AddPick): number | null {
   return "year" in candidate ? (candidate.year ?? null) : null;
 }
