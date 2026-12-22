@@ -2939,10 +2939,7 @@ impl<'a> SearchService<'a> {
             .collect();
         // A refused address is the operator's configuration, whichever client else is silent.
         failures.sort_by_key(|error| !matches!(error, SearchServiceError::EgressBlocked(_)));
-        match failures.into_iter().next() {
-            Some(error) => Err(error),
-            None => Ok(items),
-        }
+        failures.into_iter().next().map_or(Ok(items), Err)
     }
 
     /// Every enabled download client's queue, lowest id first, read past the
