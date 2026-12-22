@@ -23,6 +23,7 @@ use cider_import::tv::{SeriesGrab, TvImportOutcome, TvImportPipeline};
 use cider_import::{AdoptionLock, ImportError};
 use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
 use cider_metadata::{Freshness, SeriesMetadataProviderCore, SeriesMetadataProviderExt as _};
+use cider_requests::SeriesListing;
 use cider_storage::{EpisodeFailure, GrabRecord, Storage, StorageError};
 
 use cider_core::MediaType;
@@ -90,27 +91,28 @@ impl TvCollaborators {
         }
     }
 
-    /// The series [`TargetSummary`] for `tvdb_id`, `None` when the provider
-    /// cleanly reports no such series, or an error when the lookup itself failed.
+    /// The [`SeriesListing`] for `tvdb_id`, `None` when the provider cleanly
+    /// reports no such series, or an error when the lookup itself failed.
     ///
     /// # Errors
     /// Returns the [`MetadataError`](cider_metadata::MetadataError) the provider
     /// surfaces on a non-`NotFound` failure.
-    ///
-    /// [`TargetSummary`]: cider_core::TargetSummary
-    pub async fn series_summary(
+    pub async fn series_listing(
         &self,
         tvdb_id: cider_core::TvdbId,
-    ) -> Result<Option<cider_core::TargetSummary>, cider_metadata::MetadataError> {
+    ) -> Result<Option<SeriesListing>, cider_metadata::MetadataError> {
         match self
             .series
             .get_series_full(tvdb_id, Freshness::Cached)
             .await
         {
-            Ok(full) => Ok(Some(cider_core::TargetSummary {
-                title: full.detail.title,
-                year: full.detail.year,
-                poster_url: full.detail.poster_url.map(|url| url.to_string()),
+            Ok(full) => Ok(Some(SeriesListing {
+                seasons: full.season_numbers(),
+                summary: cider_core::TargetSummary {
+                    title: full.detail.title,
+                    year: full.detail.year,
+                    poster_url: full.detail.poster_url.map(|url| url.to_string()),
+                },
             })),
             Err(cider_metadata::MetadataError::NotFound) => Ok(None),
             Err(err) => Err(err),

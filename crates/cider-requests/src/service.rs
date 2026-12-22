@@ -4,14 +4,14 @@
 //! orchestrators `cider-import` / `cider-search`; the composition root wires
 //! thin adapters over their real services to the ports.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use jiff::Timestamp;
 
 use cider_common::redact;
 use cider_core::{
-    GrabTargetKind, Request, RequestStatus, RequestTarget, SeasonDelivery, SeasonPartial,
-    TargetSummary, TmdbId, TvdbId,
+    GrabTargetKind, Request, RequestStatus, RequestTarget, SeasonDelivery, SeasonPartial, TmdbId,
+    TvdbId,
 };
 use cider_events::{
     Event, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher, RequestApproved,
@@ -25,7 +25,7 @@ use cider_storage::{Storage, StorageError};
 use crate::delivery::SeriesRequestDelivery;
 use crate::eligibility::Eligibility;
 use crate::error::RequestError;
-use crate::ports::{RequestLibrary, RequestMetadata};
+use crate::ports::{LibraryError, RequestLibrary, RequestMetadata, SeriesListing};
 
 /// Who decided a request — the actor behind an approve / decline, never taken
 /// from request input.
@@ -132,6 +132,8 @@ impl<'a> RequestService<'a> {
     /// # Errors
     /// - [`RequestError::UnknownTarget`] when the target does not exist.
     /// - [`RequestError::NotRequestable`] when its eligibility refuses the ask.
+    /// - [`LibraryError::SeasonNotListed`] when it names a season that neither
+    ///   the metadata provider nor the library lists; nothing is stored then.
     /// - [`RequestError::Metadata`] / [`RequestError::Storage`] /
     ///   [`RequestError::Library`] on a collaborator failure.
     pub async fn create_request(
@@ -142,13 +144,19 @@ impl<'a> RequestService<'a> {
         downloading: &HashMap<(GrabTargetKind, i64), f32>,
         now: Timestamp,
     ) -> Result<Request, RequestError> {
-        let summary = self.require_target_summary(target).await?;
-        if !Eligibility::read(self.storage, target, downloading, now)
-            .await?
-            .admits(partial.as_ref())
-        {
+        let listing = self.require_listed_target(target).await?;
+        let eligibility = Eligibility::read(self.storage, target, downloading, now).await?;
+        if !eligibility.admits(partial.as_ref()) {
             return Err(RequestError::NotRequestable);
         }
+        if let Some(number) = partial.as_ref().and_then(|asked| {
+            asked.season_numbers.iter().copied().find(|number| {
+                !listing.seasons.contains(number) && eligibility.season_episodes(*number).is_none()
+            })
+        }) {
+            return Err(LibraryError::SeasonNotListed { number }.into());
+        }
+        let summary = listing.summary;
         let created = self
             .storage
             .requests()
@@ -447,24 +455,28 @@ impl<'a> RequestService<'a> {
         reconcile
     }
 
-    async fn require_target_summary(
+    // A movie lists no season.
+    async fn require_listed_target(
         &self,
         target: RequestTarget,
-    ) -> Result<TargetSummary, RequestError> {
+    ) -> Result<SeriesListing, RequestError> {
         let kind = target.kind();
         match target {
-            RequestTarget::Movie { tmdb_id } => {
-                self.metadata
-                    .movie_summary(tmdb_id)
-                    .await?
-                    .ok_or(RequestError::UnknownTarget {
-                        kind,
-                        id: tmdb_id.get(),
-                    })
-            }
+            RequestTarget::Movie { tmdb_id } => self
+                .metadata
+                .movie_summary(tmdb_id)
+                .await?
+                .map(|summary| SeriesListing {
+                    summary,
+                    seasons: BTreeSet::new(),
+                })
+                .ok_or(RequestError::UnknownTarget {
+                    kind,
+                    id: tmdb_id.get(),
+                }),
             RequestTarget::Series { tvdb_id, .. } => self
                 .metadata
-                .series_summary(tvdb_id)
+                .series_listing(tvdb_id)
                 .await?
                 .ok_or(RequestError::UnknownTarget {
                     kind,
@@ -676,7 +688,8 @@ mod test {
 
     use crate::error::RequestError;
     use crate::ports::{
-        LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, TitleHold,
+        LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing,
+        TitleHold,
     };
 
     fn auto_approved() -> UserUpdate {
@@ -741,14 +754,17 @@ mod test {
             }
             Ok(Some(self.summary.clone()))
         }
-        async fn series_summary(
+        async fn series_listing(
             &self,
             tvdb_id: TvdbId,
-        ) -> Result<Option<TargetSummary>, MetadataLookupError> {
+        ) -> Result<Option<SeriesListing>, MetadataLookupError> {
             if self.absent_tvdb == Some(tvdb_id) {
                 return Ok(None);
             }
-            Ok(Some(self.summary.clone()))
+            Ok(Some(SeriesListing {
+                summary: self.summary.clone(),
+                seasons: (0..=5).collect(),
+            }))
         }
     }
 
@@ -2426,6 +2442,48 @@ mod test {
             .await
             .expect_err("season 1 is locked on the title page");
         assert!(matches!(err, RequestError::NotRequestable), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn an_ask_for_a_season_nobody_lists_is_refused_and_stores_nothing() {
+        let fx = Fixture::new().await;
+        let user = fx.user(1, false).await;
+        // The library may list a season its provider dropped since.
+        let series_id = fx.rows.series(tvdb()).await;
+        fx.storage
+            .seasons()
+            .create(&NewSeason {
+                series_id,
+                number: 8,
+                monitored: false,
+            })
+            .await
+            .expect("season");
+        let ask = async |season: u16| {
+            fx.service()
+                .create_request(
+                    user,
+                    series_target(),
+                    Some(SeasonPartial {
+                        season_numbers: BTreeSet::from([season]),
+                    }),
+                    &no_downloads(),
+                    at(100),
+                )
+                .await
+        };
+
+        let refused = ask(99).await.expect_err("no season 99");
+        let stored = fx.storage.requests().history(user, 5).await.expect("none");
+        ask(8).await.expect("the library lists season 8");
+
+        assert!(
+            matches!(
+                refused,
+                RequestError::Library(LibraryError::SeasonNotListed { number: 99 })
+            ) && stored.is_empty(),
+            "got {refused:?} with {stored:?}",
+        );
     }
 
     #[tokio::test]

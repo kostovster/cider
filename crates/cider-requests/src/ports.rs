@@ -7,6 +7,8 @@
 //! it needs, and the composition root (`apps/ciderd`) wires a thin adapter
 //! over the real movie / series services to each.
 
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use cider_core::{RequestTarget, SeasonPartial, TargetSummary, TmdbId, TvdbId};
 use cider_storage::StorageError;
@@ -15,7 +17,7 @@ use cider_storage::repo::ApprovedTitle;
 /// Why a metadata-existence lookup could not run.
 ///
 /// A provider that runs cleanly and reports the target absent is **not** an
-/// error — [`RequestMetadata::movie_summary`] / [`RequestMetadata::series_summary`]
+/// error — [`RequestMetadata::movie_summary`] / [`RequestMetadata::series_listing`]
 /// return `Ok(None)` for that, which the service turns into
 /// [`RequestError::UnknownTarget`](crate::RequestError::UnknownTarget).
 #[derive(Debug, thiserror::Error)]
@@ -81,15 +83,23 @@ pub trait RequestMetadata: Send + Sync {
         tmdb_id: TmdbId,
     ) -> Result<Option<TargetSummary>, MetadataLookupError>;
 
-    /// The [`TargetSummary`] of the series with `tvdb_id`, or `None` if no such
+    /// The [`SeriesListing`] of the series with `tvdb_id`, or `None` if no such
     /// series exists.
     ///
     /// # Errors
     /// Returns [`MetadataLookupError`] when the provider lookup fails.
-    async fn series_summary(
+    async fn series_listing(
         &self,
         tvdb_id: TvdbId,
-    ) -> Result<Option<TargetSummary>, MetadataLookupError>;
+    ) -> Result<Option<SeriesListing>, MetadataLookupError>;
+}
+
+/// A series as its metadata provider lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesListing {
+    pub summary: TargetSummary,
+    /// The seasons it lists an episode of.
+    pub seasons: BTreeSet<u16>,
 }
 
 /// Keeps a title as it is for the library's own work: while it lives, no
