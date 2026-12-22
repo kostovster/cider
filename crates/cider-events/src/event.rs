@@ -50,7 +50,7 @@ pub const TYPE_REQUEST_COMPLETED: &str = "cider.request.completed.v1";
 /// Emitted once per cleanup firing, in report-only and execute mode alike, so
 /// the run is auditable even when the movie rows it removed (and their cascaded
 /// history) are gone. Carries the per-item actions, the skip count, and a
-/// `reason` when the sweep aborted before planning.
+/// `reason` when the run stopped with nothing planned.
 pub const TYPE_MEDIA_CLEANED: &str = "cider.media.cleaned.v1";
 
 /// The imported / upgraded file's identity carried on media events.
@@ -497,7 +497,7 @@ pub struct CleanedEpisode {
 /// `mode` is `report` (planned only, nothing touched) or `execute`. `skipped`
 /// counts eligible watch groups that could not be safely resolved to a library
 /// item (ambiguous or missing match — the safe-fail path). `reason` is set
-/// when the sweep aborted before planning (e.g. Plex unreachable); an aborted
+/// when the run stopped with nothing planned (e.g. Plex unreachable); such a
 /// run still emits, so a missing event never reads as "nothing was eligible".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct MediaCleaned {
@@ -511,7 +511,8 @@ pub struct MediaCleaned {
     pub episodes: Vec<CleanedEpisode>,
     /// Eligible watch groups skipped because they did not resolve safely.
     pub skipped: u32,
-    /// Failure cause when the sweep aborted before planning, else `None`.
+    /// Why the run stopped with nothing planned, as one sentence for the
+    /// operator, else `None`.
     pub reason: Option<String>,
 }
 
