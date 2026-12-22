@@ -126,7 +126,7 @@ use crate::user_routes::{
 };
 
 use crate::openapi::OPENAPI_JSON;
-use crate::plex_links::PlexLinks;
+use crate::plex_links::{self, PlexLinks};
 use crate::ready::ready_handler;
 use crate::spa::spa_handler;
 use crate::version::version_handler;
@@ -205,6 +205,7 @@ const ROUTE_MOVIE_SEARCH_MISSING: &str = "/api/movies/{id}/search-missing";
 const ROUTE_MOVIE_GRAB: &str = "/api/movies/{id}/grab";
 const ROUTE_MOVIE_FILES: &str = "/api/movies/{id}/files";
 const ROUTE_MOVIE_FILE_BY_ID: &str = "/api/movies/{id}/files/{file_id}";
+const ROUTE_MOVIE_PLEX_LINK: &str = "/api/movies/{id}/plex-link";
 
 const ROUTE_SERIES: &str = "/api/series";
 const ROUTE_SERIES_LOOKUP: &str = "/api/series/lookup";
@@ -227,6 +228,7 @@ const ROUTE_SERIES_EPISODE_GRAB: &str = "/api/series/{id}/episodes/{episode_id}/
 const ROUTE_SERIES_HISTORY: &str = "/api/series/{id}/history";
 const ROUTE_SERIES_REFRESH: &str = "/api/series/{id}/refresh";
 const ROUTE_SERIES_ALIASES: &str = "/api/series/{id}/aliases";
+const ROUTE_SERIES_PLEX_LINK: &str = "/api/series/{id}/plex-link";
 const ROUTE_CALENDAR: &str = "/api/calendar";
 // Public iCal feed — mounted on the OUTER router (token-authed via `?token=`), not under the api-key layer, since calendar apps cannot send `X-API-Key`.
 const ROUTE_CALENDAR_ICS: &str = "/api/calendar.ics";
@@ -246,6 +248,7 @@ const ROUTE_ARTIST_ALBUM: &str = "/api/artists/{id}/albums/{album_id}";
 const ROUTE_ARTIST_ALBUM_TRACK: &str = "/api/artists/{id}/albums/{album_id}/tracks/{track_id}";
 const ROUTE_ARTIST_ALBUM_SEARCH: &str = "/api/artists/{id}/albums/{album_id}/search";
 const ROUTE_ARTIST_ALBUM_GRAB: &str = "/api/artists/{id}/albums/{album_id}/grab";
+const ROUTE_ARTIST_PLEX_LINK: &str = "/api/artists/{id}/plex-link";
 const ROUTE_ALBUMS: &str = "/api/albums";
 const ROUTE_ALBUM_LOOKUP: &str = "/api/albums/lookup";
 const ROUTE_ALBUMS_SEARCH_MISSING: &str = "/api/albums/search-missing";
@@ -257,6 +260,7 @@ const ROUTE_ALBUM_MANUAL_IMPORT: &str = "/api/albums/{id}/manual-import";
 const ROUTE_ALBUM_MANUAL_IMPORT_DOWNLOAD: &str = "/api/albums/{id}/manual-import/{grab_id}";
 const ROUTE_ALBUM_FILES: &str = "/api/albums/{album_id}/files";
 const ROUTE_ALBUM_FILE_BY_ID: &str = "/api/albums/{album_id}/files/{file_id}";
+const ROUTE_ALBUM_PLEX_LINK: &str = "/api/albums/{id}/plex-link";
 const ROUTE_METADATA_PROFILES: &str = "/api/metadata-profiles";
 const ROUTE_METADATA_PROFILE_BY_ID: &str = "/api/metadata-profiles/{id}";
 
@@ -647,6 +651,7 @@ fn operator_routes() -> OperatorRoutes {
             ROUTE_MOVIE_FILE_BY_ID,
             axum::routing::delete(delete_movie_file),
         )
+        .route(ROUTE_MOVIE_PLEX_LINK, get(plex_links::movie_plex_link))
         .route(ROUTE_FS_BROWSE, get(browse))
         .route(
             ROUTE_ROOT_FOLDERS,
@@ -720,6 +725,7 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_SERIES_HISTORY, get(series_history))
         .route(ROUTE_SERIES_REFRESH, post(refresh_series))
         .route(ROUTE_SERIES_ALIASES, axum::routing::put(set_series_aliases))
+        .route(ROUTE_SERIES_PLEX_LINK, get(plex_links::series_plex_link))
         .route(ROUTE_CALENDAR, get(calendar))
         .route(
             ROUTE_CALENDAR_TOKENS,
@@ -750,6 +756,7 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_ARTIST_ALBUM_TRACK, patch(set_track_monitored))
         .route(ROUTE_ARTIST_ALBUM_SEARCH, post(search_album))
         .route(ROUTE_ARTIST_ALBUM_GRAB, post(grab_album))
+        .route(ROUTE_ARTIST_PLEX_LINK, get(plex_links::artist_plex_link))
         .route(ROUTE_ALBUMS, get(list_albums))
         .route(ROUTE_ALBUM_LOOKUP, get(lookup_albums))
         .route(
@@ -770,6 +777,7 @@ fn operator_routes() -> OperatorRoutes {
             ROUTE_ALBUM_FILE_BY_ID,
             axum::routing::delete(delete_album_file),
         )
+        .route(ROUTE_ALBUM_PLEX_LINK, get(plex_links::album_plex_link))
         .route(
             ROUTE_METADATA_PROFILES,
             get(list_metadata_profiles).post(create_metadata_profile),

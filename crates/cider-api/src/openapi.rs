@@ -87,6 +87,7 @@ impl Modify for SecurityAddon {
         crate::movie_routes::handlers::delete_movie,
         crate::movie_routes::handlers::movie_history,
         crate::acquisition_routes::movie::movie_acquisition,
+        crate::plex_links::movie_plex_link,
         crate::movie_routes::handlers::refresh_movie,
         crate::movie_routes::handlers::search_movie,
         crate::movie_routes::handlers::search_movie_missing,
@@ -187,6 +188,7 @@ pub struct ApiDoc;
         crate::series_routes::handlers::grab_episode,
         crate::series_routes::handlers::series_history,
         crate::series_routes::handlers::refresh_series,
+        crate::plex_links::series_plex_link,
         crate::series_routes::handlers::calendar,
         // The public `GET /api/calendar.ics` feed is intentionally NOT listed: it
         // is a non-JSON (`text/calendar`) endpoint authenticated by a
@@ -231,6 +233,8 @@ pub struct SeriesApiDoc;
     crate::music_routes::search_all::search_all_missing,
     crate::music_routes::handlers::grab_album,
     crate::music_routes::handlers::artist_history,
+    crate::plex_links::artist_plex_link,
+    crate::plex_links::album_plex_link,
     crate::music_routes::handlers::list_metadata_profiles,
     crate::music_routes::handlers::create_metadata_profile,
     crate::music_routes::handlers::update_metadata_profile,
@@ -257,6 +261,8 @@ pub struct MusicApiDoc;
     crate::request_routes::browse::browse_series,
     crate::request_routes::browse::browse_movie_detail,
     crate::request_routes::browse::browse_series_detail,
+    crate::plex_links::browse_movie_plex_link,
+    crate::plex_links::browse_series_plex_link,
 ))]
 pub struct RequestApiDoc;
 
