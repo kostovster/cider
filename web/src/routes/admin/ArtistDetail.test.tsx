@@ -224,6 +224,7 @@ function historyLines(): string[][] {
 
 describe("ArtistDetail history", () => {
   it("lists the artist's history, a line per album, kind and day, newest first, each album a link", async () => {
+    stubDesktop();
     serveArtist();
     renderArtist();
 
@@ -255,7 +256,38 @@ describe("ArtistDetail history", () => {
     expect(release?.parentElement).toHaveClass("truncate");
   });
 
+  it("opens the album from a whole history row on the phone", async () => {
+    serveArtist();
+    renderArtist();
+
+    await loaded();
+    const list = screen.getByRole("heading", { level: 2, name: "History" }).parentElement
+      ?.nextElementSibling as HTMLElement;
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((row) => {
+          const link = within(row).getByRole("link");
+          return [link.textContent, link.getAttribute("href"), link === row.firstElementChild];
+        }),
+    ).toEqual(
+      (
+        [
+          ["Take a Look Around (Remixes)", "Imported 4 tracks", 105],
+          ["Take a Look Around (Remixes)", "Grabbed 5 tracks", 105],
+          ["Be Strong", "Imported 24 tracks", 100],
+          ["Be Strong", "Failed 24 tracks", 100],
+        ] as const
+      ).map(([album, event, id], i) => [
+        `${album} ${formatDayMonth(MOCKUP.history[i]?.at ?? "")} ${event}`,
+        `/admin/albums/${id}`,
+        true,
+      ]),
+    );
+  });
+
   it("names what a line's file notes record in words, with no file path", async () => {
+    stubDesktop();
     const at = "2026-11-18T12:00:00Z";
     const line = { album_id: 100, release_title: null, track_count: 3, at };
     serveArtist({
