@@ -25,7 +25,7 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
-use crate::landing::{self, CollisionVerdict, DestinationRecord};
+use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
 use crate::naming::destination_path;
 use crate::place::{self, Destination, TitleFolder};
 use crate::reference;
@@ -103,22 +103,6 @@ fn movie_destination(home: Option<TitleFolder>, scheme: &Path) -> Result<PathBuf
         None if fs::path_within_limit(scheme) => Ok(scheme.to_path_buf()),
         None => Err(landing::too_long(scheme)),
     }
-}
-
-enum AtDestination {
-    Free,
-    // A row an earlier pass recorded for the source and never renamed it onto.
-    Unfinished(MovieFile),
-    // A file the pick replaces, whose name the source takes.
-    ReplacedFile,
-    Collided(Collided),
-}
-
-enum Collided {
-    Settled(ImportOutcome),
-    // An unrecorded file of the source's bytes holds the destination: the one
-    // an earlier pass placed and never recorded.
-    TakeOver,
 }
 
 // A multi-part rip (`…CD1.avi` / `…CD2.avi`) imports only its largest file, so without this the operator sees a successful import and half a film, with nothing in the history saying the other half was abandoned.
@@ -444,25 +428,36 @@ impl<'a> ImportPipeline<'a> {
             pick: pick.as_ref(),
         }
         .weigh();
-        // To a copy cider chose, a taken name is a conflict.
-        let takes_its_name = pick.is_some() && supersession.replaces(&destination);
+        let at_destination = landing::at_destination(
+            unfinished,
+            pick.as_ref(),
+            &supersession,
+            arriving.source,
+            &destination,
+            self.collision(arriving.movie, arriving.source, &destination, arriving.now),
+        )
+        .await?;
         let landing = Landing {
             supersession,
             passed_over: arriving.passed_over,
             grab_id: arriving.grab_id,
             monitors_movie: false,
         };
-        let at_destination = match unfinished {
-            Some(recorded) => AtDestination::Unfinished(recorded),
-            None => {
-                self.at_destination(arriving, &destination, takes_its_name)
-                    .await?
-            }
-        };
         match (at_destination, refusal) {
-            (AtDestination::Unfinished(recorded), _) => {
-                self.finish(arriving, &destination, recorded).await
-            }
+            (AtDestination::Unfinished(recorded), _) => landing::finish(
+                self.storage,
+                MediaType::Movies,
+                arriving.source,
+                &destination,
+                recorded,
+            )
+            .await
+            .map(|file| {
+                Landed::Recorded(Recorded {
+                    file,
+                    previous_quality: None,
+                })
+            }),
             (AtDestination::ReplacedFile, _) => {
                 self.land_over(arriving, &destination, landing).await
             }
@@ -494,49 +489,6 @@ impl<'a> ImportPipeline<'a> {
                 .await
             }
         }
-    }
-
-    async fn at_destination(
-        &self,
-        arriving: &Arriving<'_>,
-        destination: &Path,
-        takes_its_name: bool,
-    ) -> Result<AtDestination, ImportError> {
-        if !fs::exists(destination).await? {
-            Ok(AtDestination::Free)
-        } else if takes_its_name
-            && DestinationRecord::Ours
-                .judge(arriving.source, destination)
-                .await?
-                == CollisionVerdict::Conflict
-        {
-            Ok(AtDestination::ReplacedFile)
-        } else {
-            self.collision(arriving.movie, arriving.source, destination, arriving.now)
-                .await
-                .map(AtDestination::Collided)
-        }
-    }
-
-    // Its record is already written and its rename is all that is left.
-    async fn finish(
-        &self,
-        arriving: &Arriving<'_>,
-        destination: &Path,
-        recorded: MovieFile,
-    ) -> Result<Landed, ImportError> {
-        let file = landing::land_over(
-            self.storage,
-            MediaType::Movies,
-            arriving.source,
-            destination,
-            |_size_bytes| std::future::ready(Ok(recorded)),
-        )
-        .await?;
-        Ok(Landed::Recorded(Recorded {
-            file,
-            previous_quality: None,
-        }))
     }
 
     async fn held_files(&self, movie_id: i64) -> Result<Vec<MovieFile>, ImportError> {
@@ -686,7 +638,7 @@ impl<'a> ImportPipeline<'a> {
         source: &Path,
         destination: &Path,
         now: Timestamp,
-    ) -> Result<Collided, ImportError> {
+    ) -> Result<Collided<ImportOutcome>, ImportError> {
         let path = destination.display().to_string();
         let record = match self.storage.movie_files().by_path(&path).await? {
             Some(file) if file.movie_id == movie.id => DestinationRecord::Ours,

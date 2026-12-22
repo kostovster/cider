@@ -41,7 +41,7 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
-use crate::landing::{self, CollisionVerdict, DestinationRecord};
+use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
 use crate::naming::episode_destination_path;
 use crate::place::Destination;
 use crate::reference;
@@ -481,18 +481,31 @@ impl<'a> TvImportPipeline<'a> {
             pick: pick.as_ref(),
         }
         .weigh();
-        // To a copy cider chose, a taken name is a conflict.
-        let takes_its_name = pick.is_some() && supersession.replaces(&destination);
         let request = arriving.request(&destination, &supersession);
-        let at_destination = match unfinished {
-            Some(recorded) => AtDestination::Unfinished(recorded),
-            None => {
-                self.at_destination(arriving, &destination, takes_its_name)
-                    .await?
-            }
-        };
+        let at_destination = landing::at_destination(
+            unfinished,
+            pick.as_ref(),
+            &supersession,
+            arriving.source,
+            &destination,
+            self.collision(&arriving.collision(&destination)),
+        )
+        .await?;
         match (at_destination, refusal) {
-            (AtDestination::Unfinished(recorded), _) => self.finish(&request, recorded).await,
+            (AtDestination::Unfinished(recorded), _) => landing::finish(
+                self.storage,
+                MediaType::Tv,
+                arriving.source,
+                &destination,
+                recorded,
+            )
+            .await
+            .map(|file| {
+                Landed::Recorded(Recorded {
+                    file,
+                    landed_as: LandedAs::Imported,
+                })
+            }),
             (AtDestination::ReplacedFile, _) => self.land_over(&request).await,
             (AtDestination::Collided(Collided::Settled(outcome)), _) => {
                 Ok(Landed::Settled(outcome))
@@ -510,48 +523,6 @@ impl<'a> TvImportPipeline<'a> {
             }
             (AtDestination::Free, None) => self.land_file(&request).await,
         }
-    }
-
-    async fn at_destination(
-        &self,
-        arriving: &Arriving<'_>,
-        destination: &Path,
-        takes_its_name: bool,
-    ) -> Result<AtDestination, ImportError> {
-        if !fs::exists(destination).await? {
-            Ok(AtDestination::Free)
-        } else if takes_its_name
-            && DestinationRecord::Ours
-                .judge(arriving.source, destination)
-                .await?
-                == CollisionVerdict::Conflict
-        {
-            Ok(AtDestination::ReplacedFile)
-        } else {
-            self.collision(&arriving.collision(destination))
-                .await
-                .map(AtDestination::Collided)
-        }
-    }
-
-    // Its record is already written and its rename is all that is left.
-    async fn finish(
-        &self,
-        request: &LandRequest<'_>,
-        recorded: EpisodeFile,
-    ) -> Result<Landed, ImportError> {
-        let file = landing::land_over(
-            self.storage,
-            MediaType::Tv,
-            request.source,
-            request.destination,
-            |_size_bytes| std::future::ready(Ok(recorded)),
-        )
-        .await?;
-        Ok(Landed::Recorded(Recorded {
-            file,
-            landed_as: LandedAs::Imported,
-        }))
     }
 
     async fn announce(&self, arriving: &Arriving<'_>, landed: Landed) -> TvImportOutcome {
@@ -708,7 +679,10 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     // A destination is taken over only while no row of any title records it.
-    async fn collision(&self, collision: &Collision<'_>) -> Result<Collided, ImportError> {
+    async fn collision(
+        &self,
+        collision: &Collision<'_>,
+    ) -> Result<Collided<TvImportOutcome>, ImportError> {
         let destination = collision.destination.display().to_string();
         let record = match self
             .path_record(&destination, collision.episode_ids)
@@ -1107,22 +1081,6 @@ enum LandedAs {
         previous_quality: Option<QualityTier>,
     },
     Imported,
-}
-
-enum AtDestination {
-    Free,
-    // A row an earlier pass recorded for the source and never renamed it onto.
-    Unfinished(EpisodeFile),
-    // A file the pick replaces, whose name the source takes.
-    ReplacedFile,
-    Collided(Collided),
-}
-
-enum Collided {
-    Settled(TvImportOutcome),
-    // An unrecorded file of the source's bytes holds the destination: the one
-    // an earlier pass placed and never recorded.
-    TakeOver,
 }
 
 async fn follow_into_home(

@@ -9,7 +9,7 @@ use cider_storage::Storage;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError, Move};
 use crate::settle::video::{self, VideoRow};
-use crate::weigh::{Held, Pick};
+use crate::weigh::{Held, Pick, Supersession};
 
 // Matched case-insensitively against the file name, so a sample clip is never
 // imported as the feature.
@@ -216,6 +216,69 @@ where
         }
         Some(_) | None => None,
     })
+}
+
+// What stands at the name a movie or TV landing takes.
+pub enum AtDestination<Row, Outcome> {
+    Free,
+    // A row an earlier pass recorded for the source and never renamed it onto.
+    Unfinished(Row),
+    // A file the pick replaces, whose name the source takes.
+    ReplacedFile,
+    Collided(Collided<Outcome>),
+}
+
+pub enum Collided<Outcome> {
+    Settled(Outcome),
+    // An unrecorded file of the source's bytes holds the destination: the one
+    // an earlier pass placed and never recorded.
+    TakeOver,
+}
+
+// Only a pick takes the name of a file it replaces: to a copy cider chose, a
+// taken name is a conflict. `collision` is awaited for every other taken name.
+pub async fn at_destination<Row, Outcome, Colliding>(
+    unfinished: Option<Row>,
+    pick: Option<&Pick>,
+    supersession: &Supersession<Row>,
+    source: &Path,
+    destination: &Path,
+    collision: Colliding,
+) -> Result<AtDestination<Row, Outcome>, ImportError>
+where
+    Row: VideoRow,
+    Colliding: Future<Output = Result<Collided<Outcome>, ImportError>>,
+{
+    if let Some(recorded) = unfinished {
+        Ok(AtDestination::Unfinished(recorded))
+    } else if !fs::exists(destination).await? {
+        Ok(AtDestination::Free)
+    } else if pick.is_some()
+        && supersession.replaces(destination)
+        && matches!(
+            DestinationRecord::Ours.judge(source, destination).await?,
+            CollisionVerdict::Conflict
+        )
+    {
+        Ok(AtDestination::ReplacedFile)
+    } else {
+        collision.await.map(AtDestination::Collided)
+    }
+}
+
+// Rename `source` onto `destination`: its record, `recorded`, is already
+// written and the rename is all that is left.
+pub async fn finish<Row>(
+    storage: &Storage,
+    media: MediaType,
+    source: &Path,
+    destination: &Path,
+    recorded: Row,
+) -> Result<Row, ImportError> {
+    land_over(storage, media, source, destination, |_size_bytes| {
+        std::future::ready(Ok(recorded))
+    })
+    .await
 }
 
 async fn written_at(path: &Path) -> Result<SystemTime, ImportError> {
