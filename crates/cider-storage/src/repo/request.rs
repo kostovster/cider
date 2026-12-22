@@ -421,7 +421,7 @@ impl<'a> RequestRepo<'a> {
         let approved = RequestStatus::Approved.as_str();
         // The struct fields avoid the co-located `tmdb_id` / `tvdb_id` locals
         // the `similar_names` lint rejects.
-        let columns = encode_target(natural_key(target));
+        let columns = encode_target(target.by_own_id());
         let rows = sqlx::query!(
             r#"SELECT
                    request_user_id AS "request_user_id!: i64",
@@ -538,18 +538,6 @@ async fn episode_ids(
     .fetch_all(conn)
     .await
     .map_err(StorageError::from)
-}
-
-// A series is known by its TVDB id alone, whatever cross-reference a request
-// carries.
-const fn natural_key(target: RequestTarget) -> RequestTarget {
-    match target {
-        RequestTarget::Movie { .. } => target,
-        RequestTarget::Series { tvdb_id, .. } => RequestTarget::Series {
-            tvdb_id,
-            tmdb_id: None,
-        },
-    }
 }
 
 fn encode_target(target: RequestTarget) -> EncodedTarget {

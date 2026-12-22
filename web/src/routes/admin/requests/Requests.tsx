@@ -23,7 +23,6 @@ import {
   type RequestStatus,
 } from "@/routes/admin/requests/request-row";
 
-// The parts that open on request, as the address names them.
 const PARTS = { completed: "completed", declined: "declined" } as const;
 const COMPLETED_SHOWN: Record<Layout, number> = { desktop: 4, phone: 2 };
 const MORE_TEXT: Record<Layout, { card: string; line: string }> = {
@@ -69,7 +68,6 @@ function latestFirst(requests: readonly AdminRequestView[]): AdminRequestView[] 
   return [...requests].sort((a, b) => (b.decided_at ?? 0) - (a.decided_at ?? 0));
 }
 
-// What is still in the library first, then what is gone from it.
 function completedInOrder(requests: readonly AdminRequestView[]): AdminRequestView[] {
   const isGone = (request: AdminRequestView) => request.progress?.kind === "gone";
   const latest = latestFirst(requests);

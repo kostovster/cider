@@ -1,20 +1,22 @@
 //! What follows a request taken back once it is written: the record of what
 //! left the library, and the downloads leaving their clients.
 
-use cider_common::redact::log_excerpt;
-use cider_core::Request;
+use cider_common::redact;
+use cider_requests::UndoneRequest;
 use cider_search::{AdapterCache, SearchService, SearchServiceError};
 use cider_storage::Storage;
 use cider_storage::repo::{LeftDownload, TakenBack, TitleChange};
 use tracing::Instrument as _;
 
-/// Log what taking `request` back changed in the library, and remove the
+/// Log what a request taken back changed in the library, and remove the
 /// downloads it left from their clients, on a task of its own.
 pub fn follow_up(
     storage: Storage,
     clients: AdapterCache,
-    request: &Request,
-    TakenBack { title, downloads }: TakenBack,
+    UndoneRequest {
+        request,
+        undone: TakenBack { title, downloads },
+    }: UndoneRequest,
 ) {
     if let Some(change) = title {
         let (library, library_id) = match change {
@@ -28,7 +30,7 @@ pub fn follow_up(
         tracing::info!(
             request_id = request.id,
             requester_id = request.requester_id,
-            title = %log_excerpt(&request.target_title),
+            title = %redact::log_excerpt(&request.target_title),
             media = %request.target.media_type(),
             library_id,
             library,

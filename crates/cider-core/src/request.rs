@@ -96,6 +96,19 @@ impl RequestTarget {
             Self::Series { .. } => MediaType::Tv,
         }
     }
+
+    /// The target by its own id alone, equal for every request of one title: a
+    /// series without its TMDB cross-reference.
+    #[must_use]
+    pub const fn by_own_id(self) -> Self {
+        match self {
+            Self::Movie { .. } => self,
+            Self::Series { tvdb_id, .. } => Self::Series {
+                tvdb_id,
+                tmdb_id: None,
+            },
+        }
+    }
 }
 
 /// Where a [`Request`] sits in its approval lifecycle.

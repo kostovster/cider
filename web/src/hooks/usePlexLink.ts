@@ -57,7 +57,7 @@ export function usePortalPlexLink(
   return useListing(
     {
       queryKey: requestKeys.plexLink(kind, id),
-      queryFn: ({ signal }) => requestApi.plexLink(kind, id, signal),
+      queryFn: ({ signal }) => requestApi.plexLink({ kind, id, signal }),
     },
     onDisk,
   );

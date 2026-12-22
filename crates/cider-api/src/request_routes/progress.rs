@@ -329,27 +329,33 @@ impl<'reads> ProgressReads<'reads> {
     }
 
     async fn progress(&self, request: &Request) -> Result<Option<RequestProgressView>, CiderError> {
-        let completed = match request.status {
-            RequestStatus::Pending | RequestStatus::Declined => return Ok(None),
-            RequestStatus::Approved => false,
-            RequestStatus::Completed => true,
-        };
-        let line = match request.target {
+        match request.status {
+            RequestStatus::Pending | RequestStatus::Declined => Ok(None),
+            RequestStatus::Approved => self.decided(request, false).await,
+            RequestStatus::Completed => self.decided(request, true).await,
+        }
+    }
+
+    async fn decided(
+        &self,
+        request: &Request,
+        completed: bool,
+    ) -> Result<Option<RequestProgressView>, CiderError> {
+        match request.target {
             RequestTarget::Movie { tmdb_id } => {
                 match self.storage.movies().tracked_by_tmdb_id(tmdb_id).await? {
-                    Some(tracked) if completed => self.completed_movie(request, &tracked).await?,
-                    Some(tracked) => self.sought_movie(&tracked.movie, false).await?,
-                    None => completed.then_some(RequestProgressView::Gone),
+                    Some(tracked) if completed => self.completed_movie(request, &tracked).await,
+                    Some(tracked) => self.sought_movie(&tracked.movie, false).await,
+                    None => Ok(completed.then_some(RequestProgressView::Gone)),
                 }
             }
             RequestTarget::Series { tvdb_id, .. } => {
                 match self.storage.series().by_tvdb_id(tvdb_id).await? {
-                    Some(series) => self.series(series.id, request, completed).await?,
-                    None => completed.then_some(RequestProgressView::Gone),
+                    Some(series) => self.series(series.id, request, completed).await,
+                    None => Ok(completed.then_some(RequestProgressView::Gone)),
                 }
             }
-        };
-        Ok(line)
+        }
     }
 
     fn movie_download(&self, id: i64) -> Option<f32> {

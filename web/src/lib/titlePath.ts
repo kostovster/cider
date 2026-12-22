@@ -1,3 +1,5 @@
+import type { PortalKind } from "@/lib/portalKind";
+
 /** What a title of the library is. */
 export type TitleKind = "movie" | "series" | "artist" | "album";
 
@@ -12,6 +14,11 @@ export const TITLE_SEGMENTS = {
 type PathOptions<K extends TitleKind> = K extends "series"
   ? [opts?: { readonly episode?: number }]
   : [];
+
+/** A title's page on the request portal, by a movie's TMDB id or a series' TVDB id. */
+export function portalTitlePath(kind: PortalKind, id: number): string {
+  return `/request/browse/${TITLE_SEGMENTS[kind]}/${id}`;
+}
 
 /** The search parameter naming the episode a series page opens on. */
 export const EPISODE_PARAM = "episode";

@@ -19,4 +19,6 @@ pub use error::RequestError;
 pub use ports::{
     LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
 };
-pub use service::{Approver, ImportedTarget, RemovedTargetsReconcile, RequestService};
+pub use service::{
+    Approver, ImportedTarget, RemovedTargetsReconcile, RequestService, UndoneRequest,
+};

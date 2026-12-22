@@ -224,7 +224,7 @@ async fn other_requests(
     conn: &mut SqliteConnection,
     request: &Request,
 ) -> Result<OtherRequests, StorageError> {
-    let title = super::encode_target(super::natural_key(request.target));
+    let title = super::encode_target(request.target.by_own_id());
     let pending = RequestStatus::Pending.as_str();
     let approved = RequestStatus::Approved.as_str();
     let rows = sqlx::query!(

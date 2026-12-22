@@ -8,6 +8,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { byMatch, inTurn, nameQuery } from "@/lib/names";
 import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
+import { portalTitlePath } from "@/lib/titlePath";
 import { Heading } from "@/components/primitives/heading";
 import { PageTitle } from "@/components/primitives/page-title";
 import { Segment } from "@/components/primitives/segment";
@@ -48,7 +49,7 @@ function movieCard(card: MovieCardView): Card {
     key: `movie-${card.tmdb_id}`,
     kind: "movie",
     title: card,
-    to: `/request/browse/movies/${card.tmdb_id}`,
+    to: portalTitlePath("movie", card.tmdb_id),
   };
 }
 
@@ -57,7 +58,7 @@ function seriesCard(card: SeriesCardView): Card {
     key: `series-${card.tvdb_id}`,
     kind: "series",
     title: card,
-    to: `/request/browse/series/${card.tvdb_id}`,
+    to: portalTitlePath("series", card.tvdb_id),
   };
 }
 

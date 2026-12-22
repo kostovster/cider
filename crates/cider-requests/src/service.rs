@@ -80,6 +80,13 @@ pub enum ImportedTarget {
     },
 }
 
+/// A request taken back, as it stood, and what that changed in the library.
+#[derive(Debug)]
+pub struct UndoneRequest {
+    pub request: Request,
+    pub undone: TakenBack,
+}
+
 /// What one [`RequestService::reconcile_removed_targets`] pass did.
 ///
 /// The requests it returned to `Pending`, and the first failure, if any. A
@@ -309,8 +316,8 @@ impl<'a> RequestService<'a> {
     }
 
     /// Take `requester_id`'s request `id` back with what approving it changed in
-    /// the library, until something it asks for has arrived. Returns the request
-    /// and what changed; the caller removes the downloads it names.
+    /// the library, until something it asks for has arrived. The caller removes
+    /// the downloads the answer names.
     ///
     /// # Errors
     /// A [`RequestError`] naming why it stays, a title being grabbed or imported
@@ -319,7 +326,7 @@ impl<'a> RequestService<'a> {
         &self,
         id: i64,
         requester_id: i64,
-    ) -> Result<(Request, TakenBack), RequestError> {
+    ) -> Result<UndoneRequest, RequestError> {
         let request = self
             .storage
             .requests()
@@ -350,7 +357,10 @@ impl<'a> RequestService<'a> {
                 library_id,
             ));
         }
-        Ok((request, taken_back))
+        Ok(UndoneRequest {
+            request,
+            undone: taken_back,
+        })
     }
 
     /// Reconcile an import against the approved requests: for every approved
@@ -1442,7 +1452,7 @@ mod test {
         assert_eq!(
             vec![tmdb()],
             fx.library.movie_adds(),
-            "the movie is added once, monitored",
+            "the movie is added once",
         );
         let stored = fx
             .storage
@@ -2983,7 +2993,7 @@ mod test {
             let movie_id = fx.rows.movie_id(tmdb()).await.expect("the movie row");
             downloading(&fx, movie_id).await;
 
-            let (_request, taken_back) = fx
+            let taken_back = fx
                 .service()
                 .take_back(request.id, request.requester_id)
                 .await
@@ -3008,7 +3018,7 @@ mod test {
                     held.then_some(movie_id),
                 ),
                 (
-                    taken_back.downloads,
+                    taken_back.undone.downloads,
                     fx.publisher.changes(),
                     fx.library.holds(),
                     fx.rows.movie_id(tmdb()).await,
@@ -3024,7 +3034,7 @@ mod test {
         let request = requested_movie(&fx, false).await;
         fx.library.busy.store(true, Ordering::SeqCst);
 
-        let (_request, taken_back) = fx
+        let taken_back = fx
             .service()
             .take_back(request.id, request.requester_id)
             .await
@@ -3033,7 +3043,7 @@ mod test {
         assert_eq!(
             (TakenBack::default(), Vec::new(), None),
             (
-                taken_back,
+                taken_back.undone,
                 fx.publisher.changes(),
                 fx.storage
                     .requests()

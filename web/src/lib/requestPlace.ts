@@ -13,14 +13,21 @@ function completedPlace(progress: RequestView["progress"]): RequestPlace {
       return progress.ready > 0 ? "in_library" : "on_the_way";
     case "gone":
       return "earlier";
-    default:
+    case "downloading":
+    case "waiting_for_release":
+    case "in_cinemas":
+    case "searching":
+    case "waiting_to_air":
       return "on_the_way";
+    default:
+      return unreachable(progress, "Unhandled request progress");
   }
 }
 
 /**
- * Where a request stands: on the way while nothing it asked for can be watched and something
- * may still come, in the library once something can, earlier once that is gone.
+ * Where a request stands. A pending or approved one is on the way, whatever of it is ready; a
+ * completed one is in the library once something of it can be watched, on the way before that,
+ * and earlier once it is gone.
  */
 export function requestPlace({
   status,
