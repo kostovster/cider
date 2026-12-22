@@ -3639,6 +3639,8 @@ async fn an_untitled_alias_named_season_one_file_is_judged_against_the_series_se
 
 const HELD: &str = "held";
 const PICKED: &str = "picked";
+// The name a WEB-DL 1080p file of episodes 7 and 8 lands under.
+const DOUBLE: &str = "Breaking Bad - S03E07-E08 WEBDL-1080p.mkv";
 
 // Season 3 of *Breaking Bad* under the seeded profile (Blu-ray 1080p, its
 // cutoff, before WEB-DL 1080p before WEB-DL 720p; no 2160p), every episode
@@ -3738,6 +3740,19 @@ impl HeldSeason {
                 at(5_000),
             )
             .await
+    }
+
+    // The import of a WEB-DL 1080p file of episodes 7 and 8 behind the
+    // operator's pick of the release numbered `numbers`, covering episode 7.
+    async fn import_double_picked_as(&self, numbers: &str) {
+        self.import(
+            &format!("Breaking.Bad.{numbers}.1080p.WEB-DL.x264-GRP"),
+            &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
+            GrabbedBy::Operator,
+            &[7],
+        )
+        .await
+        .expect("the download is judged");
     }
 
     // Every file below the season's folder, a staged copy included, with the
@@ -3977,9 +3992,9 @@ async fn a_picked_pack_fills_the_missing_episodes_and_leaves_one_held_in_better_
             outcomes.as_slice(),
             [
                 TvImportOutcome::NotAnUpgrade {
-                    reason: HeldFileKept::NotAnUpgrade {
-                        candidate: QualityTier::WebDl1080p,
+                    reason: HeldFileKept::CutoffSatisfied {
                         existing: QualityTier::BluRay1080p,
+                        cutoff: QualityTier::BluRay1080p,
                     },
                     ..
                 },
@@ -4211,52 +4226,105 @@ async fn a_picked_grab_keeps_the_gate_for_an_episode_it_does_not_cover() {
 }
 
 #[tokio::test]
-async fn a_picked_episode_keeps_the_gate_for_a_double_file_it_covers_only_in_part() {
+async fn a_picked_episode_s_double_file_lands_beside_a_better_copy_of_the_episode_nobody_picked() {
     let season = HeldSeason::seed(&[7, 8]).await;
     let better = "Breaking Bad - S03E08 - Episode 8 Bluray-1080p.mkv";
     season.hold(better, QualityTier::BluRay1080p, &[8]).await;
 
-    let outcomes = season
-        .import(
-            "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP",
-            &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
-            GrabbedBy::Operator,
-            &[7],
-        )
-        .await
-        .expect("the download is judged");
+    season.import_double_picked_as("S03E07").await;
 
-    assert!(
-        matches!(outcomes.as_slice(), [TvImportOutcome::NotAnUpgrade { .. }]),
-        "a file that also holds an episode nobody picked is weighed as any: {outcomes:?}",
-    );
     assert_eq!(
-        vec![file(better, &[8], HELD)],
+        vec![file(DOUBLE, &[7, 8], PICKED), file(better, &[8], HELD),],
         season.files().await,
-        "the better copy of the episode nobody picked stays",
+        "the pick fills its episode and the better copy of the other one stays",
     );
 }
 
 #[tokio::test]
-async fn a_picked_pack_keeps_the_gate_for_a_double_file_it_covers_only_in_part() {
+async fn a_picked_episode_s_double_file_replaces_only_the_picked_episode_s_better_file() {
     let season = HeldSeason::seed(&[7, 8]).await;
-    let held = "Breaking Bad - S03E08 - Episode 8 WEBDL-1080p.mkv";
-    season.hold(held, QualityTier::WebDl1080p, &[8]).await;
-
+    let as_good = "Breaking Bad - S03E08 - Episode 8 WEBDL-1080p.mkv";
     season
-        .import(
-            "Breaking.Bad.S03.1080p.WEB-DL.x264-GRP",
-            &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
-            GrabbedBy::Operator,
+        .hold(
+            "Breaking Bad - S03E07 - Episode 7 Bluray-1080p.mkv",
+            QualityTier::BluRay1080p,
             &[7],
         )
-        .await
-        .expect("the download is judged");
+        .await;
+    season.hold(as_good, QualityTier::WebDl1080p, &[8]).await;
+
+    season.import_double_picked_as("S03E07").await;
 
     assert_eq!(
-        vec![file(held, &[8], HELD)],
+        vec![file(DOUBLE, &[7, 8], PICKED), file(as_good, &[8], HELD),],
         season.files().await,
-        "the copy of the episode the pack does not cover stays, as good as the pack's",
+        "the pick replaces its own episode's file; the other's goes only for a better copy",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_episode_s_double_file_replaces_the_other_episode_s_worse_file() {
+    let season = HeldSeason::seed(&[7, 8]).await;
+    season
+        .hold(
+            "Breaking Bad - S03E07 - Episode 7 Bluray-1080p.mkv",
+            QualityTier::BluRay1080p,
+            &[7],
+        )
+        .await;
+    season
+        .hold(
+            "Breaking Bad - S03E08 - Episode 8 WEBDL-720p.mkv",
+            QualityTier::WebDl720p,
+            &[8],
+        )
+        .await;
+
+    season.import_double_picked_as("S03E07").await;
+
+    assert_eq!(
+        (
+            vec![file(DOUBLE, &[7, 8], PICKED)],
+            vec![EpisodeHistoryKind::Imported],
+            vec![EpisodeHistoryKind::Imported],
+        ),
+        (
+            season.files().await,
+            season.history(7).await,
+            season.history(8).await,
+        ),
+        "a better copy replaces the other episode's file, and a pick below one held file is \
+         no upgrade",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_pack_s_double_file_keeps_a_file_as_good_of_the_episode_it_does_not_cover() {
+    let season = HeldSeason::seed(&[7, 8]).await;
+    let as_good = "Breaking Bad - S03E08 - Episode 8 WEBDL-1080p.mkv";
+    season.hold(as_good, QualityTier::WebDl1080p, &[8]).await;
+
+    season.import_double_picked_as("S03").await;
+
+    assert_eq!(
+        vec![file(DOUBLE, &[7, 8], PICKED), file(as_good, &[8], HELD),],
+        season.files().await,
+        "the pack fills its episode; the other's file goes only for a better copy",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_episode_keeps_a_better_double_file_that_holds_an_episode_nobody_picked() {
+    let season = HeldSeason::seed(&[7, 8]).await;
+    let better = "Breaking Bad - S03E07-E08 Bluray-1080p.mkv";
+    season.hold(better, QualityTier::BluRay1080p, &[7, 8]).await;
+
+    season.import_double_picked_as("S03E07").await;
+
+    assert_eq!(
+        vec![file(better, &[7, 8], HELD), file(DOUBLE, &[7, 8], PICKED),],
+        season.files().await,
+        "a file the unpicked episode needs goes only for a better copy, so the pick lands beside",
     );
 }
 
