@@ -12,13 +12,14 @@ use cider_core::{MovieFile, MovieHistoryKind, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite};
 
-use super::activity_event::{self, ActivitySubject, CopySettled};
-use super::blocklist::{self, BlocklistKind, NewBlocklistEntry};
+use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
+use super::blocklist::{self, BlocklistKind};
 use super::convert::{
     datetime_to_unix, i64_to_u64, str_to_quality, u64_to_i64, unix_to_datetime, write_error,
 };
 use super::movie;
 use super::movie_history::{self, NewMovieHistory};
+use super::on_delete::OnDelete;
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -325,29 +326,23 @@ impl<'a> MovieFileRepo<'a> {
     }
 
     /// Delete the file `file_id` at `path` owned by `history.movie_id` and
-    /// linked to `grab_id` (`None` for an unlinked row), record `history`, and
-    /// upsert `blocklist_entry` when given — one transaction, so all of it lands
-    /// or none of it does. The rows are stored exactly as
-    /// [`MovieHistoryRepo::insert`](crate::MovieHistoryRepo::insert) and
-    /// [`BlocklistRepo::insert`](crate::BlocklistRepo::insert) store them.
+    /// linked to `grab_id` (`None` for an unlinked row), record `history`,
+    /// forget how the last search of a movie left without a file ended, and
+    /// write what `asked` names, all of it or nothing.
     ///
-    /// Returns `false`, having written nothing, when no row matches all four —
-    /// the row was removed since the caller read it, its id now names a
-    /// different file (ids are reused once freed), or its grab link changed, so
-    /// the release the caller resolved from it may no longer be the file's.
+    /// Returns `false`, having written nothing, when no row matches all four.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure, or
     /// [`StorageError::MalformedData`] if the history row reads back
-    /// inconsistent. Either way the transaction rolls back, so nothing is
-    /// written.
+    /// inconsistent.
     pub async fn delete_recorded(
         &self,
         file_id: i64,
         path: &str,
         grab_id: Option<i64>,
         history: &NewMovieHistory,
-        blocklist_entry: Option<&NewBlocklistEntry>,
+        asked: Option<OnDelete<'_>>,
     ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
         let deleted = sqlx::query!(
@@ -363,8 +358,18 @@ impl<'a> MovieFileRepo<'a> {
         let matched = deleted.rows_affected() != 0;
         if matched {
             movie_history::insert_with(&mut *tx, history).await?;
-            if let Some(entry) = blocklist_entry {
+            activity_event::forget_search_while_held(&mut tx, LostFile::Movie(history.movie_id))
+                .await?;
+            if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
                 blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
+            }
+            if asked.is_some_and(OnDelete::monitors) {
+                sqlx::query!(
+                    "UPDATE movies SET monitored = 1 WHERE id = ?1 AND monitored = 0",
+                    history.movie_id,
+                )
+                .execute(&mut *tx)
+                .await?;
             }
             tx.commit().await?;
         } else {
@@ -417,6 +422,8 @@ impl<'a> MovieFileRepo<'a> {
                     created_at: deleted_at,
                 };
                 movie_history::insert_with(&mut *tx, &history).await?;
+                activity_event::forget_search_while_held(&mut tx, LostFile::Movie(movie_id))
+                    .await?;
                 activity_event::remonitor_if_auto_unmonitored(
                     &mut tx,
                     ActivitySubject::Movie(movie_id),
@@ -563,7 +570,9 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
-    use super::{MovieCopyChange, MovieRelocation, NewMovieFile, NewMovieImport, SettledMovieCopy};
+    use super::{
+        MovieCopyChange, MovieRelocation, NewMovieFile, NewMovieImport, OnDelete, SettledMovieCopy,
+    };
     use crate::error::StorageError;
     use crate::redact;
     use crate::repo::activity_event::CopySettled;
@@ -1112,7 +1121,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(&blocklisted("rid-x")),
+                Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
             )
             .await
             .expect("delete_recorded");
@@ -1163,7 +1172,7 @@ mod test {
                 &file.path,
                 Some(resolved),
                 &deleted(movie_id),
-                Some(&blocklisted("rid-x")),
+                Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
             )
             .await
             .expect("delete_recorded");
@@ -1208,7 +1217,7 @@ mod test {
                     path,
                     file.grab_id,
                     &deleted(owner),
-                    Some(&blocklisted("rid-x")),
+                    Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
                 )
                 .await
                 .expect("delete_recorded");
@@ -1229,7 +1238,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(&blocklisted("rid-x")),
+                Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
             )
             .await
             .expect("delete_recorded");
@@ -1318,7 +1327,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(&entry),
+                Some(OnDelete::Blocklist(&entry)),
             )
             .await
             .expect("delete_recorded");
@@ -1333,6 +1342,159 @@ mod test {
             recorded_blocklist(&via_delete).await,
             "the unit of work stores what the repo insert stores",
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_delete_asking_for_another_copy_monitors_its_movie() {
+        let entry = blocklisted("rid-x");
+        for (asked, monitored, releases) in [
+            (None, false, vec![]),
+            (Some(OnDelete::Blocklist(&entry)), false, vec!["rid-x"]),
+            (
+                Some(OnDelete::GetAnother(Some(&entry))),
+                true,
+                vec!["rid-x"],
+            ),
+            (Some(OnDelete::GetAnother(None)), true, vec![]),
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let movie_id = unmonitored_movie(&storage).await;
+            let file = storage
+                .movie_files()
+                .insert(&sample(movie_id, "/x.mkv"))
+                .await
+                .expect("insert");
+
+            let matched = storage
+                .movie_files()
+                .delete_recorded(file.id, &file.path, file.grab_id, &deleted(movie_id), asked)
+                .await
+                .expect("delete_recorded");
+
+            assert_eq!(
+                (true, monitored, releases),
+                (
+                    matched,
+                    is_monitored(&storage, movie_id).await,
+                    recorded_blocklist(&storage)
+                        .await
+                        .iter()
+                        .map(|entry| entry.release_id.as_str())
+                        .collect(),
+                ),
+                "{asked:?}",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn asking_for_another_copy_writes_nothing_when_the_row_changed() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = unmonitored_movie(&storage).await;
+        let repo = storage.movie_files();
+        let file = repo
+            .insert(&sample(movie_id, "/x.mkv"))
+            .await
+            .expect("insert");
+        let entry = blocklisted("rid-x");
+
+        let mut matched = Vec::new();
+        for (path, grab_id) in [("/before.mkv", None), ("/x.mkv", Some(77))] {
+            matched.push(
+                repo.delete_recorded(
+                    file.id,
+                    path,
+                    grab_id,
+                    &deleted(movie_id),
+                    Some(OnDelete::GetAnother(Some(&entry))),
+                )
+                .await
+                .expect("delete_recorded"),
+            );
+        }
+
+        assert_eq!(
+            (
+                vec![false, false],
+                Some(file.clone()),
+                false,
+                Vec::<NewMovieHistory>::new(),
+                Vec::<NewBlocklistEntry>::new(),
+            ),
+            (
+                matched,
+                repo.by_id(file.id).await.expect("by_id"),
+                is_monitored(&storage, movie_id).await,
+                recorded_history(&storage, movie_id).await,
+                recorded_blocklist(&storage).await,
+            ),
+            "a replaced or re-linked row stays, and nothing is recorded or monitored",
+        );
+    }
+
+    #[tokio::test]
+    async fn asking_for_another_copy_deletes_nothing_when_the_movie_cannot_be_monitored() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = unmonitored_movie(&storage).await;
+        let repo = storage.movie_files();
+        let file = repo
+            .insert(&sample(movie_id, "/x.mkv"))
+            .await
+            .expect("insert");
+        sqlx::query(
+            "CREATE TRIGGER refuse_monitor BEFORE UPDATE OF monitored ON movies
+             BEGIN SELECT RAISE(ABORT, 'monitor refused'); END",
+        )
+        .execute(storage.pool().write())
+        .await
+        .expect("fail the delete's last write");
+        let entry = blocklisted("rid-x");
+
+        let deletion = repo
+            .delete_recorded(
+                file.id,
+                &file.path,
+                file.grab_id,
+                &deleted(movie_id),
+                Some(OnDelete::GetAnother(Some(&entry))),
+            )
+            .await;
+
+        assert!(deletion.is_err(), "the refused monitor fails the delete");
+        assert_eq!(
+            (
+                Some(file.clone()),
+                Vec::<NewMovieHistory>::new(),
+                Vec::<NewBlocklistEntry>::new(),
+            ),
+            (
+                repo.by_id(file.id).await.expect("by_id"),
+                recorded_history(&storage, movie_id).await,
+                recorded_blocklist(&storage).await,
+            ),
+            "the row, the history and the blocklist are as before the delete",
+        );
+    }
+
+    async fn unmonitored_movie(storage: &Storage) -> i64 {
+        let movie_id = movie(storage).await;
+        storage
+            .movies()
+            .set_monitored(movie_id, false)
+            .await
+            .expect("unmonitor");
+        movie_id
+    }
+
+    async fn is_monitored(storage: &Storage, movie_id: i64) -> bool {
+        storage
+            .movies()
+            .by_id(movie_id)
+            .await
+            .expect("by_id")
+            .expect("the movie")
+            .movie
+            .monitored
     }
 
     async fn movie(storage: &Storage) -> i64 {

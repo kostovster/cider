@@ -17,7 +17,7 @@ use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, stor
 use cider_storage::{
     AlbumEntry, AlbumFileCounts, AlbumMerge, AlbumTracks, BlocklistEntry, BlocklistKind,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, EntryGrab, GrabRecord, GrabTarget,
-    MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OneWorkPair, Reassignment,
+    MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OnDelete, OneWorkPair, Reassignment,
     Replacement, SettledUnit, Storage, StorageError, TRACK_DELETED_REASON,
 };
 use jiff::Timestamp;
@@ -5046,7 +5046,7 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
             &file.path,
             file.grab_id,
             &track_deleted(track_id),
-            Some(&entry),
+            Some(OnDelete::Blocklist(&entry)),
         )
         .await
         .expect("delete_recorded");
@@ -5079,6 +5079,69 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
         .collect();
     // Everything but the insert-assigned `id`.
     assert_eq!(vec![entry], listed, "the release is blocklisted");
+}
+
+#[tokio::test]
+async fn only_a_track_delete_asking_for_another_copy_monitors_its_album() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let track_id = seed_track(&storage).await;
+    let album_id = storage
+        .tracks()
+        .by_id(track_id)
+        .await
+        .expect("by_id")
+        .expect("the track")
+        .album_id;
+    storage
+        .albums()
+        .set_monitored(album_id, false)
+        .await
+        .expect("unmonitor");
+    let entry = NewBlocklistEntry {
+        release_id: "rid-album".to_owned(),
+        title: None,
+        target: None,
+        reason: "deleted by operator".to_owned(),
+        indexer: None,
+        blocklisted_at: 4_000,
+    };
+    let repo = storage.track_files();
+
+    let mut outcomes = Vec::new();
+    for (path, asked) in [
+        ("/x.flac", None),
+        ("/x.flac", Some(OnDelete::Blocklist(&entry))),
+        // The row this one was read as is gone.
+        ("/before.flac", Some(OnDelete::GetAnother(Some(&entry)))),
+        ("/x.flac", Some(OnDelete::GetAnother(None))),
+    ] {
+        let file = match repo.by_path("/x.flac").await.expect("by_path") {
+            Some(kept) => kept,
+            None => repo
+                .insert(&new_track_file(track_id, "/x.flac"))
+                .await
+                .expect("insert"),
+        };
+        let matched = repo
+            .delete_recorded(file.id, path, file.grab_id, &track_deleted(track_id), asked)
+            .await
+            .expect("delete_recorded");
+        let monitored = storage
+            .albums()
+            .by_id(album_id)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .monitored;
+        outcomes.push((matched, monitored));
+    }
+
+    assert_eq!(
+        vec![(true, false), (true, false), (false, false), (true, true)],
+        outcomes,
+        "a plain delete, a blocklisting one and one whose row changed leave the album \
+         unmonitored; asking for another copy monitors it",
+    );
 }
 
 #[tokio::test]

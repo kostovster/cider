@@ -3,7 +3,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use axum::extract::{Path, State};
-use cider_api::file_delete::{self, DeleteFileParams};
+use cider_api::EventHub;
+use cider_api::file_delete::{self, DeleteFileParams, DeletePurpose};
 use cider_api::movie_routes::files::delete_movie_file;
 use cider_api::music_routes::files::delete_album_file;
 use cider_api::series_routes::files::delete_episode_file;
@@ -39,22 +40,22 @@ async fn a_linked_file_logs_that_its_own_grab_resolved_the_release() {
 }
 
 #[tokio::test]
-async fn an_unlinked_file_logs_that_the_inference_resolved_the_release() {
+async fn a_file_that_names_no_grab_logs_that_its_release_is_unknown() {
     let capture = LogCapture::ciderd();
     let TestStorage { storage, dir: _dir } = storage().await;
     let movie_id = movie(&storage).await;
-    grab(&storage, movie_id, "rid-inferred", GrabStatus::Imported).await;
-    let file_id = file(&storage, movie_id, "/data/MARK_inferred.mkv", None).await;
+    grab(&storage, movie_id, "rid-another", GrabStatus::Imported).await;
+    let file_id = file(&storage, movie_id, "/data/MARK_unlinked.mkv", None).await;
 
     delete(&storage, movie_id, file_id).await;
 
     assert!(
         capture.has_line_with(&[
-            "MARK_inferred.mkv",
-            "resolution=\"inferred\"",
-            "release_id=rid-inferred",
+            "MARK_unlinked.mkv",
+            "resolution=\"unresolved\"",
+            "reason=NoGrabRecorded",
         ]),
-        "an unlinked file's delete logs the release the inference found; log:\n{}",
+        "a delete that blocklists nothing logs why; log:\n{}",
         capture.text(),
     );
 }
@@ -105,6 +106,7 @@ async fn a_movie_file_delete_logs_what_the_operator_asked() {
             "MARK_movie_asked.mkv",
             "delete_from_disk=false",
             "blocklist_release=true",
+            "get_another_copy=false",
         ]),
         "a movie file's delete logs what was asked of it; log:\n{}",
         capture.text(),
@@ -164,7 +166,9 @@ async fn an_episode_file_delete_logs_what_was_asked_and_its_release() {
     files.attach(file_id, &[episode_id]).await.expect("attach");
 
     let _outcome = delete_episode_file(
+        State(None),
         State(storage.clone()),
+        State(EventHub::new()),
         Path((series.id, episode_id, file_id)),
         opted_in(path),
     )
@@ -224,7 +228,9 @@ async fn a_track_file_delete_logs_what_was_asked_and_its_release() {
         .id;
 
     let _outcome = delete_album_file(
+        State(None),
         State(storage.clone()),
+        State(EventHub::new()),
         Path((album.id, file_id)),
         opted_in(path),
     )
@@ -245,13 +251,13 @@ async fn a_track_file_delete_logs_what_was_asked_and_its_release() {
 #[test]
 fn a_delete_whose_row_went_after_the_disk_removal_warns_that_nothing_was_recorded() {
     let capture = LogCapture::ciderd();
-    let params = DeleteFileParams {
-        path: "/data/MARK_row_gone.mkv".to_owned(),
-        delete_from_disk: true,
-        blocklist_release: false,
-    };
 
-    let answer = file_delete::require_committed(Ok(false), 7, &params.path, &params);
+    let answer = file_delete::require_committed(
+        Ok(false),
+        7,
+        "/data/MARK_row_gone.mkv",
+        DeletePurpose::GetAnother,
+    );
 
     assert!(answer.is_err(), "a row gone answers an error: {answer:?}");
     assert!(
@@ -269,17 +275,15 @@ fn a_delete_whose_row_went_after_the_disk_removal_warns_that_nothing_was_recorde
 #[test]
 fn a_delete_whose_write_failed_after_the_disk_removal_warns_that_a_retry_completes_it() {
     let capture = LogCapture::ciderd();
-    let params = DeleteFileParams {
-        path: "/data/MARK_write_failed.mkv".to_owned(),
-        delete_from_disk: true,
-        blocklist_release: false,
-    };
 
     let answer = file_delete::require_committed(
         Err(StorageError::AlreadyExists("a row".to_owned())),
         8,
-        &params.path,
-        &params,
+        "/data/MARK_write_failed.mkv",
+        DeletePurpose::Delete {
+            from_disk: true,
+            blocklist: false,
+        },
     );
 
     assert!(
@@ -318,6 +322,7 @@ fn assert_logged_with_release(
             marker,
             "delete_from_disk=false",
             "blocklist_release=true",
+            "get_another_copy=false",
         ]),
         "the delete logs what was asked of it; log:\n{}",
         capture.text(),
@@ -341,8 +346,10 @@ fn assert_logged_with_release(
 fn opted_in(path: &str) -> AppQuery<DeleteFileParams> {
     AppQuery::new(DeleteFileParams {
         path: path.to_owned(),
+        size_bytes: 5,
         delete_from_disk: false,
         blocklist_release: true,
+        get_another_copy: false,
     })
 }
 
@@ -457,13 +464,11 @@ async fn delete(storage: &Storage, movie_id: i64, file_id: i64) {
         .expect("the file row exists")
         .path;
     let _outcome = delete_movie_file(
+        State(None),
         State(storage.clone()),
+        State(EventHub::new()),
         Path((movie_id, file_id)),
-        AppQuery::new(DeleteFileParams {
-            path,
-            delete_from_disk: false,
-            blocklist_release: true,
-        }),
+        opted_in(&path),
     )
     .await
     .expect("delete");

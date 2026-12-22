@@ -52,7 +52,7 @@ pub use repo::{
     NewEpisodeHistory, NewEpisodeImport, NewGrab, NewGrabRefusal, NewGrabTrack, NewMetadataProfile,
     NewMovie, NewMovieFile, NewMovieHistory, NewMovieImport, NewQualityProfile, NewRequest,
     NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries, NewSession, NewTrack, NewTrackFile,
-    NewTrackHistory, NextAiring, OneWorkPair, OpenDownload, OpenGrabTarget, OwnedFiles,
+    NewTrackHistory, NextAiring, OnDelete, OneWorkPair, OpenDownload, OpenGrabTarget, OwnedFiles,
     PlannedTrack, ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
     QualityProfileRepo, QualityProfileUpdate, REMOVED_AFTER_WATCHING, Reassignment,
     ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate, RecordedEpisodeImport,

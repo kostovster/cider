@@ -6,6 +6,8 @@
 //! only); each backed episode gets a `deleted` history row so the audit trail
 //! explains the vanished file on every sibling.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
@@ -13,8 +15,12 @@ use cider_common::error::CiderError;
 use cider_core::{EpisodeHistoryKind, MediaType};
 use cider_storage::{NewEpisodeHistory, Storage};
 
+use crate::config_routes::time;
 use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
+use crate::series_routes::handlers;
+use crate::series_routes::port::SeriesLibrary;
 use crate::series_routes::view::{EpisodeFileView, SeriesOwnedFilesView};
+use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/series/{id}/episodes/{episode_id}/files` — list the imported
 /// files backing an episode.
@@ -74,8 +80,8 @@ pub async fn series_owned_files(
 /// one imported file.
 ///
 /// 404 when the series, episode, or file does not exist, when the episode
-/// belongs to a different series, when the file holds a path other than the
-/// echoed `path` (the id now names another file), when it does not back
+/// belongs to a different series, when the file is not the echoed one (the id
+/// now names another file), when it does not back
 /// the addressed episode, or when it is removed or replaced while the delete
 /// runs. With `delete_from_disk=true` the on-disk file is removed first, only
 /// when it lies in a TV root folder (409 with nothing removed otherwise; a file
@@ -86,6 +92,10 @@ pub async fn series_owned_files(
 /// storage failure therefore leaves the database unchanged, though with
 /// `delete_from_disk=true` the file may already be gone from disk; retrying
 /// completes the delete.
+///
+/// `get_another_copy=true` monitors every episode the file backed, never its
+/// season, in that same commit and then searches the series' missing episodes on
+/// a task of its own, which the answer does not wait for.
 #[utoipa::path(
     delete,
     path = "/api/series/{id}/episodes/{episode_id}/files/{file_id}",
@@ -98,54 +108,46 @@ pub async fn series_owned_files(
     ),
     responses(
         (status = 200, description = "Deleted", body = DeleteFileOutcome),
-        (status = 400, description = "Missing or malformed query (path is required)"),
+        (status = 400, description = "Missing or malformed query (path and size_bytes are required)"),
         (status = 404, description = "No such series, episode, or file"),
-        (status = 409, description = "The file lies outside every reachable TV root folder; nothing deleted")
+        (status = 409, description = "The file lies outside every reachable TV root folder; nothing deleted"),
+        (status = 503, description = "Another copy was asked for and the TV library is not configured; nothing deleted")
     ),
     security(("api_key" = []))
 )]
 pub async fn delete_episode_file(
+    State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
+    State(hub): State<EventHub>,
     Path((id, episode_id, file_id)): Path<(i64, i64, i64)>,
     params: AppQuery<DeleteFileParams>,
 ) -> Result<Json<DeleteFileOutcome>, CiderError> {
     let params = params.into_inner();
+    let purpose = params.purpose();
+    let searched_by = purpose
+        .gets_another()
+        .then(|| handlers::require(library))
+        .transpose()?;
     require_episode_in_series(&storage, id, episode_id).await?;
     let files = storage.episode_files();
     let file = files
         .by_id(file_id)
         .await?
-        .filter(|file| file.path == params.path)
+        .filter(|file| params.echo(&file.path, file.size_bytes))
         .ok_or(CiderError::NotFound)?;
     let backed = files.episode_ids(file_id).await?;
     if !backed.contains(&episode_id) {
         return Err(CiderError::NotFound);
     }
-    // A row that records its landing grab resolves through that grab alone.
-    // An unlinked row (recorded before files kept the link, or landed
-    // by no grab) keeps the episode-grained inference: a TV grab targets the
-    // SERIES, and an ongoing series lands many releases, so the series' newest
-    // imported grab is almost never the one that produced this file; the
-    // episode's own newest landed `Grabbed` row narrows it.
-    let origin = file_delete::resolve_origin(&storage, &params, file.grab_id, || async {
-        match storage
-            .episode_history()
-            .latest_imported_grab_for_episode(episode_id)
-            .await?
-        {
-            Some(grab_id) => storage.grab_history().by_id(grab_id).await,
-            None => Ok(None),
-        }
-    })
-    .await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Tv,
         file_id,
         &file.path,
-        &params,
+        purpose,
         origin.as_ref(),
-        async |now, blocklist_entry| {
+        async |now, asked| {
             let history: Vec<NewEpisodeHistory> = backed
                 .iter()
                 .map(|&backed_episode| NewEpisodeHistory {
@@ -159,7 +161,7 @@ pub async fn delete_episode_file(
                 })
                 .collect();
             files
-                .delete_recorded(file_id, &file.path, file.grab_id, &history, blocklist_entry)
+                .delete_recorded(file_id, &file.path, file.grab_id, &history, asked)
                 .await
         },
     )
@@ -169,9 +171,15 @@ pub async fn delete_episode_file(
         episode_id,
         file_id,
         &file.path,
-        &params,
+        purpose,
         origin.as_ref(),
     );
+    if let Some(library) = searched_by {
+        let change = LibraryChange::new(MediaType::Tv, LibraryAction::Changed, id);
+        file_delete::search_again(MediaType::Tv, id, hub, change, async move {
+            library.search_missing(id, time::now_whole_second()).await
+        });
+    }
     Ok(Json(outcome))
 }
 
@@ -193,6 +201,7 @@ async fn require_episode_in_series(
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+    use axum::Json;
     use axum::extract::{Path, State};
     use axum::http::StatusCode;
     use cider_common::api::AppQuery;
@@ -207,12 +216,15 @@ mod test {
     };
     use std::collections::BTreeSet;
     use tempfile::TempDir;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::{
-        DeleteFileOutcome, DeleteFileParams, delete_episode_file, list_episode_files,
-        series_owned_files,
+        Arc, DeleteFileOutcome, DeleteFileParams, EventHub, LibraryAction, LibraryChange,
+        SeriesLibrary, list_episode_files, series_owned_files,
     };
+    use crate::series_routes::test_fake::FakeSeriesLibrary;
     use crate::series_routes::view::SeriesOwnedFilesView;
+    use crate::ws::ServerEvent;
 
     const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome {
         blocklisted: false,
@@ -321,7 +333,7 @@ mod test {
 
     // The seeded files live in `dir`; a delete removes a file from disk only
     // from a root folder.
-    async fn library_root(storage: &Storage, dir: &TempDir) {
+    pub(super) async fn library_root(storage: &Storage, dir: &TempDir) {
         storage
             .root_folders()
             .create(&NewRootFolder {
@@ -334,11 +346,52 @@ mod test {
     }
 
     fn keep_on_disk(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
-        AppQuery::new(DeleteFileParams {
-            path: listed.to_string_lossy().into_owned(),
-            delete_from_disk: false,
-            blocklist_release: false,
-        })
+        DeleteFileParams::echoing(false, false, &listed.to_string_lossy())
+    }
+
+    // Its steps end once the delete dropped the library without searching it.
+    pub(super) fn searching_library() -> (Arc<dyn SeriesLibrary>, UnboundedReceiver<String>) {
+        let (steps_tx, steps) = unbounded_channel();
+        (
+            Arc::new(FakeSeriesLibrary::default().report_steps(steps_tx)),
+            steps,
+        )
+    }
+
+    async fn unmonitor_season_of(storage: &Storage, episode_id: i64) -> i64 {
+        let season = storage
+            .episodes()
+            .by_id(episode_id)
+            .await
+            .expect("by_id")
+            .expect("the episode")
+            .season_id;
+        storage
+            .seasons()
+            .set_monitored_with_episodes(season, false)
+            .await
+            .expect("unmonitor");
+        season
+    }
+
+    async fn is_monitored(storage: &Storage, episode_id: i64) -> bool {
+        storage
+            .episodes()
+            .by_id(episode_id)
+            .await
+            .expect("by_id")
+            .expect("the episode")
+            .monitored
+    }
+
+    // A delete that asks for no other copy needs no library configured.
+    pub(super) async fn delete_episode_file(
+        storage: State<Storage>,
+        target: Path<(i64, i64, i64)>,
+        params: AppQuery<DeleteFileParams>,
+    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
+        super::delete_episode_file(State(None), storage, State(EventHub::new()), target, params)
+            .await
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -371,6 +424,139 @@ mod test {
                 .await
                 .expect("blocklist reads back"),
         }
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_of_a_double_file_wants_both_episodes_and_searches_the_series() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (series, e1, e2) = seeded_series(&storage).await;
+        let season = unmonitor_season_of(&storage, e1).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "double.mkv", &[e1, e2]).await;
+        let (library, mut steps) = searching_library();
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+
+        let outcome = super::delete_episode_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(hub),
+            Path((series, e2, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(
+            (
+                DeleteFileOutcome {
+                    blocklisted: false,
+                    blocklist_unresolved: true,
+                },
+                false,
+                None,
+                [true, true],
+                false,
+                Some(format!("search {series}")),
+                ServerEvent::LibraryUpdate(LibraryChange::new(
+                    MediaType::Tv,
+                    LibraryAction::Changed,
+                    series,
+                )),
+            ),
+            (
+                outcome.0,
+                path.exists(),
+                storage.episode_files().by_id(file_id).await.expect("by_id"),
+                [
+                    is_monitored(&storage, e1).await,
+                    is_monitored(&storage, e2).await,
+                ],
+                storage
+                    .seasons()
+                    .by_id(season)
+                    .await
+                    .expect("by_id")
+                    .expect("the season")
+                    .monitored,
+                steps.recv().await,
+                frames.recv().await.expect("a frame"),
+            ),
+            "the one file goes for both its episodes, both are wanted again, their season stays \
+             as it was, and open pages are told once the series' search ended",
+        );
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_with_no_tv_library_configured_deletes_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (series, e1, _e2) = seeded_series(&storage).await;
+        unmonitor_season_of(&storage, e1).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "single.mkv", &[e1]).await;
+        let before = delete_footprint(&storage, file_id, e1).await;
+
+        let refused = delete_episode_file(
+            State(storage.clone()),
+            Path((series, e1, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .map(|outcome| outcome.0)
+        .map_err(|err| err.status());
+
+        assert_eq!(
+            (Err(StatusCode::SERVICE_UNAVAILABLE), true, before, false),
+            (
+                refused,
+                path.exists(),
+                delete_footprint(&storage, file_id, e1).await,
+                is_monitored(&storage, e1).await,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_of_an_episode_file_changed_or_outside_every_root_does_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        let (series, e1, _e2) = seeded_series(&storage).await;
+        unmonitor_season_of(&storage, e1).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "outside.mkv", &[e1]).await;
+        let before = delete_footprint(&storage, file_id, e1).await;
+
+        let mut answers = Vec::new();
+        for listed_size in [9, 5] {
+            let (library, mut steps) = searching_library();
+            let answer = super::delete_episode_file(
+                State(Some(library)),
+                State(storage.clone()),
+                State(EventHub::new()),
+                Path((series, e1, file_id)),
+                DeleteFileParams::getting_another(&path.to_string_lossy(), listed_size),
+            )
+            .await;
+            answers.push((
+                answer.err().map(|err| err.status()),
+                steps.recv().await,
+                is_monitored(&storage, e1).await,
+            ));
+        }
+
+        assert_eq!(
+            (
+                vec![
+                    (Some(StatusCode::NOT_FOUND), None, false),
+                    (Some(StatusCode::CONFLICT), None, false),
+                ],
+                true,
+                before,
+            ),
+            (
+                answers,
+                path.exists(),
+                delete_footprint(&storage, file_id, e1).await,
+            ),
+        );
     }
 
     #[tokio::test]
@@ -563,11 +749,7 @@ mod test {
         let status = delete_episode_file(
             State(storage),
             Path((series, e1, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            }),
+            DeleteFileParams::echoing(true, false, &path.to_string_lossy()),
         )
         .await
         .expect("delete");
@@ -591,11 +773,7 @@ mod test {
         let outcome = delete_episode_file(
             State(storage),
             Path((series, e1, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            }),
+            DeleteFileParams::echoing(true, false, &path.to_string_lossy()),
         )
         .await
         .map(|outcome| outcome.0);
@@ -622,11 +800,7 @@ mod test {
         let refused = delete_episode_file(
             State(storage.clone()),
             Path((series, e1, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            }),
+            DeleteFileParams::echoing(true, false, &path.to_string_lossy()),
         )
         .await
         .map(|outcome| outcome.0);
@@ -749,13 +923,7 @@ mod test {
         library_root(&storage, &dir).await;
         let (series, e1, e2) = seeded_series(&storage).await;
         let (file_id, path) = seeded_file(&storage, &dir, "pack.mkv", &[e1, e2]).await;
-        let from_disk = || {
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            })
-        };
+        let from_disk = || DeleteFileParams::echoing(true, false, &path.to_string_lossy());
         cider_test_support::fail_inserts(&storage, "episode_history").await;
         delete_episode_file(
             State(storage.clone()),
@@ -815,9 +983,12 @@ mod blocklist_grain_test {
     use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab, Storage};
     use cider_test_support::file_grab_link::FileTable;
 
-    use super::delete_episode_file;
-    use super::test::{delete_footprint, seeded_file, seeded_series};
+    use super::test::{
+        delete_episode_file, delete_footprint, library_root, searching_library, seeded_file,
+        seeded_series,
+    };
     use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
+    use crate::ws::EventHub;
 
     const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
         blocklisted: true,
@@ -832,26 +1003,17 @@ mod blocklist_grain_test {
 
     #[tokio::test]
     async fn deleting_an_episode_file_blocklists_that_episodes_release() {
-        // Resolving through the SERIES target returned the
-        // series' newest imported grab, so deleting a bad early episode
-        // blocklisted whatever landed most recently and left the bad release
-        // fully acquirable.
         let TestStorage { storage, dir } = storage().await;
         let (series, episode_1, episode_2) = seeded_series(&storage).await;
-        landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
-        // A later, unrelated release for the same series — the one the old
-        // series-grained lookup would have picked.
+        let landed = landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
         landed_grab(&storage, series, episode_2, "rid-episode-2", 2_000).await;
         let (file_id, path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
+        link_file(&storage, file_id, Some(landed)).await;
 
         let outcome = delete_episode_file(
             State(storage.clone()),
             Path((series, episode_1, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: false,
-                blocklist_release: true,
-            }),
+            blocklisting(&path),
         )
         .await
         .expect("delete");
@@ -875,11 +1037,7 @@ mod blocklist_grain_test {
         let outcome = delete_episode_file(
             State(storage.clone()),
             Path((series, episode_1, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: false,
-                blocklist_release: true,
-            }),
+            blocklisting(&path),
         )
         .await
         .expect("delete");
@@ -903,19 +1061,16 @@ mod blocklist_grain_test {
     async fn a_failed_blocklist_write_rolls_back_the_row_delete_and_history() {
         let TestStorage { storage, dir } = storage().await;
         let (series, episode_1, _episode_2) = seeded_series(&storage).await;
-        landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
+        let landed = landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
         let (file_id, path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
+        link_file(&storage, file_id, Some(landed)).await;
         let before = delete_footprint(&storage, file_id, episode_1).await;
         cider_test_support::fail_inserts(&storage, "download_blocklist").await;
 
         let err = delete_episode_file(
             State(storage.clone()),
             Path((series, episode_1, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: false,
-                blocklist_release: true,
-            }),
+            blocklisting(&path),
         )
         .await
         .expect_err("a delete whose blocklist write fails reports an error");
@@ -961,28 +1116,36 @@ mod blocklist_grain_test {
     }
 
     #[tokio::test]
-    async fn an_unlinked_episode_file_blocklists_the_episodes_newest_landed_release() {
-        // A row written before files recorded their grab keeps today's per-episode
-        // inference.
+    async fn an_episode_file_that_names_no_grab_blocklists_nothing_the_episode_landed() {
         let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
         let (series, episode_1, _episode_2) = seeded_series(&storage).await;
-        landed_grab(&storage, series, episode_1, "rid-first", 1_000).await;
-        landed_grab(&storage, series, episode_1, "rid-second", 2_000).await;
-        let (file_id, path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
-        link_file(&storage, file_id, None).await;
+        landed_grab(&storage, series, episode_1, "rid-landed", 1_000).await;
+        let (first, first_path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
+        let (second, second_path) = seeded_file(&storage, &dir, "e1b.mkv", &[episode_1]).await;
+        let (library, _steps) = searching_library();
 
-        let outcome = delete_episode_file(
+        let plain = delete_episode_file(
             State(storage.clone()),
-            Path((series, episode_1, file_id)),
-            blocklisting(&path),
+            Path((series, episode_1, first)),
+            blocklisting(&first_path),
+        )
+        .await
+        .expect("delete");
+        let another = super::delete_episode_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((series, episode_1, second)),
+            DeleteFileParams::getting_another(&second_path.to_string_lossy(), 5),
         )
         .await
         .expect("delete");
 
         assert_eq!(
-            (BLOCKLISTED, vec!["rid-second".to_owned()]),
-            (outcome.0, blocklisted_releases(&storage).await),
-            "an unlinked file still blocklists the episode's newest landed release",
+            (UNRESOLVED, UNRESOLVED, Vec::<String>::new()),
+            (plain.0, another.0, blocklisted_releases(&storage).await),
+            "the release the episode once landed is not blamed, and the caller is told",
         );
     }
 
@@ -1137,11 +1300,7 @@ mod blocklist_grain_test {
     }
 
     fn blocklisting(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
-        AppQuery::new(DeleteFileParams {
-            path: listed.to_string_lossy().into_owned(),
-            delete_from_disk: false,
-            blocklist_release: true,
-        })
+        DeleteFileParams::echoing(false, true, &listed.to_string_lossy())
     }
 
     async fn blocklisted_releases(storage: &Storage) -> Vec<String> {

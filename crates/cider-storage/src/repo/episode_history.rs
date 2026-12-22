@@ -355,43 +355,6 @@ impl<'a> EpisodeHistoryRepo<'a> {
             .collect())
     }
 
-    /// The id of the grab that landed the newest file for `episode_id` — its
-    /// most recent `Grabbed` history row whose linked grab reached `imported`.
-    ///
-    /// Two limits the caller should know. The grain is the EPISODE, not the
-    /// file: an episode backing more than one file resolves the newest landed
-    /// grab for either, which only a file's own link tells apart. And on a row
-    /// older than migration 0056, `grab_id` was backfilled by matching an
-    /// identical release title within the same series, so such a row is a
-    /// strong correlation rather than a proven origin.
-    ///
-    /// `None` when the episode has no such row: a manually imported file, or a
-    /// grab predating the `grab_id` link.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn latest_imported_grab_for_episode(
-        &self,
-        episode_id: i64,
-    ) -> Result<Option<i64>, StorageError> {
-        let kind = EpisodeHistoryKind::Grabbed.as_str();
-        // Through the episode's own `Grabbed` row: a TV grab targets the series,
-        // whose newest imported grab is rarely the one that landed this episode.
-        let row = sqlx::query!(
-            r#"SELECT gh.id AS "grab_id!: i64"
-               FROM episode_history eh
-               JOIN grab_history gh ON gh.id = eh.grab_id
-               WHERE eh.episode_id = ?1 AND eh.kind = ?2 AND gh.status = 'imported'
-               ORDER BY eh.created_at DESC, eh.id DESC
-               LIMIT 1"#,
-            episode_id,
-            kind,
-        )
-        .fetch_optional(self.pool.read())
-        .await?;
-        Ok(row.map(|row| row.grab_id))
-    }
-
     /// The episode ids whose `Grabbed` history row links to `grab_id` — exactly
     /// the episodes THIS grab covered.
     ///
@@ -1212,52 +1175,6 @@ mod test {
             }],
             coverage,
             "only the episode under a live grab is covered, with the grab's handle",
-        );
-    }
-
-    #[tokio::test]
-    async fn latest_imported_grab_for_episode_narrows_to_landed_grabs() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        let episode_id = episode(&storage).await;
-        let series_id = storage
-            .episodes()
-            .by_id(episode_id)
-            .await
-            .expect("by_id")
-            .expect("episode")
-            .series_id;
-        let repo = storage.episode_history();
-
-        assert_eq!(
-            None,
-            repo.latest_imported_grab_for_episode(episode_id)
-                .await
-                .expect("query"),
-            "an episode with no history resolves nothing",
-        );
-
-        // A still-open grab is not a landed release.
-        let open = grab_for(&storage, "rid-open", series_id, GrabStatus::Grabbed).await;
-        record_grabbed(&repo, episode_id, open, 1_000).await;
-        assert_eq!(
-            None,
-            repo.latest_imported_grab_for_episode(episode_id)
-                .await
-                .expect("query"),
-            "only an imported grab counts as landed",
-        );
-
-        let older = grab_for(&storage, "rid-older", series_id, GrabStatus::Imported).await;
-        record_grabbed(&repo, episode_id, older, 2_000).await;
-        let newer = grab_for(&storage, "rid-newer", series_id, GrabStatus::Imported).await;
-        record_grabbed(&repo, episode_id, newer, 3_000).await;
-
-        assert_eq!(
-            Some(newer),
-            repo.latest_imported_grab_for_episode(episode_id)
-                .await
-                .expect("query"),
-            "the most recent landed grab wins",
         );
     }
 

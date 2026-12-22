@@ -101,6 +101,7 @@ describe("useSearchMissing", () => {
     expect(await screen.findByText("Downloading “Furiosa”")).toBeInTheDocument();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["movies"],
+      ["library-search"],
       ["calendar"],
       ["home"],
       ["quality-profiles"],
@@ -120,6 +121,7 @@ describe("useSearchMissing", () => {
     expect(await screen.findByText("done")).toBeInTheDocument();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["movies"],
+      ["library-search"],
       ["calendar"],
       ["home"],
       ["quality-profiles"],
@@ -169,6 +171,7 @@ describe("useSearchMissing", () => {
     expect(await screen.findByText("Downloading 2 releases for “MobLand”")).toBeInTheDocument();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["series"],
+      ["library-search"],
       ["calendar"],
       ["home"],
       ["quality-profiles"],
@@ -185,6 +188,7 @@ describe("useSearchMissing", () => {
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["artists"],
       ["albums"],
+      ["library-search"],
       ["calendar"],
       ["home"],
       ["quality-profiles"],

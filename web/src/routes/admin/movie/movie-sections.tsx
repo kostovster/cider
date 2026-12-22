@@ -130,8 +130,8 @@ export function FileBand({ movie }: { movie: MovieView }) {
     deleteFile({
       path: file.path,
       detail: `${qualityTierLabel(file.quality)} · ${formatBytes(file.size_bytes)}`,
-      remove: (fromDisk, blocklist) =>
-        api.deleteMovieFile(movie.id, file.id, file.path, fromDisk, blocklist),
+      anotherCopy: { missingTracks: 0 },
+      remove: (purpose) => api.deleteMovieFile(movie.id, file, purpose),
       refresh,
     });
   return (

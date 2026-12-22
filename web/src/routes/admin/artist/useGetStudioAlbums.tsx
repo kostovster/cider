@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -18,13 +17,12 @@ class NothingToGetError extends Error {}
 /**
  * `getAll` asks, then gets the studio albums the artist lacks and says how many it got. The
  * question names today's number, read as it opens, and is asked again when that number changed
- * before the answer; a failed get stays in it. `menuRef` is the button that takes the focus back.
+ * before the answer; a failed get stays in it.
  */
 export function useGetStudioAlbums({ id, name }: Pick<ArtistView, "id" | "name">) {
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
-  const menuRef = useRef<HTMLButtonElement>(null);
-  const shape = { tone: "primary", drawn: true, returnFocus: () => menuRef.current } as const;
+  const shape = { tone: "primary", drawn: true } as const;
 
   const readLacking = async () => {
     const detail = await api.getArtist(id);
@@ -99,5 +97,5 @@ export function useGetStudioAlbums({ id, name }: Pick<ArtistView, "id" | "name">
       }
     },
   });
-  return { getAll, menuRef, dialog };
+  return { getAll, dialog };
 }

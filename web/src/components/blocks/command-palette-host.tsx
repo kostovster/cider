@@ -14,7 +14,7 @@ import { useUiStore } from "@/store";
 
 const NO_IDLE_CALLBACK_MS = 2000;
 
-const loadPalette = () => import("@/components/blocks/command-palette");
+const loadPalette = () => import("@/components/blocks/command-palette/palette");
 
 const CommandPalette = lazy(async () => {
   try {

@@ -163,24 +163,30 @@ interface TrackTableProps {
   onFindReleases: () => void;
 }
 
-function useDeleteTrackFile(albumId: number) {
+function useDeleteTrackFile({ album, tracks }: AlbumDetailView) {
   const queryClient = useQueryClient();
   const { deleteFile, dialog } = useDeleteFile();
-  const handleDelete = (file: TrackFileView) =>
-    deleteFile({
+  const handleDelete = (file: TrackFileView) => {
+    const optional = tracks.some(
+      (track) => track.id === file.track_id && track.edition_extra === "optional",
+    );
+    return deleteFile({
       path: file.path,
       detail: `${file.track_number}. ${file.track_title} · ${formatBytes(file.size_bytes)}`,
-      remove: (deleteFromDisk, blocklistRelease) =>
-        api.deleteAlbumFile(albumId, file.id, file.path, deleteFromDisk, blocklistRelease),
+      anotherCopy: optional
+        ? null
+        : { missingTracks: tracks.filter((track) => track.state === "missing").length },
+      remove: (purpose) => api.deleteAlbumFile(album.id, file, purpose),
       refresh: () => void invalidateLibrary(queryClient, "music"),
     });
+  };
   return { handleDelete, dialog };
 }
 
 const COLUMN_COUNT = 7;
 
 function TrackTable({ detail, discs, folder, onFindReleases }: TrackTableProps) {
-  const { handleDelete, dialog } = useDeleteTrackFile(detail.album.id);
+  const { handleDelete, dialog } = useDeleteTrackFile(detail);
   return (
     <div className={CARD_SURFACE}>
       <Table>

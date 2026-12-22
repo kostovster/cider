@@ -40,7 +40,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
-import { useConnectionTests, useMenuTriggers } from "./connection-test";
+import { useConnectionTests } from "./connection-test";
 
 function ProtocolItems({
   protocol,
@@ -118,7 +118,6 @@ function clientDetail(client: DownloadClientView): ReactNode {
 export function DownloadClientsGroup() {
   const layout = useLayout();
   const { confirm, dialog } = useConfirmDialog();
-  const menuTriggers = useMenuTriggers();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const clients = useQuery(queries.downloadClients());
@@ -151,7 +150,6 @@ export function DownloadClientsGroup() {
           action: async () => {
             await api.updateDownloadClient(client.id, { enabled: false });
           },
-          returnFocus: () => menuTriggers.get(client.id),
         }),
       `Couldn't disable ${client.name}.`,
     );
@@ -165,7 +163,7 @@ export function DownloadClientsGroup() {
           description: "cider stops sending downloads to this client. This can't be undone.",
           confirmLabel: "Delete",
           action: () => api.deleteDownloadClient(client.id),
-          returnFocus: (deleted) => (deleted ? addButton.current : menuTriggers.get(client.id)),
+          returnFocus: (deleted) => (deleted ? addButton.current : null),
         }),
       `Couldn't delete ${client.name}.`,
     );
@@ -227,7 +225,6 @@ export function DownloadClientsGroup() {
                   // Fire-and-forget is safe: the test shows every outcome itself.
                   onTest={() => void tests.test(client)}
                   testPending={tests.isTesting(client.id)}
-                  menuTriggerRef={menuTriggers.ref(client.id)}
                   open={open}
                   onEdit={open ? editor.requestClose : () => editor.open({ stored: client })}
                   pane={<DownloadClientPane editor={editor} />}
