@@ -472,7 +472,8 @@ pub async fn refresh_movie(
 
 /// `POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.
 ///
-/// Searches and grabs as the background movie search does (not the interactive
+/// Searches and grabs as the background movie search does, a better copy of a
+/// movie holding a file below its profile's cutoff included (not the interactive
 /// search, which returns a ranked picker), returning the run tally.
 #[utoipa::path(
     post,

@@ -1734,7 +1734,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.
-         * @description Searches and grabs as the background movie search does (not the interactive
+         * @description Searches and grabs as the background movie search does, a better copy of a
+         *     movie holding a file below its profile's cutoff included (not the interactive
          *     search, which returns a ranked picker), returning the run tally.
          */
         post: operations["search_movie_missing"];
@@ -6711,7 +6712,8 @@ export interface components {
         SearchMissingView: {
             /**
              * Format: int32
-             * @description Monitored, file-less children examined.
+             * @description Searches run: one per wanted child, or, for a movie, the movie itself,
+             *     wanted for a file or for a better copy.
              */
             considered: number;
             /**

@@ -280,10 +280,10 @@ impl cider_api::MovieLibrary for MovieCollaborators {
         let movie = tracked.movie;
         // An unmonitored movie is never auto-grabbed: considered=0. A monitored
         // movie runs through the shared engine's search-missing verb, which
-        // gates on the wanted predicate (file-less, not in-flight) and reuses the
-        // loop's search + blocklist-aware pick + grab machinery — the same seam
-        // the background loop drives, so the manual trigger and the loop can no
-        // longer diverge on one arm.
+        // gates on the wanted predicate (file-less or below its cutoff, not
+        // in-flight) and reuses the loop's search + blocklist-aware pick + grab
+        // machinery — the same seam the background loop drives, so the manual
+        // trigger and the loop can no longer diverge on one arm.
         if !movie.monitored {
             return Ok(Some(cider_api::SearchMissingSummary::default()));
         }
@@ -730,7 +730,7 @@ async fn movie_search_once<C>(
 where
     C: Fn() -> Timestamp + Send + Sync,
 {
-    let strategy = MovieAcquisition::for_the_loop(collaborators);
+    let strategy = MovieAcquisition::new(collaborators);
     engine::run_loop(&strategy, min_recheck, clock).await
 }
 
@@ -740,19 +740,10 @@ enum ReleaseGate {
     ByHand,
 }
 
-// Search-missing and the picker take only a missing movie; the loop also seeks
-// a better copy of a held one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Seeking {
-    Missing,
-    MissingAndBetterCopies,
-}
-
 struct MovieAcquisition<'a> {
     collaborators: &'a MovieCollaborators,
     clients: Arc<dyn ClientRouter>,
     gate: ReleaseGate,
-    seeking: Seeking,
 }
 
 struct MovieSub {
@@ -782,39 +773,19 @@ impl MovieWant {
 
 impl<'a> MovieAcquisition<'a> {
     fn new(collaborators: &'a MovieCollaborators) -> Self {
-        Self::gated(collaborators, ReleaseGate::Binding, Seeking::Missing)
-    }
-
-    fn for_the_loop(collaborators: &'a MovieCollaborators) -> Self {
-        Self::gated(
-            collaborators,
-            ReleaseGate::Binding,
-            Seeking::MissingAndBetterCopies,
-        )
+        Self::gated(collaborators, ReleaseGate::Binding)
     }
 
     fn by_hand(collaborators: &'a MovieCollaborators) -> Self {
-        Self::gated(collaborators, ReleaseGate::ByHand, Seeking::Missing)
+        Self::gated(collaborators, ReleaseGate::ByHand)
     }
 
-    fn gated(collaborators: &'a MovieCollaborators, gate: ReleaseGate, seeking: Seeking) -> Self {
+    fn gated(collaborators: &'a MovieCollaborators, gate: ReleaseGate) -> Self {
         Self {
             collaborators,
             clients: Arc::new(collaborators.clients()),
             gate,
-            seeking,
         }
-    }
-
-    // What this strategy seeks in the movie now, read afresh.
-    async fn sought_now(&self, movie_id: i64) -> Result<Option<LeafWant>, ImportError> {
-        movie_want(&self.collaborators.storage, movie_id)
-            .await
-            .map(|want| {
-                want.filter(|want| {
-                    self.seeking == Seeking::MissingAndBetterCopies || *want == LeafWant::File
-                })
-            })
     }
 
     async fn release_ids_grabbed(&self, movie_id: i64) -> Result<HashSet<String>, ImportError> {
@@ -927,9 +898,13 @@ impl MediaAcquisition for MovieAcquisition<'_> {
 
     // A movie is a leaf: exactly one sub-scope, itself, planned for a file
     // unless it is sought for a better copy; the wanted gate refuses it when
-    // nothing is.
+    // nothing is. The operator's list shows every release, so it plans a file.
     async fn plan(&self, scope: &Movie, now: Timestamp) -> Result<Vec<MovieSub>, ImportError> {
-        let want = match self.sought_now(scope.id).await? {
+        let sought = match self.gate {
+            ReleaseGate::Binding => movie_want(&self.collaborators.storage, scope.id).await?,
+            ReleaseGate::ByHand => None,
+        };
+        let want = match sought {
             Some(LeafWant::BetterCopy(better)) => MovieWant::BetterCopy {
                 better,
                 grabbed: self.release_ids_grabbed(scope.id).await?,
@@ -986,7 +961,8 @@ impl MediaAcquisition for MovieAcquisition<'_> {
     // Wanted only for what the sub-scope was planned for: a file that landed,
     // or a better copy of a file that changed, leaves it.
     async fn is_wanted(&self, sub: &MovieSub, _now: Timestamp) -> Result<bool, ImportError> {
-        Ok(match (&sub.want, self.sought_now(sub.movie.id).await?) {
+        let sought = movie_want(&self.collaborators.storage, sub.movie.id).await?;
+        Ok(match (&sub.want, sought) {
             (MovieWant::File, Some(LeafWant::File)) => true,
             (MovieWant::BetterCopy { better, .. }, Some(LeafWant::BetterCopy(now))) => {
                 *better == now
@@ -2382,9 +2358,7 @@ mod search_loop_test {
     }
 
     #[tokio::test]
-    async fn search_missing_never_searches_a_held_movie_for_a_better_copy() {
-        use cider_api::MovieLibrary as _;
-
+    async fn search_missing_grabs_a_better_copy_of_a_held_movie_at_once() {
         let lib = TempDir::new().expect("library dir");
         let TestStorage { storage, dir: _db } = storage().await;
         let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
@@ -2392,11 +2366,117 @@ mod search_loop_test {
         let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80)]).await;
         let _qbit = qbit_taking(&storage, UHD_COPY).await;
 
-        let summary = quiet_collaborators(&storage)
-            .search_missing(movie_id, at(10_000))
+        let summary = search_missing_now(&storage, movie_id).await;
+
+        assert_eq!(
+            (
+                (1, 1),
+                vec![(UHD_COPY.to_owned(), Some(movie_target(movie_id)))]
+            ),
+            (
+                (summary.considered, summary.grabbed),
+                open_grab_titles(&storage).await
+            ),
+            "Search missing on a held movie below its cutoff grabs the copy its profile ranks \
+             higher",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn search_missing_of_a_held_movie_leaves_its_daily_turn() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
+        let an_hour_before = at(10_000 - 3_600);
+        storage
+            .movies()
+            .mark_searched(movie_id, an_hour_before)
             .await
-            .expect("search-missing")
-            .expect("the movie exists");
+            .expect("stamp the loop's search");
+
+        let summary = search_missing_now(&storage, movie_id).await;
+
+        let stamp = storage
+            .movies()
+            .by_id(movie_id)
+            .await
+            .expect("the movie reads")
+            .expect("the movie exists")
+            .movie
+            .last_search_at;
+        assert_eq!(
+            (1, Some(an_hour_before)),
+            (summary.considered, stamp),
+            "a held movie the loop searched an hour ago is searched again on demand, and its \
+             next daily search stays where the loop put it",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn search_missing_of_a_held_movie_never_grabs_a_release_it_was_grabbed_with_before() {
+        use cider_storage::{ActivitySubject, TargetSearchOutcome};
+
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80)]).await;
+        let _qbit = qbit_taking(&storage, UHD_COPY).await;
+        let first = search_missing_now(&storage, movie_id).await;
+        let grab = storage
+            .grab_history()
+            .list()
+            .await
+            .expect("grab history")
+            .into_iter()
+            .next()
+            .expect("the first search grabbed the copy");
+        storage
+            .grab_history()
+            .fail_by_id(grab.id, "the copy is damaged", 10_500)
+            .await
+            .expect("the grab fails");
+
+        let second = search_missing_now(&storage, movie_id).await;
+
+        let outcome = storage
+            .activity_events()
+            .latest_search_outcome(&[ActivitySubject::Movie(movie_id)])
+            .await
+            .expect("the outcome reads back")
+            .map(|stored| stored.outcome);
+        assert_eq!(
+            (
+                1,
+                0,
+                Some(TargetSearchOutcome::AllJudged { candidates: 1 }),
+                Vec::new()
+            ),
+            (
+                first.grabbed,
+                second.grabbed,
+                outcome,
+                open_grab_titles(&storage).await
+            ),
+            "a better copy whose grab failed is not fetched a second time for that movie",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn search_missing_leaves_a_movie_at_its_cutoff_alone() {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl2160p).await;
+        let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80)]).await;
+        let _qbit = qbit_taking(&storage, UHD_COPY).await;
+
+        let summary = search_missing_now(&storage, movie_id).await;
 
         assert_eq!(
             ((0, 0), Vec::new()),
@@ -2404,9 +2484,46 @@ mod search_loop_test {
                 (summary.considered, summary.grabbed),
                 open_grab_titles(&storage).await
             ),
-            "Search missing takes only missing movies, never a better copy of a held one",
+            "a movie holding its profile's best wanted copy has nothing to search",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_picker_lists_copies_ranked_below_the_held_file() {
+        use cider_api::MovieLibrary as _;
+
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+        let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80), (HD_720_COPY, 80)]).await;
+
+        let listed: Vec<String> = quiet_collaborators(&storage)
+            .search(movie_id, at(10_000))
+            .await
+            .expect("the picker's search")
+            .releases
+            .into_iter()
+            .map(|release| release.title)
+            .collect();
+
+        assert_eq!(
+            vec![UHD_COPY.to_owned(), HD_720_COPY.to_owned()],
+            listed,
+            "the operator's list holds every copy of the movie, one ranked below its file too",
+        );
+        storage.close().await;
+    }
+
+    async fn search_missing_now(storage: &Storage, movie_id: i64) -> SearchMissingSummary {
+        use cider_api::MovieLibrary as _;
+
+        quiet_collaborators(storage)
+            .search_missing(movie_id, at(10_000))
+            .await
+            .expect("search-missing")
+            .expect("the movie exists")
     }
 
     async fn next_search_of_movie(storage: &Storage, id: i64) -> Timestamp {
