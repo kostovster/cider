@@ -761,11 +761,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read where the latest cleanup run started by hand stands. */
+        get: operations["get_cleanup_run"];
         put?: never;
         /**
-         * Run a cleanup sweep now. `?mode=report` (default) plans without touching
-         *     anything; `?mode=execute` actually cleans. Records and returns the report.
+         * Start a cleanup sweep. `?mode=report` (default) plans without touching
+         *     anything; `?mode=execute` actually cleans. The run outlasts the request; its
+         *     report joins `GET /api/cleanup/runs` once it ends.
          */
         post: operations["run_cleanup"];
         delete?: never;
@@ -4043,8 +4045,7 @@ export interface components {
          * @description The outcome of one cleanup run.
          *
          *     What was (or would be) cleaned, the accounts the sweep saw, and any abort
-         *     reason. Persisted per run and returned by run-now so the report-only →
-         *     execute loop closes in the UI.
+         *     reason. Persisted per run.
          */
         CleanupReport: {
             /**
@@ -4064,6 +4065,11 @@ export interface components {
              */
             skipped: number;
         };
+        /**
+         * @description Whether a run only reports or deletes.
+         * @enum {string}
+         */
+        CleanupRunMode: "report" | "execute";
         /** @description One persisted run — a report plus its row id, time, and mode. */
         CleanupRunView: {
             /**
@@ -5128,6 +5134,36 @@ export interface components {
             password: string;
             /** @description The account login name. */
             username: string;
+        };
+        /**
+         * @description Where the latest cleanup run started by hand stands; a restart of cider
+         *     forgets it.
+         */
+        ManualCleanupRun: {
+            /** @enum {string} */
+            state: "idle";
+        } | {
+            /** @description Whether it deletes. */
+            mode: components["schemas"]["CleanupRunMode"];
+            /**
+             * Format: int64
+             * @description When it started, Unix seconds.
+             */
+            since: number;
+            /** @enum {string} */
+            state: "running";
+        } | {
+            /**
+             * Format: int64
+             * @description When it ended, Unix seconds.
+             */
+            failed_at: number;
+            /** @description Why, as one sentence for the operator. */
+            message: string;
+            /** @description Whether it was to delete. */
+            mode: components["schemas"]["CleanupRunMode"];
+            /** @enum {string} */
+            state: "failed";
         };
         /** @description A completed download of the album that a manual import can read. */
         ManualImportDownloadView: {
@@ -9970,6 +10006,26 @@ export interface operations {
             };
         };
     };
+    get_cleanup_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Idle, running or failed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualCleanupRun"];
+                };
+            };
+        };
+    };
     run_cleanup: {
         parameters: {
             query?: {
@@ -9982,13 +10038,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The run report */
-            200: {
+            /** @description The run started; follow it with GET on this path */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CleanupReport"];
+                    "application/json": components["schemas"]["ManualCleanupRun"];
                 };
             };
             /** @description Unsupported mode */
@@ -9998,7 +10054,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Plex is not connected, or execute requested while the policy is disabled */
+            /** @description Plex is not connected, a cleanup is already running, or execute requested while the policy is disabled */
             409: {
                 headers: {
                     [name: string]: unknown;

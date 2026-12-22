@@ -39,7 +39,7 @@ use crate::calendar_routes::tokens::{
 use crate::config_routes::browse_settings::{get_browse_settings, update_browse_settings};
 use crate::config_routes::cleanup::CleanupPort;
 use crate::config_routes::cleanup::{
-    get_cleanup_settings, list_cleanup_accounts, list_cleanup_runs, run_cleanup,
+    get_cleanup_run, get_cleanup_settings, list_cleanup_accounts, list_cleanup_runs, run_cleanup,
     update_cleanup_settings,
 };
 use crate::config_routes::download_clients::{
@@ -535,7 +535,7 @@ fn operator_routes() -> OperatorRoutes {
             get(get_cleanup_settings).put(update_cleanup_settings),
         )
         .route(ROUTE_CLEANUP_RUNS, get(list_cleanup_runs))
-        .route(ROUTE_CLEANUP_RUN, post(run_cleanup))
+        .route(ROUTE_CLEANUP_RUN, get(get_cleanup_run).post(run_cleanup))
         .route(ROUTE_CLEANUP_ACCOUNTS, get(list_cleanup_accounts))
         .route(ROUTE_LIBRARY_SCAN, get(scan_status).post(start_scan))
         .route(

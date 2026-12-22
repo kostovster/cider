@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -23,7 +23,7 @@ use cider_api::config_routes::settings;
 use cider_api::config_routes::settings::MIN_CLEANUP_MARGIN_HOURS;
 use cider_api::{
     CleanupAccount, CleanupEpisode, CleanupError, CleanupMovie, CleanupPort, CleanupReport,
-    WatchAccounts,
+    CleanupRunMode, ManualCleanupRun, WatchAccounts,
 };
 use cider_core::{
     DAY, EpisodeHistory, EpisodeHistoryKind, MediaType, MovieHistory, MovieHistoryKind, QualityTier,
@@ -41,6 +41,8 @@ use cider_storage::{
 };
 use jiff::civil::{Time, Weekday};
 use jiff::{Timestamp, Zoned};
+use tokio::sync::{Mutex, OwnedMutexGuard};
+use tracing::Instrument as _;
 
 const HISTORY_PAGE_SIZE: u64 = 200;
 // A server with more history is truncated LOUDLY (warn + counted) rather than silently.
@@ -50,6 +52,8 @@ const MODE_REPORT: &str = "report";
 const MODE_EXECUTE: &str = "execute";
 
 const POLL_INTERVAL: Duration = Duration::from_mins(1);
+
+const RUN_STOPPED: &str = "The run stopped before it planned anything. cider's log says why.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CleanupPolicy {
@@ -1065,14 +1069,17 @@ enum PlanError {
     File(String),
 }
 
-/// The watched-media cleanup: the scheduled runs, runs started by hand and the
-/// Plex accounts for the watcher-rule picker.
+/// The watched-media cleanup: scheduled runs and runs started by hand, one at a
+/// time across every clone, and the Plex accounts for the watcher-rule picker.
 #[derive(Clone)]
 pub struct CleanupEngine {
     storage: Storage,
     event_bus: Arc<EventBus>,
     library: Arc<dyn LibraryPublisher>,
     plex: Option<Arc<PlexClient>>,
+    // Held by a run from before it reads the policy until it has ended.
+    turn: Arc<Mutex<()>>,
+    manual: Arc<std::sync::Mutex<ManualCleanupRun>>,
 }
 
 impl CleanupEngine {
@@ -1089,10 +1096,13 @@ impl CleanupEngine {
             event_bus,
             library,
             plex,
+            turn: Arc::default(),
+            manual: Arc::default(),
         }
     }
 
     async fn fire(&self) {
+        let _turn = self.turn.lock().await;
         let settings = match self.storage.cleanup_settings().get().await {
             Ok(settings) => settings,
             Err(err) => {
@@ -1115,6 +1125,27 @@ impl CleanupEngine {
     async fn run(&self, plex: &PlexClient, policy: &CleanupPolicy) -> CleanupReport {
         run_once(&self.storage, &self.event_bus, &*self.library, plex, policy).await
     }
+
+    fn manual(&self) -> MutexGuard<'_, ManualCleanupRun> {
+        self.manual.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // The turn goes with the state, so a run read as ended never refuses the next.
+    fn end_manual(&self, mode: CleanupRunMode, report: &CleanupReport, turn: OwnedMutexGuard<()>) {
+        let ended = if report.reason.is_none() {
+            ManualCleanupRun::Idle
+        } else {
+            ManualCleanupRun::Failed {
+                mode,
+                failed_at: Timestamp::now().as_second(),
+                message: RUN_STOPPED.to_owned(),
+            }
+        };
+        let mut manual = self.manual();
+        *manual = ended;
+        drop(turn);
+        drop(manual);
+    }
 }
 
 #[async_trait]
@@ -1134,8 +1165,11 @@ impl CleanupPort for CleanupEngine {
             .collect())
     }
 
-    async fn run_now(&self, execute: bool) -> Result<CleanupReport, CleanupError> {
-        let plex = self.plex.as_ref().ok_or(CleanupError::NotConfigured)?;
+    async fn start_run(&self, mode: CleanupRunMode) -> Result<ManualCleanupRun, CleanupError> {
+        let plex = self.plex.clone().ok_or(CleanupError::NotConfigured)?;
+        let turn = Arc::clone(&self.turn)
+            .try_lock_owned()
+            .map_err(|_held| CleanupError::AlreadyRunning)?;
         let settings = self
             .storage
             .cleanup_settings()
@@ -1144,12 +1178,29 @@ impl CleanupPort for CleanupEngine {
             .map_err(|err| CleanupError::Failed(err.to_string()))?;
         // The master switch also gates the manual destructive path; a report
         // run stays allowed so the operator can preview before enabling.
-        if execute && !settings.enabled {
+        let report_only = matches!(mode, CleanupRunMode::Report);
+        if !report_only && !settings.enabled {
             return Err(CleanupError::Disabled);
         }
-        Ok(self
-            .run(plex, &resolve_policy(&settings, Some(!execute)))
-            .await)
+        let policy = resolve_policy(&settings, Some(report_only));
+        let started = ManualCleanupRun::Running {
+            mode,
+            since: Timestamp::now().as_second(),
+        };
+        *self.manual() = started.clone();
+        let engine = self.clone();
+        tokio::spawn(
+            async move {
+                let report = engine.run(&plex, &policy).await;
+                engine.end_manual(mode, &report, turn);
+            }
+            .in_current_span(),
+        );
+        Ok(started)
+    }
+
+    fn manual_run(&self) -> ManualCleanupRun {
+        self.manual().clone()
     }
 }
 
@@ -1159,10 +1210,15 @@ mod tests {
 
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    use cider_api::{CleanupAccount, CleanupEpisode, CleanupReport};
+    use axum::http::StatusCode;
+    use cider_api::test_util::AdminApi;
+    use cider_api::{
+        CleanupAccount, CleanupEpisode, CleanupError, CleanupPort as _, CleanupReport,
+        CleanupRunMode, ManualCleanupRun, RouterDeps,
+    };
     use cider_common::base_url::BaseUrl;
     use cider_common::config::SecretString;
     use cider_core::{
@@ -1185,16 +1241,18 @@ mod tests {
     use jiff::tz::TimeZone;
     use jiff::{Timestamp, Zoned};
     use tempfile::TempDir;
+    use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
     use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
     use super::{
-        CleanupPolicy, CleanupSchedule, EligibleKey, MIN_CLEANUP_MARGIN_HOURS, MODE_REPORT,
-        PlexHistoryEntry, WatchGroup, aborted_report, apply_shared_file_guard, duration_until_next,
-        eligible_keys, group_history, report_date, report_to_event, resolve_policy,
-        resolve_schedule, run_once,
+        CleanupEngine, CleanupPolicy, CleanupSchedule, EligibleKey, MIN_CLEANUP_MARGIN_HOURS,
+        MODE_REPORT, PlexHistoryEntry, WatchGroup, aborted_report, apply_shared_file_guard,
+        duration_until_next, eligible_keys, group_history, report_date, report_to_event,
+        resolve_policy, resolve_schedule, run_once,
     };
     use crate::library_publisher::test::RecordingLibrary;
+    use crate::search_budget::test::freeze_clock;
 
     fn settings_row() -> CleanupSettings {
         CleanupSettings {
@@ -2785,63 +2843,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_now_execute_is_rejected_while_the_policy_is_disabled() {
-        use cider_api::CleanupPort as _;
+    async fn a_started_execute_run_is_refused_while_the_policy_is_disabled() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let server = MockServer::start().await;
         mount_plex(&server, watched_by_quorum()).await;
-        let engine = super::CleanupEngine::new(
-            storage.clone(),
-            event_bus(),
-            Arc::new(NoopLibraryPublisher),
-            Some(Arc::new(plex_for(&server))),
-        );
+        let engine = engine_for(&storage, &server);
 
         // The seeded row is disabled: execute is refused, report is allowed.
-        let refused = engine.run_now(true).await;
+        let refused = engine.start_run(CleanupRunMode::Execute).await;
         assert!(
-            matches!(refused, Err(cider_api::CleanupError::Disabled)),
+            matches!(refused, Err(CleanupError::Disabled)),
             "execute on a disabled policy must be rejected",
         );
-        let report = engine
-            .run_now(false)
+        engine
+            .start_run(CleanupRunMode::Report)
             .await
-            .expect("report run allowed while disabled");
-        assert!(report.reason.is_none());
-        let runs = storage.cleanup_runs().recent(10).await.expect("runs");
-        assert_eq!(1, runs.len(), "only the report run recorded");
-        assert_eq!("report", runs[0].mode);
+            .expect("a report starts while disabled, the refused start holding nothing back");
+        assert_eq!(
+            (ManualCleanupRun::Idle, vec!["report".to_owned()]),
+            (ended(&engine).await, recorded_modes(&storage, 1).await),
+            "only the report run is recorded, and it leaves the state idle",
+        );
         storage.close().await;
     }
 
     #[tokio::test]
-    async fn run_now_fails_on_stored_watch_accounts_that_are_not_a_list_of_accounts() {
-        use cider_api::CleanupPort as _;
+    async fn nothing_starts_on_stored_watch_accounts_that_are_not_a_list_of_accounts() {
         let TestStorage { storage, dir: _dir } = storage().await;
         store_raw_watch_accounts(&storage, "[1]").await;
         let server = MockServer::start().await;
         mount_plex(&server, watched_by_quorum()).await;
-        let engine = super::CleanupEngine::new(
-            storage.clone(),
-            event_bus(),
-            Arc::new(NoopLibraryPublisher),
-            Some(Arc::new(plex_for(&server))),
-        );
+        let engine = engine_for(&storage, &server);
 
-        let run = engine.run_now(false).await;
+        let run = engine.start_run(CleanupRunMode::Report).await;
 
         assert!(
-            matches!(run, Err(cider_api::CleanupError::Failed(_))),
-            "a run under accounts it cannot read fails: {run:?}",
+            matches!(run, Err(CleanupError::Failed(_))),
+            "a run under accounts it cannot read does not start: {run:?}",
         );
-        assert!(
-            storage
-                .cleanup_runs()
-                .recent(10)
-                .await
-                .expect("runs")
-                .is_empty(),
-            "a failed run records nothing",
+        assert_eq!(
+            ManualCleanupRun::Idle,
+            engine.manual_run(),
+            "nothing started"
         );
         storage.close().await;
     }
@@ -4183,5 +4226,134 @@ mod tests {
             "the moved file stays on disk"
         );
         storage.close().await;
+    }
+
+    const PLEX_CALLS: usize = 5;
+    // Five answers together outlast the router's 30 s request timeout, each within the Plex client's own 10 s.
+    const PLEX_ANSWERS_AFTER: Duration = Duration::from_secs(8);
+
+    // Answers each request once the test releases it, telling the test which path was asked.
+    struct PacedPlex {
+        asked: UnboundedSender<String>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Respond for PacedPlex {
+        // Blocks the mock server's own thread, never the test's runtime.
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let asked = request.url.path().to_owned();
+            let body = if asked == "/accounts" {
+                serde_json::json!({ "MediaContainer": { "size": 1, "Account": [
+                    { "id": OWNER, "name": "owner" }
+                ]}})
+            } else {
+                serde_json::json!({ "MediaContainer": {
+                    "size": 1, "totalSize": PLEX_CALLS - 1, "Metadata": [
+                        { "ratingKey": MOVIE_KEY, "type": "movie", "accountID": OWNER,
+                          "viewedAt": LONG_AGO }
+                    ]
+                }})
+            };
+            let _ = self.asked.send(asked);
+            let _ = self.release.lock().unwrap().recv();
+            ResponseTemplate::new(200).set_body_json(body)
+        }
+    }
+
+    struct Paced {
+        server: MockServer,
+        asks: UnboundedReceiver<String>,
+        release: mpsc::Sender<()>,
+    }
+
+    async fn paced_plex() -> Paced {
+        let (asked, asks) = unbounded_channel();
+        let (release, released) = mpsc::channel();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(PacedPlex {
+                asked,
+                release: Mutex::new(released),
+            })
+            .mount(&server)
+            .await;
+        Paced {
+            server,
+            asks,
+            release,
+        }
+    }
+
+    // The recorded runs' modes, newest first, once there are `count` of them.
+    async fn recorded_modes(storage: &Storage, count: usize) -> Vec<String> {
+        let recorded = async {
+            loop {
+                let runs = storage.cleanup_runs().recent(10).await.expect("runs");
+                if count <= runs.len() {
+                    return runs.into_iter().map(|run| run.mode).collect();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), recorded)
+            .await
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_report_slower_than_the_request_timeout_is_still_recorded() {
+        let Paced {
+            server,
+            mut asks,
+            release,
+        } = paced_plex().await;
+        let api = AdminApi::over(|storage| RouterDeps {
+            cleanup: Arc::new(engine_for(&storage, &server)),
+            ..RouterDeps::for_tests(storage)
+        })
+        .await;
+        let frozen = freeze_clock();
+
+        let answers = async {
+            for _ in 0..PLEX_CALLS {
+                asks.recv().await.expect("the run asks Plex");
+                tokio::time::advance(PLEX_ANSWERS_AFTER).await;
+                release.send(()).expect("Plex waits for the release");
+            }
+        };
+        let ((status, _body), _answered) = tokio::join!(
+            api.request("POST", "/api/cleanup/run", None),
+            tokio::time::timeout(Duration::from_mins(2), answers),
+        );
+        drop(frozen);
+        tokio::time::resume();
+
+        assert_eq!(
+            (StatusCode::ACCEPTED, vec!["report".to_owned()]),
+            (status, recorded_modes(&api.storage, 1).await),
+            "the start is answered at once, and the run is recorded however long Plex takes",
+        );
+        api.storage.close().await;
+    }
+
+    fn engine_for(storage: &Storage, server: &MockServer) -> CleanupEngine {
+        CleanupEngine::new(
+            storage.clone(),
+            event_bus(),
+            Arc::new(NoopLibraryPublisher),
+            Some(Arc::new(plex_for(server))),
+        )
+    }
+
+    async fn ended(engine: &CleanupEngine) -> ManualCleanupRun {
+        let ended = async {
+            while matches!(engine.manual_run(), ManualCleanupRun::Running { .. }) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), ended)
+            .await
+            .expect("the run ends");
+        engine.manual_run()
     }
 }

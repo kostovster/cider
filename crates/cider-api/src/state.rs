@@ -168,7 +168,7 @@ pub struct ApiState {
     /// Movie-library orchestrator port the `/api/movies` routes drive. Unwired
     /// when no TMDB key is configured (the routes then fail closed with a `503`).
     pub movies: Option<Arc<dyn MovieLibrary>>,
-    /// Watched-media cleanup port the `POST /api/cleanup/run` +
+    /// Watched-media cleanup port the `/api/cleanup/run` +
     /// `GET /api/cleanup/accounts` routes drive (the composition root wires the
     /// Plex client behind it). The settings + runs routes talk to storage
     /// directly and do not use it.

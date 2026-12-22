@@ -115,6 +115,7 @@ impl Modify for SecurityAddon {
         crate::config_routes::cleanup::update_cleanup_settings,
         crate::config_routes::cleanup::list_cleanup_runs,
         crate::config_routes::cleanup::run_cleanup,
+        crate::config_routes::cleanup::get_cleanup_run,
         crate::config_routes::cleanup::list_cleanup_accounts,
         crate::config_routes::download_settings::get_download_settings,
         crate::config_routes::download_settings::update_download_settings,

@@ -1,28 +1,35 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use cider_api::test_util::AdminApi;
 use cider_api::{
-    CleanupAccount, CleanupError, CleanupPort, CleanupReport, NullCleanup, RouterDeps,
+    CleanupAccount, CleanupError, CleanupPort, CleanupRunMode, ManualCleanupRun, NullCleanup,
+    RouterDeps,
 };
 use cider_storage::NewCleanupRun;
 use cider_storage::test_util::store_raw_watch_accounts;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+const STARTED_AT: i64 = 1_700_000_000;
+
+// Starts one run and never ends it.
 struct RecordingCleanup {
-    executed: AtomicBool,
+    run: Mutex<ManualCleanupRun>,
 }
 
 impl RecordingCleanup {
     fn new() -> Arc<Self> {
+        Self::at(ManualCleanupRun::Idle)
+    }
+
+    fn at(run: ManualCleanupRun) -> Arc<Self> {
         Arc::new(Self {
-            executed: AtomicBool::new(false),
+            run: Mutex::new(run),
         })
     }
 }
@@ -42,18 +49,20 @@ impl CleanupPort for RecordingCleanup {
         ])
     }
 
-    async fn run_now(&self, execute: bool) -> Result<CleanupReport, CleanupError> {
-        self.executed.store(execute, Ordering::SeqCst);
-        Ok(CleanupReport {
-            movies: Vec::new(),
-            episodes: Vec::new(),
-            accounts: vec![CleanupAccount {
-                id: 1,
-                name: "kostovster".to_owned(),
-            }],
-            skipped: 0,
-            reason: None,
-        })
+    async fn start_run(&self, mode: CleanupRunMode) -> Result<ManualCleanupRun, CleanupError> {
+        let mut run = self.run.lock().unwrap();
+        if matches!(*run, ManualCleanupRun::Running { .. }) {
+            return Err(CleanupError::AlreadyRunning);
+        }
+        *run = ManualCleanupRun::Running {
+            mode,
+            since: STARTED_AT,
+        };
+        Ok(run.clone())
+    }
+
+    fn manual_run(&self) -> ManualCleanupRun {
+        self.run.lock().unwrap().clone()
     }
 }
 
@@ -217,29 +226,97 @@ async fn runs_listing_serves_persisted_reports_newest_first() {
 }
 
 #[tokio::test]
-async fn run_now_defaults_to_report_and_dispatches_execute_explicitly() {
-    let recording = RecordingCleanup::new();
-    let h = serve(Arc::<RecordingCleanup>::clone(&recording)).await;
+async fn a_start_answers_202_with_the_running_run_of_the_mode_asked_for() {
+    for (uri, mode) in [
+        ("/api/cleanup/run", "report"),
+        ("/api/cleanup/run?mode=report", "report"),
+        ("/api/cleanup/run?mode=execute", "execute"),
+    ] {
+        let h = serve(RecordingCleanup::new()).await;
+        let running = json!({ "state": "running", "mode": mode, "since": STARTED_AT });
 
-    let (status, body) = h.request("POST", "/api/cleanup/run", None).await;
-    assert_eq!(StatusCode::OK, status);
-    assert!(
-        !recording.executed.load(Ordering::SeqCst),
-        "default is report"
+        let started = h.request("POST", uri, None).await;
+        let read = h.request("GET", "/api/cleanup/run", None).await;
+
+        assert_eq!(
+            (
+                (StatusCode::ACCEPTED, running.clone()),
+                (StatusCode::OK, running)
+            ),
+            (started, read),
+            "{uri} starts a run and the read follows it",
+        );
+        h.storage.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_start_in_an_unknown_mode_is_a_400_and_starts_nothing() {
+    let h = serve(RecordingCleanup::new()).await;
+
+    let (status, body) = h.request("POST", "/api/cleanup/run?mode=bogus", None).await;
+    let (_, read) = h.request("GET", "/api/cleanup/run", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::BAD_REQUEST,
+            json!("mode must be one of report, execute; got `bogus`"),
+            json!({ "state": "idle" }),
+        ),
+        (status, body["message"].clone(), read),
+        "the refusal names the modes",
     );
-    assert_eq!(json!(0), body["skipped"]);
+    h.storage.close().await;
+}
 
-    let (status, _body) = h
-        .request("POST", "/api/cleanup/run?mode=execute", None)
-        .await;
-    assert_eq!(StatusCode::OK, status);
-    assert!(
-        recording.executed.load(Ordering::SeqCst),
-        "?mode=execute reaches the port as execute",
+#[tokio::test]
+async fn a_start_while_a_run_lasts_is_a_409_saying_so() {
+    let h = serve(RecordingCleanup::at(ManualCleanupRun::Running {
+        mode: CleanupRunMode::Report,
+        since: STARTED_AT,
+    }))
+    .await;
+
+    let refused = h.request("POST", "/api/cleanup/run", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::CONFLICT,
+            json!({
+                "code": "conflict",
+                "message": "A cleanup is already running. Try again once it has ended.",
+            }),
+        ),
+        refused,
+        "a second start is refused",
     );
+    h.storage.close().await;
+}
 
-    let (status, _body) = h.request("POST", "/api/cleanup/run?mode=bogus", None).await;
-    assert_eq!(StatusCode::BAD_REQUEST, status, "unknown mode is a 400");
+#[tokio::test]
+async fn a_failed_run_is_served_with_its_message() {
+    let h = serve(RecordingCleanup::at(ManualCleanupRun::Failed {
+        mode: CleanupRunMode::Execute,
+        failed_at: STARTED_AT,
+        message: "Plex took too long to answer.".to_owned(),
+    }))
+    .await;
+
+    let read = h.request("GET", "/api/cleanup/run", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "state": "failed",
+                "mode": "execute",
+                "failed_at": STARTED_AT,
+                "message": "Plex took too long to answer.",
+            }),
+        ),
+        read,
+        "the read says which run failed, when and why",
+    );
     h.storage.close().await;
 }
 
