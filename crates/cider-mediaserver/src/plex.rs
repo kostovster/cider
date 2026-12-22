@@ -21,14 +21,15 @@ use url::Url;
 
 use crate::notifier::{LibraryNotifier, RefreshError, RefreshOutcome};
 
+mod albums;
 mod history;
 mod merge;
 
+pub use self::albums::HeldAlbum;
 use self::history::MediaContainer;
 pub use self::history::{
     PlexAccount, PlexHistoryEntry, PlexHistoryPage, PlexItemMeta, PlexWatchKind,
 };
-pub use self::merge::HeldAlbum;
 
 const SEGMENT_LIBRARY: &str = "library";
 const SEGMENT_SECTIONS: &str = "sections";
