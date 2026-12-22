@@ -6617,13 +6617,19 @@ export interface components {
         };
         /** @description One root folder's scan progress. */
         ScanRootView: {
-            /** @description Match units the walk is past. */
+            /**
+             * @description Match units the walk is past, those it saw before the folder went away
+             *     included.
+             */
             done: number;
             /** @description Its library. */
             media_type: components["schemas"]["LibraryMediaView"];
             /** @description The root folder's path. */
             path: string;
-            /** @description Match units under it, or `None` before the walk first reached it. */
+            /**
+             * @description Match units under it when the walk last read it, or `None` when it never
+             *     could.
+             */
             total: number | null;
             /** @description Where its walk stands. */
             walk: components["schemas"]["RootWalk"];
@@ -6669,8 +6675,8 @@ export interface components {
              */
             no_match: number;
             /**
-             * @description Each root folder's progress this run, in root-folder order. Of a run that
-             *     ended before cider last started, only the folders it passed over.
+             * @description Each root folder's progress this run, in root-folder order, without those
+             *     removed since; empty until the run's first tick.
              */
             roots: components["schemas"]["ScanRootView"][];
             /**

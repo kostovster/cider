@@ -7568,7 +7568,7 @@
             "type": "object"
           },
           {
-            "description": "The walk passed it over: it was not there.",
+            "description": "It was not there when the walk came to it, or came back to it.",
             "properties": {
               "phase": {
                 "enum": [
@@ -7583,7 +7583,7 @@
             "type": "object"
           },
           {
-            "description": "The walk passed it over: cider may not list it.",
+            "description": "It was there, but cider might not list or enter it.",
             "properties": {
               "phase": {
                 "enum": [
@@ -7603,7 +7603,7 @@
         "description": "One root folder's scan progress.",
         "properties": {
           "done": {
-            "description": "Match units the walk is past.",
+            "description": "Match units the walk is past, those it saw before the folder went away\nincluded.",
             "minimum": 0,
             "type": "integer"
           },
@@ -7616,7 +7616,7 @@
             "type": "string"
           },
           "total": {
-            "description": "Match units under it, or `None` before the walk first reached it.",
+            "description": "Match units under it when the walk last read it, or `None` when it never\ncould.",
             "minimum": 0,
             "type": [
               "integer",
@@ -7676,7 +7676,7 @@
             "type": "integer"
           },
           "roots": {
-            "description": "Each root folder's progress this run, in root-folder order. Of a run that\nended before cider last started, only the folders it passed over.",
+            "description": "Each root folder's progress this run, in root-folder order, without those\nremoved since; empty until the run's first tick.",
             "items": {
               "$ref": "#/components/schemas/ScanRootView"
             },

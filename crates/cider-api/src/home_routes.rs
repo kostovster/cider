@@ -495,7 +495,7 @@ async fn scan_waiting(
     if run.state != ScanPhase::Running {
         return Ok(None);
     }
-    let roots = hub.scan_roots(run.started_at);
+    let roots = hub.scan_roots(run.started_at, &storage.root_folders().list().await?);
     let waiting_for = first_seen(roots.iter().filter_map(|root| {
         if let RootWalk::Waiting {
             waiting_for: Some(setting),

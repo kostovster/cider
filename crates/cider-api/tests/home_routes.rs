@@ -1149,34 +1149,56 @@ async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
     let started = now();
+    test_util::seed_root_folder(&h.storage, "/movies", MediaType::Movies).await;
+    let folder = h.storage.root_folders().list().await.expect("list")[0].clone();
+    h.storage
+        .scan_run()
+        .try_start(started - 60)
+        .await
+        .expect("start a scan");
     h.hub.set_scan_roots(
         Some(started - 60),
-        vec![ScanRootView {
-            path: "/movies".to_owned(),
-            media_type: LibraryMediaView::Movies,
-            walk: RootWalk::Waiting {
-                waiting_for: Some(MissingSetting::for_media(MediaType::Movies)),
+        vec![(
+            folder.key(),
+            ScanRootView {
+                path: folder.path.clone(),
+                media_type: LibraryMediaView::Movies,
+                walk: RootWalk::Waiting {
+                    waiting_for: Some(MissingSetting::for_media(MediaType::Movies)),
+                },
+                done: 0,
+                total: Some(3),
             },
-            done: 0,
-            total: Some(3),
-        }],
+        )],
     );
+    let shown = async || {
+        let (_, scan) = h.get("/api/library/scan", Some(&bearer)).await;
+        let (_, home) = h.get("/api/home", Some(&bearer)).await;
+        (
+            scan["state"].clone(),
+            scan["roots"].as_array().map(Vec::len),
+            home["attention"]["scan_waiting"].is_null(),
+        )
+    };
+
+    let first = shown().await;
+    h.storage
+        .scan_run()
+        .finish(ScanEnd::Completed, started - 30, None)
+        .await
+        .expect("end it");
     h.storage
         .scan_run()
         .try_start(started)
         .await
-        .expect("start the scan");
-
-    let (_, scan) = h.get("/api/library/scan", Some(&bearer)).await;
-    let (_, home) = h.get("/api/home", Some(&bearer)).await;
+        .expect("start the next");
 
     assert_eq!(
-        (json!("running"), json!([]), Value::Null),
-        (
-            scan["state"].clone(),
-            scan["roots"].clone(),
-            home["attention"]["scan_waiting"].clone(),
-        ),
+        [
+            (json!("running"), Some(1), false),
+            (json!("running"), Some(0), true),
+        ],
+        [first, shown().await],
     );
 }
 
