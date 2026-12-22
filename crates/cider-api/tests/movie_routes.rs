@@ -8,15 +8,15 @@ use std::time::Duration;
 
 use cider_api::movie_routes::test_fake::{BAD_REFERENCE_ID, FakeMovieLibrary};
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, build_router};
+use cider_api::{
+    ClientQueue, EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, build_router,
+};
 use cider_core::{
     GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
     MovieHistoryKind, QualityTier, TmdbId, TrackerKind,
 };
 use cider_events::{BearerToken, BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-use cider_search::{
-    IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseSearchView,
-};
+use cider_search::{IndexerFailureView, QueueItemView, QueueStateView, ReleaseSearchView};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
     ActivitySubject, GrabTarget, IndexerSearchOutcome, NewGrab, NewMovie, NewMovieFile, SearchDial,
@@ -449,8 +449,9 @@ async fn a_missing_movie_says_since_when_it_is_only_in_cinemas_and_a_held_or_dow
         })
         .await
         .expect("grab");
-    h.hub.publish_queue(
-        QueueSnapshot::Complete(vec![QueueItemView {
+    h.hub.publish_client_queue(
+        1,
+        ClientQueue::answering(vec![QueueItemView {
             id: "abc".to_owned(),
             client_id: 1,
             name: "Fight.Club.1080p".to_owned(),
@@ -471,7 +472,6 @@ async fn a_missing_movie_says_since_when_it_is_only_in_cinemas_and_a_held_or_dow
             title: None,
             artist: None,
         }]),
-        h.storage.grab_mark(),
     );
 
     let (_, list) = h.send("GET", "/api/movies", None).await;

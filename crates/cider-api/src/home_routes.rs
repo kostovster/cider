@@ -14,7 +14,7 @@ use axum::Json;
 use axum::extract::State;
 use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, Health, LibraryState};
-use cider_search::{AdapterCache, SourceCauseView};
+use cider_search::SourceCauseView;
 use cider_storage::repo::{ScanPhase, ScanReviewItem};
 use cider_storage::{
     DownloadClientRecord, IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab,
@@ -339,11 +339,10 @@ pub struct GrabTotalsView {
 )]
 pub async fn home(
     State(storage): State<Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
-    let handles = library_state::in_flight_handles(&storage, &clients, &hub).await;
+    let handles = library_state::in_flight_handles(&storage, &hub).await?;
     let downloading = library_state::downloading_targets(&storage, &handles).await?;
     let sources = sources(&storage, now).await?;
     let download_clients = storage.download_clients().enabled().await?;

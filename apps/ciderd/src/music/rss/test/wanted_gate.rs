@@ -5,7 +5,6 @@ use cider_api::acquisition_routes::album::album_acquisition;
 use cider_api::acquisition_routes::view::AcquisitionVerdict;
 use cider_api::ws::EventHub;
 use cider_core::QualityTier;
-use cider_search::AdapterCache;
 use cider_storage::Storage;
 use cider_storage::test_util::{self, TestStorage, at, storage};
 
@@ -106,7 +105,6 @@ async fn gate_reads(shape: Shape) -> GateReads {
     let view = album_acquisition(
         State(storage.clone()),
         State(EventHub::new()),
-        State(AdapterCache::default()),
         Path(album_id),
     )
     .await

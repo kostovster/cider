@@ -3,7 +3,7 @@
 
 use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, SearchCadence};
-use cider_search::{AdapterCache, searched_for};
+use cider_search::searched_for;
 use cider_storage::{ActivitySubject, BlocklistEntry, GrabRecord, Storage};
 use jiff::{SignedDuration, Timestamp};
 
@@ -21,12 +21,11 @@ const JUDGED_SHOWN: usize = 10;
 /// download client.
 pub async fn target_in_flight(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     kind: GrabTargetKind,
     id: i64,
 ) -> Result<bool, CiderError> {
-    let handles = in_flight_handles(storage, clients, hub).await;
+    let handles = in_flight_handles(storage, hub).await?;
     Ok(downloading_targets(storage, &handles)
         .await?
         .contains(&(kind, id)))

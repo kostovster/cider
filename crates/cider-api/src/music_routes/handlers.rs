@@ -65,13 +65,12 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
 
-// The artists and the albums downloading; both degrade to empty when the queue source is unavailable.
+// The artists and the albums downloading.
 pub(crate) async fn downloading_music(
     storage: &Storage,
-    clients: &cider_search::AdapterCache,
     hub: &EventHub,
 ) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
-    let handles = in_flight_handles(storage, clients, hub).await;
+    let handles = in_flight_handles(storage, hub).await?;
     music_targets(storage, &downloading_targets(storage, &handles).await?).await
 }
 
@@ -148,15 +147,13 @@ pub async fn list_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<ArtistListParams>,
 ) -> Result<Json<Vec<ArtistView>>, CiderError> {
     let params = params.into_inner();
     let library = require(library)?;
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
-    let (downloading_artists, downloading_albums) =
-        downloading_music(&storage, &clients, &hub).await?;
+    let (downloading_artists, downloading_albums) = downloading_music(&storage, &hub).await?;
     artist_views(
         &storage,
         library.as_ref(),
@@ -319,7 +316,6 @@ pub async fn get_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<ArtistDetailView>, CiderError> {
     let library = require(library)?;
@@ -331,7 +327,7 @@ pub async fn get_artist(
         .await
         .map_err(map_import_error)?;
     detail.artist = with_cover_fallback(detail.artist, &covers);
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
+    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
     let notes = album_notes(&storage, &detail.albums).await?;
     let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
@@ -376,7 +372,6 @@ pub async fn get_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<AlbumDetailView>, CiderError> {
     let Some(detail) = require(library)?
@@ -386,7 +381,7 @@ pub async fn get_album(
     else {
         return Err(CiderError::NotFound);
     };
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
+    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
     let album_is_downloading = downloading_albums.contains(&id);
     let notes = album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
     Ok(Json(AlbumDetailView::assemble(
@@ -474,7 +469,6 @@ pub async fn refresh_album(
 pub async fn list_albums(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<AlbumListParams>,
 ) -> Result<Json<Vec<AlbumListItemView>>, CiderError> {
     let params = params.into_inner();
@@ -493,7 +487,7 @@ pub async fn list_albums(
         .into_iter()
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
+    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
     album_views(
         &storage,
         filtered,

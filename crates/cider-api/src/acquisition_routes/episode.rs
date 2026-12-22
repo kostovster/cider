@@ -11,7 +11,6 @@ use cider_core::{
     SearchedItem, SeasonAirDates, Series, Sought,
 };
 use cider_import::settle;
-use cider_search::AdapterCache;
 use cider_storage::{
     ActivitySubject, BlocklistEntry, ConsecutiveFailures, EpisodeWithFile, RetryScope, Storage,
 };
@@ -41,10 +40,9 @@ use crate::ws::EventHub;
 pub async fn episode_acquisition(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<AcquisitionStatusView>, CiderError> {
-    episode_status(&storage, &clients, &hub, id, time::now_whole_second())
+    episode_status(&storage, &hub, id, time::now_whole_second())
         .await
         .map(Json)
 }
@@ -52,7 +50,6 @@ pub async fn episode_acquisition(
 // Its grabs are the ones its history links to — a season pack included — and its blocklisted releases are its series' entries for those grabs.
 async fn episode_status(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     id: i64,
     now: Timestamp,
@@ -104,7 +101,7 @@ async fn episode_status(
             airing,
             holding,
             open,
-            in_flight: open && episode_in_flight(storage, clients, hub, series_id, id).await?,
+            in_flight: open && episode_in_flight(storage, hub, series_id, id).await?,
             failures: storage.episode_history().consecutive_failures(id).await?,
             last_search_at: storage.episodes().last_search_at(id).await?,
         },
@@ -151,12 +148,11 @@ async fn episode_status(
 
 async fn episode_in_flight(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     series_id: i64,
     episode_id: i64,
 ) -> Result<bool, CiderError> {
-    let handles = in_flight_handles(storage, clients, hub).await;
+    let handles = in_flight_handles(storage, hub).await?;
     Ok(
         crate::library_state::downloading_episode_ids(storage, &handles, series_id)
             .await?
@@ -312,7 +308,6 @@ mod tests {
     use cider_core::{
         EpisodeHistoryKind, GrabTargetKind, MediaType, QualityTier, SeriesStatus, TvdbId,
     };
-    use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         ActivitySubject, GrabTarget, NewEpisode, NewEpisodeHistory, NewSeason, NewSeries, Storage,
@@ -402,15 +397,9 @@ mod tests {
     }
 
     async fn status_of(storage: &Storage, id: i64, now: i64) -> AcquisitionStatusView {
-        episode_status(
-            storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            id,
-            at(now),
-        )
-        .await
-        .expect("episode status")
+        episode_status(storage, &EventHub::new(), id, at(now))
+            .await
+            .expect("episode status")
     }
 
     // The episode holds a Blu-ray 1080p file, below the seeded TV profile's
@@ -628,14 +617,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_episode_is_not_found() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let result = episode_status(
-            &storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            999,
-            at(HOUR),
-        )
-        .await;
+        let result = episode_status(&storage, &EventHub::new(), 999, at(HOUR)).await;
         assert!(matches!(result, Err(CiderError::NotFound)), "{result:?}");
     }
 

@@ -107,14 +107,13 @@ pub async fn list_movies(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<MovieListParams>,
 ) -> Result<Json<Vec<MovieView>>, CiderError> {
     let library = require(library)?;
     let params = params.into_inner();
     let filter = cider_storage::MovieFilter::from(params);
     let movies = library.list(&filter).await.map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_targets(&storage, &handles).await?;
     movie_views(&storage, movies, &downloading, time::now_whole_second())
         .await
@@ -156,12 +155,11 @@ pub(crate) async fn movie_views(
 
 async fn tracked_view(
     storage: &Storage,
-    clients: &cider_search::AdapterCache,
     hub: &EventHub,
     tracked: TrackedMovie,
 ) -> Result<MovieView, CiderError> {
     let now = time::now_whole_second();
-    let handles = in_flight_handles(storage, clients, hub).await;
+    let handles = in_flight_handles(storage, hub).await?;
     let downloading = downloading_targets(storage, &handles).await?;
     let state = movie_library_state(&tracked, &downloading, now);
     let id = tracked.movie.id;
@@ -287,7 +285,6 @@ pub async fn get_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<MovieView>, CiderError> {
     let tracked = require(library)?
@@ -295,9 +292,7 @@ pub async fn get_movie(
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
-    tracked_view(&storage, &clients, &hub, tracked)
-        .await
-        .map(Json)
+    tracked_view(&storage, &hub, tracked).await.map(Json)
 }
 
 /// `POST /api/movies` — add a movie from a TMDB id, then search it for missing
@@ -366,7 +361,6 @@ pub async fn update_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
     body: AppJson<UpdateMovieRequest>,
 ) -> Result<Json<MovieView>, CiderError> {
@@ -387,9 +381,7 @@ pub async fn update_movie(
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
-    tracked_view(&storage, &clients, &hub, tracked)
-        .await
-        .map(Json)
+    tracked_view(&storage, &hub, tracked).await.map(Json)
 }
 
 /// `DELETE /api/movies/{id}` — remove a movie and its files / history rows.
@@ -475,7 +467,6 @@ pub async fn refresh_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<MovieView>, CiderError> {
     let library = require(library)?;
@@ -489,9 +480,7 @@ pub async fn refresh_movie(
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
-    tracked_view(&storage, &clients, &hub, tracked)
-        .await
-        .map(Json)
+    tracked_view(&storage, &hub, tracked).await.map(Json)
 }
 
 /// `POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.

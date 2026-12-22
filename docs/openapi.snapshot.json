@@ -16364,7 +16364,7 @@
                 }
               }
             },
-            "description": "Current queue of every download client that answered (empty when no download client is configured)"
+            "description": "The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured)"
           }
         },
         "security": [
@@ -16372,7 +16372,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/queue` — the enabled download clients' current queue.",
+        "summary": "`GET /api/queue` — the enabled download clients' queues, as last read.",
         "tags": [
           "queue"
         ]
@@ -16404,6 +16404,9 @@
         "responses": {
           "204": {
             "description": "Removed"
+          },
+          "504": {
+            "description": "A download client did not answer within a few seconds"
           }
         },
         "security": [
@@ -16442,6 +16445,9 @@
           },
           "404": {
             "description": "No such queue item"
+          },
+          "504": {
+            "description": "A download client did not answer within a few seconds"
           }
         },
         "security": [
@@ -16449,7 +16455,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/queue/{id}` — one queue item by its client-side handle id.",
+        "summary": "`GET /api/queue/{id}` — one queue item by its client-side handle id, read\nfrom every enabled client.",
         "tags": [
           "queue"
         ]
@@ -16472,6 +16478,9 @@
         "responses": {
           "204": {
             "description": "Paused"
+          },
+          "504": {
+            "description": "A download client did not answer within a few seconds"
           }
         },
         "security": [
@@ -16502,6 +16511,9 @@
         "responses": {
           "204": {
             "description": "Resumed"
+          },
+          "504": {
+            "description": "A download client did not answer within a few seconds"
           }
         },
         "security": [

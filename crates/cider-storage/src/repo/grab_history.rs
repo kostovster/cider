@@ -110,6 +110,15 @@ pub struct OpenGrabTarget {
     pub external_id: Option<String>,
 }
 
+/// An open grab's download on an enabled client that reported its handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenDownload {
+    /// The grab's id; a grab recorded later has a higher one.
+    pub grab_id: i64,
+    pub download_client: i64,
+    pub external_id: String,
+}
+
 /// A release a music matcher already judged for an album (returned by
 /// [`GrabHistoryRepo::judged_releases`]): the identities a later candidate is
 /// compared against.
@@ -1403,6 +1412,41 @@ impl<'a> GrabHistoryRepo<'a> {
         .map_err(StorageError::from)
     }
 
+    /// The id of the newest grab, `0` before the first.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn newest_id(&self) -> Result<i64, StorageError> {
+        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM grab_history")
+            .fetch_one(self.pool.read())
+            .await
+            .map_err(StorageError::from)
+    }
+
+    /// The downloads of the open grabs on the enabled clients.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn open_downloads(&self) -> Result<Vec<OpenDownload>, StorageError> {
+        let rows: Vec<(i64, i64, String)> = sqlx::query_as(
+            "SELECT g.id, g.download_client, g.external_id
+               FROM grab_history g
+               JOIN download_clients c ON c.id = g.download_client AND c.enabled
+              WHERE g.status = ?1 AND g.external_id IS NOT NULL",
+        )
+        .bind(GrabStatus::Grabbed.as_str())
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(grab_id, download_client, external_id)| OpenDownload {
+                grab_id,
+                download_client,
+                external_id,
+            })
+            .collect())
+    }
+
     /// Every open (`grabbed`) grab that carries a typed library target, projected
     /// to a `(kind, target_id, external_id)` [`OpenGrabTarget`]. Untargeted grabs
     /// (no `media_target`) are omitted; a terminal (`imported` / `failed`) grab is
@@ -1594,7 +1638,8 @@ mod test {
     use cider_core::{GrabStatus, GrabTargetKind, MediaType};
 
     use super::{
-        GrabRecord, GrabTarget, GrabbedBy, MatcherVersion, NewGrab, OpenGrabTarget, RetryScope,
+        GrabRecord, GrabTarget, GrabbedBy, MatcherVersion, NewGrab, OpenDownload, OpenGrabTarget,
+        RetryScope,
     };
     use crate::error::StorageError;
     use crate::repo::{NewEpisode, NewSeason};
@@ -1992,6 +2037,52 @@ mod test {
              imported grab stays imported",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_open_downloads_are_the_enabled_clients_open_grabs_with_a_handle() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        sqlx::query(
+            "INSERT INTO download_clients (id, name, kind, url, auth_kind, enabled, created_at)
+             VALUES (1, 'on', 'qbittorrent', 'http://a.example/', 'subnet', 1, 1),
+                    (2, 'off', 'qbittorrent', 'http://b.example/', 'subnet', 0, 1)",
+        )
+        .execute(storage.pool().write())
+        .await
+        .expect("the clients are seeded");
+        let repo = storage.grab_history();
+        let before = repo.newest_id().await.expect("no grab yet");
+        for (client, handle, status) in [
+            (1, Some("open"), GrabStatus::Grabbed),
+            (1, None, GrabStatus::Grabbed),
+            (1, Some("done"), GrabStatus::Imported),
+            (2, Some("switched-off"), GrabStatus::Grabbed),
+        ] {
+            let grab = NewGrab {
+                download_client: client,
+                external_id: handle.map(str::to_owned),
+                status,
+                ..sample(&format!("rid-{client}-{handle:?}"))
+            };
+            repo.insert(&grab).await.expect("insert");
+        }
+
+        assert_eq!(
+            (
+                0,
+                4,
+                vec![OpenDownload {
+                    grab_id: 1,
+                    download_client: 1,
+                    external_id: "open".to_owned(),
+                }],
+            ),
+            (
+                before,
+                repo.newest_id().await.expect("the newest grab"),
+                repo.open_downloads().await.expect("the open downloads"),
+            ),
+        );
     }
 
     #[tokio::test]

@@ -1917,7 +1917,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/queue` — the enabled download clients' current queue. */
+        /** `GET /api/queue` — the enabled download clients' queues, as last read. */
         get: operations["list_queue"];
         put?: never;
         post?: never;
@@ -1934,7 +1934,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/queue/{id}` — one queue item by its client-side handle id. */
+        /**
+         * `GET /api/queue/{id}` — one queue item by its client-side handle id, read
+         *     from every enabled client.
+         */
         get: operations["get_queue_item"];
         put?: never;
         post?: never;
@@ -12783,7 +12786,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Current queue of every download client that answered (empty when no download client is configured) */
+            /** @description The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12822,6 +12825,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A download client did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     remove_queue_item: {
@@ -12841,6 +12851,13 @@ export interface operations {
         responses: {
             /** @description Removed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A download client did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12867,6 +12884,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A download client did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     resume_queue_item: {
@@ -12883,6 +12907,13 @@ export interface operations {
         responses: {
             /** @description Resumed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A download client did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

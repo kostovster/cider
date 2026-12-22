@@ -10,7 +10,7 @@ use cider_api::series_routes::port::{
 };
 use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{EventHub, RouterDeps, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::rfc3339;
 use cider_core::{
     Episode, EpisodeHistory, EpisodeHistoryKind, GrabStatus, GrabTargetKind, ImdbId, MediaType,
@@ -18,8 +18,7 @@ use cider_core::{
     TmdbId, TvdbId,
 };
 use cider_search::{
-    IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseView,
-    ReleaseViewParts, ScoreView,
+    IndexerFailureView, QueueItemView, QueueStateView, ReleaseView, ReleaseViewParts, ScoreView,
 };
 use cider_storage::AliasRefusal;
 use cider_storage::EpisodeWithFile;
@@ -2096,8 +2095,9 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
             .expect("grabbed row");
     }
     if !downloading.is_empty() {
-        h.hub.publish_queue(
-            QueueSnapshot::Complete(vec![QueueItemView {
+        h.hub.publish_client_queue(
+            1,
+            ClientQueue::answering(vec![QueueItemView {
                 id: "live".to_owned(),
                 client_id: 1,
                 name: "Breaking.Bad.S01-S02".to_owned(),
@@ -2118,7 +2118,6 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
                 title: None,
                 artist: None,
             }]),
-            h.storage.grab_mark(),
         );
     }
 

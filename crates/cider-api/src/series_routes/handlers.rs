@@ -126,14 +126,13 @@ pub async fn list_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<SeriesListParams>,
 ) -> Result<Json<Vec<SeriesView>>, CiderError> {
     let params = params.into_inner();
     let library = require(library)?;
     let filter = cider_storage::SeriesFilter::from(params);
     let series = library.list(&filter).await.map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_targets(&storage, &handles).await?;
     series_views(
         &storage,
@@ -250,7 +249,6 @@ pub async fn get_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<SeriesDetailView>, CiderError> {
     let library = require(library)?;
@@ -260,7 +258,7 @@ pub async fn get_series(
     // Per-episode own-row states → per-season and series-wide rollups (over
     // monitored episodes), with the in-flight-grab overlay per episode.
     let episodes = storage.episodes().by_series_with_file_presence(id).await?;
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_episode_ids(&storage, &handles, id).await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
@@ -607,14 +605,13 @@ pub async fn list_episodes(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<EpisodeView>>, CiderError> {
     let episodes = require(library)?
         .episodes(id)
         .await
         .map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_episode_ids(&storage, &handles, id).await?;
     let unmonitored: Vec<i64> = episodes
         .iter()

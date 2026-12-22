@@ -24,7 +24,7 @@ pub mod where_builder;
 
 pub use config::{DB_FILE_NAME, StorageConfig};
 pub use error::StorageError;
-pub use grab_gate::{GrabClaim, GrabMark, GrabRegistration, SettledGrabs};
+pub use grab_gate::{GrabClaim, GrabRegistration, SettledGrabs};
 pub use migrate::{MIGRATOR, run as run_migrations};
 pub use pool::Pool;
 pub use redact::ClientReportedError;
@@ -53,8 +53,8 @@ pub use repo::{
     NewEpisodeImport, NewGrab, NewGrabRefusal, NewGrabTrack, NewMetadataProfile, NewMovie,
     NewMovieFile, NewMovieHistory, NewMovieImport, NewQualityProfile, NewRequest, NewRootFolder,
     NewSeason, NewSeasonWithEpisodes, NewSeries, NewSession, NewTrack, NewTrackFile,
-    NewTrackHistory, NextAiring, OneWorkPair, OpenGrabTarget, OwnedFiles, PlannedTrack,
-    ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
+    NewTrackHistory, NextAiring, OneWorkPair, OpenDownload, OpenGrabTarget, OwnedFiles,
+    PlannedTrack, ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
     QualityProfileRepo, QualityProfileUpdate, REMOVED_AFTER_WATCHING, Reassignment,
     ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate, RecordedEpisodeImport,
     RecordedMovieImport, RecordingFile, Refile, Refusal, RejudgedSet, Relocation,

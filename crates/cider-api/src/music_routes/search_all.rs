@@ -9,7 +9,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use cider_common::error::CiderError;
 use cider_core::LibraryState;
-use cider_search::AdapterCache;
 use cider_storage::Storage;
 use tracing::Instrument as _;
 
@@ -37,10 +36,9 @@ pub async fn search_all_missing(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<AdapterCache>,
 ) -> Result<(StatusCode, Json<MissingSearchProgress>), CiderError> {
     let library = require(library)?;
-    let artists = walk(&storage, &clients, &hub).await?;
+    let artists = walk(&storage, &hub).await?;
     let progress = MissingSearchProgress::start(artists.len());
     if hub.try_start_missing_search(progress) {
         if !progress.is_finished() {
@@ -54,12 +52,8 @@ pub async fn search_all_missing(
     }
 }
 
-async fn walk(
-    storage: &Storage,
-    clients: &AdapterCache,
-    hub: &EventHub,
-) -> Result<Vec<i64>, CiderError> {
-    let (_, downloading_albums) = handlers::downloading_music(storage, clients, hub).await?;
+async fn walk(storage: &Storage, hub: &EventHub) -> Result<Vec<i64>, CiderError> {
+    let (_, downloading_albums) = handlers::downloading_music(storage, hub).await?;
     let mut counts: HashMap<i64, usize> = HashMap::new();
     for shelved in shelf::monitored(storage, &downloading_albums, time::now_whole_second()).await? {
         if shelved.state == LibraryState::Missing {
