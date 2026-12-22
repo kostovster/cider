@@ -2924,9 +2924,7 @@ impl<'a> SearchService<'a> {
         }
     }
 
-    /// Every enabled download client's queue, lowest id first, failing as a
-    /// whole when any one client's cannot be read, so the reconciler never judges
-    /// a grab against a partial view.
+    /// Every enabled download client's queue, lowest id first; never a partial view.
     ///
     /// # Errors
     /// [`SearchServiceError::NoDownloadClient`] when none is enabled;
