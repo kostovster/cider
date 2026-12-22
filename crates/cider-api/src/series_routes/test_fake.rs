@@ -219,12 +219,18 @@ impl SeriesLibrary for FakeSeriesLibrary {
             })
     }
 
-    async fn list(&self, _filter: &SeriesFilter) -> Result<Vec<SeriesWithCounts>, ImportError> {
+    async fn list(&self, filter: &SeriesFilter) -> Result<Vec<SeriesWithCounts>, ImportError> {
         let mut rows: Vec<Series> = self
             .series
             .lock()
             .expect("lock")
             .values()
+            .filter(|series| {
+                filter
+                    .ids
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&series.id))
+            })
             .cloned()
             .collect();
         rows.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));

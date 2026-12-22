@@ -152,6 +152,7 @@ impl From<GrabReleaseRequest> for SearchResult {
 impl From<MovieListParams> for cider_storage::MovieFilter {
     fn from(params: MovieListParams) -> Self {
         Self {
+            ids: None,
             monitored: params.monitored,
             root_folder_id: params.root_folder_id,
             quality_profile_id: params.quality_profile_id,

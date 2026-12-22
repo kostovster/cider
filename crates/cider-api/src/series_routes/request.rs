@@ -38,6 +38,7 @@ pub struct SeriesListParams {
 impl From<SeriesListParams> for cider_storage::SeriesFilter {
     fn from(params: SeriesListParams) -> Self {
         Self {
+            ids: None,
             monitored: params.monitored,
             root_folder_id: params.root_folder_id,
             quality_profile_id: params.quality_profile_id,
