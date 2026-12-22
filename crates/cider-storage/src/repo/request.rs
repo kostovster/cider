@@ -326,15 +326,10 @@ impl<'a> RequestRepo<'a> {
         Ok(())
     }
 
-    /// Return an `Approved` request to `Pending`, clearing its decision
-    /// (`decided_at`, `decided_by`, `decline_reason`, `turned_on_new_seasons`) so
-    /// the row reads as it did before it was approved and can be approved or
-    /// declined again.
-    ///
-    /// Guarded like [`Self::decide`]: a single atomic `UPDATE … WHERE id = ?1
-    /// AND status = 'approved'`, so a row decided away in the meantime is left
-    /// alone and reported as [`DecideOutcome::IllegalTransition`] with its
-    /// actual status, and an absent id as [`DecideOutcome::NotFound`].
+    /// Return an `Approved` request to `Pending`, clearing its decision and what
+    /// its approval turned on. Any other row is left alone and reported as
+    /// [`DecideOutcome::IllegalTransition`] with its actual status, an absent id
+    /// as [`DecideOutcome::NotFound`].
     ///
     /// # Errors
     /// Returns [`StorageError::Json`] / [`StorageError::MalformedData`] on a

@@ -1,13 +1,9 @@
 //! Which movies, episodes, seasons and albums are at their quality profile's
 //! cutoff.
 //!
-//! One rule answers every question cider asks: the import loops ask it about
-//! what a grab just landed, the operator's "Unmonitor what already meets its cutoff"
-//! asks it about the whole library, so the sweep unmonitors exactly what the
-//! imports would have, and the title pages ask it about what cider stopped
-//! watching, so they say "best quality reached" only while it is true. The rule
-//! on a set of files is [`QualityProfile::best_meets_cutoff`]; this repo reads
-//! what it is applied to. Reads only: the flips are
+//! One rule, [`QualityProfile::best_meets_cutoff`], answers the import loops,
+//! the operator's sweep over the library and the title pages; this repo reads
+//! the files it is applied to. Reads only: the flips are
 //! [`ActivityEventRepo`]'s.
 
 use std::collections::{BTreeSet, HashSet};
@@ -110,11 +106,10 @@ impl<'pool> CutoffRepo<'pool> {
         }
     }
 
-    /// Those of `ids`, subjects of `kind`, cider unmonitored on its own whose
-    /// files meet their quality profile's cutoff as it stands now: a movie's
-    /// or an episode's best file, a file of every episode of a season, of every
-    /// wanted track of an album. A subject monitored again since cider
-    /// unmonitored it is left out.
+    /// Those of `ids`, subjects of `kind`, cider unmonitored on its own, and
+    /// nobody monitored since, whose files meet their quality profile's cutoff as
+    /// it stands now, a season's by every episode and an album's by every wanted
+    /// track.
     ///
     /// # Errors
     /// [`StorageError::Json`] / [`StorageError::MalformedData`] on a decode

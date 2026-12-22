@@ -217,17 +217,14 @@ pub trait SeriesLibrary: Send + Sync {
     /// on a persistence failure.
     async fn episodes(&self, series_id: i64) -> Result<Vec<EpisodeWithFile>, ImportError>;
 
-    /// Apply a partial update to a series, `None` when no series has `id`. A
-    /// `None` field in the patch is left unchanged.
-    ///
-    /// Turning its new seasons on refreshes its metadata first, so a season that
-    /// aired before is listed unmonitored.
+    /// Apply a partial update to a series, `None` when no series has `id`; a
+    /// `None` field is left unchanged. Turning its new seasons on refreshes its
+    /// metadata first, and changes nothing when that fails.
     ///
     /// # Errors
-    /// Returns [`ImportError::InvalidReference`] when the patch names a root
-    /// folder / quality profile that is absent or of the wrong media type,
-    /// [`ImportError::Metadata`] when that refresh fails, and then nothing is
-    /// changed, or [`ImportError`] on a persistence failure.
+    /// [`ImportError::InvalidReference`] on an absent root folder or quality
+    /// profile or one of the wrong media type, [`ImportError::Metadata`] on a
+    /// failed refresh, or [`ImportError`] on a persistence failure.
     async fn update(&self, id: i64, patch: &SeriesPatch) -> Result<Option<Series>, ImportError>;
 
     /// Replace series `id`'s release names with `aliases`, in their order, unless

@@ -822,17 +822,13 @@ impl<'a> SeriesRepo<'a> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
-    /// Reconcile a series' fetched season/episode tree against the stored one in
-    /// one transaction, inserting absent rows and updating present ones in place.
-    /// Returns the counts of the rows it *inserted*.
+    /// Reconcile a series' fetched seasons and episodes with the stored ones in
+    /// one transaction: absent rows are inserted, present ones keep their id and
+    /// `monitored`, none is deleted. Returns the counts of the inserted rows.
     ///
-    /// - A newly-inserted season is monitored when the series monitors its new
-    ///   seasons, the specials never; a newly-inserted episode inherits its parent
-    ///   season's monitored flag. The input's `monitored` flags are ignored.
-    /// - An existing episode's `title` / `aired_at` / `absolute_number` are
-    ///   updated in place — its surrogate id never changes, so its
-    ///   `episode_file_episodes` links survive. Existing `monitored` flags (on
-    ///   seasons and episodes) are never touched, and no row is ever deleted.
+    /// The input's `monitored` flags are ignored: a new season is monitored when
+    /// the series monitors its new seasons, the specials never, and a new episode
+    /// takes its season's flag.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure (e.g. an unknown `series_id`).

@@ -726,15 +726,8 @@ impl<'a> EpisodeRepo<'a> {
             .collect()
     }
 
-    /// Series facets for `series_ids`: the distinct season count, the episode
-    /// airing next across the series and the season announced with no date, keyed
-    /// by `series_id`.
-    ///
-    /// Neither a season with no episodes nor the specials season is counted.
-    /// `next_airing` is the episode with the earliest `aired_at` strictly greater
-    /// than `now_unix` across every season, specials included, `None` when every
-    /// episode has already aired (or has no air date). A series with no episodes (or one not
-    /// in the database) has no entry in the returned map.
+    /// The [`SeriesListFacets`] at `now_unix` of each of `series_ids`, by
+    /// `series_id`; a series with no episodes, or of no row, has no entry.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a count that does not fit `u32` or a
