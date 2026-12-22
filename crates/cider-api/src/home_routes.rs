@@ -49,8 +49,8 @@ pub struct HomeView {
 /// One field per attention condition; `null` or empty when it does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AttentionView {
-    /// Root folders that are not there, or that cider may not list or write to,
-    /// in root-folder order.
+    /// Root folders that are not there, or that cider may not list, enter or
+    /// write to, in root-folder order.
     pub root_folders_unusable: Vec<UnusableRootFolderView>,
     /// Enabled indexers whose run of failures began six hours ago or more, while
     /// it holds, by indexer id; a source a rate limit slows down or a bot
@@ -83,11 +83,8 @@ pub struct AttentionView {
 /// A root folder cider cannot use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct UnusableRootFolderView {
-    /// The root folder.
     pub root_folder_id: i64,
-    /// Its path.
     pub path: String,
-    /// Which library it holds.
     pub media_type: LibraryMediaView,
     /// What is wrong with it; never `ready`.
     pub state: RootFolderStateView,
@@ -331,8 +328,7 @@ pub async fn home(
         failing_clients: failing_clients(&storage).await?,
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
-    let root_folders =
-        root_folders::read_all(&storage, storage.root_folders().list().await?).await?;
+    let root_folders = root_folders::read_all(&storage, &hub).await?;
     let attention = AttentionView {
         root_folders_unusable: root_folders_unusable(&root_folders),
         source_sitting_out: sources.listed,

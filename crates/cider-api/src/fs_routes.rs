@@ -10,10 +10,12 @@ use axum::Json;
 use axum::extract::State;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
+use cider_import::fs::FileIdentity;
 use cider_storage::Storage;
 use serde::{Deserialize, Serialize};
 
 use crate::config_routes::browse_settings;
+use crate::folder;
 
 const TOP_FOLDER: &str = "/";
 
@@ -128,46 +130,42 @@ pub async fn browse(
     Ok(Json(listing))
 }
 
-// cider's data folder by its canonical path; the picker neither lists nor opens it or anything below it.
-struct OwnFolder(PathBuf);
+// cider's data folder, which the picker neither lists nor opens, nor anything below it. Told by the folder it is, since a second mount shows it under another path.
+struct OwnFolder(FileIdentity);
 
 impl OwnFolder {
     fn at(data_dir: &Path) -> Result<Self, CiderError> {
-        std::fs::canonicalize(data_dir)
+        folder::identity(data_dir)
             .map(Self)
-            .map_err(|err| CiderError::Internal(err.to_string()))
+            .ok_or_else(|| CiderError::Internal("cider's data folder cannot be read".to_owned()))
     }
 
-    fn holds(&self, canonical: &Path) -> bool {
-        canonical.starts_with(&self.0)
+    fn is(&self, path: &Path) -> bool {
+        folder::identity(path).is_some_and(|found| found.same_inode(self.0))
     }
 
     // A path that is not there is judged by the nearest folder above it that is.
-    fn holds_named(&self, path: &Path) -> bool {
+    fn holds(&self, path: &Path) -> bool {
         path.ancestors()
             .find_map(|above| std::fs::canonicalize(above).ok())
-            .is_some_and(|canonical| self.holds(&canonical))
+            .is_some_and(|canonical| canonical.ancestors().any(|above| self.is(above)))
     }
 }
 
-// The folders the picker is confined to: the saved ones, else each folder of
-// `top` but the system's.
 fn picker_roots(
     saved: Vec<PathBuf>,
     top: &Path,
     own: &OwnFolder,
 ) -> Result<Vec<PathBuf>, CiderError> {
     if saved.is_empty() {
-        return Ok(list_subdirectories(top, own)?
+        Ok(list_subdirectories(top, own)?
             .into_iter()
             .filter(|entry| !SYSTEM_FOLDERS.contains(&entry.name.as_str()))
             .map(|entry| PathBuf::from(entry.path))
-            .collect());
+            .collect())
+    } else {
+        Ok(saved.into_iter().filter(|root| !own.holds(root)).collect())
     }
-    Ok(saved
-        .into_iter()
-        .filter(|root| !own.holds_named(root))
-        .collect())
 }
 
 // A `spawn_blocking` closure inherits neither the caller's tracing span nor its subscriber, so both are carried across.
@@ -218,7 +216,7 @@ fn resolve_within_roots(
     own: &OwnFolder,
 ) -> Result<PathBuf, BrowseReject> {
     let lexical = lexically_normalise(requested);
-    if !roots.iter().any(|root| lexical.starts_with(root)) || own.holds_named(&lexical) {
+    if !roots.iter().any(|root| lexical.starts_with(root)) || own.holds(&lexical) {
         return Err(BrowseReject::Forbidden);
     }
     let canonical = match std::fs::canonicalize(&lexical) {
@@ -273,7 +271,7 @@ fn lexically_normalise(path: &Path) -> PathBuf {
     normalised
 }
 
-// `dir` is canonical and already confirmed to be a directory inside a root, so an entry that is no symlink is canonical too.
+// `dir` is already confirmed to be a directory inside a root and outside cider's own folder.
 fn list_subdirectories(dir: &Path, own: &OwnFolder) -> Result<Vec<DirEntryView>, CiderError> {
     let entries = std::fs::read_dir(dir).map_err(|err| CiderError::Internal(err.to_string()))?;
     let mut listing: Vec<DirEntryView> = entries
@@ -281,7 +279,7 @@ fn list_subdirectories(dir: &Path, own: &OwnFolder) -> Result<Vec<DirEntryView>,
         .filter(|entry| entry.file_type().is_ok_and(|file_type| file_type.is_dir()))
         .filter(|entry| !is_dotfile(&entry.file_name()))
         .map(|entry| entry.path())
-        .filter(|path| !own.holds(path))
+        .filter(|path| !own.is(path))
         .map(|path| entry_view(&path))
         .collect();
     listing.sort_by(|left, right| left.name.cmp(&right.name));
@@ -308,8 +306,9 @@ mod test {
     use cider_storage::{BrowseSettingsUpdate, Storage};
 
     use super::{
-        BrowseParams, BrowseReject, OwnFolder, browse, browse_blocking, lexically_normalise,
-        picker_roots, resolve_within_roots, roots_listing,
+        BrowseParams, BrowseReject, DirEntryView, OwnFolder, browse, browse_blocking,
+        lexically_normalise, list_subdirectories, picker_roots, resolve_within_roots,
+        roots_listing,
     };
 
     async fn save_roots(storage: &Storage, roots: &[PathBuf]) {
@@ -330,11 +329,6 @@ mod test {
 
     fn roots(paths: &[&Path]) -> Vec<PathBuf> {
         paths.iter().map(|p| p.to_path_buf()).collect()
-    }
-
-    // With cider's data folder outside every root.
-    fn resolve(requested: &Path, roots: &[PathBuf]) -> Result<PathBuf, BrowseReject> {
-        resolve_within_roots(requested, roots, &OwnFolder(PathBuf::from("/cider-data")))
     }
 
     #[test]
@@ -467,34 +461,6 @@ mod test {
         assert!(matches!(err, CiderError::Forbidden), "got {err:?}");
     }
 
-    // A machine's top folder: media mounted beside cider's own data folder.
-    struct Machine {
-        top: TempDir,
-        data: PathBuf,
-    }
-
-    impl Machine {
-        fn new() -> Self {
-            let top = TempDir::new().expect("tempdir");
-            for folder in ["media", "downloads", "data", "etc", "usr", "root", ".cache"] {
-                std::fs::create_dir(top.path().join(folder)).expect("mkdir");
-            }
-            std::fs::write(top.path().join("swapfile"), b"").expect("write a file");
-            std::os::unix::fs::symlink("/etc", top.path().join("linked")).expect("symlink");
-            let data = top.path().join("data");
-            Self { top, data }
-        }
-
-        fn folder(&self, name: &str) -> PathBuf {
-            self.top.path().join(name)
-        }
-
-        fn picker(&self, saved: Vec<PathBuf>, data_dir: &Path) -> Vec<PathBuf> {
-            let own = OwnFolder::at(data_dir).expect("the data folder is there");
-            picker_roots(saved, self.top.path(), &own).expect("the top folder lists")
-        }
-    }
-
     #[test]
     fn with_no_saved_roots_the_picker_lists_the_top_folders_but_the_systems_and_ciders_own() {
         let machine = Machine::new();
@@ -545,26 +511,32 @@ mod test {
         }
     }
 
-    // cider's data folder two levels below a folder of the picker.
-    async fn data_below(top: &Path) -> (Storage, PathBuf) {
-        let data = top.join("srv").join("cider");
-        std::fs::create_dir_all(data.join("backups")).expect("mkdir");
-        std::fs::create_dir(top.join("srv").join("media")).expect("mkdir");
-        let database = data.join("cider.db");
-        seed_at(&database);
-        let storage = Storage::open(&database).await.expect("the database opens");
-        (storage, data)
-    }
+    #[test]
+    fn ciders_data_folder_stays_out_where_another_mount_shows_it() {
+        let machine = Machine::new();
+        let own = OwnFolder::at(&machine.data).expect("the data folder is there");
+        let media = machine.folder("media");
+        std::fs::create_dir(machine.data.join("backups")).expect("mkdir");
+        // The folder cider knows, met under another path, as a second mount of it is.
+        let shown = media.join("cider");
+        std::fs::rename(&machine.data, &shown).expect("move it");
+        let roots = roots(&[&media]);
 
-    async fn ask(storage: &Storage, path: &Path) -> Result<Vec<PathBuf>, CiderError> {
-        let params = BrowseParams {
-            path: Some(path.to_string_lossy().into_owned()),
-        };
-        let Json(listing) = browse(State(storage.clone()), AppQuery::new(params)).await?;
-        Ok(listing
-            .into_iter()
-            .map(|entry| PathBuf::from(entry.path))
-            .collect())
+        assert_eq!(
+            (
+                Vec::<DirEntryView>::new(),
+                [
+                    Err(BrowseReject::Forbidden),
+                    Err(BrowseReject::Forbidden),
+                    Err(BrowseReject::Forbidden),
+                ],
+            ),
+            (
+                list_subdirectories(&media, &own).expect("media lists"),
+                [shown.clone(), shown.join("backups"), shown.join("nothing")]
+                    .map(|path| resolve_within_roots(&path, &roots, &own)),
+            ),
+        );
     }
 
     #[tokio::test]
@@ -659,5 +631,59 @@ mod test {
             matches!(err, CiderError::Internal(_)),
             "a panicked blocking task surfaces as a typed Internal error, not an unwind; got {err:?}",
         );
+    }
+
+    fn resolve(requested: &Path, roots: &[PathBuf]) -> Result<PathBuf, BrowseReject> {
+        let elsewhere = TempDir::new().expect("tempdir");
+        let own = OwnFolder::at(elsewhere.path()).expect("the data folder is there");
+        resolve_within_roots(requested, roots, &own)
+    }
+
+    struct Machine {
+        top: TempDir,
+        data: PathBuf,
+    }
+
+    impl Machine {
+        fn new() -> Self {
+            let top = TempDir::new().expect("tempdir");
+            for folder in ["media", "downloads", "data", "etc", "usr", "root", ".cache"] {
+                std::fs::create_dir(top.path().join(folder)).expect("mkdir");
+            }
+            std::fs::write(top.path().join("swapfile"), b"").expect("write a file");
+            std::os::unix::fs::symlink("/etc", top.path().join("linked")).expect("symlink");
+            let data = top.path().join("data");
+            Self { top, data }
+        }
+
+        fn folder(&self, name: &str) -> PathBuf {
+            self.top.path().join(name)
+        }
+
+        fn picker(&self, saved: Vec<PathBuf>, data_dir: &Path) -> Vec<PathBuf> {
+            let own = OwnFolder::at(data_dir).expect("the data folder is there");
+            picker_roots(saved, self.top.path(), &own).expect("the top folder lists")
+        }
+    }
+
+    async fn data_below(top: &Path) -> (Storage, PathBuf) {
+        let data = top.join("srv").join("cider");
+        std::fs::create_dir_all(data.join("backups")).expect("mkdir");
+        std::fs::create_dir(top.join("srv").join("media")).expect("mkdir");
+        let database = data.join("cider.db");
+        seed_at(&database);
+        let storage = Storage::open(&database).await.expect("the database opens");
+        (storage, data)
+    }
+
+    async fn ask(storage: &Storage, path: &Path) -> Result<Vec<PathBuf>, CiderError> {
+        let params = BrowseParams {
+            path: Some(path.to_string_lossy().into_owned()),
+        };
+        let Json(listing) = browse(State(storage.clone()), AppQuery::new(params)).await?;
+        Ok(listing
+            .into_iter()
+            .map(|entry| PathBuf::from(entry.path))
+            .collect())
     }
 }

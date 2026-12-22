@@ -3670,8 +3670,8 @@ export interface components {
             movies_missing: null | components["schemas"]["MoviesMissingView"];
             review_pending: null | components["schemas"]["ReviewPendingView"];
             /**
-             * @description Root folders that are not there, or that cider may not list or write to,
-             *     in root-folder order.
+             * @description Root folders that are not there, or that cider may not list, enter or
+             *     write to, in root-folder order.
              */
             root_folders_unusable: components["schemas"]["UnusableRootFolderView"][];
             scan_waiting: null | components["schemas"]["ScanWaitingView"];
@@ -7701,14 +7701,9 @@ export interface components {
         };
         /** @description A root folder cider cannot use. */
         UnusableRootFolderView: {
-            /** @description Which library it holds. */
             media_type: components["schemas"]["LibraryMediaView"];
-            /** @description Its path. */
             path: string;
-            /**
-             * Format: int64
-             * @description The root folder.
-             */
+            /** Format: int64 */
             root_folder_id: number;
             /** @description What is wrong with it; never `ready`. */
             state: components["schemas"]["RootFolderStateView"];
@@ -13142,7 +13137,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The folder is already added; the message names its library */
+            /** @description The folder is already added, by this path or another that leads to it; the message names the stored one and its library */
             409: {
                 headers: {
                     [name: string]: unknown;

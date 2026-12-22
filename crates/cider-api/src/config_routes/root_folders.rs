@@ -3,7 +3,6 @@
 //! `media_type` crosses the wire as a [`LibraryMediaView`] (`movies` / `tv` /
 //! `music`); a create body naming any other value fails its decoding (a `400`).
 
-use std::io;
 use std::path;
 
 use axum::Json;
@@ -13,15 +12,14 @@ use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_core::{MediaType, RootFolder};
 use cider_storage::repo::root_folder;
-use cider_storage::{
-    NewRootFolder, RootFolderDeletion, RootFolderStats, RootFolderUse, Storage, StorageError,
-};
+use cider_storage::{NewRootFolder, RootFolderDeletion, RootFolderStats, RootFolderUse, Storage};
 use jiff::Timestamp;
-use rustix::fs::{Access, Dev};
+use rustix::fs::Dev;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
+use crate::folder::{self, FolderAccess, FolderJudge};
 use crate::ws::{EventHub, HardlinkCheck, HardlinkRound, HardlinkVerdict, LibraryMediaView};
 
 fn validate_root_folder_path(path: &str) -> Result<(), CiderError> {
@@ -41,8 +39,18 @@ pub enum RootFolderStateView {
     Ready,
     /// No folder is at the path, or an empty one where the library records files.
     Missing,
-    /// A folder is there, but cider may not list it or write to it.
+    /// A folder is there, but cider may not list it, enter it or write to it.
     Refused,
+}
+
+impl From<FolderAccess> for RootFolderStateView {
+    fn from(access: FolderAccess) -> Self {
+        match access {
+            FolderAccess::Ready => Self::Ready,
+            FolderAccess::Missing => Self::Missing,
+            FolderAccess::ReadOnly | FolderAccess::Closed => Self::Refused,
+        }
+    }
 }
 
 impl RootFolderStateView {
@@ -57,46 +65,20 @@ impl RootFolderStateView {
     }
 }
 
-fn folder_access(path: &path::Path) -> RootFolderStateView {
-    match std::fs::metadata(path) {
-        Ok(found) if !found.is_dir() => RootFolderStateView::Missing,
-        Ok(_folder)
-            if std::fs::read_dir(path).is_ok()
-                && rustix::fs::access(
-                    path,
-                    Access::READ_OK | Access::WRITE_OK | Access::EXEC_OK,
-                )
-                .is_ok() =>
-        {
-            RootFolderStateView::Ready
-        }
-        Err(err)
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            RootFolderStateView::Missing
-        }
-        Ok(_) | Err(_) => RootFolderStateView::Refused,
+fn may_be_added(judge: &FolderJudge, path: &str, stored: &[RootFolder]) -> Result<(), CiderError> {
+    let folder = path::Path::new(path);
+    let state = RootFolderStateView::from(judge.judge(folder, false));
+    let same = folder::identity(folder).and_then(|added| {
+        stored.iter().find(|root| {
+            folder::identity(path::Path::new(&root.path))
+                .is_some_and(|known| known.same_inode(added))
+        })
+    });
+    match (state.refusal(path), same) {
+        (Some(refusal), _) => Err(CiderError::BadRequest(refusal)),
+        (None, Some(root)) => Err(already_added(root)),
+        (None, None) => Ok(()),
     }
-}
-
-/// What cider can do with the stored root folder at `path`, for which the
-/// library records `held`. Blocks on the disk.
-#[must_use]
-pub fn stored_state(path: &path::Path, held: RootFolderStats) -> RootFolderStateView {
-    let state = folder_access(path);
-    // An unmounted disk leaves its mount point behind, an empty folder.
-    if state == RootFolderStateView::Ready && 0 < held.file_bytes && is_empty(path) {
-        RootFolderStateView::Missing
-    } else {
-        state
-    }
-}
-
-fn is_empty(path: &path::Path) -> bool {
-    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 /// Read view of a configured root folder.
@@ -212,7 +194,6 @@ pub enum HardlinkStateView {
 
 /// The filesystem a root folder is on.
 pub(crate) struct RootStore {
-    /// Its device.
     pub(crate) device: Dev,
     /// The bytes free on it for an unprivileged process.
     pub(crate) available: u64,
@@ -255,8 +236,9 @@ pub(crate) struct ReadFolder {
 }
 
 impl ReadFolder {
-    fn read(folder: RootFolder, held: RootFolderStats) -> Self {
-        let state = stored_state(path::Path::new(&folder.path), held);
+    fn read(judge: &FolderJudge, folder: RootFolder, held: RootFolderStats) -> Self {
+        let access = judge.judge(path::Path::new(&folder.path), 0 < held.file_bytes);
+        let state = RootFolderStateView::from(access);
         let store = match state {
             RootFolderStateView::Ready => RootStore::of(&folder.path),
             RootFolderStateView::Missing | RootFolderStateView::Refused => None,
@@ -270,18 +252,20 @@ impl ReadFolder {
     }
 }
 
-/// Read each of `folders` from the library and the disk, in their order.
+/// Read every root folder from the library and the disk, in root-folder order.
 pub(crate) async fn read_all(
     storage: &Storage,
-    folders: Vec<RootFolder>,
+    hub: &EventHub,
 ) -> Result<Vec<ReadFolder>, CiderError> {
+    let folders = storage.root_folders().list().await?;
     let stats = storage.root_folders().stats().await?;
+    let judge = hub.folders().clone();
     on_blocking_pool(move || {
         folders
             .into_iter()
             .map(|folder| {
                 let held = stats.get(&folder.id).copied().unwrap_or_default();
-                ReadFolder::read(folder, held)
+                ReadFolder::read(&judge, folder, held)
             })
             .collect()
     })
@@ -295,7 +279,8 @@ async fn view(
 ) -> Result<RootFolderView, CiderError> {
     let stats = storage.root_folders().stats().await?;
     let held = stats.get(&folder.id).copied().unwrap_or_default();
-    let read = on_blocking_pool(move || ReadFolder::read(folder, held)).await?;
+    let judge = hub.folders().clone();
+    let read = on_blocking_pool(move || ReadFolder::read(&judge, folder, held)).await?;
     Ok(RootFolderView::new(read, &hub.hardlink_round()))
 }
 
@@ -331,9 +316,8 @@ pub async fn list_root_folders(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
 ) -> Result<Json<Vec<RootFolderView>>, CiderError> {
-    let folders = storage.root_folders().list().await?;
     let round = hub.hardlink_round();
-    let views = read_all(&storage, folders)
+    let views = read_all(&storage, &hub)
         .await?
         .into_iter()
         .map(|read| RootFolderView::new(read, &round))
@@ -376,7 +360,7 @@ pub async fn get_root_folder(
     responses(
         (status = 201, description = "Created root folder", body = RootFolderView),
         (status = 400, description = "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"),
-        (status = 409, description = "The folder is already added; the message names its library")
+        (status = 409, description = "The folder is already added, by this path or another that leads to it; the message names the stored one and its library")
     ),
     security(("api_key" = []))
 )]
@@ -388,27 +372,17 @@ pub async fn create_root_folder(
     let request = body.into_inner();
     validate_root_folder_path(&request.path)?;
     let path = root_folder::normalise_path(&request.path);
-    let probed = path.clone();
-    let state = on_blocking_pool(move || folder_access(path::Path::new(&probed))).await?;
-    if let Some(refusal) = state.refusal(&path) {
-        return Err(CiderError::BadRequest(refusal));
-    }
-    let new = NewRootFolder {
-        path,
-        media_type: request.media_type.into(),
-        created_at: time::now_whole_second(),
-    };
-    let folder = match storage.root_folders().create(&new).await {
-        Ok(folder) => folder,
-        Err(err @ StorageError::AlreadyExists(_)) => {
-            let stored = storage.root_folders().list().await?;
-            return Err(stored
-                .iter()
-                .find(|folder| folder.path == new.path)
-                .map_or_else(|| err.into(), already_added));
-        }
-        Err(err) => return Err(err.into()),
-    };
+    let stored = storage.root_folders().list().await?;
+    let (judge, added) = (hub.folders().clone(), path.clone());
+    on_blocking_pool(move || may_be_added(&judge, &added, &stored)).await??;
+    let folder = storage
+        .root_folders()
+        .create(&NewRootFolder {
+            path,
+            media_type: request.media_type.into(),
+            created_at: time::now_whole_second(),
+        })
+        .await?;
     hub.request_hardlink_probe();
     Ok((
         StatusCode::CREATED,
@@ -526,78 +500,89 @@ mod test {
     use axum::extract::{Path, State};
     use cider_common::api::AppJson;
     use cider_common::error::CiderError;
+    use cider_storage::RootFolderUse;
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{RootFolderStats, RootFolderUse};
+    use cider_test_support::as_plain_user;
     use tempfile::TempDir;
 
     use crate::config_routes::hardlink_check_requested;
     use crate::ws::{EventHub, LibraryMediaView};
 
     use super::{
-        CreateRootFolderRequest, RootFolderStateView, create_root_folder, delete_root_folder,
-        folder_access, free_bytes, in_use_message, stored_state, validate_root_folder_path,
+        CreateRootFolderRequest, create_root_folder, delete_root_folder, free_bytes,
+        in_use_message, validate_root_folder_path,
     };
 
-    #[test]
-    fn a_folder_is_ready_and_a_file_or_nothing_at_the_path_is_missing() {
-        let dir = TempDir::new().expect("tempdir");
-        let file = dir.path().join("Heat.mkv");
-        std::fs::write(&file, b"bytes").expect("write");
-
-        assert_eq!(
-            [
-                RootFolderStateView::Ready,
-                RootFolderStateView::Missing,
-                RootFolderStateView::Missing,
-                RootFolderStateView::Missing,
-            ],
-            [
-                folder_access(dir.path()),
-                folder_access(&file),
-                folder_access(&file.join("below")),
-                folder_access(&dir.path().join("nothing")),
-            ],
-        );
-    }
-
-    #[test]
-    fn a_folder_is_refused_when_a_write_into_it_would_be() {
-        let dir = TempDir::new().expect("tempdir");
-        let locked = dir.path().join("locked");
-        std::fs::create_dir(&locked).expect("mkdir");
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
-            .expect("make it read-only");
-        let state = folder_access(&locked);
-        // Root writes there whatever the mode says.
-        let expected = if std::fs::write(locked.join("probe"), b"").is_ok() {
-            RootFolderStateView::Ready
-        } else {
-            RootFolderStateView::Refused
+    #[tokio::test]
+    async fn a_folder_already_added_is_refused_however_its_path_leads_there() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let library = TempDir::new().expect("tempdir");
+        let movies = library.path().join("movies");
+        std::fs::create_dir(&movies).expect("mkdir");
+        std::os::unix::fs::symlink(&movies, library.path().join("films")).expect("symlink");
+        let base = library.path().to_string_lossy().into_owned();
+        let add = |path: String| {
+            create_root_folder(
+                State(storage.clone()),
+                State(EventHub::new()),
+                AppJson::new(CreateRootFolderRequest {
+                    path,
+                    media_type: LibraryMediaView::Movies,
+                }),
+            )
         };
+        let (_status, _added) = add(format!("{base}/movies")).await.expect("the first add");
 
-        assert_eq!(expected, state);
-    }
-
-    #[test]
-    fn an_empty_folder_is_missing_only_while_the_library_records_files_in_it() {
-        let dir = TempDir::new().expect("tempdir");
-        let held = RootFolderStats {
-            titles: 1,
-            file_bytes: 1,
-        };
-        let empty = (
-            stored_state(dir.path(), held),
-            stored_state(dir.path(), RootFolderStats::default()),
-        );
-        std::fs::create_dir(dir.path().join("Heat (1995)")).expect("mkdir");
+        let mut answers = Vec::new();
+        for spelled in [
+            "movies",
+            "/movies",
+            "./movies",
+            "movies/.",
+            "movies/../movies",
+            "films",
+        ] {
+            answers.push(match add(format!("{base}/{spelled}")).await {
+                Err(CiderError::Conflict(message)) => message,
+                other => format!("{other:?}"),
+            });
+        }
 
         assert_eq!(
             (
-                (RootFolderStateView::Missing, RootFolderStateView::Ready),
-                RootFolderStateView::Ready,
+                vec![format!("{base}/movies is already added for Movies."); 6],
+                1
             ),
-            (empty, stored_state(dir.path(), held)),
+            (
+                answers,
+                storage.root_folders().list().await.expect("list").len(),
+            ),
         );
+    }
+
+    #[test]
+    fn a_folder_cider_may_not_write_to_is_refused_and_stores_nothing() {
+        let (answer, stored) = as_plain_user(|| async {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let library = TempDir::new().expect("tempdir");
+            std::fs::set_permissions(library.path(), std::fs::Permissions::from_mode(0o555))
+                .expect("another user's folder");
+            let answer = create_root_folder(
+                State(storage.clone()),
+                State(EventHub::new()),
+                AppJson::new(CreateRootFolderRequest {
+                    path: library.path().to_string_lossy().into_owned(),
+                    media_type: LibraryMediaView::Movies,
+                }),
+            )
+            .await;
+            (
+                matches!(answer, Err(CiderError::BadRequest(message)) if message.contains("can't write")),
+                storage.root_folders().list().await.expect("list").len(),
+            )
+        });
+
+        assert_eq!((true, 0), (answer, stored));
     }
 
     #[test]

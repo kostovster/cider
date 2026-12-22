@@ -37,6 +37,7 @@ use utoipa::ToSchema;
 use cider_common::error::CiderError;
 
 use crate::auth::{self, Credential, Resolved};
+use crate::folder::FolderJudge;
 use crate::search_missing::MissingSearchProgress;
 use crate::state::ApiKeyVerifier;
 
@@ -306,6 +307,7 @@ pub struct EventHub {
     hardlinks: Arc<std::sync::Mutex<HardlinkRound>>,
     hardlink_probe: Arc<tokio::sync::Notify>,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
+    folders: FolderJudge,
 }
 
 /// Live wait state of the running scan: how long it has been waiting, and on
@@ -343,6 +345,7 @@ impl EventHub {
             hardlinks: Arc::new(std::sync::Mutex::new(HardlinkRound::default())),
             hardlink_probe: Arc::new(tokio::sync::Notify::new()),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
+            folders: FolderJudge::default(),
         }
     }
 
@@ -418,6 +421,12 @@ impl EventHub {
         } else {
             Vec::new()
         }
+    }
+
+    /// The judge of the library folders every surface shares.
+    #[must_use]
+    pub const fn folders(&self) -> &FolderJudge {
+        &self.folders
     }
 
     /// Record a round of hard-link checks, run now, replacing what was there.

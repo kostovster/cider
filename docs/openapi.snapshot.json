@@ -1499,7 +1499,7 @@
             ]
           },
           "root_folders_unusable": {
-            "description": "Root folders that are not there, or that cider may not list or write to,\nin root-folder order.",
+            "description": "Root folders that are not there, or that cider may not list, enter or\nwrite to, in root-folder order.",
             "items": {
               "$ref": "#/components/schemas/UnusableRootFolderView"
             },
@@ -9719,15 +9719,12 @@
         "description": "A root folder cider cannot use.",
         "properties": {
           "media_type": {
-            "$ref": "#/components/schemas/LibraryMediaView",
-            "description": "Which library it holds."
+            "$ref": "#/components/schemas/LibraryMediaView"
           },
           "path": {
-            "description": "Its path.",
             "type": "string"
           },
           "root_folder_id": {
-            "description": "The root folder.",
             "format": "int64",
             "type": "integer"
           },
@@ -16421,7 +16418,7 @@
             "description": "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"
           },
           "409": {
-            "description": "The folder is already added; the message names its library"
+            "description": "The folder is already added, by this path or another that leads to it; the message names the stored one and its library"
           }
         },
         "security": [

@@ -11,7 +11,7 @@ use std::sync::atomic::{self, AtomicI64};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use cider_api::config_routes::root_folders::{self, RootFolderStateView};
+use cider_api::folder::{FolderAccess, FolderJudge};
 use cider_api::{
     EventHub, MissingSetting, RootWalk, ScanDeferral, ScanProgressPayload, ScanRootView,
 };
@@ -880,8 +880,14 @@ impl LibraryScanEngine {
                 // A restart forgets the progress of the roots this tick skips, so
                 // it is read again from the cursor once.
                 if progress[idx].total.is_none() {
-                    progress[idx] =
-                        skipped_root_progress(&position, root, held(root), &roots).await?;
+                    progress[idx] = skipped_root_progress(
+                        self.hub.folders(),
+                        &position,
+                        root,
+                        held(root),
+                        &roots,
+                    )
+                    .await?;
                 }
                 continue;
             };
@@ -891,7 +897,16 @@ impl LibraryScanEngine {
             };
             current_root = Some(root.path.clone());
             let budget = SCAN_MAX_UNITS_PER_TICK - examined;
-            let page = match read_root(root, held(root), &roots, after.clone(), budget).await? {
+            let page = match read_root(
+                self.hub.folders(),
+                root,
+                held(root),
+                &roots,
+                after.clone(),
+                budget,
+            )
+            .await?
+            {
                 RootRead::Page(page) => {
                     position.folder_opened(root.id);
                     page
@@ -1283,6 +1298,7 @@ impl LibraryScanEngine {
 
 // The progress of a root this tick skips. The cursor alone says what the run did with it: held at its resume key, or behind the anchor and so finished. The disk only gives the counts.
 async fn skipped_root_progress(
+    judge: &FolderJudge,
     cursor: &ScanCursor,
     root: &RootFolder,
     held: RootFolderStats,
@@ -1293,7 +1309,7 @@ async fn skipped_root_progress(
     }
     let waiting = cursor.pending(root.id);
     let resume = waiting.map(|entry| entry.after.clone()).unwrap_or_default();
-    let (left, total) = match read_root(root, held, roots, resume, 0).await? {
+    let (left, total) = match read_root(judge, root, held, roots, resume, 0).await? {
         RootRead::Page(page) => (page.left, page.total),
         RootRead::Closed(_) => (0, 0),
     };
@@ -1319,23 +1335,24 @@ async fn skipped_root_progress(
 // Page one root's match units on the blocking pool: the walk is `std::fs`, which must never run on the async runtime (blocking discipline).
 // A root cider may only read is walked.
 async fn read_root(
+    judge: &FolderJudge,
     root: &RootFolder,
     held: RootFolderStats,
     roots: &[RootFolder],
     after: PathBuf,
     cap: usize,
 ) -> Result<RootRead, ScanError> {
+    let judge = judge.clone();
     let walked = root.clone();
     let roots = roots.to_vec();
     cider_import::fs::blocking(Path::new(&root.path), move || {
-        let folder = Path::new(&walked.path);
         Ok(
-            if root_folders::stored_state(folder, held) == RootFolderStateView::Missing {
-                RootRead::Closed(ClosedFolder::NotFound)
-            } else if std::fs::read_dir(folder).is_err() {
-                RootRead::Closed(ClosedFolder::NoAccess)
-            } else {
-                RootRead::Page(walk_root_page(&walked, &roots, &after, cap))
+            match judge.judge(Path::new(&walked.path), 0 < held.file_bytes) {
+                FolderAccess::Missing => RootRead::Closed(ClosedFolder::NotFound),
+                FolderAccess::Closed => RootRead::Closed(ClosedFolder::NoAccess),
+                FolderAccess::Ready | FolderAccess::ReadOnly => {
+                    RootRead::Page(walk_root_page(&walked, &roots, &after, cap))
+                }
             },
         )
     })
@@ -1414,7 +1431,7 @@ mod tests {
     use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd, ScanPhase};
     use cider_storage::test_util::{Placement, TestStorage, new_movie, storage};
     use cider_storage::{NewMovieFile, NewRootFolder, Storage};
-    use cider_test_support::FakeFailure;
+    use cider_test_support::{FakeFailure, as_plain_user};
     use tempfile::TempDir;
 
     use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
@@ -2450,22 +2467,53 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_root_cider_may_not_list_is_told_from_one_that_is_not_there() {
-        let staged = two_root_scan(FakePipeline::default(), 1, 1).await;
-        let locked = staged.movies.path();
-        fs::set_permissions(locked, fs::Permissions::from_mode(0o000)).expect("lock it");
-        // Root lists a folder whatever its mode says.
-        let expected = if fs::read_dir(locked).is_ok() {
-            RootWalk::Finished
-        } else {
-            RootWalk::NoAccess
+    #[test]
+    fn a_root_is_scanned_only_while_cider_may_list_and_enter_it() {
+        let walk_of = |mode: u32| {
+            as_plain_user(move || async move {
+                let (engine, _dir, _pipeline, hub) =
+                    engine_and_hub(Arc::new(FakePipeline::default())).await;
+                let library = TempDir::new().expect("tempdir");
+                write_movie_files(library.path(), 3);
+                add_root(&engine.storage, library.path(), MediaType::Movies).await;
+                fs::set_permissions(library.path(), fs::Permissions::from_mode(mode))
+                    .expect("set the mode");
+                start_scan(&engine.storage).await;
+                engine.scan_tick(1_100).await.expect("tick");
+                fs::set_permissions(library.path(), fs::Permissions::from_mode(0o755))
+                    .expect("unlock it");
+                walks(&hub)
+            })
         };
 
-        staged.engine.scan_tick(1_100).await.expect("tick");
-        fs::set_permissions(locked, fs::Permissions::from_mode(0o755)).expect("unlock it");
+        assert_eq!(
+            [
+                vec![RootWalk::Finished],
+                vec![RootWalk::NoAccess],
+                vec![RootWalk::NoAccess],
+                vec![RootWalk::NoAccess],
+            ],
+            [0o555, 0o444, 0o311, 0o000].map(walk_of),
+            "read-only, listed but not entered, entered but not listed, closed",
+        );
+    }
 
-        assert_eq!(vec![expected, RootWalk::Finished], walks(&staged.hub));
+    #[test]
+    fn an_unmounted_root_is_not_found_whoever_owns_its_mount_point() {
+        let seen = as_plain_user(|| async {
+            let (engine, _dir, _pipeline, hub) =
+                engine_and_hub(Arc::new(FakePipeline::default())).await;
+            let mount_point = TempDir::new().expect("a mount point");
+            add_root(&engine.storage, mount_point.path(), MediaType::Movies).await;
+            record_movie_file(&engine, &mount_point.path().join("Heat (1995).mkv")).await;
+            fs::set_permissions(mount_point.path(), fs::Permissions::from_mode(0o555))
+                .expect("another user's folder");
+            start_scan(&engine.storage).await;
+            engine.scan_tick(1_100).await.expect("tick");
+            (run_state(&engine).await, walks(&hub))
+        });
+
+        assert_eq!((ScanPhase::Completed, vec![RootWalk::NotFound]), seen);
     }
 
     #[tokio::test]
