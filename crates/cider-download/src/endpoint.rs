@@ -188,7 +188,11 @@ mod test {
                 "download client rejected request: too old",
             ),
         ] {
-            assert_eq!(expected, ClientEndpoint::stored(kind, url).failure(&err));
+            assert_eq!(
+                expected,
+                ClientEndpoint::stored(kind, url).failure(&err),
+                "{kind:?} at {url} says what {err:?} means to the operator"
+            );
         }
     }
 }

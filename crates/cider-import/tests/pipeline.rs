@@ -2574,6 +2574,7 @@ async fn a_picked_better_copy_reads_upgraded() {
         )])
         .landed_as(MovieHistoryKind::Upgraded, &["replaced"]),
         movie.state().await,
+        "the pick took the place of the held file",
     );
 }
 

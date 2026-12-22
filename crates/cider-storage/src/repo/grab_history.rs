@@ -1994,6 +1994,8 @@ mod test {
                 repo.newest_id().await.expect("the newest grab"),
                 repo.open_downloads().await.expect("the open downloads"),
             ),
+            "no grab reads 0, and only the open grab with a handle on an enabled client is a \
+             download",
         );
     }
 
