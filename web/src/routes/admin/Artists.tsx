@@ -75,7 +75,7 @@ function ArtistsBody({
         }
       >
         {artists.length === 0 ? (
-          <ZeroResults icon={MicVocal} noun="artists" onClear={list.clear} />
+          <ZeroResults icon={MicVocal} kind="artist" list={list} />
         ) : (
           <ArtistList
             artists={artists}

@@ -67,7 +67,7 @@ export function Series() {
         }
       >
         {series.length === 0 ? (
-          <ZeroResults icon={Tv} noun="series" onClear={list.clear} />
+          <ZeroResults icon={Tv} kind="series" list={list} />
         ) : (
           <SeriesList series={series} sort={sort} layout={layout} progress={progress} now={now} />
         )}
