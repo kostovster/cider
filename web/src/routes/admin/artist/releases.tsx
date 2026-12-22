@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import { ChevronDown, Disc3 } from "lucide-react";
 
 import type { AlbumView } from "@/lib/api";
@@ -8,6 +8,7 @@ import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { albumChip, notMonitored } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
+import { useOpenParts } from "@/hooks/useOpenParts";
 import { SectionHeading } from "@/components/blocks/detail-header";
 import { ListRow } from "@/components/blocks/list-row";
 import { Artwork, type Thumb } from "@/components/primitives/artwork";
@@ -17,9 +18,6 @@ import { StatusChip } from "@/components/primitives/status-chip";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import type { ReleaseGroup, Shelves } from "@/routes/admin/artist/shelves";
-
-const OPEN_PARAM = "open";
-const OPEN_SEPARATOR = ",";
 
 function coverThumb(album: AlbumView): Thumb {
   return { shape: "cover", src: album.cover_art_url ?? null, alt: "", fallback: "disc" };
@@ -100,35 +98,8 @@ function ReleaseCard({ album, progress }: { album: AlbumView; progress: number |
   );
 }
 
-function useOpenTypes(groups: readonly ReleaseGroup[]) {
-  const [params, setParams] = useSearchParams();
-  const named = (params.get(OPEN_PARAM) ?? "").split(OPEN_SEPARATOR);
-  const open = new Set(groups.map(({ type }) => type).filter((type) => named.includes(type)));
-  const setOpen = (type: string, opened: boolean) => {
-    const next = new Set(open);
-    if (opened) {
-      next.add(type);
-    } else {
-      next.delete(type);
-    }
-    setParams(
-      (current) => {
-        const written = new URLSearchParams(current);
-        if (next.size === 0) {
-          written.delete(OPEN_PARAM);
-        } else {
-          written.set(OPEN_PARAM, [...next].join(OPEN_SEPARATOR));
-        }
-        return written;
-      },
-      { replace: true },
-    );
-  };
-  return { open, setOpen };
-}
-
 function Folds({ title, groups }: { title: string; groups: readonly ReleaseGroup[] }) {
-  const { open, setOpen } = useOpenTypes(groups);
+  const { isOpen, setOpen } = useOpenParts();
   if (groups.length === 0) {
     return null;
   }
@@ -141,7 +112,7 @@ function Folds({ title, groups }: { title: string; groups: readonly ReleaseGroup
           <TypeFold
             key={group.type}
             group={group}
-            open={open.has(group.type)}
+            open={isOpen(group.type)}
             onOpenChange={(opened) => setOpen(group.type, opened)}
           />
         ))}

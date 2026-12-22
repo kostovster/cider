@@ -42,12 +42,13 @@ function serveRequests(overrides: Partial<Lists> = {}): RequestsMockup {
   return mockup;
 }
 
-function renderRequests() {
+function renderRequests(entry = "/admin/requests") {
   return renderWithProviders(
     <>
       <Requests />
       <Toaster />
     </>,
+    [entry],
   );
 }
 
@@ -507,6 +508,15 @@ describe("Requests (R2-16)", () => {
     await screen.findByText("Ali G: Who Iz I?");
     expect(within(section("Completed")).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Show all 21" })).toBeInTheDocument();
+  });
+
+  it("has the parts its address names open, as when it is gone back to", async () => {
+    serveRequests();
+    renderRequests("/admin/requests?open=completed,declined");
+
+    await screen.findByText("Ali G: Who Iz I?");
+    expect(within(section("Completed")).getAllByRole("listitem")).toHaveLength(21);
+    expect(within(section("Declined")).getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("opens the declined requests from the declined link, with their reasons", async () => {
