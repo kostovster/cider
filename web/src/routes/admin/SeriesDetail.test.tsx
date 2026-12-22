@@ -478,7 +478,7 @@ describe("Series page", () => {
     ["Search E8", "A copy you pick replaces your WEB-DL 1080p."],
     [
       "Search season 2",
-      "A pack you pick fills what is missing and replaces your files that are no better.",
+      "A pack you pick fills what is missing and replaces your files that are no better. A single episode always replaces yours.",
     ],
     ["Find releases", "A season or episode you pick can replace the files you have of it."],
   ])("says what a pick replaces: %s", async (search, line) => {

@@ -20,7 +20,7 @@ import { queries } from "@/lib/queries";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
 import {
-  PACK_REPLACES,
+  SEASON_PICK_REPLACES,
   SERIES_PICK_REPLACES,
   episodeReleasesSubject,
   pickReplaces,
@@ -172,7 +172,7 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
         target={target}
         subject={pickerSubject(series, seasons, list, target)}
         profileId={series.quality_profile_id}
-        replaces={pickerReplaces(seasons, list, target)}
+        replaces={pickerReplaces({ seasons, episodes: list, target })}
         onClose={() => setTarget(null)}
       />
       {actions.dialog}
@@ -371,18 +371,22 @@ function pickerSubject(
   return series.title;
 }
 
-function pickerReplaces(
-  seasons: readonly SeasonDetailView[],
-  episodes: readonly EpisodeView[],
-  target: ReleaseTarget | null,
-): string | undefined {
+function pickerReplaces({
+  seasons,
+  episodes,
+  target,
+}: {
+  seasons: readonly SeasonDetailView[];
+  episodes: readonly EpisodeView[];
+  target: ReleaseTarget | null;
+}): string | undefined {
   if (target?.kind === "episode") {
     const episode = episodes.find((e) => e.id === target.episodeId);
     return episode?.has_file ? pickReplaces(episode.quality) : undefined;
   }
   if (target?.kind === "season") {
     const season = seasons.find((s) => s.number === target.seasonNumber);
-    return season && season.downloaded_episodes > 0 ? PACK_REPLACES : undefined;
+    return season && season.downloaded_episodes > 0 ? SEASON_PICK_REPLACES : undefined;
   }
   return seasons.some((s) => s.downloaded_episodes > 0) ? SERIES_PICK_REPLACES : undefined;
 }
