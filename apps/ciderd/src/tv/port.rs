@@ -5,7 +5,7 @@
 //! drives lives here in the composition root, behind the object-safe
 //! [`SeriesLibrary`] port the API holds.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -615,13 +615,6 @@ fn new_series_from(
 // The surrogate `series_id` / `season_id` foreign keys are not known until the inserts run, so they are left as `0` placeholders the storage method overwrites with the ids it assigns.
 fn season_groups(full: &SeriesFull, policy: SeasonMonitor) -> Vec<NewSeasonWithEpisodes> {
     let monitored_seasons = monitored_season_numbers(full, policy);
-    let mut season_numbers: Vec<u16> = full
-        .episodes
-        .iter()
-        .map(|episode| episode.season_number)
-        .collect();
-    season_numbers.sort_unstable();
-    season_numbers.dedup();
     let mut seen = HashSet::new();
     let listed: Vec<&EpisodeDetail> = full
         .episodes
@@ -629,7 +622,7 @@ fn season_groups(full: &SeriesFull, policy: SeasonMonitor) -> Vec<NewSeasonWithE
         .filter(|episode| seen.insert((episode.season_number, episode.episode_number)))
         .collect();
 
-    season_numbers
+    full.season_numbers()
         .into_iter()
         .map(|number| {
             let monitored = monitored_seasons.contains(&number);
@@ -664,18 +657,10 @@ fn new_episode_from(episode: &EpisodeDetail, season_monitored: bool) -> NewEpiso
 }
 
 // Season `0` (specials) is eligible only when it genuinely holds the latest air date.
-fn monitored_season_numbers(
-    full: &SeriesFull,
-    policy: SeasonMonitor,
-) -> std::collections::HashSet<u16> {
-    let all_seasons: std::collections::HashSet<u16> = full
-        .episodes
-        .iter()
-        .map(|episode| episode.season_number)
-        .collect();
+fn monitored_season_numbers(full: &SeriesFull, policy: SeasonMonitor) -> BTreeSet<u16> {
     match policy {
-        SeasonMonitor::All => all_seasons,
-        SeasonMonitor::None => std::collections::HashSet::new(),
+        SeasonMonitor::All => full.season_numbers(),
+        SeasonMonitor::None => BTreeSet::new(),
         SeasonMonitor::LatestOnly => latest_season(full).into_iter().collect(),
     }
 }

@@ -7587,6 +7587,12 @@ export interface components {
              */
             tvdb_id: number;
             /**
+             * @description Whether a request may ask for the whole series: the series takes
+             *     requests and nothing covers one of its regular seasons, listed here or
+             *     not.
+             */
+            whole_series_requestable: boolean;
+            /**
              * Format: int32
              * @description First-air year, when known.
              */
@@ -14106,7 +14112,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending */
+            /** @description No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending */
             422: {
                 headers: {
                     [name: string]: unknown;

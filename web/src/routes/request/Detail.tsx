@@ -520,19 +520,7 @@ function SeasonChoiceRequest({
   );
 }
 
-// How a series can be asked for: not at all (its state stands alone), whole, or by season.
 type SeriesOffer = "state" | "whole" | "choose";
-
-function isClosed(series: SeriesBrowseDetailView): boolean {
-  const seasons = series.season_states;
-  return !series.requestable || (seasons.length > 0 && seasons.every((s) => !s.requestable));
-}
-
-function offersWhole(series: SeriesBrowseDetailView): boolean {
-  return (
-    !isClosed(series) && series.season_states.every((s) => s.number === SPECIALS || s.requestable)
-  );
-}
 
 function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
   const [choosing, setChoosing] = useState(false);
@@ -550,12 +538,9 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
   // A picked season can be taken since, by this ask or by someone else's.
   const open = series.season_states.filter((s) => s.requestable).map((s) => s.number);
   const chosen = (picked ?? free).filter((number) => open.includes(number));
-  const wholeOffered = offersWhole(series);
-  const offer: SeriesOffer = isClosed(series)
-    ? "state"
-    : choosing || !wholeOffered
-      ? "choose"
-      : "whole";
+  const wholeOffered = series.whole_series_requestable;
+  const offer: SeriesOffer =
+    !wholeOffered && open.length === 0 ? "state" : choosing || !wholeOffered ? "choose" : "whole";
 
   const facts = [
     KIND_LABEL.series,

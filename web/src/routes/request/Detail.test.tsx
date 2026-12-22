@@ -521,6 +521,17 @@ describe("SeriesDetail", () => {
     expect(screen.getByRole("checkbox", { name: "Season 2" })).toBeDisabled();
   });
 
+  it("offers no whole series the server would refuse, though every listed season is free", async () => {
+    serveSeries(makeRookieDetail({ whole_series_requestable: false }));
+    renderAt("/request/browse/series/204");
+
+    expect(await screen.findByRole("button", { name: "Request 8 seasons" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request series" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Request the whole series instead" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the series state in place of a choice when no season is open", async () => {
     serveSeries(
       makeSeriesBrowseDetail({

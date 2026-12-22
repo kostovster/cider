@@ -9363,6 +9363,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "whole_series_requestable": {
+                "description": "Whether a request may ask for the whole series: the series takes\nrequests and nothing covers one of its regular seasons, listed here or\nnot.",
+                "type": "boolean"
+              },
               "year": {
                 "description": "First-air year, when known.",
                 "format": "int32",
@@ -9378,6 +9382,7 @@
               "title",
               "genres",
               "season_states",
+              "whole_series_requestable",
               "cast",
               "status",
               "season_count",
@@ -17805,7 +17810,7 @@
             "description": "The series, or a season asked for, is not open to request (held, downloading or already requested)"
           },
           "422": {
-            "description": "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"
+            "description": "No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending"
           },
           "502": {
             "description": "Metadata provider failure, or a library add failure on auto-approve"
