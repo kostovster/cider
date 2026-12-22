@@ -92,24 +92,18 @@ export function SlskdNote({ isNew }: { isNew: boolean }) {
 }
 
 interface ConnectionPaneFootProps {
-  /** The address as typed, which the home network's question names. */
   readonly url: string;
   readonly testing: boolean;
-  /** Whether the Test running is an add's, which its own button says. */
   readonly adding: boolean;
   readonly saving: boolean;
   readonly verdict: ProbeResult | null;
-  /** A refused save's message, above the buttons. */
   readonly error: string | null;
-  /** The word a passing Test reads: Answered, Connected. */
   readonly passed: string;
-  /** Said after a passing verdict: "back in searches" for a source that sat out. */
   readonly passedNote?: string | undefined;
   readonly submitLabel: string;
-  /** Adds a new connection whose Test failed; `null` while there is no such verdict. */
+  // `null` while no failed Test of a new connection stands.
   readonly onAddAnyway: (() => Promise<void>) | null;
   readonly onTest: () => void;
-  /** Runs once the operator allowed the home network that refused the address. */
   readonly onAllowed: () => void;
   readonly onCancel: () => void;
 }
@@ -292,6 +286,7 @@ export function ConnectionEditorDialog({
       >
         <DialogContent
           scrollBody
+          data-visual-scope
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
           {...editor.dialogContentProps}
         >

@@ -118,7 +118,6 @@ async function step(title: string): Promise<HTMLElement> {
   return card;
 }
 
-// The names of the buttons drawn as the page's primary.
 function primaries(): (string | null)[] {
   return screen
     .getAllByRole("button")

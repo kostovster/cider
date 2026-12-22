@@ -39,7 +39,7 @@ export interface BrowsePickerProps {
 export function BrowsePicker({ open, onOpenChange, ...picker }: BrowsePickerProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0">
+      <DialogContent data-visual-scope className="gap-0">
         <DialogHeader>
           <DialogTitle>Choose a folder</DialogTitle>
           <DialogDescription className="sr-only">

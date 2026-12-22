@@ -78,7 +78,6 @@ interface WizardStep {
   readonly title: string;
   readonly text: string;
   readonly done: boolean;
-  /** Whether cider is at it, so the operator's next step is a later one. */
   readonly working?: boolean;
   readonly body: (primary: boolean) => ReactNode;
 }
@@ -372,7 +371,12 @@ function SettingsDialog({
           }
         }}
       >
-        <DialogContent scrollBody className="sm:max-w-2xl" {...(saving ? {} : guard.contentProps)}>
+        <DialogContent
+          scrollBody
+          data-visual-scope
+          className="sm:max-w-2xl"
+          {...(saving ? {} : guard.contentProps)}
+        >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription className="sr-only">{description}</DialogDescription>

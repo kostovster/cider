@@ -603,6 +603,7 @@ export function AddRootFolderDialog({
     mutationFn: (body: CreateRootFolderRequest) => api.createRootFolder(body),
     onSuccess: () => {
       toast.success("Root folder added");
+      // The refetch never rejects, and the dialog closes without waiting for it.
       void rootFoldersChanged();
       close();
     },
@@ -631,7 +632,7 @@ export function AddRootFolderDialog({
           }
         }}
       >
-        <DialogContent {...(create.isPending ? {} : guard.contentProps)}>
+        <DialogContent data-visual-scope {...(create.isPending ? {} : guard.contentProps)}>
           <DialogHeader>
             <DialogTitle>
               {media === undefined ? "Add root folder" : `${MEDIA[media].label} folder`}
@@ -715,10 +716,16 @@ export function AddRootFolderDialog({
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={guard.requestClose} disabled={create.isPending}>
+            <Button
+              variant="outline"
+              className="max-lg:h-11"
+              onClick={guard.requestClose}
+              disabled={create.isPending}
+            >
               Cancel
             </Button>
             <Button
+              className="max-lg:h-11"
               onClick={() => create.mutate({ media_type: mediaType, path: trimmedPath })}
               disabled={create.isPending || trimmedPath.length === 0 || pathIsRelative}
             >
