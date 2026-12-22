@@ -1261,6 +1261,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/library/search` — the library's titles whose name matches `q`.
+         * @description At most six movies, six series, six artists and six albums, the best match
+         *     first; among equal ones movies, series, artists, then albums, those with
+         *     something on disk first, then by name. Blank words match nothing, and a
+         *     library that is switched off adds nothing.
+         */
+        get: operations["search_library"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/login": {
         parameters: {
             query?: never;
@@ -5106,6 +5129,14 @@ export interface components {
             /** @description The canonical title-scoped state (global — identical for every user). */
             state: components["schemas"]["MediaState"];
         };
+        /** @description One title the library has under the words searched for. */
+        LibraryHitView: {
+            /** @description Whether something of it is on disk, as its list counts it. */
+            held: boolean;
+            /** @description How well its name matches. */
+            match: components["schemas"]["NameMatchView"];
+            title: components["schemas"]["LibraryTitleView"];
+        };
         /**
          * @description The library a root folder or a quality profile holds.
          * @enum {string}
@@ -5122,6 +5153,20 @@ export interface components {
          * @enum {string}
          */
         LibraryState: "downloading" | "missing" | "upcoming" | "available";
+        /** @description A library title, served as its own list serves it. */
+        LibraryTitleView: (components["schemas"]["MovieView"] & {
+            /** @enum {string} */
+            kind: "movie";
+        }) | (components["schemas"]["SeriesView"] & {
+            /** @enum {string} */
+            kind: "series";
+        }) | (components["schemas"]["ArtistView"] & {
+            /** @enum {string} */
+            kind: "artist";
+        }) | (components["schemas"]["AlbumListItemView"] & {
+            /** @enum {string} */
+            kind: "album";
+        });
         /** @description What the library holds on disk. */
         LibraryTotalsView: {
             /**
@@ -5710,6 +5755,11 @@ export interface components {
             /** @description Of them, the upcoming ones: their release gate is still shut. */
             waiting_for_release: number;
         };
+        /**
+         * @description How well a title's name matches the words searched for, the best first.
+         * @enum {string}
+         */
+        NameMatchView: "exact" | "starts" | "words";
         /** @description The episode of a series that airs next. */
         NextAiringView: {
             /** @description Its air date (RFC3339). */
@@ -11180,6 +11230,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    search_library: {
+        parameters: {
+            query: {
+                /**
+                 * @description The name, or part of it, to look for. Accents, case, punctuation and
+                 *     apostrophes never count.
+                 */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching titles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryHitView"][];
+                };
             };
         };
     };

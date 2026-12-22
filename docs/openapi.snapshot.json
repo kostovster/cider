@@ -4286,6 +4286,28 @@
         ],
         "type": "object"
       },
+      "LibraryHitView": {
+        "description": "One title the library has under the words searched for.",
+        "properties": {
+          "held": {
+            "description": "Whether something of it is on disk, as its list counts it.",
+            "type": "boolean"
+          },
+          "match": {
+            "$ref": "#/components/schemas/NameMatchView",
+            "description": "How well its name matches."
+          },
+          "title": {
+            "$ref": "#/components/schemas/LibraryTitleView"
+          }
+        },
+        "required": [
+          "match",
+          "held",
+          "title"
+        ],
+        "type": "object"
+      },
       "LibraryMediaView": {
         "description": "The library a root folder or a quality profile holds.",
         "enum": [
@@ -4304,6 +4326,95 @@
           "available"
         ],
         "type": "string"
+      },
+      "LibraryTitleView": {
+        "description": "A library title, served as its own list serves it.",
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MovieView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "movie"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SeriesView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "series"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArtistView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "artist"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AlbumListItemView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "album"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        ]
       },
       "LibraryTotalsView": {
         "description": "What the library holds on disk.",
@@ -5548,6 +5659,15 @@
           "waiting_for_release"
         ],
         "type": "object"
+      },
+      "NameMatchView": {
+        "description": "How well a title's name matches the words searched for, the best first.",
+        "enum": [
+          "exact",
+          "starts",
+          "words"
+        ],
+        "type": "string"
       },
       "NextAiringView": {
         "description": "The episode of a series that airs next.",
@@ -14148,6 +14268,47 @@
         "summary": "Search another title for one pending review row: its candidates become the\nsearch's, and the row is answered as listed.",
         "tags": [
           "library_scan"
+        ]
+      }
+    },
+    "/api/library/search": {
+      "get": {
+        "description": "At most six movies, six series, six artists and six albums, the best match\nfirst; among equal ones movies, series, artists, then albums, those with\nsomething on disk first, then by name. Blank words match nothing, and a\nlibrary that is switched off adds nothing.",
+        "operationId": "search_library",
+        "parameters": [
+          {
+            "description": "The name, or part of it, to look for. Accents, case, punctuation and\napostrophes never count.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryHitView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The matching titles"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/library/search` — the library's titles whose name matches `q`.",
+        "tags": [
+          "library"
         ]
       }
     },
