@@ -9,16 +9,18 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile, MonitoredChild,
+    Album, Artist, GrabTargetKind, LibraryState, MbId, MediaType, MetadataProfile, MonitoredChild,
     ReleaseType,
 };
 use cider_search::ReleaseSearchView;
-use cider_storage::{ActivitySubjectKind, NewMetadataProfile, Storage};
+use cider_storage::{ActivitySubjectKind, AlbumWithArtist, NewMetadataProfile, Storage};
+use jiff::Timestamp;
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
 use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
@@ -70,9 +72,20 @@ pub(crate) async fn downloading_music(
     hub: &EventHub,
 ) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
     let handles = in_flight_handles(storage, clients, hub).await;
-    let targets = downloading_targets(storage, &handles).await?;
+    music_targets(storage, &downloading_targets(storage, &handles).await?).await
+}
+
+/// The artists, then the albums, among the in-flight grab `targets`.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn music_targets(
+    storage: &Storage,
+    targets: &HashSet<(GrabTargetKind, i64)>,
+) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
     let album_ids: HashSet<i64> = targets
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|(kind, _)| *kind == GrabTargetKind::Album)
         .map(|(_, id)| id)
         .collect();
@@ -142,6 +155,34 @@ pub async fn list_artists(
     let library = require(library)?;
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
+    let (downloading_artists, downloading_albums) =
+        downloading_music(&storage, &clients, &hub).await?;
+    artist_views(
+        &storage,
+        library.as_ref(),
+        artists,
+        &downloading_artists,
+        &downloading_albums,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `artists` as the artists list serves it, in their order;
+/// `downloading_artists` and `downloading_albums` hold the ids of those a grab
+/// is bringing.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn artist_views(
+    storage: &Storage,
+    library: &dyn ArtistLibrary,
+    artists: Vec<Artist>,
+    downloading_artists: &HashSet<i64>,
+    downloading_albums: &HashSet<i64>,
+    now: Timestamp,
+) -> Result<Vec<ArtistView>, CiderError> {
     let ids: Vec<i64> = artists.iter().map(|artist| artist.id).collect();
     let counts = library.album_counts(&ids).await.map_err(map_import_error)?;
     // Portrait enrichment (Wikidata P18) resolves for a minority of artists; the
@@ -151,17 +192,14 @@ pub async fn list_artists(
         .album_cover_fallbacks(&ids)
         .await
         .map_err(map_import_error)?;
-    let (downloading_artists, downloading_albums) =
-        downloading_music(&storage, &clients, &hub).await?;
     let mut shelves: HashMap<i64, Vec<ShelvedAlbum>> = HashMap::new();
-    for shelved in shelf::monitored(&storage, &downloading_albums, time::now_whole_second()).await?
-    {
+    for shelved in shelf::monitored_of(storage, &ids, downloading_albums, now).await? {
         shelves
             .entry(shelved.album.artist_id)
             .or_default()
             .push(shelved);
     }
-    let views = artists
+    Ok(artists
         .into_iter()
         .map(|artist| {
             let shelf = shelves.remove(&artist.id).unwrap_or_default();
@@ -187,8 +225,7 @@ pub async fn list_artists(
                 state.into(),
             )
         })
-        .collect();
-    Ok(Json(views))
+        .collect())
 }
 
 /// `GET /api/artists/lookup` — search MusicBrainz for artist candidates.
@@ -206,6 +243,7 @@ pub async fn list_artists(
 )]
 pub async fn lookup_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<ArtistLookupParams>,
 ) -> Result<Json<Vec<ArtistCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -213,10 +251,18 @@ pub async fn lookup_artists(
         .lookup(&params.query)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<&MbId> = candidates
+        .iter()
+        .map(|candidate| &candidate.mb_id)
+        .collect();
+    let held = library_ref::artists(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(ArtistCandidateView::from)
+            .map(|candidate| {
+                let library = held.get(&candidate.mb_id).copied();
+                ArtistCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }
@@ -238,6 +284,7 @@ pub async fn lookup_artists(
 )]
 pub async fn lookup_albums(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<AlbumLookupParams>,
 ) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -245,10 +292,12 @@ pub async fn lookup_albums(
         .lookup_albums(&params.query)
         .await
         .map_err(map_import_error)?;
+    let standings = library_ref::albums(&storage, &candidates).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(AlbumCandidateView::from)
+            .zip(standings)
+            .map(|(candidate, standing)| AlbumCandidateView::new(candidate, standing))
             .collect(),
     ))
 }
@@ -444,7 +493,29 @@ pub async fn list_albums(
         .into_iter()
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
-    let album_ids: Vec<i64> = filtered.iter().map(|entry| entry.album.id).collect();
+    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
+    album_views(
+        &storage,
+        filtered,
+        &downloading_albums,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `albums` as the album list serves it, in their order;
+/// `downloading_albums` holds the ids of those a grab is bringing.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn album_views(
+    storage: &Storage,
+    albums: Vec<AlbumWithArtist>,
+    downloading_albums: &HashSet<i64>,
+    now: Timestamp,
+) -> Result<Vec<AlbumListItemView>, CiderError> {
+    let album_ids: Vec<i64> = albums.iter().map(|entry| entry.album.id).collect();
     let facets = storage
         .albums()
         .list_track_facets_for_albums(&album_ids)
@@ -455,11 +526,9 @@ pub async fn list_albums(
         .await?;
     let mut outcomes = storage
         .activity_events()
-        .search_outcomes(ActivitySubjectKind::Album)
+        .search_outcomes(ActivitySubjectKind::Album, &album_ids)
         .await?;
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
-    let now = time::now_whole_second();
-    let views = filtered
+    Ok(albums
         .into_iter()
         .map(|entry| {
             let facet = facets.get(&entry.album.id).copied().unwrap_or_default();
@@ -479,8 +548,7 @@ pub async fn list_albums(
                 .map(LastSearchOutcomeView::from);
             AlbumListItemView::from_parts(entry, facet, quality, state, last_outcome)
         })
-        .collect();
-    Ok(Json(views))
+        .collect())
 }
 
 /// `POST /api/artists` — add an artist from a MusicBrainz id, then fill its

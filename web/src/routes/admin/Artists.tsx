@@ -20,7 +20,7 @@ import { useQueueContext } from "@/routes/admin/queueSocket";
 import { ArtistList } from "@/routes/admin/music/artist-list";
 import {
   ARTIST_LENSES,
-  artistMatches,
+  artistNames,
   sortArtists,
   sortByMissing,
   type MusicLens,
@@ -75,7 +75,7 @@ function ArtistsBody({
         }
       >
         {artists.length === 0 ? (
-          <ZeroResults icon={MicVocal} noun="artists" onClear={list.clear} />
+          <ZeroResults icon={MicVocal} kind="artist" list={list} />
         ) : (
           <ArtistList
             artists={artists}
@@ -132,7 +132,7 @@ export function Artists() {
     queryKey: queryKeys.artists({}),
     queryFn: (signal) => api.listArtists({}, signal),
     lenses: ARTIST_LENSES,
-    matches: artistMatches,
+    nameOf: artistNames,
   });
   const missingSearch = useMissingSearch();
 

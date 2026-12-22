@@ -27,6 +27,7 @@ mod metadata_profile;
 mod movie;
 mod music;
 mod music_metadata;
+mod name_search;
 mod naming;
 mod protocol;
 mod quality;
@@ -82,6 +83,7 @@ pub use music_metadata::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
     ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, TrackMetadata,
 };
+pub use name_search::{NameMatch, NameQuery, SearchName};
 pub use naming::format_season_episode_tag;
 pub use protocol::ReleaseProtocol;
 pub use quality::{BetterCopy, HeldStays, QualityProfile, QualityTier};

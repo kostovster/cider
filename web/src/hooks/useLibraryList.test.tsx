@@ -20,7 +20,7 @@ const LENSES: readonly [Lens<Item, View>, ...Lens<Item, View>[]] = [
   { value: "all", label: "All", keeps: () => true },
   { value: "missing", label: "Missing", keeps: (item) => item.missing },
 ];
-const matches = (item: Item, needle: string) => item.name.toLowerCase().includes(needle);
+const nameOf = (item: Item) => ({ title: item.name });
 const SORTS = [
   { value: "name", label: "Name" },
   { value: "size", label: "Size" },
@@ -32,7 +32,7 @@ const ITEMS: Item[] = [
   { id: 3, name: "Sunset Rubdown", missing: false },
 ];
 
-function Probe() {
+function Probe({ searched = true }: { searched?: boolean }) {
   const list = useLibraryList({
     queryKey: ["probe"],
     queryFn: (signal) =>
@@ -40,7 +40,7 @@ function Probe() {
         (res) => res.json() as Promise<Item[]>,
       ),
     lenses: LENSES,
-    matches,
+    ...(searched ? { nameOf } : {}),
   });
   const [sort, setSort] = useListSort(SORTS);
   const location = useLocation();
@@ -74,12 +74,12 @@ function Probe() {
   );
 }
 
-function serveItems(): { calls: () => number } {
+function serveItems(items: readonly Item[] = ITEMS): { calls: () => number } {
   let calls = 0;
   server.use(
     http.get("/api/probe", () => {
       calls += 1;
-      return HttpResponse.json(ITEMS);
+      return HttpResponse.json(items);
     }),
   );
   return { calls: () => calls };
@@ -119,6 +119,21 @@ describe("useLibraryList", () => {
     expect(screen.getByText("url ?lens=missing&q=sun")).toBeInTheDocument();
     expect(screen.getByText("navigation REPLACE")).toBeInTheDocument();
     expect(calls()).toBe(1);
+  });
+
+  it("finds a name without its accents, by the start of each word", async () => {
+    serveItems([
+      { id: 1, name: "La Fine Équipe", missing: false },
+      { id: 2, name: "Lindstrøm", missing: false },
+    ]);
+    renderWithProviders(<Probe />, ["/list?q=equi+la"]);
+    expect(await screen.findByText("visible La Fine Équipe")).toBeInTheDocument();
+  });
+
+  it("narrows nothing by the URL's search when the list has none", async () => {
+    serveItems();
+    renderWithProviders(<Probe searched={false} />, ["/list?q=zzzz"]);
+    expect(await screen.findByText("visible Sun Ra, Blu, Sunset Rubdown")).toBeInTheDocument();
   });
 
   it("drops the default lens and an empty search from the URL", async () => {

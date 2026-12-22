@@ -164,7 +164,7 @@ describe("Search all", () => {
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search artists" }), "zzzz");
 
-    expect(await screen.findByText("No matches")).toBeInTheDocument();
+    expect(await screen.findByText("No artist matches “zzzz”")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeInTheDocument();
   });
 

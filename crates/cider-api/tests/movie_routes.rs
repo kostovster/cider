@@ -1163,6 +1163,37 @@ async fn lookup_returns_candidates() {
 }
 
 #[tokio::test]
+async fn a_lookup_names_the_movie_the_library_has() {
+    let candidates = [(550_u32, "Fight Club"), (551, "Fight Club 2")]
+        .map(|(id, title)| MovieCandidate {
+            tmdb_id: TmdbId::try_from(id).expect("tmdb"),
+            title: title.to_owned(),
+            year: None,
+            overview: None,
+            poster_url: None,
+        })
+        .to_vec();
+    let library = Arc::new(FakeMovieLibrary::default().seed_candidates(candidates));
+    let h = harness(library, Vec::new()).await;
+    let movie_id = seed_movie(&h.storage).await;
+    let lookup = async || {
+        let (_, body) = h.send("GET", "/api/movies/lookup?query=fight", None).await;
+        [body[0]["library"].clone(), body[1]["library"].clone()]
+    };
+
+    let without_a_file = lookup().await;
+    seed_file(&h.storage, movie_id, "/data/movies/Fight Club/a.mkv").await;
+
+    assert_eq!(
+        (
+            [json!({ "id": movie_id, "held": false }), Value::Null],
+            [json!({ "id": movie_id, "held": true }), Value::Null],
+        ),
+        (without_a_file, lookup().await),
+    );
+}
+
+#[tokio::test]
 async fn lookup_detail_by_tmdb_id() {
     let library = Arc::new(FakeMovieLibrary::default().seed_detail(detail()));
     let h = harness(library, Vec::new()).await;

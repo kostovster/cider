@@ -23,10 +23,11 @@ use crate::repo::{
     BrowseSettingsRepo, CleanupRunRepo, CleanupSettingsRepo, CutoffRepo, DownloadHoldRepo,
     DownloadSettingsRepo, EpisodeFileRepo, EpisodeHistoryRepo, EpisodeRepo, GrabHistoryRepo,
     GrabRefusalRepo, GrabTrackRepo, IndexerHealthSettingsRepo, IndexerSearchOutcomeRepo,
-    MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo, MovieRepo, QualityProfileRepo,
-    ReconcileSettingsRepo, RequestRepo, RootFolderRepo, ScanReviewItemRepo, ScanRunRepo,
-    SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo,
-    TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
+    LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo, MovieRepo,
+    QualityProfileRepo, ReconcileSettingsRepo, RequestRepo, RootFolderRepo, ScanReviewItemRepo,
+    ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo, SitOutRepo,
+    SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo,
+    WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{
@@ -204,6 +205,12 @@ impl Storage {
     #[must_use]
     pub const fn grab_history(&self) -> GrabHistoryRepo<'_> {
         GrabHistoryRepo::new(&self.pool)
+    }
+
+    /// The movies, series, artists and albums of the library, read alike.
+    #[must_use]
+    pub const fn library_titles(&self) -> LibraryTitleRepo<'_> {
+        LibraryTitleRepo::new(&self.pool)
     }
 
     /// Each indexer's search outcomes (`indexer_search_outcome`).

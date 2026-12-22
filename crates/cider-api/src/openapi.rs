@@ -162,6 +162,7 @@ pub struct ApiDoc;
     paths(
         crate::home_routes::home,
         crate::home_routes::downloads,
+        crate::library_search_routes::search_library,
         crate::series_routes::handlers::list_series,
         crate::series_routes::handlers::lookup_series,
         crate::series_routes::handlers::get_series,

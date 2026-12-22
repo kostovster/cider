@@ -1,5 +1,6 @@
 import type { BlocklistEntryView } from "@/lib/api";
 import { MS_PER_SECOND, SECS_PER_DAY, upperFirst } from "@/lib/format";
+import type { SearchedName } from "@/lib/names";
 
 const MS_PER_DAY = SECS_PER_DAY * MS_PER_SECOND;
 
@@ -8,9 +9,14 @@ export function expires(entry: BlocklistEntryView): boolean {
   return entry.kind === "temporary";
 }
 
-/** Whether the entry's target or release holds `needle`, a trimmed lower-case search. */
-export function matchesQuery(entry: BlocklistEntryView, needle: string): boolean {
-  return [entry.target_title, entry.title].some((text) => text?.toLowerCase().includes(needle));
+/** The blocked release's title, or its id when none was recorded. */
+export function releaseName(entry: BlocklistEntryView): string {
+  return entry.title ?? entry.release_id;
+}
+
+/** The names a blocked release is searched by: its own, and the title it was grabbed for. */
+export function blockedNames(entry: BlocklistEntryView): SearchedName {
+  return { title: releaseName(entry), also: entry.target_title };
 }
 
 // The plain words for the reasons cider writes; any other reason shows as written.

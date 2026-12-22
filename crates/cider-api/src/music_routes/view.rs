@@ -19,6 +19,7 @@ use cider_storage::repo::track_history::{FileNote, HistoryLine};
 use cider_storage::{AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, AlbumWithArtist};
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
+use crate::library_ref::{AlbumStanding, LibraryRefView};
 use crate::library_state::LibraryStateView;
 use crate::music_routes::port::{AlbumDetail, ArtistDetail};
 
@@ -790,16 +791,23 @@ pub struct ArtistCandidateView {
     pub disambiguation: Option<String>,
     /// ISO 3166-1 alpha-2 country code, when known.
     pub country: Option<String>,
+    /// The library's artist of this MusicBrainz id; `null` when it has none.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
 }
 
-impl From<ArtistMetadataSearchResult> for ArtistCandidateView {
-    fn from(candidate: ArtistMetadataSearchResult) -> Self {
+impl ArtistCandidateView {
+    pub(crate) fn new(
+        candidate: ArtistMetadataSearchResult,
+        library: Option<LibraryRefView>,
+    ) -> Self {
         Self {
             mb_id: candidate.mb_id.as_str().to_owned(),
             name: candidate.name,
             sort_name: candidate.sort_name,
             disambiguation: candidate.disambiguation,
             country: candidate.country,
+            library,
         }
     }
 }
@@ -826,11 +834,22 @@ pub struct AlbumCandidateView {
     pub artist_name: Option<String>,
     /// Cover Art Archive front-cover URL, derived from `mb_id`.
     pub cover_art_url: String,
+    /// The library's album of this release group, when it is monitored or on
+    /// disk; `null` when the library has none or only lists it.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
+    /// The library's artist to add the album to: the one that has the album
+    /// already, else the first credited artist the library has; `null` when it
+    /// has none.
+    #[schema(required = true)]
+    pub artist_id: Option<i64>,
 }
 
-impl From<AlbumMetadataSearchResult> for AlbumCandidateView {
-    fn from(candidate: AlbumMetadataSearchResult) -> Self {
+impl AlbumCandidateView {
+    pub(crate) fn new(candidate: AlbumMetadataSearchResult, standing: AlbumStanding) -> Self {
         Self {
+            library: standing.library,
+            artist_id: standing.artist_id,
             cover_art_url: cider_core::release_group_cover_art_url(&candidate.mb_id),
             mb_id: candidate.mb_id.as_str().to_owned(),
             title: candidate.title,

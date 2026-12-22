@@ -1,5 +1,6 @@
 import type { MovieView } from "@/lib/api";
 import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
+import type { SearchedName } from "@/lib/names";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { SortOption } from "@/components/blocks/library-list";
 
@@ -19,11 +20,8 @@ export const MOVIE_LENSES: readonly [Lens<MovieView, MovieLens>, ...Lens<MovieVi
     { value: "unmonitored", label: "Not monitored", keeps: (movie) => !movie.monitored },
   ];
 
-export function movieMatches(movie: MovieView, needle: string): boolean {
-  return (
-    movie.title.toLocaleLowerCase().includes(needle) ||
-    (movie.original_title?.toLocaleLowerCase().includes(needle) ?? false)
-  );
+export function movieNames(movie: MovieView): SearchedName {
+  return { title: movie.title, also: movie.original_title };
 }
 
 export const MOVIE_SORTS = [

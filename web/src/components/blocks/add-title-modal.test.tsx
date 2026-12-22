@@ -48,6 +48,7 @@ const MOVIE_CANDIDATE: MovieCandidateView = {
   title: "Dune: Part Two",
   tmdb_id: 693134,
   year: 2024,
+  library: null,
 };
 
 const SERIES_CANDIDATE: SeriesCandidateView = {
@@ -56,6 +57,7 @@ const SERIES_CANDIDATE: SeriesCandidateView = {
   title: "Severance",
   tmdb_id: 95396,
   year: 2022,
+  library: null,
 };
 
 const SERIES_CANDIDATE_NO_TVDB: SeriesCandidateView = {
@@ -64,6 +66,7 @@ const SERIES_CANDIDATE_NO_TVDB: SeriesCandidateView = {
   title: "Unlinked Show",
   tmdb_id: 999,
   year: 2020,
+  library: null,
 };
 
 const SERIES_CANDIDATE_UNADDABLE: SeriesCandidateView = {
@@ -72,6 +75,7 @@ const SERIES_CANDIDATE_UNADDABLE: SeriesCandidateView = {
   title: "Idless Show",
   tmdb_id: null,
   year: 2019,
+  library: null,
 };
 
 const ARTIST_CANDIDATE: ArtistCandidateView = {
@@ -80,6 +84,7 @@ const ARTIST_CANDIDATE: ArtistCandidateView = {
   mb_id: "a74b1b7f-71a5-4011-9441-d0b5e4122711",
   name: "Radiohead",
   sort_name: "Radiohead",
+  library: null,
 };
 
 const ALBUM_CANDIDATE: AlbumCandidateView = {
@@ -91,6 +96,8 @@ const ALBUM_CANDIDATE: AlbumCandidateView = {
   release_type: "Album",
   title: "OK Computer",
   year: 1997,
+  library: null,
+  artist_id: null,
 };
 
 const VA_COMPILATION_CANDIDATE: AlbumCandidateView = {
@@ -102,6 +109,8 @@ const VA_COMPILATION_CANDIDATE: AlbumCandidateView = {
   release_type: "Compilation",
   title: "Now That's Music",
   year: 2001,
+  library: null,
+  artist_id: null,
 };
 
 const CREDITLESS_ALBUM_CANDIDATE: AlbumCandidateView = {
@@ -113,6 +122,8 @@ const CREDITLESS_ALBUM_CANDIDATE: AlbumCandidateView = {
   release_type: "Ep",
   title: "Creditless EP",
   year: null,
+  library: null,
+  artist_id: null,
 };
 
 const COMPILATIONS_PROFILE: MetadataProfileView = {

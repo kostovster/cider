@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   artist_id AS \"artist_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   title,\n                   release_type,\n                   released_at AS \"released_at?: i64\",\n                   monitored AS \"monitored!: bool\",\n                   cover_art_url AS \"cover_art_url?: String\"\n               FROM albums\n               WHERE id = COALESCE(\n                   (SELECT id FROM albums WHERE mb_id = ?1),\n                   (SELECT merged_into FROM deleted_release_groups\n                     WHERE mb_id = ?1 AND merged_into IS NOT NULL\n                     ORDER BY artist_id LIMIT 1))",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   artist_id AS \"artist_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   title,\n                   release_type,\n                   released_at AS \"released_at?: i64\",\n                   monitored AS \"monitored!: bool\",\n                   cover_art_url AS \"cover_art_url?: String\"\n               FROM albums\n              WHERE monitored = 1\n                AND artist_id IN (SELECT value FROM json_each(?1))\n              ORDER BY title, id",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "6875a25dce114dea1863d014b8af629349c70e51140493ad9d44e46c8b733d24"
+  "hash": "93964ce94427f79adf0c18abf979f029f9744a05ddd4119ef4995e7deaa51aff"
 }

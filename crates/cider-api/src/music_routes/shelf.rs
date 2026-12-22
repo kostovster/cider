@@ -24,6 +24,30 @@ pub async fn monitored(
     now: Timestamp,
 ) -> Result<Vec<ShelvedAlbum>, CiderError> {
     let albums = storage.albums().monitored().await?;
+    shelve(storage, albums, downloading, now).await
+}
+
+/// The monitored albums of `artist_ids`, by title, with their facets and their
+/// state at `now`; `downloading` holds the ids of the albums a grab is bringing.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub async fn monitored_of(
+    storage: &Storage,
+    artist_ids: &[i64],
+    downloading: &HashSet<i64>,
+    now: Timestamp,
+) -> Result<Vec<ShelvedAlbum>, CiderError> {
+    let albums = storage.albums().monitored_of(artist_ids).await?;
+    shelve(storage, albums, downloading, now).await
+}
+
+async fn shelve(
+    storage: &Storage,
+    albums: Vec<Album>,
+    downloading: &HashSet<i64>,
+    now: Timestamp,
+) -> Result<Vec<ShelvedAlbum>, CiderError> {
     let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
     let facets = storage.albums().list_track_facets_for_albums(&ids).await?;
     Ok(albums

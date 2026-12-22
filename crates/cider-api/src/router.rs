@@ -83,6 +83,7 @@ use crate::config_routes::webhooks_settings::{get_webhooks_settings, update_webh
 use crate::credential_probe::CredentialProbe;
 use crate::fs_routes::browse;
 use crate::home_routes;
+use crate::library_search_routes;
 use crate::me_routes::me;
 use crate::movie_routes::MovieLibrary;
 use crate::movie_routes::files::{delete_movie_file, list_movie_files};
@@ -263,6 +264,7 @@ const ROUTE_ARTWORK: &str = "/api/artwork";
 
 const ROUTE_HOME: &str = "/api/home";
 const ROUTE_DOWNLOADS: &str = "/api/downloads";
+const ROUTE_LIBRARY_SEARCH: &str = "/api/library/search";
 
 const ROUTE_FS_BROWSE: &str = "/api/fs/browse";
 
@@ -681,6 +683,10 @@ fn operator_routes() -> OperatorRoutes {
     let routes = routes
         .route(ROUTE_HOME, get(home_routes::home))
         .route(ROUTE_DOWNLOADS, get(home_routes::downloads))
+        .route(
+            ROUTE_LIBRARY_SEARCH,
+            get(library_search_routes::search_library),
+        )
         .route(ROUTE_SERIES, get(list_series).post(add_series))
         .route(ROUTE_SERIES_LOOKUP, get(lookup_series))
         .route(

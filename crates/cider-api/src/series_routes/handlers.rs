@@ -14,10 +14,12 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    GrabTargetKind, LibraryState, MediaType, MonitoredChild, SeasonAirDates, episode_state, rollup,
+    GrabTargetKind, LibraryState, MediaType, MonitoredChild, SeasonAirDates, TmdbId, episode_state,
+    rollup,
 };
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
+use jiff::Timestamp;
 
 use crate::acquisition_routes::episode;
 use crate::calendar_routes::items;
@@ -25,12 +27,13 @@ use crate::calendar_routes::view::CalendarItemView;
 use crate::config_routes::time::{self, parse_rfc3339};
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{
     LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
 };
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
-use crate::series_routes::port::{SearchScope, SeriesLibrary};
+use crate::series_routes::port::{SearchScope, SeriesLibrary, SeriesWithCounts};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::series_routes::request::{
@@ -130,44 +133,64 @@ pub async fn list_series(
     let library = require(library)?;
     let filter = cider_storage::SeriesFilter::from(params);
     let series = library.list(&filter).await.map_err(map_import_error)?;
-    let now = time::now_whole_second();
-    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
     let handles = in_flight_handles(&storage, &clients, &hub).await;
     let downloading = downloading_targets(&storage, &handles).await?;
+    series_views(
+        &storage,
+        series,
+        &handles,
+        &downloading,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `series` as the series list serves it, in their order; `handles`
+/// holds the downloads in flight and `downloading` the targets they are for.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn series_views(
+    storage: &Storage,
+    series: Vec<SeriesWithCounts>,
+    handles: &HashMap<String, f32>,
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    now: Timestamp,
+) -> Result<Vec<SeriesView>, CiderError> {
+    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
     let mut downloading_episodes = HashSet::new();
-    for &(kind, series_id) in &downloading {
-        if kind == GrabTargetKind::Series {
+    for &series_id in &ids {
+        if downloading.contains(&(GrabTargetKind::Series, series_id)) {
             downloading_episodes
-                .extend(downloading_episode_ids(&storage, &handles, series_id).await?);
+                .extend(downloading_episode_ids(storage, handles, series_id).await?);
         }
     }
     let counts = storage
         .episodes()
         .monitored_counts_for_series(&ids, &downloading_episodes, now.as_second())
         .await?;
-    Ok(Json(
-        series
-            .into_iter()
-            .map(|row| {
-                let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
-                let state = series_list_state(counts.get(&row.series.id), is_downloading);
-                let missing_episodes = counts
-                    .get(&row.series.id)
-                    .map_or(0, |c| c.aired_missing_count);
-                SeriesView::with_counts(
-                    row.series,
-                    SeriesCounts {
-                        downloaded_episodes: row.downloaded_episodes,
-                        total_episodes: row.total_episodes,
-                        season_count: row.season_count,
-                        missing_episodes,
-                    },
-                    row.next_airing,
-                    state,
-                )
-            })
-            .collect(),
-    ))
+    Ok(series
+        .into_iter()
+        .map(|row| {
+            let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
+            let state = series_list_state(counts.get(&row.series.id), is_downloading);
+            let missing_episodes = counts
+                .get(&row.series.id)
+                .map_or(0, |c| c.aired_missing_count);
+            SeriesView::with_counts(
+                row.series,
+                SeriesCounts {
+                    downloaded_episodes: row.downloaded_episodes,
+                    total_episodes: row.total_episodes,
+                    season_count: row.season_count,
+                    missing_episodes,
+                },
+                row.next_airing,
+                state,
+            )
+        })
+        .collect())
 }
 
 /// `GET /api/series/lookup` — search TMDB for series candidates to add.
@@ -185,6 +208,7 @@ pub async fn list_series(
 )]
 pub async fn lookup_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<SeriesLookupParams>,
 ) -> Result<Json<Vec<SeriesCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -193,10 +217,18 @@ pub async fn lookup_series(
         .lookup(&params.query, params.year)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<TmdbId> = candidates
+        .iter()
+        .filter_map(|candidate| candidate.tmdb_id)
+        .collect();
+    let held = library_ref::series(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(SeriesCandidateView::from)
+            .map(|candidate| {
+                let library = candidate.tmdb_id.and_then(|id| held.get(&id).copied());
+                SeriesCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }

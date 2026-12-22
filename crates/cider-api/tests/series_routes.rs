@@ -24,7 +24,9 @@ use cider_search::{
 use cider_storage::AliasRefusal;
 use cider_storage::EpisodeWithFile;
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
-use cider_storage::{GrabTarget, NewEpisode, NewEpisodeHistory, NewGrab, NewSeason, Storage};
+use cider_storage::{
+    GrabTarget, NewEpisode, NewEpisodeHistory, NewGrab, NewSeason, NewSeries, Storage,
+};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1729,6 +1731,49 @@ async fn lookup_returns_candidates() {
         1396,
         rows[0]["tmdb_id"].as_u64().expect("tmdb_id"),
         "the candidate carries its TMDB id, the add key"
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn a_lookup_names_the_series_the_library_has() {
+    let no_tmdb_id = SeriesCandidate {
+        tmdb_id: None,
+        ..candidate("Breaking Bad: Original Minisodes", 1)
+    };
+    let library = Arc::new(FakeSeriesLibrary::default().seed_candidates(vec![
+        candidate("Breaking Bad", 1396),
+        candidate("Metástasis", 60_625),
+        no_tmdb_id,
+    ]));
+    let h = harness(library).await;
+    let placement =
+        Placement::on_seeded_profile(&h.storage, MediaType::Tv, "/library/lookup").await;
+    let series = h
+        .storage
+        .series()
+        .create(&NewSeries {
+            tmdb_id: Some(TmdbId::try_from(1396_u32).expect("tmdb")),
+            ..test_util::new_series(81_189, "Breaking Bad", placement)
+        })
+        .await
+        .expect("a series");
+
+    let (_, body) = h
+        .send("GET", "/api/series/lookup?query=breaking", None)
+        .await;
+
+    assert_eq!(
+        vec![
+            json!({ "id": series.id, "held": false }),
+            Value::Null,
+            Value::Null,
+        ],
+        body.as_array()
+            .expect("candidates")
+            .iter()
+            .map(|candidate| candidate["library"].clone())
+            .collect::<Vec<_>>(),
     );
     h.close().await;
 }

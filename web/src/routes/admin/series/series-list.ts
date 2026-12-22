@@ -1,5 +1,6 @@
 import type { SeriesView } from "@/lib/api";
 import { formatCount, formatCountOf, formatDayHeading } from "@/lib/format";
+import type { SearchedName } from "@/lib/names";
 import { broadcastWord, episodeCode } from "@/lib/seriesMeta";
 import { isMissing } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
@@ -20,11 +21,8 @@ export const SERIES_LENSES: readonly [
   { value: "unmonitored", label: "Not monitored", keeps: (s) => !s.monitored },
 ];
 
-export function seriesMatches(series: SeriesView, needle: string): boolean {
-  return (
-    series.title.toLocaleLowerCase().includes(needle) ||
-    (series.original_title ?? "").toLocaleLowerCase().includes(needle)
-  );
+export function seriesNames(series: SeriesView): SearchedName {
+  return { title: series.title, also: series.original_title };
 }
 
 export const SERIES_SORTS = [

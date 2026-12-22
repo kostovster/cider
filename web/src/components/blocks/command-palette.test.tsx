@@ -100,6 +100,7 @@ function renderSettingsPage() {
 const ARTIST_CANDIDATE: ArtistCandidateView = {
   name: "Portishead",
   mb_id: "8f6bd1e4-fbe1-4f50-aa9b-94c450ec0f11",
+  library: null,
 };
 
 // Answers a music search only for the `q` the palette is expected to send.
@@ -322,7 +323,13 @@ describe("CommandPalette, R2-06: the library first, TMDB and MusicBrainz on requ
       step: "add",
       pick: {
         kind: "movie",
-        candidate: { title: "2001: A Space Odyssey", tmdb_id: 62, year: 1968, poster_url: null },
+        candidate: {
+          title: "2001: A Space Odyssey",
+          tmdb_id: 62,
+          year: 1968,
+          poster_url: null,
+          library: null,
+        },
       },
     });
     // No `?q=` reaches the URL, where the Series list reads it as its filter.
