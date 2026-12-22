@@ -48,7 +48,7 @@ rust-embed = { workspace = true, optional = true }
 # Disk-free for the root folders and Home's library caption: statvfs over each
 # root folder. Already in the tree transitively; the `fs` feature exposes
 # `rustix::fs::statvfs`. `default-features = false` per the no-default-features rule.
-rustix = { version = "1", default-features = false, features = ["fs"] }
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 # The artwork proxy names `reqwest::Client` to hold the shared client
 # built via `cider_http::client::Builder` (never a raw reqwest client) and reads
 # response headers/bytes. cider-api is not an adapter crate, so this is only the
