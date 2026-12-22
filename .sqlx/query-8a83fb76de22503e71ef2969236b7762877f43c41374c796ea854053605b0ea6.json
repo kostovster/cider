@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE download_clients\n                SET last_health_check_at = ?2, health = ?3, last_error = ?4,\n                    unread_since = CASE WHEN ?5 THEN COALESCE(unread_since, ?2) END\n              WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "8a83fb76de22503e71ef2969236b7762877f43c41374c796ea854053605b0ea6"
+}

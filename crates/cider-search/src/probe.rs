@@ -16,8 +16,8 @@ use cider_download::{CategoryWrites, build as build_download};
 use cider_http::cache::CacheStatus;
 use cider_indexers::{Indexer, IndexerError, SearchRequest, build as build_tracker};
 use cider_storage::{
-    DownloadClientRecord, IndexerRecord, Judge, ProbeReport, ProbeVerdict, Prober, SitOutChange,
-    SourceCause, Storage, StorageError,
+    ClientVerdict, DownloadClientRecord, IndexerRecord, Judge, ProbeReport, ProbeVerdict, Prober,
+    SitOutChange, SourceCause, Storage, StorageError,
 };
 use jiff::Timestamp;
 
@@ -360,6 +360,20 @@ impl ClientProbe {
         }
     }
 
+    /// What to record of it on the client.
+    #[must_use]
+    pub fn verdict(&self) -> ClientVerdict {
+        match self {
+            Self::Answers => ClientVerdict::Healthy,
+            Self::NoAnswer { reason } => ClientVerdict::Unread {
+                reason: reason.clone(),
+            },
+            Self::Faulty { reason } => ClientVerdict::Faulty {
+                reason: reason.clone(),
+            },
+        }
+    }
+
     fn no_answer<T>(reason: &T) -> Self
     where
         T: Display + ?Sized,
@@ -654,6 +668,7 @@ mod test {
             last_health_check_at: None,
             health: None,
             last_error: None,
+            unread_since: None,
         }
     }
 

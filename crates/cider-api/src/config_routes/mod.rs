@@ -30,7 +30,6 @@ use axum::Json;
 use axum::http::StatusCode;
 use cider_core::Health;
 use cider_search::{ClientProbe, IndexerProbe, ProbeOutcome};
-use cider_storage::DownloadClientHealth;
 #[cfg(test)]
 use futures_util::FutureExt as _;
 
@@ -84,14 +83,6 @@ fn render_client_probe(probe: &ClientProbe) -> Json<ProbeResult> {
         status: probe.health().into(),
         detail: probe.reason().map(str::to_owned),
     })
-}
-
-fn download_client_probe_health(probe: &ClientProbe, checked_at: i64) -> DownloadClientHealth {
-    DownloadClientHealth {
-        checked_at,
-        health: probe.health(),
-        last_error: probe.reason().map(str::to_owned),
-    }
 }
 
 // A request stores a permit, so the wait resolves on its first poll; with none

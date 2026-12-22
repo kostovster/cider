@@ -9484,4 +9484,116 @@ mod test {
         );
         pool.close().await;
     }
+
+    fn unread_since_version() -> i64 {
+        MIGRATOR
+            .iter()
+            .find(|migration| migration.description == "download client unread since")
+            .expect("the migration ships")
+            .version
+    }
+
+    const SEED_CLIENTS_OF_EVERY_VERDICT: [&str; 1] = [
+        "INSERT INTO download_clients
+             (id, name, kind, url, auth_kind, enabled, created_at, last_health_check_at, health,
+              last_error)
+         VALUES
+             (1, 'private', 'qbittorrent', 'http://192.168.1.10:8080', 'subnet', 1, 1, 9,
+              'unhealthy', 'download-client url host must not be a loopback or private address unless Allow local-network addresses is turned on in Settings → Network'),
+             (2, 'private once', 'qbittorrent', 'http://192.168.1.10:8080', 'subnet', 0, 1, 9,
+              'unhealthy', 'download-client url host must not be a loopback or private address unless Allow local-network addresses is turned on in Settings → Network & security'),
+             (3, 'refused', 'qbittorrent', 'https://a.example', 'subnet', 1, 1, 9, 'unhealthy',
+              'download client unreachable: connection refused'),
+             (4, 'role', 'soulseek', 'https://b.example', 'api_key', 1, 1, 9, 'unhealthy',
+              'slskd refused to reconnect to the Soulseek network'),
+             (5, 'healthy', 'sabnzbd', 'https://c.example', 'api_key', 1, 1, 9, 'healthy', NULL),
+             (6, 'new', 'nzbget', 'https://d.example', 'password', 1, 1, NULL, NULL, NULL)",
+    ];
+
+    async fn verdicts(pool: &Pool) -> Vec<(i64, Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT id, health, last_error FROM download_clients ORDER BY id")
+            .fetch_all(pool.read())
+            .await
+            .expect("the clients read")
+    }
+
+    #[tokio::test]
+    async fn unread_since_starts_empty_and_only_a_refused_address_loses_its_verdict() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        apply_through_version(&pool, unread_since_version() - 1).await;
+        seed(&pool, &SEED_CLIENTS_OF_EVERY_VERDICT).await;
+        let before = verdicts(&pool).await;
+
+        run(&pool).await.expect("the migration applies");
+
+        let since: Vec<Option<i64>> =
+            sqlx::query_scalar("SELECT unread_since FROM download_clients")
+                .fetch_all(pool.read())
+                .await
+                .expect("the starts read");
+        let expected: Vec<_> = before
+            .into_iter()
+            .map(|(id, health, error)| match id {
+                1 | 2 => (id, None, None),
+                _ => (id, health, error),
+            })
+            .collect();
+        assert_eq!(
+            (vec![None; 6], expected),
+            (since, verdicts(&pool).await),
+            "a client refused for its address is judged anew, in either wording; every verdict \
+             a Test or slskd's own refusal gave stays",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_unread_since_rollback_clears_what_only_a_test_would_clear_there() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        let version = unread_since_version();
+        apply_through_version(&pool, version - 1).await;
+        let earlier_schema = schema_objects(&pool).await;
+        seed(&pool, &SEED_CLIENTS_OF_EVERY_VERDICT).await;
+        run(&pool).await.expect("the migration applies");
+        sqlx::query(
+            "UPDATE download_clients
+                SET health = 'unhealthy', last_error = 'timed out', unread_since = 100
+              WHERE id = 5",
+        )
+        .execute(pool.write())
+        .await
+        .expect("a client stops answering");
+        let before = verdicts(&pool).await;
+
+        let oldest = u32::try_from(version).expect("a version is small");
+        run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+        let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
+        let kept = verdicts(&pool).await;
+        run(&pool).await.expect("the migration applies again");
+
+        let expected: Vec<_> = before
+            .into_iter()
+            .map(|(id, health, error)| match id {
+                5 => (id, None, None),
+                _ => (id, health, error),
+            })
+            .collect();
+        assert_eq!(
+            (
+                ((1..version).collect::<Vec<_>>(), earlier_schema),
+                expected,
+                shipped_versions(),
+            ),
+            (rolled_back, kept, applied_versions(&pool).await),
+            "the rollback leaves the schema before it and every other verdict, and a redeploy \
+             applies the migration again",
+        );
+        pool.close().await;
+    }
 }

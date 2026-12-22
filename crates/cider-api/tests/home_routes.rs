@@ -7,7 +7,7 @@ use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
 use cider_api::{EventHub, RouterDeps, build_router};
 use cider_core::{
-    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, MediaType, QualityTier,
+    DownloadClientKind, GrabStatus, GrabTargetKind, IndexerAuth, MediaType, QualityTier,
     TrackerKind,
 };
 use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
@@ -398,7 +398,7 @@ async fn home_counts_the_wanted_movies_in_cinemas_apart_from_those_not_out_yet()
 #[tokio::test]
 async fn each_attention_condition_shows_when_it_holds() {
     use cider_api::{HardlinkCheck, HardlinkVerdict};
-    use cider_storage::DownloadClientHealth;
+    use cider_storage::ClientVerdict;
 
     let h = harness().await;
     let bearer = h.admin_bearer().await;
@@ -426,11 +426,10 @@ async fn each_attention_condition_shows_when_it_holds() {
         .download_clients()
         .update_health(
             client,
-            &DownloadClientHealth {
-                checked_at: now(),
-                health: Health::Unhealthy,
-                last_error: None,
+            &ClientVerdict::Faulty {
+                reason: "downloads folder not readable".to_owned(),
             },
+            now(),
         )
         .await
         .expect("health");

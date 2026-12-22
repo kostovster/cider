@@ -9,7 +9,7 @@ use std::time::Duration;
 use cider_core::Health;
 use cider_download::{Connection, DownloadClient, DownloadClientId, DownloadError, NetworkSession};
 use cider_search::AdapterCache;
-use cider_storage::{DownloadClientHealth, DownloadClientRecord, Storage};
+use cider_storage::{ClientVerdict, DownloadClientRecord, Storage};
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::MissedTickBehavior;
 
@@ -208,14 +208,13 @@ async fn note_refusal(
         error = %err,
         "slskd refused to reconnect: the API key cider uses lacks slskd's administrator role"
     );
-    let health = DownloadClientHealth {
-        checked_at: now.as_second(),
-        health: Health::Unhealthy,
-        last_error: Some(KEY_LACKS_ROLE.to_owned()),
+    // slskd still serves its queue, so nothing but a Test shows it was let in.
+    let verdict = ClientVerdict::Faulty {
+        reason: KEY_LACKS_ROLE.to_owned(),
     };
     if let Err(write) = storage
         .download_clients()
-        .update_health(record.id, &health)
+        .update_health(record.id, &verdict, now.as_second())
         .await
     {
         tracing::warn!(

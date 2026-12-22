@@ -22,12 +22,12 @@ use cider_storage::{
 };
 use jiff::Timestamp;
 
+use crate::config_routes::render_client_probe;
 use crate::config_routes::settings::{self, CredentialRequest, StoredCredential};
 use crate::config_routes::view::{
     CreateDownloadClientRequest, DownloadClientView, PathMappingView, ProbeDownloadClientRequest,
     ProbeResult, UpdateDownloadClientRequest,
 };
-use crate::config_routes::{download_client_probe_health, render_client_probe};
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -255,6 +255,7 @@ fn unsaved_record(new: NewDownloadClient) -> DownloadClientRecord {
         last_health_check_at: None,
         health: None,
         last_error: None,
+        unread_since: None,
     }
 }
 
@@ -473,10 +474,7 @@ pub async fn test_download_client(
         probe_download_client(&record, policy.egress(), CategoryWrites::CreateWhenMissing).await;
     storage
         .download_clients()
-        .update_health(
-            id,
-            &download_client_probe_health(&probe, Timestamp::now().as_second()),
-        )
+        .update_health(id, &probe.verdict(), Timestamp::now().as_second())
         .await?;
     Ok(render_client_probe(&probe))
 }

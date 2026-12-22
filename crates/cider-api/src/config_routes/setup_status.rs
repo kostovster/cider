@@ -117,10 +117,10 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
     use super::build_setup_status;
-    use cider_core::{DownloadClientAuthKind, DownloadClientKind, Health, TrackerKind};
+    use cider_core::{DownloadClientAuthKind, DownloadClientKind, TrackerKind};
     use cider_storage::test_util::{self, TestStorage, at, storage};
     use cider_storage::{
-        DownloadClientHealth, MetadataSettingsUpdate, NewDownloadClient, NewIndexer, NewMovie,
+        ClientVerdict, MetadataSettingsUpdate, NewDownloadClient, NewIndexer, NewMovie,
         NewRootFolder, Storage,
     };
 
@@ -228,14 +228,7 @@ mod tests {
         // A healthy probe flips it.
         storage
             .download_clients()
-            .update_health(
-                client.id,
-                &DownloadClientHealth {
-                    checked_at: 2,
-                    health: Health::Healthy,
-                    last_error: None,
-                },
-            )
+            .update_health(client.id, &ClientVerdict::Healthy, 2)
             .await
             .expect("health");
         let healthy = build_setup_status(&storage).await.expect("status");
@@ -246,11 +239,10 @@ mod tests {
             .download_clients()
             .update_health(
                 client.id,
-                &DownloadClientHealth {
-                    checked_at: 3,
-                    health: Health::Unhealthy,
-                    last_error: Some("connection refused".to_owned()),
+                &ClientVerdict::Unread {
+                    reason: "connection refused".to_owned(),
                 },
+                3,
             )
             .await
             .expect("health");

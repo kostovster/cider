@@ -2,7 +2,7 @@
 
 use cider_common::settings_validation::{DOWNLOAD_CLIENT_URL_LABEL, EgressPolicy};
 use cider_core::Health;
-use cider_storage::{DownloadClientHealth, DownloadClientRecord, IndexerHealthSettings, Storage};
+use cider_storage::{ClientVerdict, DownloadClientRecord, IndexerHealthSettings, Storage};
 use jiff::Timestamp;
 
 // Logged at tick end under the `ciderd` target so it is visible under the production default filter (`ciderd=info`).
@@ -64,14 +64,10 @@ async fn record_verdicts_once(storage: &Storage, policy: &EgressPolicy) -> Block
         if blocked_verdict_already_stored(&record, &reason) {
             continue;
         }
-        let health = DownloadClientHealth {
-            checked_at: Timestamp::now().as_second(),
-            health: Health::Unhealthy,
-            last_error: Some(reason),
-        };
+        let verdict = ClientVerdict::Unread { reason };
         match storage
             .download_clients()
-            .update_health(record.id, &health)
+            .update_health(record.id, &verdict, Timestamp::now().as_second())
             .await
         {
             Ok(()) => metrics.recorded += 1,
@@ -114,7 +110,7 @@ mod test {
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, Health};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{DownloadClientHealth, NewDownloadClient};
+    use cider_storage::{ClientVerdict, NewDownloadClient};
 
     use super::{BlockMetrics, record_verdicts_once};
 
@@ -369,11 +365,10 @@ mod test {
             .download_clients()
             .update_health(
                 client.id,
-                &DownloadClientHealth {
-                    checked_at: 10,
-                    health: Health::Unhealthy,
-                    last_error: Some("connection refused".to_owned()),
+                &ClientVerdict::Unread {
+                    reason: "connection refused".to_owned(),
                 },
+                10,
             )
             .await
             .expect("seed a dial-derived verdict");
