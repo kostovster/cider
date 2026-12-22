@@ -299,14 +299,12 @@ pub trait CleanupPort: Send + Sync {
     async fn plex_accounts(&self) -> Result<Vec<CleanupAccount>, CleanupError>;
 
     /// Start one sweep under the stored policy, overriding only the mode, and
-    /// return it as [`ManualCleanupRun::Running`]. The run then ends whatever
-    /// happens to the caller, and is recorded.
+    /// return it as [`ManualCleanupRun::Running`]; it goes on whatever happens
+    /// to the caller.
     ///
     /// # Errors
-    /// Nothing starts on [`CleanupError::NotConfigured`] when Plex is
-    /// unconfigured, [`CleanupError::AlreadyRunning`] while any run lasts,
-    /// [`CleanupError::Disabled`] on an execute run against a disabled policy,
-    /// or [`CleanupError::Failed`] when the policy cannot be read.
+    /// Nothing starts without Plex, while any run lasts, on an execute run
+    /// against a disabled policy, or when the policy cannot be read.
     async fn start_run(&self, mode: CleanupRunMode) -> Result<ManualCleanupRun, CleanupError>;
 
     /// Where the latest run started by hand stands.
