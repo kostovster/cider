@@ -53,6 +53,8 @@ pub struct Eligibility {
     active: Vec<ActiveRequest>,
     monitored: bool,
     download_progress: Option<f32>,
+    // `None` for a movie and a series the library does not hold.
+    seasons: Option<BTreeMap<u16, SeasonDelivery>>,
     takes: SeasonTakes,
 }
 
@@ -95,7 +97,7 @@ impl Eligibility {
                             .seasons_wanting_an_episode(series.id)
                             .await?;
                         Ok(Self::series(
-                            &deliveries,
+                            Some(deliveries),
                             wanted,
                             series.monitored,
                             downloading
@@ -104,13 +106,7 @@ impl Eligibility {
                             active,
                         ))
                     }
-                    None => Ok(Self::series(
-                        &BTreeMap::new(),
-                        BTreeSet::new(),
-                        false,
-                        None,
-                        active,
-                    )),
+                    None => Ok(Self::series(None, BTreeSet::new(), false, None, active)),
                 }
             }
         }
@@ -140,6 +136,20 @@ impl Eligibility {
     #[must_use]
     pub const fn download_progress(&self) -> Option<f32> {
         self.download_progress
+    }
+
+    /// The regular episodes of a series, the specials left out; `None` for a
+    /// movie and for a series the library does not hold.
+    #[must_use]
+    pub fn episodes(&self) -> Option<SeasonDelivery> {
+        self.seasons.as_ref().map(regular)
+    }
+
+    /// The episodes of season `number`; `None` when the library does not hold
+    /// that season.
+    #[must_use]
+    pub fn season_episodes(&self, number: u16) -> Option<SeasonDelivery> {
+        self.seasons.as_ref()?.get(&number).copied()
     }
 
     /// Whether the title takes a request at all: a movie while missing, a
@@ -202,6 +212,7 @@ impl Eligibility {
             active,
             monitored,
             download_progress,
+            seasons: None,
             takes: SeasonTakes::default(),
         }
     }
@@ -209,17 +220,13 @@ impl Eligibility {
     // `have` and `partial` read the regular seasons only; the specials count
     // only as a season of their own.
     fn series(
-        deliveries: &BTreeMap<u16, SeasonDelivery>,
+        seasons: Option<BTreeMap<u16, SeasonDelivery>>,
         wanted: BTreeSet<u16>,
         monitored: bool,
         download_progress: Option<f32>,
         active: Vec<ActiveRequest>,
     ) -> Self {
-        let regular: SeasonDelivery = deliveries
-            .iter()
-            .filter(|&(&number, _)| number != SPECIALS_SEASON_NUMBER)
-            .map(|(_, &season)| season)
-            .sum();
+        let regular = seasons.as_ref().map(regular).unwrap_or_default();
         let standing = if regular.is_complete() {
             Standing::Have
         } else if regular.is_partial() {
@@ -231,15 +238,24 @@ impl Eligibility {
         } else {
             Standing::Missing
         };
-        let takes = SeasonTakes::new(&active, deliveries, wanted);
+        let takes = SeasonTakes::new(&active, seasons.as_ref(), wanted);
         Self {
             standing,
             active,
             monitored,
             download_progress,
+            seasons,
             takes,
         }
     }
+}
+
+fn regular(seasons: &BTreeMap<u16, SeasonDelivery>) -> SeasonDelivery {
+    seasons
+        .iter()
+        .filter(|&(&number, _season)| number != SPECIALS_SEASON_NUMBER)
+        .map(|(_number, &season)| season)
+        .sum()
 }
 
 // `covered` holds only the seasons something covers; a whole-series request
@@ -253,7 +269,7 @@ struct SeasonTakes {
 impl SeasonTakes {
     fn new(
         active: &[ActiveRequest],
-        deliveries: &BTreeMap<u16, SeasonDelivery>,
+        seasons: Option<&BTreeMap<u16, SeasonDelivery>>,
         wanted: BTreeSet<u16>,
     ) -> Self {
         let mut covered: BTreeMap<u16, SeasonCoverage> = BTreeMap::new();
@@ -264,7 +280,11 @@ impl SeasonTakes {
         {
             covered.entry(number).or_default().requested = true;
         }
-        for (&number, _) in deliveries.iter().filter(|(_, season)| season.is_complete()) {
+        for (&number, _) in seasons
+            .into_iter()
+            .flatten()
+            .filter(|(_, season)| season.is_complete())
+        {
             covered.entry(number).or_default().downloaded = true;
         }
         for number in wanted {
@@ -351,7 +371,58 @@ mod test {
                 deliveries.insert(1, delivery(&[false]));
             }
         }
-        Eligibility::series(&deliveries, BTreeSet::from([2]), true, progress, active)
+        Eligibility::series(
+            Some(deliveries),
+            BTreeSet::from([2]),
+            true,
+            progress,
+            active,
+        )
+    }
+
+    #[test]
+    fn a_series_says_how_many_regular_episodes_are_ready() {
+        let eligibility = Eligibility::series(
+            Some(BTreeMap::from([
+                (0, delivery(&[true, true])),
+                (1, delivery(&[true, false])),
+                (2, delivery(&[true])),
+            ])),
+            BTreeSet::new(),
+            true,
+            None,
+            Vec::new(),
+        );
+        assert_eq!(
+            Some((2, 3)),
+            eligibility
+                .episodes()
+                .map(|episodes| (episodes.ready(), episodes.aired())),
+            "the specials are left out",
+        );
+    }
+
+    #[test]
+    fn a_season_not_in_the_library_has_no_count() {
+        let held = Eligibility::series(
+            Some(BTreeMap::from([(1, delivery(&[true, false]))])),
+            BTreeSet::new(),
+            true,
+            None,
+            Vec::new(),
+        );
+        let absent = Eligibility::series(None, BTreeSet::new(), false, None, Vec::new());
+        let movie = Eligibility::movie(true, true, None, Vec::new());
+        assert_eq!(
+            (Some(delivery(&[true, false])), None, None, None, None),
+            (
+                held.season_episodes(1),
+                held.season_episodes(2),
+                absent.season_episodes(1),
+                absent.episodes(),
+                movie.episodes(),
+            ),
+        );
     }
 
     #[test]
@@ -389,7 +460,7 @@ mod test {
     #[test]
     fn a_missing_series_with_no_season_taken_admits_the_whole_series() {
         let eligibility = Eligibility::series(
-            &BTreeMap::from([(1, delivery(&[false]))]),
+            Some(BTreeMap::from([(1, delivery(&[false]))])),
             BTreeSet::from([0]),
             false,
             None,
@@ -409,7 +480,10 @@ mod test {
     #[test]
     fn a_whole_series_request_takes_every_season() {
         let eligibility = Eligibility::series(
-            &BTreeMap::from([(1, delivery(&[true])), (2, delivery(&[false]))]),
+            Some(BTreeMap::from([
+                (1, delivery(&[true])),
+                (2, delivery(&[false])),
+            ])),
             BTreeSet::new(),
             true,
             None,
@@ -453,7 +527,10 @@ mod test {
     #[test]
     fn a_season_reads_each_take_and_its_requestable_bit() {
         let eligibility = Eligibility::series(
-            &BTreeMap::from([(1, delivery(&[true])), (2, delivery(&[false]))]),
+            Some(BTreeMap::from([
+                (1, delivery(&[true])),
+                (2, delivery(&[false])),
+            ])),
             BTreeSet::from([2]),
             true,
             None,

@@ -187,6 +187,18 @@ impl SeasonDelivery {
             })
     }
 
+    /// How many episodes have aired.
+    #[must_use]
+    pub const fn aired(self) -> u32 {
+        self.aired
+    }
+
+    /// How many aired episodes hold a file; never more than have aired.
+    #[must_use]
+    pub const fn ready(self) -> u32 {
+        self.aired_with_file
+    }
+
     /// Whether at least one episode has aired.
     #[must_use]
     pub const fn has_aired(self) -> bool {
@@ -1027,8 +1039,13 @@ mod tests {
         .into_iter()
         .sum();
         assert_eq!(
-            (true, Some(at(2_000))),
-            (total.is_complete(), total.next_airing())
+            (true, 2, 2, Some(at(2_000))),
+            (
+                total.is_complete(),
+                total.ready(),
+                total.aired(),
+                total.next_airing()
+            )
         );
     }
 
