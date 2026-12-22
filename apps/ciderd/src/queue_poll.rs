@@ -41,6 +41,7 @@ async fn poll_once(
     events: &EventHub,
     last_downloaded: &mut HashMap<DownloadKey, u64>,
 ) {
+    let mark = storage.grab_mark();
     match SearchService::new(storage, adapter_cache.clone())
         .queue_by_client()
         .await
@@ -49,7 +50,7 @@ async fn poll_once(
             let snapshot = queues.snapshot("queue poll");
             let now = Timestamp::now().as_second();
             record_progress(storage, snapshot.items(), last_downloaded, now).await;
-            events.publish_queue(snapshot);
+            events.publish_queue(snapshot, mark);
         }
         Err(cider_search::SearchServiceError::NoDownloadClient) => {
             tracing::trace!("queue poll: no enabled download client; skipping broadcast");
@@ -269,6 +270,41 @@ mod test {
             .mount(&server)
             .await;
         server
+    }
+
+    #[tokio::test]
+    async fn a_grab_that_starts_while_the_poll_reads_the_client_makes_its_snapshot_stale() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let server = wiremock::MockServer::start().await;
+        let grabbing = storage.clone();
+        let grab_during = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let grabs = std::sync::Arc::clone(&grab_during);
+        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
+            .respond_with(move |_request: &wiremock::Request| {
+                if grabs.load(std::sync::atomic::Ordering::SeqCst) {
+                    drop(grabbing.grab_registration());
+                }
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+            })
+            .mount(&server)
+            .await;
+        store_qbittorrent(&storage, &server.uri()).await;
+        let events = cider_api::EventHub::new();
+        let cache = cider_search::AdapterCache::with_policy(
+            cider_common::settings_validation::EgressPolicy::new(true),
+        );
+
+        poll_once(&storage, &cache, &events, &mut HashMap::new()).await;
+        let during = events.latest_queue_fresh(&storage).is_some();
+        grab_during.store(false, std::sync::atomic::Ordering::SeqCst);
+        poll_once(&storage, &cache, &events, &mut HashMap::new()).await;
+        let next = events.latest_queue_fresh(&storage).is_some();
+
+        assert_eq!(
+            (false, true),
+            (during, next),
+            "the poll's read may have missed the download; the next poll's holds it",
+        );
     }
 
     async fn store_qbittorrent(storage: &cider_storage::Storage, url: &str) -> i64 {

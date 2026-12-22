@@ -872,9 +872,10 @@ mod tests {
             .await
             .expect("the better copy's grab");
         let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![downloading_item(
-            "better-copy",
-        )]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![downloading_item("better-copy")]),
+            storage.grab_mark(),
+        );
 
         let view = movie_status(&storage, &AdapterCache::default(), &hub, id, at(13 * HOUR))
             .await

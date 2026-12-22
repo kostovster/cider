@@ -3252,8 +3252,8 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
         })
         .await
         .expect("grab");
-    h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
+    h.hub.publish_queue(
+        QueueSnapshot::Complete(vec![QueueItemView {
             id: "abc".to_owned(),
             client_id: 1,
             name: "Blu - Missing".to_owned(),
@@ -3273,7 +3273,9 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
             artist_id: None,
             title: None,
             artist: None,
-        }]));
+        }]),
+        h.storage.grab_mark(),
+    );
     let mut frames = h.hub.subscribe();
 
     let (status, body) = h.send("POST", "/api/albums/search-missing", None).await;

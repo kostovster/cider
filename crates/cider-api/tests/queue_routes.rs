@@ -45,7 +45,10 @@ fn sample_item(id: &str) -> QueueItemView {
 #[tokio::test]
 async fn list_queue_serves_warm_cache_without_a_client_fetch() {
     let (h, hub) = serve().await;
-    hub.publish_queue(QueueSnapshot::Complete(vec![sample_item("abc")]));
+    hub.publish_queue(
+        QueueSnapshot::Complete(vec![sample_item("abc")]),
+        h.storage.grab_mark(),
+    );
 
     let (status, body) = h.send("GET", "/api/queue", None).await;
 
@@ -62,7 +65,7 @@ async fn list_queue_serves_album_and_artist_ids_for_music_items() {
     let mut item = sample_item("music");
     item.album_id = Some(42);
     item.artist_id = Some(7);
-    hub.publish_queue(QueueSnapshot::Complete(vec![item]));
+    hub.publish_queue(QueueSnapshot::Complete(vec![item]), h.storage.grab_mark());
 
     let (status, body) = h.send("GET", "/api/queue", None).await;
 
@@ -88,10 +91,10 @@ async fn list_queue_with_no_download_client_is_an_empty_200() {
 #[tokio::test]
 async fn get_queue_item_serves_warm_cache_hit() {
     let (h, hub) = serve().await;
-    hub.publish_queue(QueueSnapshot::Complete(vec![
-        sample_item("abc"),
-        sample_item("def"),
-    ]));
+    hub.publish_queue(
+        QueueSnapshot::Complete(vec![sample_item("abc"), sample_item("def")]),
+        h.storage.grab_mark(),
+    );
 
     let (status, body) = h.send("GET", "/api/queue/def", None).await;
 
@@ -103,7 +106,10 @@ async fn get_queue_item_serves_warm_cache_hit() {
 #[tokio::test]
 async fn a_partial_snapshot_serves_the_queue_page_but_not_one_item() {
     let (h, hub) = serve().await;
-    hub.publish_queue(QueueSnapshot::Partial(vec![sample_item("abc")]));
+    hub.publish_queue(
+        QueueSnapshot::Partial(vec![sample_item("abc")]),
+        h.storage.grab_mark(),
+    );
 
     let (list_status, list) = h.send("GET", "/api/queue", None).await;
     let (item_status, _item) = h.send("GET", "/api/queue/abc", None).await;
@@ -124,7 +130,10 @@ async fn a_partial_snapshot_serves_the_queue_page_but_not_one_item() {
 #[tokio::test]
 async fn get_queue_item_warm_cache_miss_is_not_found() {
     let (h, hub) = serve().await;
-    hub.publish_queue(QueueSnapshot::Complete(vec![sample_item("abc")]));
+    hub.publish_queue(
+        QueueSnapshot::Complete(vec![sample_item("abc")]),
+        h.storage.grab_mark(),
+    );
 
     let (status, _body) = h.send("GET", "/api/queue/missing", None).await;
 
