@@ -251,7 +251,7 @@ async fn stop_movie(
     sqlx::query_as!(
         RetiredGrab,
         r#"UPDATE grab_history SET status = ?2, failure_reason = ?3
-            WHERE movie_id = ?1 AND status = ?4 AND grabbed_at >= ?5
+            WHERE movie_id = ?1 AND status = ?4 AND grabbed_at >= ?5 AND picked_by_hand = 0
               AND EXISTS (SELECT 1 FROM movies WHERE id = ?1 AND monitored = 0)
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         movie_id,
@@ -350,9 +350,10 @@ async fn switch_off(
     Ok(())
 }
 
-// A grab made since the decision goes when it covers only episodes of the
-// seasons `asked`, one of them switched off and none still wanted. One that
-// covers an episode of another season stays, and one that records no episode.
+// A grab cider made since the decision goes when it covers only episodes of the
+// seasons `asked`, one of them switched off and none still wanted. One the
+// operator picked stays, and so does one that covers an episode of another
+// season or records no episode.
 async fn retire_series_grabs(
     conn: &mut SqliteConnection,
     request: &Request,
@@ -366,7 +367,7 @@ async fn retire_series_grabs(
     sqlx::query_as!(
         RetiredGrab,
         r#"UPDATE grab_history SET status = ?2, failure_reason = ?3
-            WHERE series_id = ?1 AND status = ?4 AND grabbed_at >= ?5
+            WHERE series_id = ?1 AND status = ?4 AND grabbed_at >= ?5 AND picked_by_hand = 0
               AND EXISTS (SELECT 1 FROM episode_history covered
                             JOIN episodes ON episodes.id = covered.episode_id
                            WHERE covered.grab_id = grab_history.id AND covered.kind = ?6

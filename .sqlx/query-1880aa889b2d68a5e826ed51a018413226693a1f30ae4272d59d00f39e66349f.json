@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE grab_history SET status = ?2, failure_reason = ?3\n            WHERE movie_id = ?1 AND status = ?4 AND grabbed_at >= ?5\n              AND EXISTS (SELECT 1 FROM movies WHERE id = ?1 AND monitored = 0)\n           RETURNING id AS \"id!\", download_client AS \"download_client!\", external_id",
+  "query": "UPDATE grab_history SET status = ?2, failure_reason = ?3\n            WHERE movie_id = ?1 AND status = ?4 AND grabbed_at >= ?5 AND picked_by_hand = 0\n              AND EXISTS (SELECT 1 FROM movies WHERE id = ?1 AND monitored = 0)\n           RETURNING id AS \"id!\", download_client AS \"download_client!\", external_id",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "b5e562692517f080ae0d3e186c2f7825a51105ed5ce9f011a41ea89cf887d02c"
+  "hash": "1880aa889b2d68a5e826ed51a018413226693a1f30ae4272d59d00f39e66349f"
 }

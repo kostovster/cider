@@ -13,8 +13,8 @@ use super::{
 };
 use crate::repo::title_delete::LeftDownload;
 use crate::repo::{
-    GrabTarget, NewEpisode, NewEpisodeHistory, NewGrab, NewMovie, NewMovieHistory, NewSeason,
-    NewSeasonWithEpisodes,
+    GrabTarget, GrabbedBy, NewEpisode, NewEpisodeHistory, NewGrab, NewMovie, NewMovieHistory,
+    NewSeason, NewSeasonWithEpisodes,
 };
 use crate::storage::Storage;
 use crate::test_util::{self, Placement, TestStorage, at};
@@ -137,10 +137,23 @@ impl Household {
     }
 
     async fn grab(&self, target: GrabTarget, handle: &str, grabbed_at: i64, covers: &[i64]) -> i64 {
+        self.grab_by(GrabbedBy::Cider, target, handle, grabbed_at, covers)
+            .await
+    }
+
+    async fn grab_by(
+        &self,
+        by: GrabbedBy,
+        target: GrabTarget,
+        handle: &str,
+        grabbed_at: i64,
+        covers: &[i64],
+    ) -> i64 {
         let grab = self
             .storage
             .grab_history()
             .insert(&NewGrab {
+                by,
                 external_id: Some(handle.to_owned()),
                 media_target: Some(target),
                 ..test_util::new_grab(handle, handle, grabbed_at)
@@ -1083,6 +1096,52 @@ async fn only_grabs_made_for_the_request_alone_are_retired() {
         (outcome, ended),
         "a pack of the season goes; one that also covers another season, a better copy of an \
          episode watched before, one that names no episode and one made before stay",
+    );
+}
+
+#[tokio::test]
+async fn a_release_the_operator_picked_for_the_movie_stays_and_keeps_it() {
+    let home = Household::new().await;
+    let movie = home.movie(false).await;
+    let request = home.ask(home.member, movie_target(), None).await;
+    home.approve(request, added(movie)).await;
+    let by = GrabbedBy::Operator { episode_id: None };
+    let picked = home.grab_by(by, a_movie(movie), "picked", 1_100, &[]).await;
+
+    assert_eq!(
+        (taken_back(TitleChange::Stopped(movie), &[]), open()),
+        (home.take_back(request).await, home.grab_ended(picked).await),
+    );
+}
+
+#[tokio::test]
+async fn a_release_the_operator_picked_for_an_episode_stays_and_ciders_own_grab_goes() {
+    let home = Household::new().await;
+    let series = home.series(SERIES, &[(1, false, vec![false, false])]).await;
+    let request = home.ask(home.member, series_target(SERIES), None).await;
+    home.approve(request, added(series)).await;
+    let episodes = home.episodes(series, 1).await;
+    let by = GrabbedBy::Operator {
+        episode_id: Some(episodes[0]),
+    };
+    let picked = home
+        .grab_by(by, a_series(series), "picked", 1_100, &episodes[..1])
+        .await;
+    let own = home
+        .grab(a_series(series), "own", 1_100, &episodes[1..])
+        .await;
+
+    assert_eq!(
+        (
+            taken_back(TitleChange::Stopped(series), &["own"]),
+            open(),
+            retired(),
+        ),
+        (
+            home.take_back(request).await,
+            home.grab_ended(picked).await,
+            home.grab_ended(own).await,
+        ),
     );
 }
 
