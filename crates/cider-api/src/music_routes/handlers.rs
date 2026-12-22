@@ -8,17 +8,20 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
-use cider_core::{Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile};
+use cider_core::{
+    Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile, MonitoredChild,
+};
 use cider_search::ReleaseSearchView;
-use cider_storage::{ActivitySubjectKind, ArtistAlbumRollupCounts, NewMetadataProfile, Storage};
+use cider_storage::{ActivitySubjectKind, NewMetadataProfile, Storage};
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
-use crate::library_state::{LibraryStateView, downloading_targets, in_flight_handles};
+use crate::library_state::{downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
 use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
+use crate::music_routes::shelf::{self, ShelvedAlbum};
 use crate::music_routes::view::album_library_state;
 use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
@@ -30,7 +33,8 @@ use crate::music_routes::request::{
 };
 use crate::music_routes::view::{
     AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
-    ArtistCandidateView, ArtistDetailView, ArtistView, MetadataProfileView, TrackHistoryView,
+    ArtistCandidateView, ArtistDetailView, ArtistView, MetadataProfileView, MissingAlbumView,
+    TrackHistoryView,
 };
 
 /// `POST /api/artists/{id}/albums/{album_id}/grab` acknowledgement: the
@@ -58,25 +62,8 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
 
-// Equivalent to [`rollup`](cider_core::rollup)ing the artist's monitored albums, computed from the one aggregate pass instead of per-album.
-fn artist_list_state(
-    counts: Option<&ArtistAlbumRollupCounts>,
-    is_downloading: bool,
-) -> LibraryStateView {
-    let state = if is_downloading {
-        LibraryState::Downloading
-    } else if counts.is_some_and(|c| c.albums_missing_released_tracks > 0) {
-        LibraryState::Missing
-    } else if counts.is_some_and(|c| c.albums_future_or_trackless > 0) {
-        LibraryState::Upcoming
-    } else {
-        LibraryState::Available
-    };
-    state.into()
-}
-
-// Both degrade to empty when the queue source is unavailable.
-async fn downloading_music(
+// The artists and the albums downloading; both degrade to empty when the queue source is unavailable.
+pub(crate) async fn downloading_music(
     storage: &Storage,
     clients: &cider_search::AdapterCache,
     hub: &EventHub,
@@ -163,24 +150,40 @@ pub async fn list_artists(
         .album_cover_fallbacks(&ids)
         .await
         .map_err(map_import_error)?;
-    let rollups = storage
-        .albums()
-        .album_rollup_for_artists(&ids, time::now_whole_second().as_second())
-        .await?;
-    let (downloading_artists, _) = downloading_music(&storage, &clients, &hub).await?;
+    let (downloading_artists, downloading_albums) =
+        downloading_music(&storage, &clients, &hub).await?;
+    let mut shelves: HashMap<i64, Vec<ShelvedAlbum>> = HashMap::new();
+    for shelved in shelf::monitored(&storage, &downloading_albums, time::now_whole_second()).await?
+    {
+        shelves
+            .entry(shelved.album.artist_id)
+            .or_default()
+            .push(shelved);
+    }
     let views = artists
         .into_iter()
         .map(|artist| {
+            let shelf = shelves.remove(&artist.id).unwrap_or_default();
+            let state = if downloading_artists.contains(&artist.id) {
+                LibraryState::Downloading
+            } else {
+                cider_core::rollup(shelf.iter().map(|shelved| MonitoredChild {
+                    state: shelved.state,
+                    monitored: shelved.album.monitored,
+                }))
+            };
             let count = counts.get(&artist.id).copied().unwrap_or_default();
-            let state = artist_list_state(
-                rollups.get(&artist.id),
-                downloading_artists.contains(&artist.id),
-            );
+            let missing_albums = shelf
+                .iter()
+                .filter_map(|shelved| {
+                    MissingAlbumView::of(&shelved.album, shelved.facets, shelved.state)
+                })
+                .collect();
             ArtistView::with_counts(
                 with_cover_fallback(artist, &covers),
-                count.total,
-                count.monitored,
-                state,
+                count,
+                missing_albums,
+                state.into(),
             )
         })
         .collect();

@@ -402,6 +402,9 @@ export function makeArtist(overrides: Partial<ArtistView> = {}): ArtistView {
     mb_id: "a74b1b7f-71a5-4011-9441-d0b5e4122711",
     album_count: 0,
     monitored_album_count: 0,
+    held_album_count: 0,
+    complete_album_count: 0,
+    missing_albums: [],
     state: "missing",
     ...overrides,
   };

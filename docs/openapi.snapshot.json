@@ -978,7 +978,7 @@
             "type": "string"
           },
           "track_count": {
-            "description": "Tracks on the album, an optional one (not on the standard edition) not\ncounted.",
+            "description": "Tracks on the album, an optional one (not on the standard edition) not\ncounted unless every track is one.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1064,7 +1064,7 @@
             ]
           },
           "have_track_count": {
-            "description": "Counted tracks with at least one imported file — the numerator behind\nthe row's have/total badge.",
+            "description": "Counted tracks with at least one imported file.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1105,7 +1105,7 @@
             "type": "string"
           },
           "track_count": {
-            "description": "Tracks on the album — the discography row's track-count. A track made\noptional because it is not on the standard edition is not counted.",
+            "description": "Tracks on the album. A track made optional because it is not on the\nstandard edition is not counted, unless every track is one.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1318,7 +1318,7 @@
             ]
           },
           "track_total": {
-            "description": "Tracks across the discography, an optional one (not on the standard\nedition) not counted.",
+            "description": "Every album's `track_count`, summed.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1343,6 +1343,18 @@
           },
           "album_count": {
             "description": "Total albums for the artist.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "complete_album_count": {
+            "description": "Held albums with every counted track on disk.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held_album_count": {
+            "description": "Albums with a counted track on disk, monitored or not.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1378,12 +1390,19 @@
             "format": "int64",
             "type": "integer"
           },
+          "missing_albums": {
+            "description": "The monitored albums whose state is missing, title order.",
+            "items": {
+              "$ref": "#/components/schemas/MissingAlbumView"
+            },
+            "type": "array"
+          },
           "monitored": {
             "description": "Whether the search loop includes this artist.",
             "type": "boolean"
           },
           "monitored_album_count": {
-            "description": "Monitored albums for the artist — the numerator behind the Music header's\nmonitored-albums subtotal.",
+            "description": "Monitored albums for the artist.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1429,6 +1448,9 @@
           "added_at",
           "album_count",
           "monitored_album_count",
+          "held_album_count",
+          "complete_album_count",
+          "missing_albums",
           "state"
         ],
         "type": "object"
@@ -3822,7 +3844,7 @@
             ]
           },
           "release_title": {
-            "description": "The release the line's events name; null when they name a file instead\n(an import, or a `note`) or nothing.",
+            "description": "The release the line's events name; null when they name a file instead\n(an import, an upgrade, or a `note`) or nothing.",
             "type": [
               "string",
               "null"
@@ -4813,6 +4835,32 @@
         "required": [
           "has_tmdb_api_key",
           "tmdb_region"
+        ],
+        "type": "object"
+      },
+      "MissingAlbumView": {
+        "description": "A monitored album whose state is `missing`.",
+        "properties": {
+          "id": {
+            "description": "Surrogate primary key.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "missing_tracks": {
+            "description": "How many of its wanted tracks have no file.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Album title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "missing_tracks"
         ],
         "type": "object"
       },

@@ -3387,7 +3387,7 @@ export interface components {
             /**
              * Format: int32
              * @description Tracks on the album, an optional one (not on the standard edition) not
-             *     counted.
+             *     counted unless every track is one.
              */
             track_count: number;
         };
@@ -3447,8 +3447,7 @@ export interface components {
             edition_judged_at: string | null;
             /**
              * Format: int32
-             * @description Counted tracks with at least one imported file — the numerator behind
-             *     the row's have/total badge.
+             * @description Counted tracks with at least one imported file.
              */
             have_track_count: number;
             /**
@@ -3473,8 +3472,8 @@ export interface components {
             title: string;
             /**
              * Format: int32
-             * @description Tracks on the album — the discography row's track-count. A track made
-             *     optional because it is not on the standard edition is not counted.
+             * @description Tracks on the album. A track made optional because it is not on the
+             *     standard edition is not counted, unless every track is one.
              */
             track_count: number;
         };
@@ -3589,8 +3588,7 @@ export interface components {
             image_url?: string | null;
             /**
              * Format: int32
-             * @description Tracks across the discography, an optional one (not on the standard
-             *     edition) not counted.
+             * @description Every album's `track_count`, summed.
              */
             track_total: number;
         };
@@ -3603,6 +3601,16 @@ export interface components {
              * @description Total albums for the artist.
              */
             album_count: number;
+            /**
+             * Format: int32
+             * @description Held albums with every counted track on disk.
+             */
+            complete_album_count: number;
+            /**
+             * Format: int32
+             * @description Albums with a counted track on disk, monitored or not.
+             */
+            held_album_count: number;
             /**
              * Format: int64
              * @description Surrogate primary key.
@@ -3623,12 +3631,13 @@ export interface components {
              * @description Metadata profile driving which release types are monitored.
              */
             metadata_profile_id: number;
+            /** @description The monitored albums whose state is missing, title order. */
+            missing_albums: components["schemas"]["MissingAlbumView"][];
             /** @description Whether the search loop includes this artist. */
             monitored: boolean;
             /**
              * Format: int32
-             * @description Monitored albums for the artist — the numerator behind the Music header's
-             *     monitored-albums subtotal.
+             * @description Monitored albums for the artist.
              */
             monitored_album_count: number;
             /** @description Display name. */
@@ -4827,7 +4836,7 @@ export interface components {
             note: null | components["schemas"]["FileNote"];
             /**
              * @description The release the line's events name; null when they name a file instead
-             *     (an import, or a `note`) or nothing.
+             *     (an import, an upgrade, or a `note`) or nothing.
              */
             release_title: string | null;
             /**
@@ -5369,6 +5378,21 @@ export interface components {
              * @description Last write time, Unix seconds, or `None` when never edited.
              */
             updated_at?: number | null;
+        };
+        /** @description A monitored album whose state is `missing`. */
+        MissingAlbumView: {
+            /**
+             * Format: int64
+             * @description Surrogate primary key.
+             */
+            id: number;
+            /**
+             * Format: int32
+             * @description How many of its wanted tracks have no file.
+             */
+            missing_tracks: number;
+            /** @description Album title. */
+            title: string;
         };
         /**
          * @description How far a search of every missing album has got: the artists it has

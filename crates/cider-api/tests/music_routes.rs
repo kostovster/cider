@@ -20,7 +20,10 @@ use cider_core::{
 };
 use cider_import::music::{DownloadFile, FileMapping, FoundBy, MappedOutcome, Placement};
 use cider_import::{AlbumRescanSummary, ImportError, RefusalReason};
-use cider_search::{IndexerFailureView, ReleaseOrigin, ReleaseView, ReleaseViewParts, ScoreView};
+use cider_search::{
+    IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseOrigin, ReleaseView,
+    ReleaseViewParts, ScoreView,
+};
 use cider_storage::repo::track_history::{FileNote, HistoryLine};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{
@@ -349,6 +352,15 @@ async fn get_artist_returns_detail_with_discography_and_history() {
     assert_eq!(
         "missing",
         album_by_id(6)["state"].as_str().expect("album 6 state"),
+    );
+    assert_eq!(
+        json!([2, 1, []]),
+        json!([
+            body["artist"]["held_album_count"],
+            body["artist"]["complete_album_count"],
+            body["artist"]["missing_albums"],
+        ]),
+        "both albums are held, one whole; the partly held one is not monitored, so none is missing",
     );
     h.close().await;
 }
@@ -2332,7 +2344,81 @@ async fn album_search_missing_is_503_while_music_is_disabled() {
     h.close().await;
 }
 
-async fn seed_missing_artists(storage: &Storage, artists: &[(&str, u32)]) -> Vec<i64> {
+// An album to store: of its tracks, the first `filed` hold a file and the last
+// `optional` are off the standard edition.
+#[derive(Clone)]
+struct ShelfAlbum {
+    title: &'static str,
+    released_at: Option<jiff::Timestamp>,
+    monitored: bool,
+    tracks: u16,
+    filed: u16,
+    optional: u16,
+}
+
+const MISSING_ALBUM: ShelfAlbum = ShelfAlbum {
+    title: "Missing",
+    released_at: None,
+    monitored: true,
+    tracks: 1,
+    filed: 0,
+    optional: 0,
+};
+
+async fn store_album(storage: &Storage, artist_id: i64, album: &ShelfAlbum) -> i64 {
+    let album_id = storage
+        .albums()
+        .create(&NewAlbum {
+            artist_id,
+            mb_id: None,
+            title: album.title.to_owned(),
+            release_type: ReleaseType::Album,
+            released_at: album.released_at,
+            monitored: album.monitored,
+        })
+        .await
+        .expect("album")
+        .id;
+    let mut tracks = Vec::new();
+    for number in 1..=album.tracks {
+        let track = storage
+            .tracks()
+            .create(&NewTrack {
+                album_id,
+                mb_id: None,
+                disc_number: 1,
+                track_number: number,
+                title: format!("Track {number}"),
+                duration_ms: Some(200_000),
+            })
+            .await
+            .expect("track");
+        tracks.push(track.id);
+    }
+    let standard = usize::from(album.tracks - album.optional);
+    storage
+        .tracks()
+        .mark_edition_extras(album_id, &tracks[standard..], at(10))
+        .await
+        .expect("mark");
+    for track in &tracks[..usize::from(album.filed)] {
+        storage
+            .track_files()
+            .insert(&cider_storage::test_util::track_file(
+                *track,
+                format!("/music/{track}.flac"),
+                1,
+                None,
+                None,
+                at(3_000),
+            ))
+            .await
+            .expect("file");
+    }
+    album_id
+}
+
+async fn store_artists(storage: &Storage, names: &[&str]) -> Vec<i64> {
     let root = storage
         .root_folders()
         .create(&cider_storage::NewRootFolder {
@@ -2351,8 +2437,8 @@ async fn seed_missing_artists(storage: &Storage, artists: &[(&str, u32)]) -> Vec
         .await
         .expect("quality");
     let mut ids = Vec::new();
-    for (name, missing) in artists {
-        let artist_id = storage
+    for name in names {
+        let artist = storage
             .artists()
             .create(&cider_storage::NewArtist {
                 mb_id: None,
@@ -2367,38 +2453,208 @@ async fn seed_missing_artists(storage: &Storage, artists: &[(&str, u32)]) -> Vec
                 added_at: at(1),
             })
             .await
-            .expect("artist")
-            .id;
-        for number in 0..*missing {
-            let album = storage
-                .albums()
-                .create(&NewAlbum {
-                    artist_id,
-                    mb_id: None,
-                    title: format!("{name} {number}"),
-                    release_type: ReleaseType::Album,
-                    released_at: Some(at(1_000)),
-                    monitored: true,
-                })
-                .await
-                .expect("album")
-                .id;
-            storage
-                .tracks()
-                .create(&NewTrack {
-                    album_id: album,
-                    mb_id: None,
-                    disc_number: 1,
-                    track_number: 1,
-                    title: "Track".to_owned(),
-                    duration_ms: Some(200_000),
-                })
-                .await
-                .expect("track");
-        }
-        ids.push(artist_id);
+            .expect("artist");
+        ids.push(artist.id);
     }
     ids
+}
+
+async fn seed_missing_artists(storage: &Storage, artists: &[(&str, u32)]) -> Vec<i64> {
+    let names: Vec<&str> = artists.iter().map(|(name, _)| *name).collect();
+    let ids = store_artists(storage, &names).await;
+    for (artist_id, (_, missing)) in ids.iter().zip(artists) {
+        for _ in 0..*missing {
+            store_album(storage, *artist_id, &MISSING_ALBUM).await;
+        }
+    }
+    ids
+}
+
+// `id`s from 1, the ids a fresh database gives the artists it stores.
+fn library_of(artists: i64) -> FakeArtistLibrary {
+    (1..=artists).fold(FakeArtistLibrary::default(), |library, id| {
+        library.seed_artist(artist(id))
+    })
+}
+
+fn by_id(rows: &Value) -> std::collections::BTreeMap<i64, &Value> {
+    rows.as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| (row["id"].as_i64().expect("id"), row))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_artist_list_item_names_its_missing_albums_and_counts_the_held_ones() {
+    let library = library_of(2).seed_album_counts(
+        1,
+        AlbumCounts {
+            total: 5,
+            monitored: 3,
+            held: 2,
+            complete: 1,
+        },
+    );
+    let h = harness(Arc::new(library)).await;
+    let [first, _] = store_artists(&h.storage, &["Kaskade", "Blu"]).await[..] else {
+        panic!("two artists");
+    };
+    let mut ids = Vec::new();
+    for album in [
+        ShelfAlbum {
+            title: "Redux",
+            tracks: 3,
+            filed: 1,
+            ..MISSING_ALBUM
+        },
+        ShelfAlbum {
+            title: "Bring the Night",
+            ..MISSING_ALBUM
+        },
+        ShelfAlbum {
+            title: "Unwatched",
+            monitored: false,
+            ..MISSING_ALBUM
+        },
+        ShelfAlbum {
+            title: "Whole",
+            filed: 1,
+            ..MISSING_ALBUM
+        },
+    ] {
+        ids.push(store_album(&h.storage, first, &album).await);
+    }
+
+    let (status, body) = h.send("GET", "/api/artists", None).await;
+
+    let read = |id: i64| {
+        let artist = by_id(&body)[&id];
+        json!([
+            artist["held_album_count"],
+            artist["complete_album_count"],
+            artist["missing_albums"],
+        ])
+    };
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([2, 1, [
+                { "id": ids[1], "title": "Bring the Night", "missing_tracks": 1 },
+                { "id": ids[0], "title": "Redux", "missing_tracks": 2 },
+            ]]),
+            json!([0, 0, []]),
+        ),
+        (status, read(1), read(2)),
+        "the monitored albums missing a track are named by title with how many each misses",
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn an_artist_list_item_is_missing_upcoming_or_available_by_its_monitored_albums() {
+    let complete = ShelfAlbum {
+        title: "Complete",
+        tracks: 2,
+        filed: 2,
+        ..MISSING_ALBUM
+    };
+    let shelves = [
+        ("missing", vec![complete.clone(), MISSING_ALBUM]),
+        (
+            "upcoming",
+            vec![
+                complete.clone(),
+                ShelfAlbum {
+                    title: "Announced",
+                    released_at: Some(at(4_102_444_800)),
+                    ..MISSING_ALBUM
+                },
+            ],
+        ),
+        (
+            "upcoming",
+            vec![ShelfAlbum {
+                title: "Trackless",
+                tracks: 0,
+                ..MISSING_ALBUM
+            }],
+        ),
+        (
+            "available",
+            vec![
+                complete,
+                ShelfAlbum {
+                    title: "Unwatched",
+                    monitored: false,
+                    ..MISSING_ALBUM
+                },
+                ShelfAlbum {
+                    title: "Only an optional track missing",
+                    tracks: 2,
+                    filed: 1,
+                    optional: 1,
+                    ..MISSING_ALBUM
+                },
+            ],
+        ),
+    ];
+    let h = harness(Arc::new(library_of(4))).await;
+    let ids = store_artists(&h.storage, &["A", "B", "C", "D"]).await;
+    for (artist_id, (_, albums)) in ids.iter().zip(&shelves) {
+        for album in albums {
+            store_album(&h.storage, *artist_id, album).await;
+        }
+    }
+
+    let (status, body) = h.send("GET", "/api/artists", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            shelves.iter().map(|(state, _)| *state).collect::<Vec<_>>(),
+        ),
+        (
+            status,
+            by_id(&body)
+                .values()
+                .map(|artist| artist["state"].as_str().expect("state"))
+                .collect::<Vec<_>>(),
+        ),
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn an_album_of_only_optional_tracks_all_on_disk_reads_available_with_its_real_count() {
+    let h = harness(Arc::new(FakeArtistLibrary::default())).await;
+    let artists = store_artists(&h.storage, &["Extras"]).await;
+    store_album(
+        &h.storage,
+        artists[0],
+        &ShelfAlbum {
+            tracks: 3,
+            filed: 3,
+            optional: 3,
+            ..MISSING_ALBUM
+        },
+    )
+    .await;
+
+    let (status, body) = h.send("GET", "/api/albums", None).await;
+
+    assert_eq!(
+        (StatusCode::OK, json!(["available", 3, 3])),
+        (
+            status,
+            json!([
+                body[0]["state"],
+                body[0]["have_track_count"],
+                body[0]["track_count"],
+            ]),
+        ),
+    );
+    h.close().await;
 }
 
 async fn next_progress(
@@ -2481,6 +2737,63 @@ async fn search_all_missing_walks_most_missing_first_and_reports_each_artist() {
         ),
         ((status, body), sent, library.missing_calls(), stamps),
         "most missing first; one frame at the start and one per artist; no stamp written",
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
+    use cider_core::GrabTargetKind;
+    use cider_storage::{GrabTarget, NewGrab};
+
+    let library = Arc::new(library_of(2));
+    let h = harness(Arc::clone(&library)).await;
+    let ids = store_artists(&h.storage, &["Blu", "Sun Ra"]).await;
+    let downloading = store_album(&h.storage, ids[0], &MISSING_ALBUM).await;
+    store_album(&h.storage, ids[1], &MISSING_ALBUM).await;
+    h.storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("abc".to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Album,
+                id: downloading,
+            }),
+            ..cider_storage::test_util::new_grab("rid", "Blu - Missing", 1_000)
+        })
+        .await
+        .expect("grab");
+    h.hub
+        .publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
+            id: "abc".to_owned(),
+            client_id: 1,
+            name: "Blu - Missing".to_owned(),
+            client: "slskd".to_owned(),
+            category: String::new(),
+            progress: 0.5,
+            state: QueueStateView::Downloading,
+            size_bytes: 1_000,
+            downloaded_bytes: 500,
+            speed_bytes_per_sec: 250,
+            eta_secs: None,
+            save_path: "/dl".to_owned(),
+            movie_id: None,
+            series_id: None,
+            poster_url: None,
+            album_id: None,
+            artist_id: None,
+            title: None,
+            artist: None,
+        }]));
+    let mut frames = h.hub.subscribe();
+
+    let (status, body) = h.send("POST", "/api/albums/search-missing", None).await;
+    next_progress(&mut frames).await;
+    next_progress(&mut frames).await;
+
+    assert_eq!(
+        (StatusCode::ACCEPTED, progress(0, 1, 0, 0), vec![ids[1]]),
+        (status, body, library.missing_calls()),
     );
     h.close().await;
 }
