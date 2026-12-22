@@ -1,0 +1,63 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "totalSize": 2,
+    "offset": 0,
+    "librarySectionID": 9,
+    "nocache": true,
+    "Metadata": [
+      {
+        "ratingKey": "201",
+        "key": "/library/metadata/201/children",
+        "guid": "plex://show/000000000000000000000201",
+        "type": "show",
+        "title": "Breaking Bad",
+        "index": 1,
+        "year": 2008,
+        "duration": 1,
+        "originallyAvailableAt": "2008-01-01",
+        "leafCount": 1,
+        "childCount": 1,
+        "addedAt": 1700000000,
+        "updatedAt": 1700000000,
+        "Guid": [
+          {
+            "id": "imdb://tt0903747"
+          },
+          {
+            "id": "tmdb://1396"
+          },
+          {
+            "id": "tvdb://81189"
+          }
+        ]
+      },
+      {
+        "ratingKey": "202",
+        "key": "/library/metadata/202/children",
+        "guid": "plex://show/000000000000000000000202",
+        "type": "show",
+        "title": "The Expanse",
+        "index": 1,
+        "year": 2015,
+        "duration": 1,
+        "originallyAvailableAt": "2015-01-01",
+        "leafCount": 1,
+        "childCount": 1,
+        "addedAt": 1700000000,
+        "updatedAt": 1700000000,
+        "Guid": [
+          {
+            "id": "imdb://tt3230854"
+          },
+          {
+            "id": "tmdb://63639"
+          },
+          {
+            "id": "tvdb://280619"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "MediaContainer": {
+    "size": 3,
+    "totalSize": 4,
+    "offset": 0,
+    "librarySectionID": 8,
+    "Metadata": [
+      {
+        "ratingKey": "101",
+        "key": "/library/metadata/101",
+        "guid": "plex://movie/000000000000000000000101",
+        "type": "movie",
+        "title": "Arrival",
+        "year": 2016,
+        "duration": 1,
+        "originallyAvailableAt": "2016-01-01",
+        "addedAt": 1700000000,
+        "updatedAt": 1700000000,
+        "Guid": [
+          {
+            "id": "imdb://tt2543164"
+          },
+          {
+            "id": "tmdb://329865"
+          },
+          {
+            "id": "tvdb://2283"
+          }
+        ]
+      },
+      {
+        "ratingKey": "102",
+        "key": "/library/metadata/102",
+        "guid": "plex://movie/000000000000000000000102",
+        "type": "movie",
+        "title": "Dune",
+        "year": 2021,
+        "duration": 1,
+        "originallyAvailableAt": "2021-01-01",
+        "addedAt": 1700000000,
+        "updatedAt": 1700000000,
+        "Guid": [
+          {
+            "id": "imdb://tt1160419"
+          },
+          {
+            "id": "tmdb://438631"
+          },
+          {
+            "id": "tvdb://16080"
+          }
+        ]
+      },
+      {
+        "ratingKey": "103",
+        "key": "/library/metadata/103",
+        "guid": "plex://movie/000000000000000000000103",
+        "type": "movie",
+        "title": "Heat",
+        "year": 1995,
+        "duration": 1,
+        "originallyAvailableAt": "1995-01-01",
+        "addedAt": 1700000000,
+        "updatedAt": 1700000000,
+        "Guid": [
+          {
+            "id": "imdb://tt0113277"
+          },
+          {
+            "id": "tmdb://949"
+          },
+          {
+            "id": "tvdb://1111"
+          }
+        ]
+      }
+    ]
+  }
+}
