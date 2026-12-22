@@ -409,12 +409,14 @@ export function useConfirmDialog(): UseConfirmDialog {
         className={cn(
           "p-5.5",
           shape === undefined && (Icon ? "sm:max-w-[430px]" : "sm:max-w-[340px]"),
-          shape !== undefined && "gap-0 p-0",
-          shape !== undefined && !sheet && "top-47 left-content-center translate-y-0",
+          shape !== undefined && "gap-0 overflow-y-auto p-0",
+          shape !== undefined &&
+            !sheet &&
+            "top-47 left-content-center max-h-[calc(100dvh-12.75rem)] translate-y-0",
           shape === "title" && !sheet && "sm:max-w-[480px]",
           shape === "file" && !sheet && "sm:max-w-[400px]",
           sheet &&
-            "top-auto bottom-0 left-0 max-w-none translate-x-0 translate-y-0 rounded-none rounded-t-2xl border-x-0 border-b-0 pr-(--inset-right) pl-(--inset-left) data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 sm:max-w-none",
+            "top-auto bottom-0 left-0 max-h-[92dvh] max-w-none translate-x-0 translate-y-0 rounded-none rounded-t-2xl border-x-0 border-b-0 pr-(--inset-right) pl-(--inset-left) data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 sm:max-w-none",
         )}
       >
         {shape !== undefined
@@ -566,7 +568,7 @@ function checkboxRow({
   return (
     <label
       className={cn(
-        "grid min-h-11 grid-cols-[20px_minmax(0,1fr)] items-start gap-3 py-3",
+        "grid min-h-11 grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-3 py-3",
         disabled ? "cursor-default" : "cursor-pointer",
       )}
     >
