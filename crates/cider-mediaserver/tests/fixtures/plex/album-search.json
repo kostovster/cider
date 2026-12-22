@@ -1,0 +1,25 @@
+{
+  "MediaContainer": {
+    "size": 1,
+    "mixedParents": true,
+    "nocache": true,
+    "Metadata": [
+      {
+        "ratingKey": "401",
+        "key": "/library/metadata/401/children",
+        "parentRatingKey": "301",
+        "guid": "plex://album/000000000000000000000401",
+        "parentGuid": "plex://artist/000000000000000000000301",
+        "type": "album",
+        "title": "Animals",
+        "parentKey": "/library/metadata/301",
+        "parentTitle": "Pink Floyd",
+        "index": 1,
+        "year": 1977,
+        "originallyAvailableAt": "1977-01-01",
+        "addedAt": 1700000000,
+        "updatedAt": 1700000000
+      }
+    ]
+  }
+}

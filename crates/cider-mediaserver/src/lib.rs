@@ -15,7 +15,7 @@ pub use notifier::{
     DEFAULT_REFRESH_TIMEOUT, LibraryNotifier, RefreshError, RefreshOutcome, refresh_all,
 };
 pub use plex::{
-    HeldAlbum, PLEX_LOOKUP_DEADLINE, PlexAccount, PlexClient, PlexConfig, PlexError,
+    HeldAlbum, HeldArtist, PLEX_LOOKUP_DEADLINE, PlexAccount, PlexClient, PlexConfig, PlexError,
     PlexHistoryEntry, PlexHistoryPage, PlexItemLink, PlexItemMeta, PlexLookup, PlexSection,
     PlexSections, PlexWatchKind,
 };

@@ -12,8 +12,6 @@ pub const SEGMENT_METADATA: &str = "metadata";
 const SEGMENT_SEARCH: &str = "search";
 const SEGMENT_CHILDREN: &str = "children";
 const QUERY_TYPE: &str = "type";
-// Plex's search type code for an album.
-const TYPE_ALBUM: &str = "9";
 const QUERY_TITLE: &str = "title";
 
 /// An album cider holds: its title, its artist's name, and the path of each of
@@ -70,6 +68,27 @@ impl HeldAlbum {
                 .map(PathBuf::as_path)
         })
     }
+
+    pub(super) fn file_count(&self) -> usize {
+        self.files.len()
+    }
+}
+
+/// What a search of a music section lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MusicEntry {
+    Artist,
+    Album,
+}
+
+impl MusicEntry {
+    // Plex's search type codes.
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Artist => "8",
+            Self::Album => "9",
+        }
+    }
 }
 
 // Every field is optional so a partial row is skipped rather than failing the listing.
@@ -77,6 +96,10 @@ impl HeldAlbum {
 pub struct EntryRow {
     #[serde(default, rename = "ratingKey")]
     pub rating_key: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default, rename = "parentRatingKey")]
+    pub parent_rating_key: Option<String>,
     #[serde(default, rename = "parentTitle")]
     pub parent_title: Option<String>,
 }
@@ -128,16 +151,17 @@ impl PlexClient {
             .collect())
     }
 
-    /// The section's album entries whose title contains `title`.
-    pub(super) async fn search_albums(
+    /// The section's entries of a kind whose title contains `title`.
+    pub(super) async fn search_music(
         &self,
         section: &str,
+        kind: MusicEntry,
         title: &str,
     ) -> Result<Vec<EntryRow>, PlexError> {
         let mut url =
             self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS, section, SEGMENT_SEARCH]);
         url.query_pairs_mut()
-            .append_pair(QUERY_TYPE, TYPE_ALBUM)
+            .append_pair(QUERY_TYPE, kind.code())
             .append_pair(QUERY_TITLE, title);
         let container: MediaContainer<EntryRow> = self.fetch_container(&url, &[]).await?;
         Ok(container.metadata)

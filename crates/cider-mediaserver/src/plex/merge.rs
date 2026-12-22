@@ -8,7 +8,7 @@ use cider_http::error;
 
 use crate::{PlexClient, PlexError};
 
-use super::albums::{self, EntryRow, HeldAlbum, SEGMENT_METADATA, TrackRow};
+use super::albums::{self, EntryRow, HeldAlbum, MusicEntry, SEGMENT_METADATA, TrackRow};
 use super::{PROVIDER, SEGMENT_LIBRARY};
 
 const SEGMENT_MERGE: &str = "merge";
@@ -140,7 +140,9 @@ impl PlexClient {
         section: &str,
         album: &HeldAlbum,
     ) -> Result<Vec<String>, PlexError> {
-        let entries = self.search_albums(section, album.title()).await?;
+        let entries = self
+            .search_music(section, MusicEntry::Album, album.title())
+            .await?;
         Ok(entries
             .into_iter()
             .filter(|row| album.by_its_artist(row))
