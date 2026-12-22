@@ -2588,10 +2588,9 @@ mod test {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (_artist_id, album_id, _tracks) = seed_artist_album_tracks(&storage, 2).await;
         insert_open_album_grab(&storage, album_id, "hash-open").await;
-        let grab = storage.grab_history().newest_id().await.expect("its id");
         storage
             .grab_history()
-            .mark_imported(&[grab], 1_000)
+            .mark_imported_by_client_handle(1, "hash-open", 1_000)
             .await
             .expect("flip imported");
         assert!(

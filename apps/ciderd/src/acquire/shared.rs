@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
-use cider_core::{GrabStatus, GrabTargetKind, MediaType};
+use cider_core::MediaType;
 use cider_download::{
     DownloadClient, DownloadClientKind, DownloadError, DownloadHandle, QueueItem, QueueState,
     ReleaseUrlKind,
@@ -16,7 +16,7 @@ use cider_import::ImportError;
 use cider_search::{
     AdapterCache, PushError, ReleaseView, SearchServiceError, StoredClients, UnmatchedRelease,
 };
-use cider_storage::{GrabRecord, GrabTarget, NewGrabRefusal, Refusal, Storage, StorageError};
+use cider_storage::{GrabRecord, GrabTarget, NewGrabRefusal, Refusal, Storage};
 use tracing::Instrument as _;
 
 /// Max "seen but unmatched" release samples logged at `info` per search tick.
@@ -205,32 +205,28 @@ pub async fn settled_queue(
 pub enum LoopClaim {
     /// This loop owns the download through its open typed grab.
     Claim(Box<ClaimedGrab>),
-    /// No typed grab waits on the download: it has no grab row (an external
-    /// add), or only open ones with no target, the newest carried here.
+    /// No typed grab names the download: it has no grab row (an external add),
+    /// or its newest row, carried here, is open with no target.
     Untargeted(Option<Box<GrabRecord>>),
-    /// Every grab on the download ended, and the last to end was this loop's
-    /// typed one: imported, or retired as failed.
+    /// This loop's typed grab for the download already went terminal: it was
+    /// imported, or retired as failed.
     Terminal(Box<ClaimedGrab>),
-    /// Every grab on the download ended, and one of this loop's imported all it
-    /// covers while a grab that failed since still waited: this loop removes
-    /// the download.
-    Overdue,
-    /// A different media type's grab waits on this download, or ended last on
-    /// it, so its owning loop handles it; or the last to end has no typed
-    /// target, so no loop owns it: a grab a title delete or migration 0078
-    /// detached, or a finished raw `/api/grab` download.
+    /// A different media type grabbed this download — its owning loop handles
+    /// it — or its grab has no typed target and already went terminal, so no
+    /// loop owns it: a grab a title delete or migration 0078 detached, or a
+    /// finished raw `/api/grab` download.
     Skip,
 }
 
 impl LoopClaim {
     /// The grab row the claim was decided on; `None` for a download with no
-    /// grab row, for an overdue one and for a skip.
+    /// grab row and for a skip.
     #[must_use]
     pub fn record(&self) -> Option<&GrabRecord> {
         match self {
             Self::Claim(claimed) | Self::Terminal(claimed) => Some(&claimed.record),
             Self::Untargeted(record) => record.as_deref(),
-            Self::Overdue | Self::Skip => None,
+            Self::Skip => None,
         }
     }
 }
@@ -245,25 +241,47 @@ pub struct ClaimedGrab {
     pub record: GrabRecord,
 }
 
-/// Decide which grab the `media_type` import loop serves the completed download
-/// `external_id` on download client `download_client` to: the newest OPEN
-/// typed grab of `media_type` on it that is not in `passed`, the grabs this
-/// tick served and left open. While another typed grab is open the download is
-/// that one's; an untargeted one (no row, or open rows with no typed target
-/// alone) is claimed by every loop. Only once no grab on it is open is it
-/// [`LoopClaim::Overdue`], or does the last to end decide
-/// ([`LoopClaim::Terminal`]). A grab-history read *failure*
-/// is fail-closed: the download is skipped this tick (logged) and retried on
-/// the next.
+/// Decide whether the `media_type` import loop should process the completed
+/// download `external_id` on download client `download_client`. An OPEN typed
+/// grab for `media_type` is claimed with its target and the row it was read
+/// from ([`ClaimedGrab`]); a typed grab for another
+/// media type is skipped; an untargeted download (a successful read with no row,
+/// or an open row with no typed target) is claimed by every loop. A
+/// grab-history read *failure* is fail-closed: the download is skipped this tick
+/// (logged) and retried on the next.
+///
+/// A typed grab that already went terminal reads [`LoopClaim::Terminal`].
+/// A terminal grab with no typed target reads [`LoopClaim::Skip`] for every
+/// loop.
 pub async fn loop_claim(
     storage: &Storage,
     download_client: i64,
     external_id: &str,
     media_type: MediaType,
-    passed: &[i64],
 ) -> LoopClaim {
-    match read_claim(storage, download_client, external_id, media_type, passed).await {
-        Ok(claim) => claim,
+    match storage
+        .grab_history()
+        .by_client_handle(download_client, external_id)
+        .await
+    {
+        Ok(Some(record)) => match record.media_target {
+            Some(target) if target.kind.media_type() == media_type => {
+                let claimed = Box::new(ClaimedGrab {
+                    target_id: target.id,
+                    record,
+                });
+                if claimed.record.is_terminal() {
+                    LoopClaim::Terminal(claimed)
+                } else {
+                    LoopClaim::Claim(claimed)
+                }
+            }
+            Some(_) => LoopClaim::Skip,
+            // A detached grab is always terminal; its torrent can still sit `Completed` on the client, and claimed as untargeted it would be title-matched each tick into whichever library title now fits it.
+            None if record.is_terminal() => LoopClaim::Skip,
+            None => LoopClaim::Untargeted(Some(Box::new(record))),
+        },
+        Ok(None) => LoopClaim::Untargeted(None),
         Err(err) => {
             tracing::warn!(
                 external_id = %external_id,
@@ -271,135 +289,6 @@ pub async fn loop_claim(
                 "import loop could not read grab history; skipping this tick",
             );
             LoopClaim::Skip
-        }
-    }
-}
-
-async fn read_claim(
-    storage: &Storage,
-    download_client: i64,
-    external_id: &str,
-    media_type: MediaType,
-    passed: &[i64],
-) -> Result<LoopClaim, StorageError> {
-    let grabs = storage
-        .grab_history()
-        .on_client_handle(download_client, external_id)
-        .await?;
-    let is_overdue =
-        an_import_was_held_up(&grabs, media_type) && !an_import_lacks(storage, &grabs).await?;
-    Ok(if is_overdue {
-        LoopClaim::Overdue
-    } else {
-        claim_among(grabs, media_type, passed)
-    })
-}
-
-fn is_of(grab: &GrabRecord, media_type: MediaType) -> bool {
-    grab.media_target
-        .is_some_and(|target| target.kind.media_type() == media_type)
-}
-
-// Whether a grab of the loop was imported while one that failed since still
-// waited on the same download, which kept it on its client.
-fn an_import_was_held_up(grabs: &[GrabRecord], media_type: MediaType) -> bool {
-    let was_held_up_until = |imported: i64| {
-        grabs.iter().any(|grab| {
-            grab.status == GrabStatus::Failed
-                && grab.grabbed_at <= imported
-                // A title's delete ends its grab without a time.
-                && grab.finished_at.is_none_or(|ended| imported <= ended)
-        })
-    };
-    grabs.iter().all(GrabRecord::is_terminal)
-        && grabs.iter().any(|grab| {
-            is_of(grab, media_type)
-                && grab.status == GrabStatus::Imported
-                && grab.finished_at.is_some_and(was_held_up_until)
-        })
-}
-
-/// Whether a grab imported from the download `external_id` on download client
-/// `download_client` still lacks a file for something it covers, or names no
-/// title any more and so cannot say.
-///
-/// # Errors
-/// A [`StorageError`] of the reads.
-pub async fn an_import_lacks_something(
-    storage: &Storage,
-    download_client: i64,
-    external_id: &str,
-) -> Result<bool, StorageError> {
-    let grabs = storage
-        .grab_history()
-        .on_client_handle(download_client, external_id)
-        .await?;
-    let names_no_title = grabs
-        .iter()
-        .any(|grab| grab.status == GrabStatus::Imported && grab.media_target.is_none());
-    Ok(names_no_title || an_import_lacks(storage, &grabs).await?)
-}
-
-async fn an_import_lacks(storage: &Storage, grabs: &[GrabRecord]) -> Result<bool, StorageError> {
-    for grab in grabs {
-        let is_a_titles_import = grab.status == GrabStatus::Imported && grab.media_target.is_some();
-        if is_a_titles_import && !holds_what_it_covers(storage, grab).await? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-// `grabs` are in the order `on_client_handle` reads them.
-fn claim_among(grabs: Vec<GrabRecord>, media_type: MediaType, passed: &[i64]) -> LoopClaim {
-    let is_of_the_loop = |grab: &GrabRecord| is_of(grab, media_type);
-    let (open, ended): (Vec<GrabRecord>, Vec<GrabRecord>) =
-        grabs.into_iter().partition(|grab| !grab.is_terminal());
-    if open.is_empty() {
-        return match ended.into_iter().next() {
-            None => LoopClaim::Untargeted(None),
-            Some(last) if is_of_the_loop(&last) => {
-                claimed(last).map_or(LoopClaim::Skip, LoopClaim::Terminal)
-            }
-            // A detached grab's torrent can still sit `Completed` on the client; claimed as untargeted it would be title-matched each tick into whichever library title now fits it.
-            Some(_) => LoopClaim::Skip,
-        };
-    }
-    let is_untargeted = open.iter().all(|grab| grab.media_target.is_none());
-    open.into_iter()
-        .find(|grab| (is_untargeted || is_of_the_loop(grab)) && !passed.contains(&grab.id))
-        .map_or(LoopClaim::Skip, |grab| {
-            if is_untargeted {
-                LoopClaim::Untargeted(Some(Box::new(grab)))
-            } else {
-                claimed(grab).map_or(LoopClaim::Skip, LoopClaim::Claim)
-            }
-        })
-}
-
-fn claimed(record: GrabRecord) -> Option<Box<ClaimedGrab>> {
-    record.media_target.map(|target| {
-        Box::new(ClaimedGrab {
-            target_id: target.id,
-            record,
-        })
-    })
-}
-
-/// The id of `served` when the pass that served it left it open: the next claim
-/// of the tick passes over it, so a grab that waits holds back no other grab on
-/// its download. A failed read is logged and leaves the others for the next tick.
-pub async fn left_open(storage: &Storage, served: Option<&GrabRecord>) -> Option<i64> {
-    let served = served.filter(|served| !served.is_terminal())?;
-    match storage.grab_history().by_id(served.id).await {
-        Ok(grab) => grab.filter(|grab| !grab.is_terminal()).map(|grab| grab.id),
-        Err(err) => {
-            tracing::warn!(
-                grab_id = served.id,
-                error = %err,
-                "import loop could not read whether a grab it served still waits; the download's other grabs wait for the next tick",
-            );
-            None
         }
     }
 }
@@ -562,16 +451,14 @@ fn log_unheard_failure(err: &ImportError) {
     );
 }
 
-/// End `served`, the grab an import of `external_id` served, as `imported`,
-/// with each other open grab on the download that waits for nothing more, then
-/// remove the download with its files once `fully_landed` holds and no grab
-/// waits on it. Answers whether the grabs' end was written; a failure is logged
-/// and removes nothing.
+/// Flip every open grab on the `(download_client_id, external_id)` pair to `imported`,
+/// await `fully_landed` either way, then remove the download with its files only when
+/// both hold. Answers whether the flip committed; a failed flip is logged.
 pub async fn finalize_imported<F>(
     storage: &Storage,
     loop_kind: &str,
     client: &dyn DownloadClient,
-    served: Option<&GrabRecord>,
+    download_client_id: i64,
     external_id: &str,
     now: Timestamp,
     fully_landed: F,
@@ -579,14 +466,9 @@ pub async fn finalize_imported<F>(
 where
     F: Future<Output = bool>,
 {
-    let mut ended = Vec::new();
-    if let Some(served) = served {
-        ended.push(served.id);
-        ended.extend(served_with(storage, served, external_id).await);
-    }
     let flipped = storage
         .grab_history()
-        .mark_imported(&ended, now.as_second())
+        .mark_imported_by_client_handle(download_client_id, external_id, now.as_second())
         .await;
     if let Err(err) = &flipped {
         tracing::warn!(
@@ -605,101 +487,9 @@ where
     flipped.is_ok()
 }
 
-// A failed read ends none of them: the next tick serves each its own.
-async fn served_with(storage: &Storage, served: &GrabRecord, external_id: &str) -> Vec<i64> {
-    let on_download = storage
-        .grab_history()
-        .on_client_handle(served.download_client, external_id)
-        .await;
-    let mut ended = Vec::new();
-    match on_download {
-        Ok(grabs) => {
-            for grab in grabs
-                .iter()
-                .filter(|grab| !grab.is_terminal() && grab.id != served.id)
-            {
-                let waits_for_nothing = match grab.media_target {
-                    None => Ok(true),
-                    title if title == served.media_target => {
-                        holds_what_it_covers(storage, grab).await
-                    }
-                    Some(_) => Ok(false),
-                };
-                match waits_for_nothing {
-                    Ok(true) => ended.push(grab.id),
-                    Ok(false) => {}
-                    Err(err) => tracing::warn!(
-                        grab_id = grab.id,
-                        error = %err,
-                        "import loop could not read what another grab on an imported download still waits for; the next tick serves it",
-                    ),
-                }
-            }
-        }
-        Err(err) => tracing::warn!(
-            external_id = %external_id,
-            error = %err,
-            "import loop could not read the other grabs on an imported download; the next tick serves them",
-        ),
-    }
-    ended
-}
-
-// A series grab that recorded no episode covers nothing cider can check.
-async fn holds_what_it_covers(storage: &Storage, grab: &GrabRecord) -> Result<bool, StorageError> {
-    let Some(title) = grab.media_target else {
-        return Ok(false);
-    };
-    match title.kind {
-        GrabTargetKind::Movie => storage
-            .movie_files()
-            .by_movie(title.id)
-            .await
-            .map(|files| !files.is_empty()),
-        GrabTargetKind::Series => {
-            let covered = storage
-                .episode_history()
-                .episode_ids_for_grab(grab.id)
-                .await?;
-            for episode in &covered {
-                if storage
-                    .episode_files()
-                    .for_episode(*episode)
-                    .await?
-                    .is_empty()
-                {
-                    return Ok(false);
-                }
-            }
-            Ok(!covered.is_empty())
-        }
-        GrabTargetKind::Album => {
-            let covered = storage.grab_tracks().for_grab(grab.id).await?;
-            if covered.is_empty() {
-                album_is_whole(storage, title.id).await
-            } else {
-                let tracks: Vec<i64> = covered.iter().filter_map(|row| row.track_id).collect();
-                let held = storage.track_files().track_ids_with_files(&tracks).await?;
-                Ok(!tracks.is_empty() && tracks.iter().all(|track| held.contains(track)))
-            }
-        }
-    }
-}
-
-/// Whether album `album_id` counts at least one track and each it counts holds
-/// a file.
-///
-/// # Errors
-/// A [`StorageError`] of the track reads.
-pub async fn album_is_whole(storage: &Storage, album_id: i64) -> Result<bool, StorageError> {
-    let counted = storage.tracks().wanted_by_album(album_id).await?;
-    let missing = storage.tracks().wanted_without_file(album_id).await?;
-    Ok(!counted.is_empty() && missing.is_empty())
-}
-
 /// Remove a fully-imported grab's download, with its files, from the download
-/// client, unless another grab waits on it. A removal failure is logged and
-/// swallowed, so it never un-imports the grab or breaks the import tick.
+/// client. A removal failure is logged and swallowed, so it never un-imports the
+/// grab or breaks the import tick.
 pub async fn remove_imported_from_client(
     storage: &Storage,
     client: &dyn DownloadClient,
@@ -709,17 +499,12 @@ pub async fn remove_imported_from_client(
         client_id: client.id(),
         external_id: external_id.to_owned(),
     };
-    match cider_search::remove_from_client(storage, client, &handle, true).await {
-        Ok(()) => {}
-        Err(SearchServiceError::StillGrabbed) => tracing::info!(
-            external_id = %external_id,
-            "import loop kept an imported download on its client: another grab waits on it",
-        ),
-        Err(err) => tracing::warn!(
+    if let Err(err) = cider_search::remove_from_client(storage, client, &handle, true).await {
+        tracing::warn!(
             external_id = %external_id,
             error = %err,
             "import loop could not remove the imported download from the client",
-        ),
+        );
     }
 }
 
@@ -1681,7 +1466,7 @@ pub mod test {
                     target_id: 7,
                     record: newest_grab(&storage, handle).await,
                 })),
-                loop_claim(&storage, 1, handle, MediaType::Tv, &[]).await,
+                loop_claim(&storage, 1, handle, MediaType::Tv).await,
                 "{why}, and the claim carries the row it read",
             );
         }
@@ -1691,20 +1476,18 @@ pub mod test {
     async fn newest_grab(storage: &Storage, handle: &str) -> GrabRecord {
         storage
             .grab_history()
-            .on_client_handle(1, handle)
+            .by_client_handle(1, handle)
             .await
             .expect("the grab reads")
-            .into_iter()
-            .next()
             .expect("the grab row")
     }
 
     // Each import loop's claim on the download `handle`, movies then TV then music.
     async fn claims_of_every_loop(storage: &Storage, handle: &str) -> [LoopClaim; 3] {
         [
-            loop_claim(storage, 1, handle, MediaType::Movies, &[]).await,
-            loop_claim(storage, 1, handle, MediaType::Tv, &[]).await,
-            loop_claim(storage, 1, handle, MediaType::Music, &[]).await,
+            loop_claim(storage, 1, handle, MediaType::Movies).await,
+            loop_claim(storage, 1, handle, MediaType::Tv).await,
+            loop_claim(storage, 1, handle, MediaType::Music).await,
         ]
     }
 
@@ -1776,96 +1559,25 @@ pub mod test {
                 target_id: 7,
                 record: newest_grab(&storage, "hash-open").await,
             })),
-            loop_claim(&storage, 1, "hash-open", MediaType::Tv, &[]).await,
+            loop_claim(&storage, 1, "hash-open", MediaType::Tv).await,
             "an open series grab claims with its target id and the row the claim read",
         );
         assert_eq!(
             LoopClaim::Untargeted(Some(Box::new(
                 newest_grab(&storage, "hash-untargeted").await
             ))),
-            loop_claim(&storage, 1, "hash-untargeted", MediaType::Tv, &[]).await,
+            loop_claim(&storage, 1, "hash-untargeted", MediaType::Tv).await,
             "an open untargeted grab keeps the per-loop title-match fallback, with the row it read",
         );
         assert_eq!(
             LoopClaim::Untargeted(None),
-            loop_claim(&storage, 1, "hash-none", MediaType::Tv, &[]).await,
+            loop_claim(&storage, 1, "hash-none", MediaType::Tv).await,
             "a download with no grab row is claimed untargeted",
         );
         assert_eq!(
             LoopClaim::Skip,
-            loop_claim(&storage, 1, "hash-movie", MediaType::Tv, &[]).await,
+            loop_claim(&storage, 1, "hash-movie", MediaType::Tv).await,
             "another media type's grab is still another loop's to process",
-        );
-        storage.close().await;
-    }
-
-    #[tokio::test]
-    async fn a_shared_download_is_served_to_each_open_grab_before_an_ended_one_decides() {
-        const HANDLE: &str = "hash-shared";
-        const MOVIE_TARGET: GrabTarget = GrabTarget {
-            kind: GrabTargetKind::Movie,
-            id: 3,
-        };
-        let TestStorage { storage, dir: _dir } = storage().await;
-        let mut ids = Vec::new();
-        for (status, target) in [
-            (GrabStatus::Grabbed, None),
-            (GrabStatus::Grabbed, Some(SERIES_TARGET)),
-            (GrabStatus::Grabbed, Some(SERIES_TARGET)),
-            (GrabStatus::Failed, Some(MOVIE_TARGET)),
-        ] {
-            seed_grab(&storage, HANDLE, status, target).await;
-            ids.push(storage.grab_history().newest_id().await.expect("its id"));
-        }
-        let served = async |media: MediaType, passed: &[i64]| {
-            let claim = loop_claim(&storage, 1, HANDLE, media, passed).await;
-            let kind = match claim {
-                LoopClaim::Claim(_) => "claim",
-                LoopClaim::Untargeted(_) => "untargeted",
-                LoopClaim::Terminal(_) => "terminal",
-                LoopClaim::Overdue => "overdue",
-                LoopClaim::Skip => "skip",
-            };
-            (kind, claim.record().map(|grab| grab.id))
-        };
-
-        let mut claims = vec![
-            served(MediaType::Tv, &[]).await,
-            served(MediaType::Tv, &[ids[2]]).await,
-            served(MediaType::Tv, &[ids[2], ids[1]]).await,
-            served(MediaType::Movies, &[]).await,
-        ];
-        let grabs = storage.grab_history();
-        grabs
-            .mark_imported(&[ids[1], ids[2]], 500)
-            .await
-            .expect("the series grabs end");
-        claims.push(served(MediaType::Movies, &[]).await);
-        grabs
-            .fail_by_id(ids[0], "refused", 600)
-            .await
-            .expect("ends");
-        grabs
-            .mark_status(ids[1], GrabStatus::Imported, 700)
-            .await
-            .expect("this one ended last");
-        claims.push(served(MediaType::Tv, &[]).await);
-        claims.push(served(MediaType::Movies, &[]).await);
-
-        assert_eq!(
-            vec![
-                ("claim", Some(ids[2])),
-                ("claim", Some(ids[1])),
-                ("skip", None),
-                ("skip", None),
-                ("untargeted", Some(ids[0])),
-                ("terminal", Some(ids[1])),
-                ("skip", None),
-            ],
-            claims,
-            "the newest open series grab, the next once that one waits, nobody once both do; \
-             never a movie while they are open, then the untargeted grab, and at last the grab \
-             that ended last",
         );
         storage.close().await;
     }

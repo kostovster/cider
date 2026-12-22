@@ -80,10 +80,6 @@ pub enum FailReason {
     /// release was never judged bad, so it stays acquirable once the series is
     /// back or monitored. Produced only by the import loop.
     Unwanted,
-    /// A completed download's one video file went to another movie grabbed from
-    /// the same download. Blocklisted for a while, so the next search takes
-    /// another copy than the one that is the other movie's.
-    AnotherMovies,
 }
 
 impl FailReason {
@@ -99,9 +95,6 @@ impl FailReason {
             Self::Unwanted => "completed download matched no episode the library wants \
                  (series removed, or none monitored or grabbed); release not blocklisted"
                 .to_owned(),
-            Self::AnotherMovies => "the download holds one film, and it went to another movie \
-                 grabbed from the same download"
-                .to_owned(),
         }
     }
 
@@ -110,9 +103,10 @@ impl FailReason {
         matches!(self, Self::Stalled | Self::Errored(_) | Self::DeadPost(_))
     }
 
-    // What an import loop refuses is retired through its own storage-only seam
-    // ([`retire_refused_grab`]), which never touches the client, so its
-    // client-removal answer is only ever read as `false` by omission.
+    // `Unusable` and `Unwanted` are retired through the import loops' own
+    // storage-only seam ([`retire_refused_grab`]), which never touches the
+    // client, so their client-removal answer is only ever read as `false` by
+    // omission.
 
     // A stall or an error the client reported may pass, so it bars the copy for
     // a while; the wrong content bars the release for good. A vanished download
@@ -120,9 +114,7 @@ impl FailReason {
     // library state: neither judged the release.
     const fn blocklist_kind(&self) -> Option<BlocklistKind> {
         match self {
-            Self::Stalled | Self::Errored(_) | Self::DeadPost(_) | Self::AnotherMovies => {
-                Some(BlocklistKind::Temporary)
-            }
+            Self::Stalled | Self::Errored(_) | Self::DeadPost(_) => Some(BlocklistKind::Temporary),
             Self::Unusable(_) => Some(BlocklistKind::Permanent),
             Self::Removed | Self::Unwanted => None,
         }
@@ -166,8 +158,6 @@ pub enum Refused {
     /// Its series has left the library, or none of its episodes is monitored or
     /// covered by its grab: cider's own state, not the release, refused it.
     Unwanted,
-    /// Its one video file went to another movie grabbed from the same download.
-    AnotherMovies,
 }
 
 impl Refused {
@@ -175,7 +165,6 @@ impl Refused {
         match self {
             Self::Unusable(content) => FailReason::Unusable(content),
             Self::Unwanted => FailReason::Unwanted,
-            Self::AnotherMovies => FailReason::AnotherMovies,
         }
     }
 }
@@ -324,12 +313,6 @@ async fn reconcile_tick(
     // client answers.
     expire_blocklist(storage, Timestamp::now()).await;
     let search = SearchService::new(storage, adapter_cache.clone());
-    // A grab registering now is on its client with no row yet, so its download
-    // would read as one no grab waits on.
-    let Some(settled) = storage.try_settled_grabs() else {
-        tracing::debug!("reconcile: a grab is registering; skipping tick");
-        return;
-    };
     let items = match search.queue().await {
         Ok(items) => items,
         Err(SearchServiceError::NoDownloadClient) => {
@@ -348,34 +331,30 @@ async fn reconcile_tick(
             return;
         }
     };
-    let grabs = match storage.grab_history().open_grabs().await {
-        Ok(grabs) => grabs,
+    match storage.grab_history().open_grabs().await {
+        Ok(grabs) => {
+            let outcome = reconcile_queue(
+                storage,
+                &search,
+                &items,
+                &grabs,
+                &clients,
+                config,
+                PassClock {
+                    now: Timestamp::now(),
+                    started_at,
+                    missing_since,
+                },
+            )
+            .await;
+            *missing_since = outcome.missing_since;
+            for kind in outcome.owed_at_once {
+                wakes.wake(kind);
+            }
+        }
         Err(err) => {
             tracing::warn!(error = %err, "reconcile: open-grabs read failed; skipping tick");
-            return;
         }
-    };
-    let Some((items, grabs)) = settled.confirm((items, grabs)) else {
-        tracing::debug!("reconcile: a grab registered during the queue read; skipping tick");
-        return;
-    };
-    let outcome = reconcile_queue(
-        storage,
-        &search,
-        &items,
-        &grabs,
-        &clients,
-        config,
-        PassClock {
-            now: Timestamp::now(),
-            started_at,
-            missing_since,
-        },
-    )
-    .await;
-    *missing_since = outcome.missing_since;
-    for kind in outcome.owed_at_once {
-        wakes.wake(kind);
     }
 }
 
@@ -428,11 +407,8 @@ async fn reconcile_queue(
     clock: PassClock<'_>,
 ) -> PassOutcome {
     let outcome = reconcile_open_grabs(storage, search, items, grabs, clients, config, clock).await;
-    if config.remove_failed_from_client {
-        let open = open_handles(grabs);
-        for sweep in [RetiredSweep::SoulseekErrors, RetiredSweep::VideoDownloads] {
-            sweep_retired(storage, search, items, &open, &clients.kinds, sweep).await;
-        }
+    for sweep in [RetiredSweep::SoulseekErrors, RetiredSweep::VideoDownloads] {
+        sweep_retired(storage, search, items, grabs, &clients.kinds, config, sweep).await;
     }
     outcome
 }
@@ -524,9 +500,14 @@ async fn reconcile_open_grabs(
                 if let (Some(failures), Some(external_id)) = (
                     queue_item.and_then(transfer_failures),
                     grab.external_id.as_deref(),
-                ) && retry_timed_out_files(storage, grab, failures, now, || {
-                    search.resume_on_client(grab.download_client, external_id)
-                })
+                ) && retry_timed_out_files(
+                    storage,
+                    grab.download_client,
+                    external_id,
+                    failures,
+                    now,
+                    || search.resume_on_client(grab.download_client, external_id),
+                )
                 .await
                 {
                     left += 1;
@@ -591,7 +572,8 @@ fn transfer_failures(item: &QueueItemView) -> Option<TransferFailures> {
 /// already had its retry.
 pub async fn retry_timed_out_files<F, Fut, E>(
     storage: &Storage,
-    grab: &GrabRecord,
+    download_client: i64,
+    external_id: &str,
     failures: TransferFailures,
     now: i64,
     resume: F,
@@ -606,18 +588,18 @@ where
     }
     match storage
         .grab_history()
-        .take_timeout_retry(grab.id, now)
+        .take_timeout_retry(download_client, external_id, now)
         .await
     {
         Ok(false) => false,
         Ok(true) => {
             if let Err(err) = resume().await {
-                tracing::warn!(grab_id = grab.id, download_client = grab.download_client, title = %redact::log_excerpt(&grab.title), error = %err, "could not ask the Soulseek peer again for the batch's timed-out files");
+                tracing::warn!(download_client, external_id = %redact::log_excerpt(external_id), error = %err, "could not ask the Soulseek peer again for the batch's timed-out files");
             }
             true
         }
         Err(err) => {
-            tracing::warn!(grab_id = grab.id, download_client = grab.download_client, title = %redact::log_excerpt(&grab.title), error = %err, "could not record the Soulseek batch's retry; judging it next tick");
+            tracing::warn!(download_client, external_id = %redact::log_excerpt(external_id), error = %err, "could not record the Soulseek batch's retry; judging it next tick");
             true
         }
     }
@@ -648,29 +630,6 @@ impl RetiredSweep {
         }
     }
 
-    async fn finds<'tick>(
-        self,
-        storage: &Storage,
-        client: i64,
-        items: &'tick [QueueItemView],
-        open: &HashSet<(i64, &str)>,
-    ) -> Result<Vec<&'tick QueueItemView>, StorageError> {
-        let candidates: Vec<&QueueItemView> = items
-            .iter()
-            .filter(|item| {
-                item.client_id == client
-                    && self.takes(item)
-                    && !open.contains(&(client, item.id.as_str()))
-            })
-            .collect();
-        let handles: Vec<&str> = candidates.iter().map(|item| item.id.as_str()).collect();
-        let retired = self.retired(storage, client, &handles).await?;
-        Ok(candidates
-            .into_iter()
-            .filter(|item| retired.contains(&item.id))
-            .collect())
-    }
-
     async fn retired(
         self,
         storage: &Storage,
@@ -680,21 +639,7 @@ impl RetiredSweep {
         let grabs = storage.grab_history();
         match self {
             Self::SoulseekErrors => grabs.retired_handles(client, handles).await,
-            Self::VideoDownloads => {
-                let mut retired = grabs.retired_video_handles(client, handles).await?;
-                // An import that left a gap keeps the download for it.
-                for handle in handles {
-                    if retired.contains(*handle)
-                        && crate::acquire::shared::an_import_lacks_something(
-                            storage, client, handle,
-                        )
-                        .await?
-                    {
-                        retired.remove(*handle);
-                    }
-                }
-                Ok(retired)
-            }
+            Self::VideoDownloads => grabs.retired_video_handles(client, handles).await,
         }
     }
 
@@ -736,23 +681,37 @@ async fn sweep_retired(
     storage: &Storage,
     search: &SearchService<'_>,
     items: &[QueueItemView],
-    open: &HashSet<(i64, &str)>,
+    grabs: &[GrabRecord],
     client_kinds: &HashMap<i64, DownloadClientKind>,
+    config: &ReconcileConfig,
     sweep: RetiredSweep,
 ) {
+    if !config.remove_failed_from_client {
+        return;
+    }
+    let open = open_handles(grabs);
     let clients = client_kinds
         .iter()
         .filter(|(_client, kind)| sweep.takes_client(**kind))
         .map(|(client, _kind)| *client);
     for client in clients {
-        let swept = match sweep.finds(storage, client, items, open).await {
-            Ok(swept) => swept,
+        let swept: Vec<&QueueItemView> = items
+            .iter()
+            .filter(|item| {
+                item.client_id == client
+                    && sweep.takes(item)
+                    && !open.contains(&(client, item.id.as_str()))
+            })
+            .collect();
+        let handles: Vec<&str> = swept.iter().map(|item| item.id.as_str()).collect();
+        let retired = match sweep.retired(storage, client, &handles).await {
+            Ok(retired) => retired,
             Err(err) => {
                 tracing::warn!(download_client = client, error = %err, "{}", sweep.read_failed());
                 continue;
             }
         };
-        for item in swept {
+        for item in swept.into_iter().filter(|item| retired.contains(&item.id)) {
             match search.remove_on_client(client, &item.id, true).await {
                 Ok(()) => tracing::info!(
                     download_client = client,
@@ -941,29 +900,6 @@ async fn retire_grab(
     Ok(history)
 }
 
-// The caller flips the status after it: a crash between the two leaves the grab
-// open for the next tick to replay, and the opposite order could leave a failed
-// grab whose release is still acquirable.
-async fn record_retirement(
-    storage: &Storage,
-    grab: &GrabRecord,
-    reason: &FailReason,
-    history: ChildHistory,
-    now_dt: Timestamp,
-) -> Result<(), StorageError> {
-    if let Some(kind) = reason.blocklist_kind() {
-        storage
-            .blocklist()
-            .insert_for_grab(grab, &reason.label(), now_dt.as_second(), kind)
-            .await?;
-    }
-    if history == ChildHistory::Failed {
-        record_child_failures(storage, grab, reason, now_dt).await?;
-    }
-    Ok(())
-}
-
-// The download itself failed, so every open grab on it ends.
 async fn retire_in_storage(
     storage: &Storage,
     grab: &GrabRecord,
@@ -971,8 +907,19 @@ async fn retire_in_storage(
     history: ChildHistory,
     now_dt: Timestamp,
 ) -> Result<(), StorageError> {
-    record_retirement(storage, grab, reason, history, now_dt).await?;
+    // The status flip goes last: a crash between steps leaves the grab open for
+    // the next tick to replay, and the opposite order could leave a failed grab
+    // whose release is still acquirable.
     let label = reason.label();
+    if let Some(kind) = reason.blocklist_kind() {
+        storage
+            .blocklist()
+            .insert_for_grab(grab, &label, now_dt.as_second(), kind)
+            .await?;
+    }
+    if history == ChildHistory::Failed {
+        record_child_failures(storage, grab, reason, now_dt).await?;
+    }
     // Keyed by client handle where there is one, so a second same-kind client
     // holding the same info-hash is not retired with it; by row id
     // otherwise, because a grab with no handle is still a grab that failed.
@@ -1015,21 +962,23 @@ async fn retire_in_storage(
 }
 
 /// Retire a grab whose completed download the movie or TV import loop refused:
-/// a `Failed` history row for each child it covered and that grab alone
-/// `failed`, its release blocklisted as `refused` says. The download is left on
-/// its client, where another grab on it is still served.
+/// a `Failed` history row for each child it covered and the grab `failed`, its
+/// release blocklisted for good when [`Refused::Unusable`], never when
+/// [`Refused::Unwanted`]. The download is left on its client.
 pub async fn retire_refused_grab(
     storage: &Storage,
     grab: &GrabRecord,
     refused: Refused,
     now_dt: Timestamp,
 ) -> Result<(), StorageError> {
-    let reason = refused.fail_reason();
-    record_retirement(storage, grab, &reason, ChildHistory::Failed, now_dt).await?;
-    storage
-        .grab_history()
-        .fail_by_id(grab.id, &reason.label(), now_dt.as_second())
-        .await
+    retire_in_storage(
+        storage,
+        grab,
+        &refused.fail_reason(),
+        ChildHistory::Failed,
+        now_dt,
+    )
+    .await
 }
 
 // Every arm writes at most once per child per retirement: a retired torrent keeps seeding and so keeps being offered back to the loops.
@@ -1128,7 +1077,7 @@ pub mod test {
     use cider_core::{
         EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, QualityProfile, QualityTier,
     };
-    use cider_download::{DownloadClient, DownloadHandle, TransferFailures, TransferOutcome};
+    use cider_download::{TransferFailures, TransferOutcome};
     use cider_search::{
         AdapterCache, ErrorCause, QueueItemView, QueueStateView, SearchService, SearchServiceError,
     };
@@ -1150,7 +1099,7 @@ pub mod test {
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
     use wiremock::matchers::{any, body_string_contains, method, path, query_param};
-    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const STALL_TTL_SECS: i64 = 3_600;
     const REMOVAL_GRACE_SECS: i64 = 7_200;
@@ -1190,7 +1139,6 @@ pub mod test {
             last_progress_at,
             last_waiting_at: None,
             failure_reason: None,
-            finished_at: None,
         }
     }
 
@@ -1714,7 +1662,7 @@ pub mod test {
 
         let grab = storage
             .grab_history()
-            .by_external_id("hash-waiting")
+            .by_client_handle(1, "hash-waiting")
             .await
             .expect("grab lookup")
             .expect("grab row");
@@ -2607,7 +2555,7 @@ pub mod test {
             grab,
             &FailReason::Stalled,
             ChildHistory::Failed,
-            at(0),
+            Timestamp::now(),
         )
         .await
         .map_err(|err| err.to_string());
@@ -2630,7 +2578,6 @@ pub mod test {
             GrabRecord {
                 status: GrabStatus::Failed,
                 failure_reason: Some(FailReason::Stalled.label()),
-                finished_at: Some(NOW),
                 media_target: None,
                 ..grab
             },
@@ -3116,7 +3063,13 @@ pub mod test {
         slskd.verify().await;
         assert_eq!(
             GrabStatus::Failed,
-            grab_status(&storage, client).await,
+            storage
+                .grab_history()
+                .by_client_handle(client, BATCH)
+                .await
+                .expect("grab lookup")
+                .expect("grab row")
+                .status,
             "the open grab is retired by the normal path",
         );
     }
@@ -3278,10 +3231,9 @@ pub mod test {
     async fn grab_status(storage: &Storage, client: i64) -> GrabStatus {
         storage
             .grab_history()
-            .on_client_handle(client, BATCH)
+            .by_client_handle(client, BATCH)
             .await
             .expect("grab lookup")
-            .first()
             .expect("grab row")
             .status
     }
@@ -3684,11 +3636,7 @@ pub mod test {
             Some(downloads.path()),
         )
         .await;
-        let album = GrabTarget {
-            kind: GrabTargetKind::Album,
-            id: seed_album_with_a_track(&storage).await,
-        };
-        seed_targeted_grab(&storage, client, BATCH, GrabStatus::Failed, Some(album)).await;
+        seed_grab(&storage, client, BATCH, GrabStatus::Failed).await;
 
         reconcile_items(
             &storage,
@@ -3838,145 +3786,6 @@ pub mod test {
             .await;
 
             qbit.verify().await;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_failed_grabs_download_stays_while_an_import_from_it_still_lacks_something() {
-        for kind in [GrabTargetKind::Series, GrabTargetKind::Album] {
-            let TestStorage { storage, dir: _dir } = storage().await;
-            let movie = seed_movie(&storage).await;
-            let qbit = qbittorrent_expecting_removals(0).await;
-            let client =
-                seed_download_client(&storage, DownloadClientKind::Qbittorrent, &qbit, None).await;
-            let (id, lacking) = if kind == GrabTargetKind::Album {
-                (seed_album_with_a_track(&storage).await, None)
-            } else {
-                let (series, episode) = seed_series(&storage, 7).await;
-                (series, Some(episode))
-            };
-            for (status, kind, id) in [
-                (GrabStatus::Imported, kind, id),
-                (GrabStatus::Failed, GrabTargetKind::Movie, movie),
-            ] {
-                let target = Some(GrabTarget { kind, id });
-                seed_targeted_grab(&storage, client, REFUSED_HASH, status, target).await;
-            }
-            if let Some(episode_id) = lacking {
-                let grabs = storage
-                    .grab_history()
-                    .on_client_handle(client, REFUSED_HASH)
-                    .await
-                    .expect("the grabs");
-                let imported = grabs
-                    .iter()
-                    .find(|grab| grab.status == GrabStatus::Imported)
-                    .expect("the imported grab");
-                storage
-                    .episode_history()
-                    .record(&NewEpisodeHistory {
-                        episode_id,
-                        kind: EpisodeHistoryKind::Grabbed,
-                        release_title: None,
-                        quality: None,
-                        error: None,
-                        grab_id: Some(imported.id),
-                        created_at: Timestamp::from_second(NOW).expect("ts"),
-                    })
-                    .await
-                    .expect("the coverage");
-            }
-
-            reconcile_items(
-                &storage,
-                &[item_on(client, REFUSED_HASH, QueueStateView::Completed)],
-                &config(),
-            )
-            .await;
-
-            qbit.verify().await;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_tick_during_which_a_grab_registers_removes_nothing() {
-        for registers_in_the_queue_read in [false, true] {
-            let TestStorage { storage, dir: _dir } = storage().await;
-            let (sab, client, _downloads, job_file) = sab_with_its_completed_job(&storage).await;
-            let (series, _episode) = seed_series(&storage, 7).await;
-            let target = Some(GrabTarget {
-                kind: GrabTargetKind::Series,
-                id: series,
-            });
-            seed_targeted_grab(
-                &storage,
-                client,
-                SAB_ONE_FILE_JOB,
-                GrabStatus::Failed,
-                target,
-            )
-            .await;
-            let registering = if registers_in_the_queue_read {
-                let grabbing = storage.clone();
-                Mock::given(query_param("mode", "history"))
-                    .respond_with(move |_request: &Request| {
-                        drop(grabbing.grab_registration());
-                        ResponseTemplate::new(200)
-                            .set_body_json(sabnzbd_capture("history-one-file.json"))
-                    })
-                    .with_priority(1)
-                    .mount(&sab)
-                    .await;
-                None
-            } else {
-                Some(storage.grab_registration())
-            };
-
-            tick(&storage, STARTED_LONG_AGO).await;
-            drop(registering);
-
-            assert_eq!(
-                (0, true),
-                (sabnzbd_deletes(&sab).await.len(), job_file.exists()),
-                "the job a new grab took over is kept (registered in the read: \
-                 {registers_in_the_queue_read})",
-            );
-            storage.close().await;
-        }
-    }
-
-    // What the sweep of refused downloads removes from the fake `client`, which
-    // no stored row builds.
-    pub async fn sweep_fake(storage: &Storage, client: &dyn DownloadClient) {
-        let items: Vec<QueueItemView> = client
-            .queue()
-            .await
-            .expect("the queue")
-            .iter()
-            .map(|item| QueueItemView {
-                client_id: item.handle.client_id.row(),
-                id: item.handle.external_id.clone(),
-                ..queue_item(QueueStateView::from(&item.state), item.progress)
-            })
-            .collect();
-        let grabs = storage.grab_history().open_grabs().await.expect("grabs");
-        let found = super::RetiredSweep::VideoDownloads
-            .finds(
-                storage,
-                client.id().row(),
-                &items,
-                &super::open_handles(&grabs),
-            )
-            .await
-            .expect("the sweep reads");
-        for item in found {
-            let handle = DownloadHandle {
-                client_id: client.id(),
-                external_id: item.id.clone(),
-            };
-            cider_search::remove_from_client(storage, client, &handle, true)
-                .await
-                .expect("nothing waits on a swept download");
         }
     }
 

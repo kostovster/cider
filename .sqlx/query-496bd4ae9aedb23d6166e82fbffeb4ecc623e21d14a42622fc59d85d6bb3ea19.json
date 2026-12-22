@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   release_id,\n                   title,\n                   indexer AS \"indexer?: String\",\n                   download_client AS \"download_client!: i64\",\n                   external_id AS \"external_id?: String\",\n                   target AS \"target?: String\",\n                   movie_id AS \"movie_id?: i64\",\n                   series_id AS \"series_id?: i64\",\n                   album_id AS \"album_id?: i64\",\n                   picked_by_hand AS \"picked_by_hand!: bool\",\n                   picked_episode_id AS \"picked_episode_id?: i64\",\n                   status,\n                   grabbed_at AS \"grabbed_at!: i64\",\n                   last_progress_at AS \"last_progress_at?: i64\",\n                   last_waiting_at AS \"last_waiting_at?: i64\",\n                   failure_reason AS \"failure_reason?: String\",\n                   finished_at AS \"finished_at?: i64\"\n               FROM grab_history\n               WHERE download_client = ?1 AND external_id = ?2\n               ORDER BY status = ?3 DESC,\n                        CASE WHEN status = ?3 THEN NULL ELSE finished_at END DESC,\n                        status = ?4 DESC, grabbed_at DESC, id DESC",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   release_id,\n                   title,\n                   indexer AS \"indexer?: String\",\n                   download_client AS \"download_client!: i64\",\n                   external_id AS \"external_id?: String\",\n                   target AS \"target?: String\",\n                   movie_id AS \"movie_id?: i64\",\n                   series_id AS \"series_id?: i64\",\n                   album_id AS \"album_id?: i64\",\n                   picked_by_hand AS \"picked_by_hand!: bool\",\n                   picked_episode_id AS \"picked_episode_id?: i64\",\n                   status,\n                   grabbed_at AS \"grabbed_at!: i64\",\n                   last_progress_at AS \"last_progress_at?: i64\",\n                   last_waiting_at AS \"last_waiting_at?: i64\",\n                   failure_reason AS \"failure_reason?: String\"\n               FROM grab_history\n               WHERE id IN (\n                   SELECT grab_id FROM episode_history\n                   WHERE episode_id = ?1 AND grab_id IS NOT NULL\n               )\n               ORDER BY grabbed_at DESC, id DESC",
   "describe": {
     "columns": [
       {
@@ -189,21 +189,10 @@
             "name": "failure_reason"
           }
         }
-      },
-      {
-        "name": "finished_at?: i64",
-        "ordinal": 17,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "grab_history",
-            "name": "finished_at"
-          }
-        }
       }
     ],
     "parameters": {
-      "Right": 4
+      "Right": 1
     },
     "nullable": [
       false,
@@ -222,9 +211,8 @@
       false,
       true,
       true,
-      true,
       true
     ]
   },
-  "hash": "449602866e0be3f082623a755ee0679033255fded9671d619e8a1fde3025e3e4"
+  "hash": "496bd4ae9aedb23d6166e82fbffeb4ecc623e21d14a42622fc59d85d6bb3ea19"
 }

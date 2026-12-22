@@ -3,27 +3,24 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use cider_core::GrabTargetKind;
+use cider_core::{GrabStatus, GrabTargetKind};
 use cider_download::{DownloadClient, QueueItem};
 use cider_import::ImportError;
 use cider_import::music::{
     CoveredTrack, ItemHint, Listings, MusicImportOutcome, MusicImportPipeline,
 };
-use cider_search::SearchServiceError;
 use cider_storage::{GrabRecord, MatcherVersion};
 
 use crate::acquire::LoopClaim;
 use crate::music::{DownloadKey, MusicCollaborators};
 
-use super::{DrainReason, Fact, ServedKey, ZERO_PROGRESS_RETIRE_TICKS, ZeroProgressTracker};
+use super::{DrainReason, Fact, ZERO_PROGRESS_RETIRE_TICKS, ZeroProgressTracker};
 
 /// One tick's walk of a completed download the music import loop claimed.
 pub struct CompletedDownload<'a> {
     pub collaborators: &'a Arc<MusicCollaborators>,
     pub download_client: &'a dyn DownloadClient,
     pub item: &'a QueueItem,
-    /// The grab the walk serves it to; `None` when no grab is behind it.
-    pub grab_id: Option<i64>,
     pub now: Timestamp,
 }
 
@@ -50,7 +47,7 @@ impl CompletedDownload<'_> {
             LoopClaim::Claim(claimed) | LoopClaim::Terminal(claimed) => {
                 self.coverage_of(&claimed.record).await
             }
-            LoopClaim::Untargeted(_) | LoopClaim::Overdue | LoopClaim::Skip => Fact::Known(None),
+            LoopClaim::Untargeted(_) | LoopClaim::Skip => Fact::Known(None),
         }
     }
 
@@ -193,22 +190,29 @@ impl CompletedDownload<'_> {
         }
     }
 
+    // The removal follows the flip, so the reconciler never reads a vanished
+    // handle behind an open grab.
     async fn import(&self, grab: &ItemGrab<'_>, outcomes: &[MusicImportOutcome]) {
         let storage = self.collaborators.storage();
-        let ended = crate::acquire::shared::finalize_imported(
-            storage,
-            super::LOOP_KIND,
-            self.download_client,
-            Some(grab.record),
-            self.external_id(),
-            self.now,
-            std::future::ready(true),
-        )
-        .await;
-        if ended {
-            for album_id in super::landed_album_ids(outcomes) {
-                crate::acquire::auto_unmonitor::after_album_import(storage, album_id, self.now)
-                    .await;
+        match storage
+            .grab_history()
+            .mark_status(grab.record.id, GrabStatus::Imported, self.now.as_second())
+            .await
+        {
+            Ok(()) => {
+                for album_id in super::landed_album_ids(outcomes) {
+                    crate::acquire::auto_unmonitor::after_album_import(storage, album_id, self.now)
+                        .await;
+                }
+                crate::acquire::remove_imported_from_client(
+                    storage,
+                    self.download_client,
+                    self.external_id(),
+                )
+                .await;
+            }
+            Err(err) => {
+                tracing::warn!(grab_id = grab.record.id, error = %err, "music import loop could not flip an item grab to imported; it is settled next tick");
             }
         }
     }
@@ -253,9 +257,6 @@ impl CompletedDownload<'_> {
             Ok(()) => {
                 tracing::info!(external_id = %external_id, grab_id = grab.record.id, whose, "music import loop removed a download with its files");
             }
-            Err(SearchServiceError::StillGrabbed) => {
-                tracing::info!(external_id = %external_id, grab_id = grab.record.id, whose, "music import loop kept a download: another grab waits on it");
-            }
             Err(err) => {
                 tracing::warn!(external_id = %external_id, grab_id = grab.record.id, whose, error = %err, "music import loop could not remove a download; retrying next tick");
             }
@@ -266,11 +267,8 @@ impl CompletedDownload<'_> {
         self.item.handle.external_id.as_str()
     }
 
-    pub fn key(&self) -> ServedKey {
-        ServedKey {
-            download: DownloadKey::of_item(self.item),
-            grab_id: self.grab_id,
-        }
+    pub fn key(&self) -> DownloadKey {
+        DownloadKey::of_item(self.item)
     }
 }
 

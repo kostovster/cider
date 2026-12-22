@@ -514,7 +514,6 @@ mod test {
             last_progress_at: None,
             last_waiting_at: None,
             failure_reason: None,
-            finished_at: Some(3),
         };
         let entry = blocklist_origin(
             DeletePurpose::Delete {

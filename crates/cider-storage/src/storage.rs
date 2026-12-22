@@ -260,9 +260,9 @@ impl Storage {
         claim
     }
 
-    /// For a loop about to read a download client's queue: `None` while a grab is
-    /// registering, otherwise a ticket that must confirm the read before it is
-    /// used. The loops never exclude each other.
+    /// For an import loop about to read a download client's queue: `None` while a
+    /// grab is registering, otherwise a ticket that must confirm the read before
+    /// it is used. Import loops never exclude each other.
     #[must_use]
     pub fn try_settled_grabs(&self) -> Option<SettledGrabs<'_>> {
         self.grab_gate.settled()

@@ -204,108 +204,88 @@ async fn import_completed_with_client(
     download_client_id: i64,
     download_client: &dyn cider_download::DownloadClient,
 ) -> Result<BTreeSet<i64>, ImportError> {
+    let mut changed = BTreeSet::new();
     let Some(items) = acquire::settled_queue("tv", &collaborators.storage, download_client).await?
     else {
-        return Ok(BTreeSet::new());
+        return Ok(changed);
     };
-    let mut tick = TvTick {
-        collaborators,
-        client: download_client,
-        client_id: download_client_id,
-        pipeline: collaborators.import_pipeline(),
-        now: Timestamp::now(),
-        changed: BTreeSet::new(),
-        imported_tvdbs: BTreeSet::new(),
-    };
-    for item in items
-        .iter()
+    let completed: Vec<String> = items
+        .into_iter()
         .filter(|item| item.state == QueueState::Completed)
-    {
-        let mut passed = Vec::new();
-        while let Some(waiting) = tick.serve(&item.handle.external_id, &passed).await {
-            passed.push(waiting);
-        }
+        .map(|item| item.handle.external_id)
+        .collect();
+    if completed.is_empty() {
+        return Ok(changed);
     }
-    if !tick.imported_tvdbs.is_empty() {
-        crate::requests::reconcile_imports(
-            &collaborators.request_collaborators(),
-            collaborators.events(),
-            tick.imported_tvdbs
-                .into_iter()
-                .map(|tvdb_id| cider_requests::ImportedTarget::Series { tvdb_id }),
-        )
-        .await;
-    }
-    Ok(tick.changed)
-}
-
-// One tick's import of one client's completed downloads.
-struct TvTick<'tick> {
-    collaborators: &'tick Arc<TvCollaborators>,
-    client: &'tick dyn cider_download::DownloadClient,
-    client_id: i64,
-    pipeline: TvImportPipeline<'tick>,
-    now: Timestamp,
-    changed: BTreeSet<i64>,
-    imported_tvdbs: BTreeSet<cider_core::TvdbId>,
-}
-
-impl TvTick<'_> {
-    // Serves the download to the grab the claim names, past those in `passed`,
-    // and answers that grab when it still waits.
-    async fn serve(&mut self, external_id: &str, passed: &[i64]) -> Option<i64> {
-        let storage = &self.collaborators.storage;
-        let now = self.now;
+    let pipeline = collaborators.import_pipeline();
+    let now = Timestamp::now();
+    let mut imported_tvdbs = std::collections::BTreeSet::new();
+    for external_id in completed {
         // Skip downloads grabbed for a movie / album — their own loops own them —
         // and series grabs whose disposition is already decided, which a still-
         // seeding retired torrent otherwise re-offers every tick. An OPEN
         // series-targeted or untargeted download is processed; the TV pipeline
         // matches it internally by title+SxxEyy (an untargeted non-TV file is a
         // quiet NoSeriesMatch outcome, not an error).
-        let claimed = match claim_download(storage, self.client_id, external_id, passed).await {
-            DownloadClaim::Import(claimed) => claimed,
-            DownloadClaim::Skip => return None,
-            DownloadClaim::Overdue => {
-                acquire::remove_imported_from_client(storage, self.client, external_id).await;
-                return None;
-            }
+        let DownloadClaim::Import(claimed) =
+            claim_download(&collaborators.storage, download_client_id, &external_id).await
+        else {
+            continue;
         };
-        let grab = claimed.series_grab().map(|claimed| &claimed.scope);
-        match self
-            .pipeline
-            .on_download_complete(self.client, external_id, grab, now)
+        let grab = claimed.as_deref().map(|claimed| &claimed.scope);
+        match pipeline
+            .on_download_complete(download_client, &external_id, grab, now)
             .await
         {
             Ok(outcomes) => {
-                log_outcomes(external_id, &outcomes);
-                retire_after_import(storage, self.client, external_id, &outcomes, &claimed, now)
-                    .await;
+                log_outcomes(&external_id, &outcomes);
+                retire_after_import(
+                    collaborators,
+                    download_client_id,
+                    download_client,
+                    &external_id,
+                    &outcomes,
+                    claimed.as_deref(),
+                    now,
+                )
+                .await;
                 // Only a grab's import unmonitors at the cutoff.
-                if let Some(claimed) = claimed.series_grab() {
+                if let Some(claimed) = claimed.as_deref() {
                     let landed: Vec<i64> = outcomes
                         .iter()
                         .flat_map(TvImportOutcome::landed_episode_ids)
                         .copied()
                         .collect();
                     crate::acquire::auto_unmonitor::after_episode_import(
-                        storage,
+                        &collaborators.storage,
                         claimed.scope.series_id,
                         &landed,
                         now,
                     )
                     .await;
                 }
-                let landed_series = changed_series(storage, &outcomes).await;
-                self.imported_tvdbs
-                    .extend(imported_series_tvdbs(storage, &landed_series).await);
-                self.changed.extend(landed_series);
+                let landed_series = changed_series(&collaborators.storage, &outcomes).await;
+                imported_tvdbs
+                    .extend(imported_series_tvdbs(&collaborators.storage, &landed_series).await);
+                changed.extend(landed_series);
             }
             Err(err) => {
-                handle_failed_import(storage, claimed.series_grab(), external_id, err, now).await;
+                let storage = &collaborators.storage;
+                handle_failed_import(storage, claimed.as_deref(), &external_id, err, now).await;
             }
         }
-        acquire::shared::left_open(storage, claimed.record()).await
     }
+    if !imported_tvdbs.is_empty() {
+        crate::requests::reconcile_imports(
+            &collaborators.request_collaborators(),
+            collaborators.events(),
+            imported_tvdbs
+                .into_iter()
+                .map(|tvdb_id| cider_requests::ImportedTarget::Series { tvdb_id }),
+        )
+        .await;
+    }
+    Ok(changed)
 }
 
 async fn handle_failed_import(
@@ -369,59 +349,24 @@ struct ClaimedSeriesGrab {
 enum DownloadClaim {
     // Another loop's, already decided, or its grab unreadable (retried next tick).
     Skip,
-    // Imported whole, and kept only for a grab that ended since.
-    Overdue,
-    Import(Served),
-}
-
-// Whom the import serves the download to.
-#[derive(Debug, PartialEq, Eq)]
-enum Served {
-    SeriesGrab(Box<ClaimedSeriesGrab>),
-    // No series is named: the open grab with no target, or no grab at all.
-    Untargeted(Option<Box<GrabRecord>>),
-}
-
-impl Served {
-    fn series_grab(&self) -> Option<&ClaimedSeriesGrab> {
-        match self {
-            Self::SeriesGrab(claimed) => Some(claimed),
-            Self::Untargeted(_) => None,
-        }
-    }
-
-    fn record(&self) -> Option<&GrabRecord> {
-        match self {
-            Self::SeriesGrab(claimed) => Some(&claimed.record),
-            Self::Untargeted(record) => record.as_deref(),
-        }
-    }
+    // Import it against its open series grab, or untargeted when `None`.
+    Import(Option<Box<ClaimedSeriesGrab>>),
 }
 
 async fn claim_download(
     storage: &Storage,
     download_client_id: i64,
     external_id: &str,
-    passed: &[i64],
 ) -> DownloadClaim {
-    let claimed = match loop_claim(
-        storage,
-        download_client_id,
-        external_id,
-        MediaType::Tv,
-        passed,
-    )
-    .await
-    {
-        LoopClaim::Claim(claimed) => claimed,
-        LoopClaim::Untargeted(record) => return DownloadClaim::Import(Served::Untargeted(record)),
-        LoopClaim::Overdue => return DownloadClaim::Overdue,
+    let claimed = match loop_claim(storage, download_client_id, external_id, MediaType::Tv).await {
+        LoopClaim::Claim(claimed) => Some(claimed),
+        LoopClaim::Untargeted(_) => None,
         LoopClaim::Terminal(_) | LoopClaim::Skip => return DownloadClaim::Skip,
     };
     // Fail-closed like the claim: without its coverage a series grab's episodes
     // would be judged as if nobody had grabbed them.
-    match claimed_series_grab(storage, *claimed).await {
-        Ok(claimed) => DownloadClaim::Import(Served::SeriesGrab(Box::new(claimed))),
+    match claimed_series_grab(storage, claimed).await {
+        Ok(claimed) => DownloadClaim::Import(claimed.map(Box::new)),
         Err(err) => {
             tracing::warn!(
                 external_id = %external_id,
@@ -436,26 +381,29 @@ async fn claim_download(
 // Built on the row the claim read, so the scope is the grab the claim judged open and series-typed, never a later state of it.
 async fn claimed_series_grab(
     storage: &Storage,
-    claimed: ClaimedGrab,
-) -> Result<ClaimedSeriesGrab, StorageError> {
+    claimed: Option<Box<ClaimedGrab>>,
+) -> Result<Option<ClaimedSeriesGrab>, StorageError> {
+    let Some(claimed) = claimed else {
+        return Ok(None);
+    };
     let ClaimedGrab {
         target_id: series_id,
         record,
-    } = claimed;
+    } = *claimed;
     let covered_episode_ids = storage
         .episode_history()
         .episode_ids_for_grab(record.id)
         .await?
         .into_iter()
         .collect();
-    Ok(ClaimedSeriesGrab {
+    Ok(Some(ClaimedSeriesGrab {
         scope: SeriesGrab {
             grab_id: record.id,
             series_id,
             covered_episode_ids,
         },
         record,
-    })
+    }))
 }
 
 // An untargeted download is never retired here; only the landed-any rule flips it.
@@ -549,26 +497,31 @@ fn refused_by_library(
 }
 
 async fn retire_after_import(
-    storage: &Storage,
+    collaborators: &Arc<TvCollaborators>,
+    download_client_id: i64,
     download_client: &dyn cider_download::DownloadClient,
     external_id: &str,
     outcomes: &[TvImportOutcome],
-    served: &Served,
+    claimed: Option<&ClaimedSeriesGrab>,
     now: Timestamp,
 ) {
-    let claimed = served.series_grab();
     match classify_grab(outcomes, claimed) {
         GrabDisposition::Imported => {
             // A covered episode that did not land reads `failed`: the reconciler
             // never sees an `imported` grab, and the failure backoff must count
             // the miss.
-            let fully_landed =
-                record_pack_gap_failures(storage, claimed, external_id, outcomes, now);
+            let fully_landed = record_pack_gap_failures(
+                &collaborators.storage,
+                download_client_id,
+                external_id,
+                outcomes,
+                now,
+            );
             acquire::shared::finalize_imported(
-                storage,
+                &collaborators.storage,
                 LOOP_KIND,
                 download_client,
-                served.record(),
+                download_client_id,
                 external_id,
                 now,
                 fully_landed,
@@ -576,7 +529,7 @@ async fn retire_after_import(
             .await;
         }
         GrabDisposition::Retire(grab) => {
-            retire_nothing_landed(storage, grab, outcomes, external_id, now).await;
+            retire_nothing_landed(&collaborators.storage, grab, outcomes, external_id, now).await;
         }
         GrabDisposition::Leave => {}
     }
@@ -676,20 +629,33 @@ fn holds_its_file(outcome: &TvImportOutcome) -> bool {
 // Returns whether the grab **fully landed**, computed from the same covered-vs-satisfied pass so the gate and the gap-failure writes can never disagree.
 async fn record_pack_gap_failures(
     storage: &Storage,
-    claimed: Option<&ClaimedSeriesGrab>,
+    download_client_id: i64,
     external_id: &str,
     outcomes: &[TvImportOutcome],
     now: Timestamp,
 ) -> bool {
-    let Some(ClaimedSeriesGrab {
-        record: grab,
-        scope: SeriesGrab {
-            covered_episode_ids: covered,
-            ..
-        },
-    }) = claimed
-    else {
-        return false;
+    let grab = match storage
+        .grab_history()
+        .by_client_handle(download_client_id, external_id)
+        .await
+    {
+        Ok(Some(grab)) => grab,
+        Ok(None) => return false,
+        Err(err) => {
+            tracing::warn!(external_id = %external_id, error = %err, "tv import loop could not resolve the grab for gap failures");
+            return false;
+        }
+    };
+    let covered = match storage
+        .episode_history()
+        .episode_ids_for_grab(grab.id)
+        .await
+    {
+        Ok(ids) => ids,
+        Err(err) => {
+            tracing::warn!(external_id = %external_id, error = %err, "tv import loop could not read grab coverage for gap failures");
+            return false;
+        }
     };
     // A byte-identical skip names no episode, so its episodes pass by the
     // has-file check below instead.
@@ -699,7 +665,7 @@ async fn record_pack_gap_failures(
         .copied()
         .collect();
     let mut fully_landed = !covered.is_empty();
-    for &episode_id in covered {
+    for episode_id in covered {
         if landed.contains(&episode_id) {
             continue;
         }
@@ -814,9 +780,7 @@ fn log_outcomes(external_id: &str, outcomes: &[TvImportOutcome]) {
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-    mod shared_download;
-
-    use super::{DownloadClaim, Storage, TvCollaborators, import_completed_with_client};
+    use super::{Storage, TvCollaborators, import_completed_with_client, record_pack_gap_failures};
     use async_trait::async_trait;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
@@ -918,7 +882,8 @@ mod test {
         let (ep_a, ep_b) = (episodes[0], episodes[1]);
         seed_pack_grab(&storage, series_id, &episodes).await;
         // The import landed episode A only.
-        record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(400)).await;
+        record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(400))
+            .await;
 
         assert_eq!(
             0,
@@ -968,7 +933,7 @@ mod test {
                 path: "/data/tv/Series/S01E02.mkv".to_owned(),
             },
         ];
-        record_pack_gaps(&storage, &outcomes, at(400)).await;
+        record_pack_gap_failures(&storage, 1, "hash-pack", &outcomes, at(400)).await;
 
         assert_eq!(
             0,
@@ -1002,9 +967,10 @@ mod test {
         let (ep_a, ep_b) = (episodes[0], episodes[1]);
         seed_pack_grab(&storage, series_id, &episodes).await;
 
-        for pass in [400, 900] {
-            record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(pass)).await;
-        }
+        record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(400))
+            .await;
+        record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(900))
+            .await;
 
         assert_eq!(
             0,
@@ -1041,8 +1007,10 @@ mod test {
             let (series_id, episodes) = seed_series_rooted(&storage, "/data/tv", 2).await;
             let (ep_a, ep_b) = (episodes[0], episodes[1]);
             seed_pack_grab(&storage, series_id, &episodes).await;
-            record_pack_gaps(
+            record_pack_gap_failures(
                 &storage,
+                1,
+                "hash-pack",
                 &[imported_outcome(ep_a), imported_outcome(ep_b)],
                 at(400),
             )
@@ -1055,27 +1023,13 @@ mod test {
             let (series_id, episodes) = seed_series_rooted(&storage, "/data/tv", 2).await;
             let ep_a = episodes[0];
             seed_pack_grab(&storage, series_id, &episodes).await;
-            record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(400)).await
+            record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(400))
+                .await
         };
         assert!(
             !partial,
             "a partial pack (one episode missing) is not fully landed"
         );
-    }
-
-    // Over the pack grab `seed_pack_grab` left open.
-    async fn record_pack_gaps(
-        storage: &Storage,
-        outcomes: &[TvImportOutcome],
-        now: Timestamp,
-    ) -> bool {
-        let DownloadClaim::Import(served) =
-            super::claim_download(storage, 1, "hash-pack", &[]).await
-        else {
-            panic!("the pack grab is open");
-        };
-        super::record_pack_gap_failures(storage, served.series_grab(), "hash-pack", outcomes, now)
-            .await
     }
 
     async fn seed_series_rooted(storage: &Storage, root_path: &str, count: u16) -> (i64, Vec<i64>) {
@@ -1150,16 +1104,6 @@ mod test {
         (pack.client, pack.storage, pack.episodes, pack.dirs)
     }
 
-    fn quiet_collaborators(storage: &Storage) -> Arc<TvCollaborators> {
-        let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-        Arc::new(TvCollaborators::from_parts(
-            storage.clone(),
-            Arc::new(FakeSeriesMetadataProvider::new()),
-            Arc::new(bus),
-            AdapterCache::default(),
-        ))
-    }
-
     struct StagedPack {
         client: cider_test_support::FakeDownloadClient,
         storage: Storage,
@@ -1189,7 +1133,13 @@ mod test {
 
         let client = cider_test_support::FakeDownloadClient::new();
         client.add_completed("hash-pack", "Series.S01", release);
-        let collaborators = quiet_collaborators(&storage);
+        let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
+        let collaborators = Arc::new(TvCollaborators::from_parts(
+            storage.clone(),
+            Arc::new(FakeSeriesMetadataProvider::new()),
+            Arc::new(bus),
+            cider_search::AdapterCache::default(),
+        ));
         StagedPack {
             client,
             storage,
@@ -1447,7 +1397,13 @@ mod test {
         for file in files {
             std::fs::write(job.join(file), b"fake mkv bytes").expect("write episode file");
         }
-        let collaborators = quiet_collaborators(storage);
+        let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
+        let collaborators = Arc::new(TvCollaborators::from_parts(
+            storage.clone(),
+            Arc::new(FakeSeriesMetadataProvider::new()),
+            Arc::new(bus),
+            AdapterCache::default(),
+        ));
         import_completed_with_client(&collaborators, routed.id, routed.client.as_ref())
             .await
             .expect("import tick");

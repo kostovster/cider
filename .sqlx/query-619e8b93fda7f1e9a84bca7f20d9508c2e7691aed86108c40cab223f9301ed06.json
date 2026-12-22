@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history\n               SET timeout_retry_at = ?3\n               WHERE id = (\n                   SELECT id FROM grab_history\n                   WHERE download_client = ?1 AND external_id = ?2\n                   ORDER BY grabbed_at DESC, id DESC\n                   LIMIT 1\n               )\n                 AND status = ?4\n                 AND timeout_retry_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "619e8b93fda7f1e9a84bca7f20d9508c2e7691aed86108c40cab223f9301ed06"
+}
