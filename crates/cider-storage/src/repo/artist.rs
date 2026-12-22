@@ -233,6 +233,28 @@ impl<'a> ArtistRepo<'a> {
         row.map(Self::decode_row).transpose()
     }
 
+    /// The artists among `ids`, name then id; an absent id is left out.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn by_ids(&self, ids: &[i64]) -> Result<Vec<Artist>, StorageError> {
+        let ids = serde_json::to_string(ids)?;
+        let rows = super::with_sql!(sqlx::query_as {
+            ArtistRow,
+            r#"SELECT
+                   "# + artist_row!() + r#"
+               FROM artists
+               WHERE id IN (SELECT value FROM json_each(?1))
+               ORDER BY sort_name, id"#,
+            ids,
+        })
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
     /// The number of artists in the library.
     ///
     /// # Errors

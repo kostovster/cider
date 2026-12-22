@@ -66,6 +66,7 @@ pub mod indexer_health_settings;
 mod indexer_search_outcome;
 #[cfg(feature = "crypto")]
 mod jellyfin_settings;
+mod library_title;
 pub mod metadata_profile;
 #[cfg(feature = "crypto")]
 pub mod metadata_settings;
@@ -109,7 +110,7 @@ pub use activity_event::{
 };
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTrackFacets,
-    AlbumUpdate, AlbumWithArtist, NewAlbum, OneWorkPair, ShelfTotals,
+    AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair, ShelfTotals,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
 pub use artist::{
@@ -167,6 +168,7 @@ pub use indexer_search_outcome::{
 };
 #[cfg(feature = "crypto")]
 pub use jellyfin_settings::{JellyfinSettings, JellyfinSettingsRepo, JellyfinSettingsUpdate};
+pub use library_title::{LibraryTitleKind, LibraryTitleRepo, NamedTitle};
 pub use metadata_profile::{MetadataProfileRepo, NewMetadataProfile};
 #[cfg(feature = "crypto")]
 pub use metadata_settings::{MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate};

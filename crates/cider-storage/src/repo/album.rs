@@ -21,6 +21,12 @@ use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
+const ALBUM_WITH_ARTIST: &str = "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
+         a.released_at, a.monitored, a.cover_art_url, a.last_search_at, \
+         ar.name AS artist_name \
+     FROM albums a \
+     JOIN artists ar ON a.artist_id = ar.id";
+
 /// Two albums of one artist that are one work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OneWorkPair {
@@ -137,6 +143,13 @@ pub struct AlbumWithArtist {
     pub artist_name: String,
     /// When the automatic search last searched the album, if it ever did.
     pub last_search_at: Option<Timestamp>,
+}
+
+/// The album holding a MusicBrainz release group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoldingAlbum {
+    pub id: i64,
+    pub monitored: bool,
 }
 
 /// An album released inside a window, with its artist's name.
@@ -441,15 +454,33 @@ impl<'a> AlbumRepo<'a> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list_all_with_artist(&self) -> Result<Vec<AlbumWithArtist>, StorageError> {
-        // The read uses the runtime query API so the `albums`-plus-`artists` projection stays out of the compile-time `.sqlx` cache alongside the other music aggregates.
-        let mut builder = QueryBuilder::new(
-            "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
-                 a.released_at, a.monitored, a.cover_art_url, a.last_search_at, \
-                 ar.name AS artist_name \
-             FROM albums a \
-             JOIN artists ar ON a.artist_id = ar.id \
-             ORDER BY a.title, a.id",
-        );
+        self.with_artist(QueryBuilder::new(ALBUM_WITH_ARTIST)).await
+    }
+
+    /// The albums among `ids` joined with their owning artist's display name,
+    /// title then id; an absent id is left out.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn list_with_artist(
+        &self,
+        ids: &[i64],
+    ) -> Result<Vec<AlbumWithArtist>, StorageError> {
+        let mut builder = QueryBuilder::new(ALBUM_WITH_ARTIST);
+        builder
+            .push(" WHERE a.id IN (SELECT value FROM json_each(")
+            .push_bind(serde_json::to_string(ids)?)
+            .push("))");
+        self.with_artist(builder).await
+    }
+
+    async fn with_artist(
+        &self,
+        mut builder: QueryBuilder<Sqlite>,
+    ) -> Result<Vec<AlbumWithArtist>, StorageError> {
+        builder.push(" ORDER BY a.title, a.id");
         let rows = builder
             .build_query_as::<AlbumWithArtistRow>()
             .fetch_all(self.pool.read())
@@ -529,6 +560,36 @@ impl<'a> AlbumRepo<'a> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
+    /// The monitored albums of `artist_ids`, title then id.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn monitored_of(&self, artist_ids: &[i64]) -> Result<Vec<Album>, StorageError> {
+        let artist_ids = serde_json::to_string(artist_ids)?;
+        let rows = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums
+              WHERE monitored = 1
+                AND artist_id IN (SELECT value FROM json_each(?1))
+              ORDER BY title, id"#,
+            artist_ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
     /// How many artists and albums hold a counted track on disk.
     ///
     /// # Errors
@@ -536,7 +597,7 @@ impl<'a> AlbumRepo<'a> {
     pub async fn shelf_totals(&self) -> Result<ShelfTotals, StorageError> {
         let mut builder =
             QueryBuilder::new("SELECT COUNT(DISTINCT a.artist_id), COUNT(*) FROM albums a JOIN ");
-        push_track_facets(&mut builder);
+        push_track_facets(&mut builder, &FacetScope::Library);
         builder.push(" facets ON facets.album_id = a.id WHERE 0 < facets.have");
         let (artists, albums) = builder
             .build_query_as::<(u32, u32)>()
@@ -556,6 +617,7 @@ impl<'a> AlbumRepo<'a> {
     /// map without touching the database.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list_counts_for_artists(
@@ -565,19 +627,20 @@ impl<'a> AlbumRepo<'a> {
         if artist_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let ids = serde_json::to_string(artist_ids)?;
         let mut builder = QueryBuilder::new(
             "SELECT a.artist_id, COUNT(*), COALESCE(SUM(a.monitored), 0), \
                  COALESCE(SUM(0 < facets.have), 0), \
                  COALESCE(SUM(0 < facets.have AND facets.have = facets.total), 0) \
              FROM albums a LEFT JOIN ",
         );
-        push_track_facets(&mut builder);
-        builder.push(" facets ON facets.album_id = a.id WHERE a.artist_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in artist_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY a.artist_id");
+        push_track_facets(&mut builder, &FacetScope::Artists(&ids));
+        builder.push(
+            " facets ON facets.album_id = a.id \
+              WHERE a.artist_id IN (SELECT value FROM json_each(",
+        );
+        builder.push_bind(ids.as_str());
+        builder.push(")) GROUP BY a.artist_id");
         let rows = builder
             .build_query_as::<(i64, i64, i64, i64, i64)>()
             .fetch_all(self.pool.read())
@@ -704,6 +767,7 @@ impl<'a> AlbumRepo<'a> {
     /// database.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list_track_facets_for_albums(
@@ -713,14 +777,9 @@ impl<'a> AlbumRepo<'a> {
         if album_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let ids = serde_json::to_string(album_ids)?;
         let mut builder = QueryBuilder::new("SELECT album_id, total, have, missing FROM ");
-        push_track_facets(&mut builder);
-        builder.push(" WHERE album_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in album_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
+        push_track_facets(&mut builder, &FacetScope::Albums(&ids));
         let rows = builder
             .build_query_as::<(i64, i64, i64, i64)>()
             .fetch_all(self.pool.read())
@@ -1118,32 +1177,45 @@ impl<'a> AlbumRepo<'a> {
     /// the album a merge kept in place of the album that held it.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the id cannot be encoded,
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn holding(&self, mb_id: &MbId) -> Result<Option<Album>, StorageError> {
-        let mb = mb_id.as_str();
-        let row = sqlx::query_as!(
-            AlbumRow,
-            r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
-               FROM albums
-               WHERE id = COALESCE(
-                   (SELECT id FROM albums WHERE mb_id = ?1),
-                   (SELECT merged_into FROM deleted_release_groups
-                     WHERE mb_id = ?1 AND merged_into IS NOT NULL
-                     ORDER BY artist_id LIMIT 1))"#,
-            mb,
+        match self.holding_each(&[mb_id]).await?.remove(mb_id) {
+            Some(holding) => self.by_id(holding.id).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The album holding each release group in `mb_ids`: the one stored under
+    /// it, else the album a merge kept in place of the album that held it. A
+    /// release group the library lacks has no entry.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn holding_each(
+        &self,
+        mb_ids: &[&MbId],
+    ) -> Result<HashMap<MbId, HoldingAlbum>, StorageError> {
+        sqlx::query_as::<_, (String, i64, bool)>(
+            "SELECT asked.value, albums.id, albums.monitored
+               FROM json_each(?1) AS asked
+               JOIN albums ON albums.id = COALESCE(
+                    (SELECT id FROM albums WHERE mb_id = asked.value),
+                    (SELECT merged_into FROM deleted_release_groups
+                      WHERE mb_id = asked.value AND merged_into IS NOT NULL
+                      ORDER BY artist_id LIMIT 1))",
         )
-        .fetch_optional(self.pool.read())
-        .await?;
-        row.map(Self::decode_row).transpose()
+        .bind(mb_id_list(mb_ids)?)
+        .fetch_all(self.pool.read())
+        .await?
+        .into_iter()
+        .map(|(mb_id, id, monitored)| {
+            str_to_mb(mb_id).map(|mb_id| (mb_id, HoldingAlbum { id, monitored }))
+        })
+        .collect()
     }
 
     /// The pairs of `artist_id`'s albums that are one work: each lists at least
@@ -1322,7 +1394,15 @@ impl<'a> AlbumRepo<'a> {
     }
 }
 
-fn push_track_facets(builder: &mut QueryBuilder<Sqlite>) {
+// Whose tracks are counted, by a JSON list of ids. Narrowing the tracks before
+// they are grouped keeps a few albums' facets from costing the whole library's.
+enum FacetScope<'ids> {
+    Library,
+    Albums(&'ids str),
+    Artists(&'ids str),
+}
+
+fn push_track_facets(builder: &mut QueryBuilder<Sqlite>, scope: &FacetScope<'_>) {
     let optional = EditionExtra::Optional.as_str();
     // `COUNT(DISTINCT …)` over both legs: a plain `COUNT` would count a track once per file.
     builder.push(
@@ -1343,9 +1423,27 @@ fn push_track_facets(builder: &mut QueryBuilder<Sqlite>) {
     builder.push_bind(optional);
     builder.push(
         " THEN tf.track_id END) AS standard_held \
-                FROM tracks t LEFT JOIN track_files tf ON tf.track_id = t.id \
-                GROUP BY t.album_id))",
+                FROM tracks t LEFT JOIN track_files tf ON tf.track_id = t.id",
     );
+    match *scope {
+        FacetScope::Library => {}
+        FacetScope::Albums(ids) => {
+            builder
+                .push(" WHERE t.album_id IN (SELECT value FROM json_each(")
+                .push_bind(ids.to_owned())
+                .push("))");
+        }
+        FacetScope::Artists(ids) => {
+            builder
+                .push(
+                    " WHERE t.album_id IN (SELECT id FROM albums \
+                       WHERE artist_id IN (SELECT value FROM json_each(",
+                )
+                .push_bind(ids.to_owned())
+                .push(")))");
+        }
+    }
+    builder.push(" GROUP BY t.album_id))");
 }
 
 #[derive(Default)]
@@ -1383,6 +1481,15 @@ impl AggregateBuilder {
             dominant_quality: self.dominant.map(|(tier, _files)| tier),
         }
     }
+}
+
+/// `mb_ids` as the JSON list a query's `json_each` reads.
+///
+/// # Errors
+/// [`StorageError::Json`] if the ids cannot be encoded.
+pub(super) fn mb_id_list(mb_ids: &[&MbId]) -> Result<String, StorageError> {
+    let ids: Vec<&str> = mb_ids.iter().map(|mb_id| mb_id.as_str()).collect();
+    serde_json::to_string(&ids).map_err(StorageError::from)
 }
 
 /// Set album `id`'s monitored flag through `executor`; returns whether it
