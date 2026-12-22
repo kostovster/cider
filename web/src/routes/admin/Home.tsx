@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Film, MicVocal, PackageOpen, Tv, type LucideIcon } from "lucide-react";
 
 import { api, type SetupStatusView } from "@/lib/api";
+import { arrivedTotal, narrowed } from "@/lib/arrived";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
-import { formatCountOf } from "@/lib/format";
+import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { arrivedCount } from "@/lib/upcoming";
 import { useHome } from "@/hooks/useHome";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList } from "@/hooks/useLibraryList";
@@ -22,6 +22,7 @@ import { EmptyState } from "@/components/primitives/empty-state";
 import { PageHeader } from "@/components/primitives/page-header";
 import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { Button } from "@/components/ui/button";
+import { ArrivedCard } from "@/routes/admin/home/arrived-card";
 import { LibraryPanel, NeedsYou } from "@/routes/admin/home/side-column";
 import { UpcomingList } from "@/routes/admin/home/upcoming-list";
 import { LENSES, useCalendar, windowsAt } from "@/routes/admin/home/upcoming-reads";
@@ -36,7 +37,7 @@ function HomePhoneActions() {
   );
 }
 
-/** The admin front door: what is coming, what needs the operator, and the library's numbers. */
+/** The admin front door: what arrived, what is coming, what needs the operator, and the library's numbers. */
 export function Home() {
   return (
     <SetupWizardGate phoneActions={<HomePhoneActions />}>
@@ -45,24 +46,38 @@ export function Home() {
   );
 }
 
+// A count is `undefined` until its read answers and `null` once that read failed.
 function headerLine({
   layout,
-  releases,
   arrived,
+  releases,
 }: {
   layout: Layout;
-  releases: number | undefined;
-  arrived: number;
+  arrived: number | null | undefined;
+  releases: number | null | undefined;
 }): string | undefined {
-  if (releases === undefined) {
+  if (arrived === undefined || releases === undefined) {
     return undefined;
   }
-  const coming =
-    layout === "desktop" ? formatCountOf(releases, { one: "release", many: "releases" }) : releases;
-  return [
-    `${coming} in the next 4 weeks`,
-    ...(arrived > 0 ? [`${arrived} arrived this week`] : []),
-  ].join(" · ");
+  const coming = (count: number) =>
+    layout === "desktop"
+      ? formatCountOf(count, { one: "release", many: "releases" })
+      : formatCount(count);
+  const line = dotJoin([
+    arrived ? `${formatCount(arrived)} arrived this week` : null,
+    releases === null ? null : `${coming(releases)} in the next 4 weeks`,
+  ]);
+  return line === "" ? undefined : line;
+}
+
+function answered<T>(
+  { data, isError }: UseQueryResult<T>,
+  count: (data: T) => number,
+): number | null | undefined {
+  if (data !== undefined) {
+    return count(data);
+  }
+  return isError ? null : undefined;
 }
 
 function HomeContent() {
@@ -87,8 +102,8 @@ function HomeContent() {
           ? undefined
           : headerLine({
               layout,
-              releases: next.query.data?.length,
-              arrived: arrivedCount(past.data ?? []),
+              arrived: answered(home, (view) => arrivedTotal(view.arrived)),
+              releases: answered(next.query, (items) => items.length),
             })
       }
       actions={layout === "desktop" ? <CalendarFeedButton /> : undefined}
@@ -117,6 +132,9 @@ function HomeContent() {
       {...(layout === "desktop" ? { className: "mt-6" } : {})}
     />
   );
+  const arrived = home.data ? (
+    <ArrivedCard arrived={narrowed(home.data.arrived, next.lens)} layout={layout} />
+  ) : null;
   const library = <LibraryPanel home={home.data ?? null} layout={layout} />;
 
   if (layout === "desktop") {
@@ -125,7 +143,10 @@ function HomeContent() {
         {header}
         {chips}
         <div className="mt-6 grid grid-cols-12 items-start gap-6">
-          <div className="col-span-8">{list}</div>
+          <div className="col-span-8 flex flex-col gap-4">
+            {arrived}
+            {list}
+          </div>
           <div className="col-span-4 flex flex-col gap-6">
             <NeedsYou home={home} layout={layout} />
             {library}
@@ -140,6 +161,7 @@ function HomeContent() {
       <div className="mt-4 flex flex-col gap-4">
         <NeedsYou home={home} layout={layout} />
         {chips}
+        {arrived}
         {list}
         {library}
         <CalendarFeedRow />

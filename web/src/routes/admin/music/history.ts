@@ -1,4 +1,6 @@
 import type { FileNote, HistoryLineView } from "@/lib/api";
+import { IMPORT_CONFLICT_LABEL } from "@/lib/failure-reasons";
+import { lowerFirst } from "@/lib/format";
 import { trackCountLabel } from "@/lib/musicMeta";
 
 const EVENT_WORDS: Readonly<Record<string, string>> = {
@@ -10,7 +12,7 @@ const EVENT_WORDS: Readonly<Record<string, string>> = {
 };
 
 const NOTE_WORDS: Readonly<Record<FileNote, string>> = {
-  import_conflict: "import conflict",
+  import_conflict: lowerFirst(IMPORT_CONFLICT_LABEL),
   file_vanished: "disappeared outside cider",
 };
 

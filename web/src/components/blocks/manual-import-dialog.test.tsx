@@ -533,7 +533,7 @@ describe("ManualImportDialog", () => {
     const read = [
       queryKeys.artist(ARTIST_ID),
       queryKeys.downloads(),
-      queryKeys.activity(["imported", "failed"]),
+      queryKeys.activity("imported"),
     ];
     for (const queryKey of read) {
       queryClient.setQueryData(queryKey, {});

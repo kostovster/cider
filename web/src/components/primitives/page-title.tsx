@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { useArrival } from "@/components/primitives/trail-context";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import type { OpenedPage } from "@/lib/trail";
 import { cn } from "@/lib/utils";
 
 // A page that is gone leaves the focus on the body, on <main>, which takes it from a tap on
@@ -16,9 +17,12 @@ function focusIsFree(): boolean {
   );
 }
 
-function focusedLinkTo(path: string): boolean {
+function focusedLinkTo({ path, address }: OpenedPage): boolean {
+  const others = ({ pathname, search, hash }: HTMLAnchorElement) =>
+    Number(`${pathname}${search}${hash}` !== address);
   return [...document.querySelectorAll<HTMLAnchorElement>("main a[href]")]
     .filter((link) => link.pathname === path)
+    .sort((a, b) => others(a) - others(b))
     .some((link) => {
       // A link of the layout that is not shown refuses the focus.
       link.focus({ preventScroll: true });

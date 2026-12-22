@@ -37,10 +37,7 @@ export interface AttentionItem {
 export interface LibraryLine {
   readonly kind: AttentionKind;
   readonly to: string;
-  /** The line's first words, at full weight. */
   readonly lead: string;
-  /** Words after the lead on the same line, muted. */
-  readonly rest: string | null;
   readonly detail: string;
 }
 
@@ -56,7 +53,7 @@ export const ATTENTION_ORDER = [
   "hardlinks_unavailable",
   "movies_missing",
   "albums_missing",
-  "grabs_failed",
+  "titles_got_nothing",
 ] as const satisfies readonly AttentionKind[];
 
 /** Where the TMDB key and the MusicBrainz contact are set, both fields open. */
@@ -70,10 +67,10 @@ export const ATTENTION_ROUTES = {
   source_sitting_out: settingsHref("sources", "indexers"),
   review_pending: "/admin/library/review",
   grabs_stuck: "/admin/downloads#downloading",
-  grabs_failed: "/admin/downloads?history=failed#history",
   hardlinks_unavailable: settingsHref("library", "root-folders"),
   movies_missing: "/admin/movies?lens=missing",
   albums_missing: "/admin/artists?lens=missing",
+  titles_got_nothing: "/admin/downloads?history=failed#history",
 } as const satisfies Record<Exclude<AttentionKind, "setup_gaps">, string>;
 
 /** How a sentence names a setting the scan waits for, and the action that supplies it. */
@@ -336,7 +333,6 @@ function moviesWanted(missing: AttentionView["movies_missing"]): LibraryLine | n
     kind: "movies_missing",
     to: ATTENTION_ROUTES.movies_missing,
     lead: `${formatCountOf(missing.count, { one: "movie", many: "movies" })} wanted`,
-    rest: null,
     detail:
       dotJoin([
         inCinemas > 0 ? `${formatCount(inCinemas)} in cinemas` : null,
@@ -353,20 +349,23 @@ function albumsMissing(missing: AttentionView["albums_missing"]): LibraryLine | 
     kind: "albums_missing",
     to: ATTENTION_ROUTES.albums_missing,
     lead: `${formatCountOf(missing.count, { one: "album", many: "albums" })} missing tracks`,
-    rest: null,
     detail: KEEPS_SEARCHING,
   };
 }
 
-function grabOutcomes(failed: AttentionView["grabs_failed"]): LibraryLine | null {
-  if (!failed) {
+/** How many titles got nothing: "37 titles got nothing". */
+export function gotNothingText(count: number): string {
+  return `${formatCountOf(count, { one: "title", many: "titles" })} got nothing`;
+}
+
+function titlesGotNothing(titles: AttentionView["titles_got_nothing"]): LibraryLine | null {
+  if (!titles) {
     return null;
   }
   return {
-    kind: "grabs_failed",
-    to: ATTENTION_ROUTES.grabs_failed,
-    lead: `${formatCount(failed.albums_imported)} imported`,
-    rest: `${formatCount(failed.albums_failed)} failed`,
+    kind: "titles_got_nothing",
+    to: ATTENTION_ROUTES.titles_got_nothing,
+    lead: gotNothingText(titles.count),
     detail: "Last 30 days",
   };
 }
@@ -388,7 +387,7 @@ const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> }
   hardlinks_unavailable: { place: "needs_you", rows: hardlinksUnavailable },
   movies_missing: { place: "library", line: moviesWanted },
   albums_missing: { place: "library", line: albumsMissing },
-  grabs_failed: { place: "library", line: grabOutcomes },
+  titles_got_nothing: { place: "library", line: titlesGotNothing },
 };
 
 function rowsOf<K extends AttentionKind>(kind: K, attention: AttentionView): AttentionItem[] {

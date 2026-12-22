@@ -18,9 +18,11 @@ export type SittingOutSourceView = Schemas["SittingOutSourceView"];
 export type LibraryMediaView = Schemas["LibraryMediaView"];
 export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
-export type ActivityEntryView = Schemas["ActivityEntryView"];
-export type ActivityKindView = Schemas["ActivityKindView"];
-type ActivityPage = Schemas["ActivityPage"];
+export type TitleDayView = Schemas["TitleDayView"];
+export type DayOutcomeView = Schemas["DayOutcomeView"];
+type TitleDaysPage = Schemas["TitleDaysPage"];
+/** Which days the history by title lists: every day when absent. */
+export type DayShow = "imported" | "failed" | undefined;
 
 /** One operator-inspectable download-blocklist entry. */
 export type BlocklistEntryView = Schemas["BlocklistEntryView"];
@@ -493,15 +495,11 @@ export const api = {
     return get<DownloadsView>("/api/downloads", signal);
   },
   /** One newest-first page of the activity timeline, narrowed to `kinds` (every kind when empty). */
-  listActivity(
-    params: { cursor?: string | undefined; limit?: number; kinds: readonly ActivityKindView[] },
+  listTitleDays(
+    params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,
-  ): Promise<ActivityPage> {
-    return get<ActivityPage>("/api/activity", signal, {
-      cursor: params.cursor,
-      limit: params.limit,
-      kind: params.kinds.join(","),
-    });
+  ): Promise<TitleDaysPage> {
+    return get<TitleDaysPage>("/api/activity/days", signal, params);
   },
 
   search(params: SearchParams, signal?: AbortSignal): Promise<ReleaseSearchView> {

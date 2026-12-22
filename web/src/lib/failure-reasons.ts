@@ -44,6 +44,9 @@ function alike(words: string): TriedWords {
 const MISSING_SONG = missing(/holds no copy of the wanted track/i, "song");
 const MISSING_SONGS = missing(/imported no new files/i, "songs");
 
+/** What an import says of a file whose place another file holds. */
+export const IMPORT_CONFLICT_LABEL = "Another file has its name";
+
 const REFUSED_TWICE = /^grab refused twice: /i;
 const REFUSED_TWICE_LABEL = "Refused twice when grabbed";
 
@@ -68,7 +71,7 @@ const CAUSES: readonly Cause[] = [
   },
   {
     test: /^import conflict: /i,
-    label: "Another file has its name",
+    label: IMPORT_CONFLICT_LABEL,
     tried: null,
   },
   {

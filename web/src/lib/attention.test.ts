@@ -116,7 +116,7 @@ describe("needsYou", () => {
   it("leaves the backlog to the Library panel", () => {
     expect(
       rows({
-        grabs_failed: { albums_failed: 74, albums_imported: 53 },
+        titles_got_nothing: { count: 37 },
         movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
         albums_missing: { count: 194 },
       }),
@@ -406,24 +406,26 @@ describe("libraryLines", () => {
         kind: "movies_missing",
         to: "/admin/movies?lens=missing",
         lead: "12 movies wanted",
-        rest: null,
         detail: "5 in cinemas · 3 not out yet",
       },
       {
         kind: "albums_missing",
         to: "/admin/artists?lens=missing",
         lead: "194 albums missing tracks",
-        rest: null,
         detail: "cider keeps searching",
       },
       {
-        kind: "grabs_failed",
+        kind: "titles_got_nothing",
         to: "/admin/downloads?history=failed#history",
-        lead: "53 imported",
-        rest: "74 failed",
+        lead: "37 titles got nothing",
         detail: "Last 30 days",
       },
     ]);
+  });
+
+  it("says one title in the singular", () => {
+    const [titles] = libraryLines(homeWith({ titles_got_nothing: { count: 1 } }));
+    expect(titles?.lead).toBe("1 title got nothing");
   });
 
   it.each([
@@ -459,7 +461,7 @@ describe("ATTENTION_ORDER", () => {
       "hardlinks_unavailable",
       "movies_missing",
       "albums_missing",
-      "grabs_failed",
+      "titles_got_nothing",
     ]);
   });
 });
