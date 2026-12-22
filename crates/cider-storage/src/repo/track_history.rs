@@ -144,7 +144,7 @@ pub struct HistoryLine {
     pub album_id: i64,
     pub kind: TrackHistoryKind,
     /// The release its rows name; `None` when they name a file instead (an
-    /// import, or a [`FileNote`]) or nothing.
+    /// import, an upgrade, or a [`FileNote`]) or nothing.
     pub release_title: Option<String>,
     /// The file note its rows carry, when they carry one.
     pub note: Option<FileNote>,
@@ -242,16 +242,18 @@ impl<'a> TrackHistoryRepo<'a> {
     }
 
     async fn lines(&self, scope: LineScope, limit: u32) -> Result<Vec<HistoryLine>, StorageError> {
-        // An import row's release_title is the landed file's path and a file
-        // note names one file, so neither keys a line: such a line groups by
-        // album, kind, note and day.
+        // An import or upgrade row's release_title is the landed file's path and
+        // a file note names one file, so neither keys a line: such a line groups
+        // by album, kind, note and day.
         let mut builder = QueryBuilder::new(
             "SELECT album_id, kind, note, \
-                    CASE WHEN kind = ",
+                    CASE WHEN kind IN (",
         );
         builder.push_bind(TrackHistoryKind::Imported.as_str());
+        builder.push(", ");
+        builder.push_bind(TrackHistoryKind::Upgraded.as_str());
         builder.push(
-            " OR note IS NOT NULL THEN NULL ELSE release_title END AS release_name, \
+            ") OR note IS NOT NULL THEN NULL ELSE release_title END AS release_name, \
                     date(created_at, 'unixepoch') AS day, \
                     COUNT(DISTINCT track_id) AS track_count, \
                     MAX(created_at) AS at, MAX(id) AS newest \

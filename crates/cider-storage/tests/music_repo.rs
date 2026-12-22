@@ -5218,6 +5218,38 @@ async fn an_import_line_counts_every_track_imported_that_day_whatever_its_path()
 }
 
 #[tokio::test]
+async fn an_albums_upgrade_line_counts_every_track_upgraded_that_day_whatever_its_path() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Upgrades").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    for (secs, track) in (20 * DAY..).zip(&tracks) {
+        history_row(
+            &storage,
+            *track,
+            TrackHistoryKind::Upgraded,
+            Some(&format!("/music/Upgrades/Album (2012)/{track}.flac")),
+            secs,
+        )
+        .await;
+    }
+
+    assert_eq!(
+        vec![line(
+            album,
+            TrackHistoryKind::Upgraded,
+            None,
+            3,
+            20 * DAY + 2,
+        )],
+        storage
+            .track_history()
+            .lines_by_album(album, 20)
+            .await
+            .expect("lines"),
+    );
+}
+
+#[tokio::test]
 async fn history_lines_are_newest_first_and_capped() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let artist = seed_artist(&storage, ARTIST_MB, "Capped").await;
