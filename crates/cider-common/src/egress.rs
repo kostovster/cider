@@ -6,6 +6,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use url::Host;
+
 /// The range an outbound address falls in. The ranges are disjoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddressClass {
@@ -28,6 +30,24 @@ impl AddressClass {
         match judged_address(ip) {
             IpAddr::V4(v4) => Self::of_ipv4(v4),
             IpAddr::V6(v6) => Self::of_ipv6(v6),
+        }
+    }
+
+    /// The class of a URL's `host` where its text alone tells it: an IP literal,
+    /// or `localhost` and every name under it (RFC 6761), trailing dots and case
+    /// aside. `None` for any other name, whose addresses only resolving tells.
+    #[must_use]
+    pub fn of_host(host: &Host<&str>) -> Option<Self> {
+        const LOCALHOST_NAME: &str = "localhost";
+        const LOCALHOST_SUFFIX: &str = ".localhost";
+        match host {
+            Host::Ipv4(v4) => Some(Self::of(IpAddr::V4(*v4))),
+            Host::Ipv6(v6) => Some(Self::of(IpAddr::V6(*v6))),
+            Host::Domain(name) => {
+                let name = name.trim_end_matches('.').to_ascii_lowercase();
+                (name == LOCALHOST_NAME || name.ends_with(LOCALHOST_SUFFIX))
+                    .then_some(Self::Loopback)
+            }
         }
     }
 
@@ -99,6 +119,8 @@ mod tests {
     #![allow(clippy::expect_used)]
 
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use url::Url;
 
     use super::{AddressClass, ipv4_within_ipv6, judged_address};
 
@@ -174,6 +196,25 @@ mod tests {
         ] {
             let ip: IpAddr = raw.parse().expect("valid ip literal");
             assert_eq!(expected, AddressClass::of(ip), "class of {raw}");
+        }
+    }
+
+    #[test]
+    fn a_host_s_text_tells_its_class_only_for_a_literal_or_localhost() {
+        for (url, expected) in [
+            ("http://10.0.0.5:8080/", Some(AddressClass::Private)),
+            (
+                "http://[::ffff:169.254.169.254]/",
+                Some(AddressClass::LinkLocal),
+            ),
+            ("http://LocalHost../", Some(AddressClass::Loopback)),
+            ("http://api.localhost/", Some(AddressClass::Loopback)),
+            ("http://notlocalhost/", None),
+            ("http://qbittorrent:8080/", None),
+        ] {
+            let url = Url::parse(url).expect("a test URL parses");
+            let host = url.host().expect("the URL has a host");
+            assert_eq!(expected, AddressClass::of_host(&host), "{url}");
         }
     }
 

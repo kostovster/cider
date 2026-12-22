@@ -39,7 +39,7 @@ use url::Url;
 use crate::client::{
     self, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
     EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl,
-    TransferFailures, TransferOutcome,
+    TransferFailures, TransferOutcome, WrongService,
 };
 use crate::confine::{self, Entry, path_excerpt};
 use crate::finished_output::FinishedOutput;
@@ -1096,6 +1096,8 @@ impl SlskdCall {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 DownloadError::AuthFailed { reason: reason() }
             }
+            // Every slskd has the health check's page.
+            StatusCode::NOT_FOUND if matches!(self, Self::Application) => WrongService.into(),
             _ if status.is_client_error() => DownloadError::Rejected { reason: reason() },
             // The body field carries cider's words, never slskd's answer.
             _ => DownloadError::Unreachable {
@@ -2081,7 +2083,7 @@ mod test {
     use crate::client::{
         Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
         EnqueueRequest, FileSelection, NetworkSession as _, QueueItem, QueueState, ReleaseUrl,
-        TransferFailures, TransferOutcome, WantedFiles,
+        TransferFailures, TransferOutcome, WantedFiles, WrongService,
     };
     use crate::path_mapping::PathMappings;
 
@@ -3861,6 +3863,19 @@ mod test {
                 "an unreadable state is worded in cider's words: {err}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_program_without_slskd_s_page_is_the_wrong_service() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        assert!(matches!(
+            client_for(&server).health().await,
+            Err(DownloadError::Other { source }) if source.is::<WrongService>()
+        ));
     }
 
     #[tokio::test]

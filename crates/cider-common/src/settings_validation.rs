@@ -1,6 +1,6 @@
 //! Pure write-boundary validators for the per-domain settings surfaces.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::{Component, Path};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,7 +122,7 @@ impl EgressPolicy {
     /// hostname and must judge every address it resolves to.
     #[must_use]
     pub fn address_block_reason(&self, ip: IpAddr, label: &str) -> Option<String> {
-        classify_egress_address(ip, self.allow_private(), label)
+        classify_egress_class(AddressClass::of(ip), self.allow_private(), label)
             .err()
             .map(Refusal::into_reason)
     }
@@ -339,31 +339,22 @@ fn classify_egress_host(
     allow_private: bool,
     label: &str,
 ) -> Result<(), Refusal> {
-    match host {
-        Host::Domain(name) => classify_egress_domain(name, allow_private, label),
-        Host::Ipv4(addr) => classify_egress_address(IpAddr::V4(*addr), allow_private, label),
-        Host::Ipv6(addr) => classify_egress_address(IpAddr::V6(*addr), allow_private, label),
-    }
-}
-
-// `url` keeps trailing dots, and the resolver treats `localhost.` (or `localhost..`) as `localhost`, so every trailing dot is stripped before the reserved-name check; a name that is only dots is no host.
-fn classify_egress_domain(name: &str, allow_private: bool, label: &str) -> Result<(), Refusal> {
-    const LOCALHOST_NAME: &str = "localhost";
-    const LOCALHOST_SUFFIX: &str = ".localhost";
-    let lower = name.to_ascii_lowercase();
-    let name = lower.trim_end_matches('.');
-    if name.is_empty() {
+    // `url` keeps trailing dots, so a name of only dots arrives as a host.
+    if matches!(host, Host::Domain(name) if name.trim_end_matches('.').is_empty()) {
         return Err(Refusal::Always(format!("{label} has no host")));
     }
-    if name == LOCALHOST_NAME || name.ends_with(LOCALHOST_SUFFIX) {
-        return classify_egress_address(IpAddr::V4(Ipv4Addr::LOCALHOST), allow_private, label);
-    }
-    Ok(())
+    AddressClass::of_host(host).map_or(Ok(()), |class| {
+        classify_egress_class(class, allow_private, label)
+    })
 }
 
 // Loopback stays gated on `allow_private` because an indexer, download client, or Plex server legitimately runs on `127.0.0.1` here.
-fn classify_egress_address(ip: IpAddr, allow_private: bool, label: &str) -> Result<(), Refusal> {
-    match AddressClass::of(ip) {
+fn classify_egress_class(
+    class: AddressClass,
+    allow_private: bool,
+    label: &str,
+) -> Result<(), Refusal> {
+    match class {
         AddressClass::LinkLocal => Err(Refusal::Always(format!(
             "{label} host must not be a link-local or cloud-metadata address"
         ))),

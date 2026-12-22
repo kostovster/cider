@@ -31,7 +31,7 @@ use url::Url;
 
 use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, NetworkSession, QueueItem, QueueState,
+    DownloadHandle, EnqueueRequest, NetworkSession, QueueItem, QueueState, WrongService,
 };
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
 use crate::http_client;
@@ -702,6 +702,8 @@ fn map_http_error(err: HttpError) -> DownloadError {
         Some(StatusCode::UNAUTHORIZED) => DownloadError::AuthFailed {
             reason: CREDENTIALS_REFUSED.to_owned(),
         },
+        // Every call goes to the one page every NZBGet has.
+        Some(StatusCode::NOT_FOUND) => WrongService.into(),
         _ => DownloadError::of_http(err),
     }
 }
@@ -1048,7 +1050,7 @@ mod test {
             ),
             (
                 404,
-                "download client rejected request: upstream 404 Not Found: refused",
+                "download client error: another program answers at this address",
             ),
             (
                 500,

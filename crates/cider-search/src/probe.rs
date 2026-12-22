@@ -7,21 +7,26 @@
 //! adapters via their traits.
 
 use std::error::Error as StdError;
-use std::fmt::Display;
+use std::fmt::{self, Display, Formatter};
 use std::time::{Duration, Instant};
 
+use cider_common::egress::AddressClass;
 use cider_common::redact::redact_url_for_display;
 use cider_common::settings_validation::{EgressPolicy, INDEXER_URL_LABEL};
-use cider_core::{IndexerTimeout, TrackerKind};
-use cider_download::{CategoryWrites, DownloadClient, build as build_download};
+use cider_core::{DownloadClientKind, IndexerTimeout, TrackerKind};
+use cider_download::{
+    CategoryWrites, DownloadClient, DownloadError, WrongService, build as build_download,
+};
 use cider_http::cache::CacheStatus;
 use cider_http::egress;
+use cider_http::error::HttpError;
 use cider_indexers::{Indexer, IndexerError, SearchRequest, build as build_tracker};
 use cider_storage::{
     ClientVerdict, DownloadClientRecord, IndexerRecord, Judge, ProbeReport, ProbeVerdict, Prober,
     SitOutChange, SourceCause, Storage, StorageError,
 };
 use jiff::Timestamp;
+use url::{Position, Url};
 
 use crate::AdapterCache;
 use crate::orchestrator::{FailureKind, SearchContext, fanout_deadline};
@@ -344,6 +349,82 @@ fn probe_budget(
     fanout_deadline(timeout, context)
 }
 
+// Said only after a failure, and as a possibility: with a shared network the
+// address is right.
+const DOCKER_HINT: &str = " If cider runs in Docker, use the server's network address.";
+
+/// Why the client of `kind` at `url` failed, in the operator's words.
+pub fn failure_sentence(kind: DownloadClientKind, url: &str, err: &DownloadError) -> String {
+    match err {
+        DownloadError::Unreachable {
+            source: HttpError::Timeout | HttpError::Connect(_),
+        } => no_answer_sentence(kind, url),
+        DownloadError::Unreachable {
+            source: HttpError::Upstream { status, .. },
+        } if status.is_server_error() => {
+            format!(
+                "{} answered with an error ({}).",
+                ClientAddress::of(url),
+                status.as_u16()
+            )
+        }
+        DownloadError::Unreachable {
+            source: HttpError::EgressRefused(refused),
+        } => redacted_reason(refused),
+        DownloadError::AuthFailed { reason } => redacted_reason(reason),
+        DownloadError::Other { source } if source.is::<WrongService>() => {
+            let address = ClientAddress::of(url);
+            format!(
+                "{address} answers, but it is not {}.{}",
+                kind.product_name(),
+                address.hint()
+            )
+        }
+        other => redacted_reason(other),
+    }
+}
+
+fn no_answer_sentence(kind: DownloadClientKind, url: &str) -> String {
+    let address = ClientAddress::of(url);
+    format!(
+        "No answer from {address}. Is {} running there?{}",
+        kind.product_name(),
+        address.hint()
+    )
+}
+
+// A client's host and port, never the rest of its URL.
+struct ClientAddress {
+    named: String,
+    loopback: bool,
+}
+
+impl ClientAddress {
+    fn of(url: &str) -> Self {
+        Url::parse(url).map_or_else(
+            |_err| Self {
+                named: redact_url_for_display(url),
+                loopback: false,
+            },
+            |url| Self {
+                named: url[Position::BeforeHost..Position::AfterPort].to_owned(),
+                loopback: url.host().and_then(|host| AddressClass::of_host(&host))
+                    == Some(AddressClass::Loopback),
+            },
+        )
+    }
+
+    const fn hint(&self) -> &'static str {
+        if self.loopback { DOCKER_HINT } else { "" }
+    }
+}
+
+impl Display for ClientAddress {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.named)
+    }
+}
+
 /// What probing a download client found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientProbe {
@@ -405,29 +486,42 @@ pub async fn probe_download_client(
     };
     config.category_writes = writes;
     match build_download(record.kind, config) {
-        Ok(client) => probe_built_client(client.as_ref(), &record.url).await,
+        Ok(client) => probe_built_client(client.as_ref(), record).await,
         Err(err) => ClientProbe::no_answer(&err, false),
     }
 }
 
-async fn probe_built_client(client: &dyn DownloadClient, url: &str) -> ClientProbe {
+async fn probe_built_client(
+    client: &dyn DownloadClient,
+    record: &DownloadClientRecord,
+) -> ClientProbe {
     let budget = fanout_deadline(None, SearchContext::ApiRequest);
     let deadline = Instant::now() + budget;
     match within_budget(budget, client.health()).await {
         Ok(Ok(())) => ClientProbe::Answers,
         Ok(Err(err)) => {
+            tracing::debug!(
+                download_client = %record.name,
+                error = %redacted_reason(&err),
+                "a download client failed its probe"
+            );
+            let reason = failure_sentence(record.kind, &record.url, &err);
             // No error says whether the queue reads: an unreadable folder and a
             // refused login are both a refusal. So it is read.
             let left = deadline.saturating_duration_since(Instant::now());
             if matches!(within_budget(left, client.queue()).await, Ok(Ok(_items))) {
-                ClientProbe::Faulty {
-                    reason: redacted_reason(&err),
-                }
+                ClientProbe::Faulty { reason }
             } else {
-                ClientProbe::no_answer(&err, refused_locally(&err, url))
+                ClientProbe::NoAnswer {
+                    reason,
+                    refused_locally: refused_locally(&err, &record.url),
+                }
             }
         }
-        Err(timed_out) => ClientProbe::no_answer(&timed_out, false),
+        Err(_elapsed) => ClientProbe::NoAnswer {
+            reason: no_answer_sentence(record.kind, &record.url),
+            refused_locally: false,
+        },
     }
 }
 
@@ -456,6 +550,7 @@ mod test {
         ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, FormLoginCredential,
         IndexerAuth, IndexerTimeout, TrackerKind,
     };
+    use cider_download::{DownloadError, WrongService};
     use cider_http::cache::CacheStatus;
     use cider_http::egress::EgressGuard;
     use cider_http::error::HttpError;
@@ -1624,6 +1719,117 @@ mod test {
         }
     }
 
+    fn upstream(status: u16) -> DownloadError {
+        DownloadError::Unreachable {
+            source: HttpError::Upstream {
+                status: status.try_into().expect("an HTTP status"),
+                body: String::new(),
+                retry_after: None,
+                challenged: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_failed_client_is_named_by_its_address_and_program_in_one_sentence() {
+        const HOME: &str = "http://admin:secret@192.168.1.20:8080/base?apikey=k";
+        let refused = |reason: &str| DownloadError::AuthFailed {
+            reason: reason.to_owned(),
+        };
+        let connect = || DownloadError::Unreachable {
+            source: HttpError::Connect("tcp connect error".to_owned()),
+        };
+        for (kind, url, err, expected) in [
+            (
+                DownloadClientKind::Qbittorrent,
+                HOME,
+                connect(),
+                "No answer from 192.168.1.20:8080. Is qBittorrent running there?",
+            ),
+            (
+                DownloadClientKind::Soulseek,
+                "https://slskd.example/",
+                DownloadError::Unreachable {
+                    source: HttpError::Timeout,
+                },
+                "No answer from slskd.example. Is slskd running there?",
+            ),
+            (
+                DownloadClientKind::Sabnzbd,
+                "http://localhost:8080",
+                connect(),
+                "No answer from localhost:8080. Is SABnzbd running there? If cider runs in \
+                 Docker, use the server's network address.",
+            ),
+            (
+                DownloadClientKind::Nzbget,
+                "http://[::1]:6789",
+                WrongService.into(),
+                "[::1]:6789 answers, but it is not NZBGet. If cider runs in Docker, use the \
+                 server's network address.",
+            ),
+            (
+                DownloadClientKind::Qbittorrent,
+                HOME,
+                WrongService.into(),
+                "192.168.1.20:8080 answers, but it is not qBittorrent.",
+            ),
+            (
+                DownloadClientKind::Qbittorrent,
+                "http://127.0.0.1:8080",
+                upstream(502),
+                "127.0.0.1:8080 answered with an error (502).",
+            ),
+            (
+                DownloadClientKind::Nzbget,
+                HOME,
+                refused("NZBGet rejected the username or password."),
+                "NZBGet rejected the username or password.",
+            ),
+            (
+                DownloadClientKind::Qbittorrent,
+                HOME,
+                DownloadError::Rejected {
+                    reason: "too old".to_owned(),
+                },
+                "download client rejected request: too old",
+            ),
+        ] {
+            assert_eq!(expected, super::failure_sentence(kind, url, &err));
+        }
+    }
+
+    #[tokio::test]
+    async fn every_client_kind_tells_another_program_from_its_own() {
+        let other = MockServer::start().await;
+        Mock::given(matchers::any())
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&other)
+            .await;
+        let downloads = tempfile::tempdir().expect("downloads directory");
+        for kind in DownloadClientKind::ALL {
+            let record = DownloadClientRecord {
+                auth_kind: kind.auth_kinds()[0],
+                username: Some("alice".to_owned()),
+                password: Some("hunter2".to_owned()),
+                downloads_dir: Some(downloads.path().display().to_string()),
+                ..download_record(kind, &other.uri())
+            };
+            assert_eq!(
+                ClientProbe::NoAnswer {
+                    reason: format!(
+                        "{} answers, but it is not {}. If cider runs in Docker, use the server's \
+                         network address.",
+                        other.address(),
+                        kind.product_name()
+                    ),
+                    refused_locally: false,
+                },
+                probe_download_client(&record, permissive(), CategoryWrites::Never).await,
+            );
+        }
+    }
+
     // Refused in every case: with the switch off, or for good.
     const TYPED_ADDRESSES: [(&str, bool, bool); 11] = [
         ("http://192.168.1.20:8080/", false, true),
@@ -1752,7 +1958,7 @@ mod test {
                         .expect("a name is left to its resolution");
                 config.egress = guard_resolving_to(addresses);
                 let client = cider_download::build(kind, config).expect("the client builds");
-                let probe = super::probe_built_client(client.as_ref(), &record.url).await;
+                let probe = super::probe_built_client(client.as_ref(), &record).await;
                 assert_eq!(
                     expected,
                     is_local_client(&probe),

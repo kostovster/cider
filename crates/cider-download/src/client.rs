@@ -604,6 +604,20 @@ pub enum DownloadError {
     },
 }
 
+/// Another program answers at the client's address: it does not know a page
+/// every client of the kind has. Held in a [`DownloadError::Other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("another program answers at this address")]
+pub struct WrongService;
+
+impl From<WrongService> for DownloadError {
+    fn from(other: WrongService) -> Self {
+        Self::Other {
+            source: Box::new(other),
+        }
+    }
+}
+
 /// Whose fault a [`DownloadError::CopyRefused`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyFault {

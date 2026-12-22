@@ -27,7 +27,7 @@ pub use client::TransferOutcome;
 pub use client::{
     CIDER_CATEGORY, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError,
     DownloadHandle, EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState,
-    ReleaseUrl, TransferFailures, WantedFiles,
+    ReleaseUrl, TransferFailures, WantedFiles, WrongService,
 };
 pub use factory::{CategoryWrites, DownloadClientConfig, build};
 pub use finished_output::{FinishedOutput, KeptFiles, ProtectedPaths};

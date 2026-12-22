@@ -155,15 +155,16 @@ async fn note_read(
                 }
             })
         }
-        (Some(reason), _) => {
-            tracing::debug!(
-                download_client = %read.name,
-                error = %reason,
-                "a download client's queue could not be read"
-            );
+        _ => {
+            if let Err(error) = &read.outcome {
+                tracing::debug!(
+                    download_client = %read.name,
+                    error = %error,
+                    "a download client's queue could not be read"
+                );
+            }
             Ok(())
         }
-        (None, _) => Ok(()),
     };
     if let Err(err) = noted {
         tracing::warn!(

@@ -36,9 +36,9 @@ use cider_common::settings_validation::{
 };
 use cider_common::slsk::{self, SEPARATORS, SlskAddress};
 use cider_core::{
-    GrabStatus, GrabTargetKind, Health, ImdbId, IndexerTimeout, MediaType, ProfileLanguage,
-    QualityProfile, QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source,
-    SourceSignals, TrackerKind,
+    DownloadClientKind, GrabStatus, GrabTargetKind, Health, ImdbId, IndexerTimeout, MediaType,
+    ProfileLanguage, QualityProfile, QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch,
+    Source, SourceSignals, TrackerKind,
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
@@ -1568,6 +1568,8 @@ impl ClientQueues {
 pub struct ClientRead {
     pub id: i64,
     pub name: String,
+    pub kind: DownloadClientKind,
+    pub url: String,
     /// The stored verdict, `None` before the first.
     pub health: Option<Health>,
     /// Since when cider cannot read its queue, as stored, Unix seconds.
@@ -1581,7 +1583,9 @@ impl ClientRead {
     #[must_use]
     pub fn failure(&self) -> Option<String> {
         self.outcome.as_ref().err().map(|error| match error {
-            SearchServiceError::Download(source) => probe::redacted_reason(source),
+            SearchServiceError::Download(source) => {
+                probe::failure_sentence(self.kind, &self.url, source)
+            }
             other => probe::redacted_reason(other),
         })
     }
@@ -2963,6 +2967,8 @@ impl<'a> SearchService<'a> {
             queues.reads.push(ClientRead {
                 id: record.id,
                 name: record.name,
+                kind: record.kind,
+                url: record.url,
                 health: record.health,
                 unread_since: record.unread_since,
                 outcome,
@@ -14701,7 +14707,7 @@ mod test {
                 failures.as_slice(),
                 [Some(address), Some(silent), None]
                     if address.starts_with("download-client url host")
-                        && silent.starts_with("download client ")
+                        && silent.contains(" answered with an error (")
             ),
             "each read says how it went, a silent client in the words a Test uses: {failures:?}"
         );
