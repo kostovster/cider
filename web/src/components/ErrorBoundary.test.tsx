@@ -3,6 +3,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { notePageLoad, reloadIfRestarted } from "@/lib/restart";
+import { readyAnswering } from "@/test/server";
 
 function Boom(): never {
   throw new Error("render exploded");
@@ -56,6 +58,38 @@ describe("ErrorBoundary", () => {
 
     // A re-render alone repeats the failure (a stale chunk stays stale), so Reload loads the page again.
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["/admin/movies", "/request/me"])(
+    "loads %s anew by itself once cider has restarted since the page was loaded",
+    async (pathname) => {
+      readyAnswering("before", "after");
+      notePageLoad();
+
+      const { reload } = crashAt(pathname);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(/^This page stopped working\./);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    },
+  );
+
+  // The page a reload brought was loaded under the cider that answers, so a crash that comes
+  // back stands instead of reloading again and again.
+  it.each([
+    ["/admin/movies", "the same cider runs", "after"],
+    ["/request/me", "the same cider runs", "after"],
+    ["/admin/movies", "cider does not answer", 502],
+    ["/request/me", "cider does not answer", 502],
+  ])("stands at %s with its buttons while %s", async (pathname, _why, now) => {
+    readyAnswering("after", now);
+    notePageLoad();
+
+    const { reload } = crashAt(pathname);
+
+    // Asked after the crash page asked, so its own question is answered by then.
+    await expect(reloadIfRestarted()).resolves.toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
   });
 
   it.each([

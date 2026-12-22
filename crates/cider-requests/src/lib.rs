@@ -13,7 +13,7 @@ mod error;
 mod ports;
 mod service;
 
-pub use delivery::SeriesRequestDelivery;
+pub use delivery::{SeriesRequestDelivery, asks_for};
 pub use eligibility::{Eligibility, SeasonCoverage, Standing};
 pub use error::RequestError;
 pub use ports::{

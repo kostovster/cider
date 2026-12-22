@@ -24,16 +24,23 @@ import {
   formatAgo,
   formatCount,
   formatCountOf,
+  formatDayHeading,
   formatDayMonth,
   formatList,
   formatUnixDayMonth,
   MS_PER_SECOND,
+  unixToIso,
   upperFirst,
   wholePercent,
 } from "@/lib/format";
 import { searchResultWord, trackCountLabel } from "@/lib/musicMeta";
 import type { ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
-import type { MovieCardView, RequestView, SeriesBrowseDetailView } from "@/lib/requestApi";
+import type {
+  EpisodesReadyView,
+  MovieCardView,
+  RequestView,
+  SeriesBrowseDetailView,
+} from "@/lib/requestApi";
 import { unreachable } from "@/lib/utils";
 
 /** The six status tones. `off` (not monitored, disabled, not checked) draws a hollow dot. */
@@ -252,6 +259,23 @@ export function episodeChip(
     : libraryChip(episode.state);
 }
 
+const IN_CINEMAS = { tone: "upcoming", word: "In cinemas" } as const satisfies Entry;
+
+/** The chip of a movie: In cinemas while it is out there alone, else its served state's. */
+export function movieChip(
+  movie: Pick<MovieView, "state" | "only_in_cinemas_since">,
+  { progress = null }: { progress?: number | null } = {},
+): ChipStatus {
+  return movie.only_in_cinemas_since === null
+    ? libraryChip(movie.state, { progress })
+    : chip(IN_CINEMAS.tone, IN_CINEMAS.word);
+}
+
+/** Since when a movie is out in cinemas alone: "In cinemas since 18 Dec". */
+export function inCinemasSince(since: string, nowMs: number = Date.now()): string {
+  return `${IN_CINEMAS.word} since ${formatDayMonth(since, nowMs)}`;
+}
+
 /**
  * The chip of a movie held for its release: the day searching starts on the
  * upcoming tone, or "No date" while no date is known.
@@ -265,6 +289,33 @@ export function releaseDayChip(
     : chip("upcoming", formatDayMonth(gate.opens_at, nowMs));
 }
 
+/**
+ * How many episodes can be watched: "8 of 9 episodes ready", or "3 episodes ready" when that
+ * is every one that has aired.
+ */
+export function readyText({ ready, aired }: Pick<EpisodesReadyView, "ready" | "aired">): string {
+  const count = ready === aired ? "" : `${formatCount(ready)} of `;
+  return `${count}${formatCountOf(aired, EPISODES)} ready`;
+}
+
+/**
+ * When the next episode airs: "Next one Fri 25 Dec", or "Starts Fri 25 Dec" before the first;
+ * `null` while none is dated.
+ */
+export function nextEpisodeText(
+  { aired, next_airs_at: next }: Pick<EpisodesReadyView, "aired" | "next_airs_at">,
+  nowMs: number = Date.now(),
+): string | null {
+  return next === null
+    ? null
+    : `${aired > 0 ? "Next one" : "Starts"} ${formatDayHeading(new Date(next), new Date(nowMs))}`;
+}
+
+/** The chip of what can be watched of a series or a season; `null` while nothing can. */
+export function episodesReadyChip(episodes: EpisodesReadyView | null): ChipStatus | null {
+  return episodes === null || episodes.ready === 0 ? null : chip("available", readyText(episodes));
+}
+
 const PORTAL_STATE = {
   have: { tone: "available", word: "In library" },
   partial: { tone: "available", word: "In library" },
@@ -275,16 +326,20 @@ const PORTAL_STATE = {
 } as const satisfies Record<MovieCardView["state"], Entry | null>;
 
 /**
- * The chip of a portal title's served state, or `null` for a requestable title. The
+ * The chip of a portal title's served state, or `null` for a title with nothing to say. The
  * caller's own request reads You requested; `download_progress` adds the percent to
- * Downloading.
+ * Downloading; a series held in part says how much, "8 of 9 ready".
  */
 export function portalChip(
-  title: Pick<MovieCardView, "state" | "requested_by_me" | "download_progress">,
+  title: Pick<MovieCardView, "state" | "requested_by_me" | "download_progress" | "episodes">,
 ): ChipStatus | null {
   const entry = PORTAL_STATE[title.state];
   if (entry === null) {
     return null;
+  }
+  if (title.state === "partial" && title.episodes !== null) {
+    const { ready, aired } = title.episodes;
+    return chip(entry.tone, `${formatCount(ready)} of ${formatCount(aired)} ready`);
   }
   if (title.state === "requested" && title.requested_by_me) {
     return chip(entry.tone, "You requested");
@@ -298,24 +353,28 @@ export function portalChip(
  * one served `missing`, every season of which then still wants an episode.
  */
 export function closedSeriesChip(
-  series: Pick<SeriesBrowseDetailView, "state" | "requested_by_me" | "download_progress">,
+  series: Pick<
+    SeriesBrowseDetailView,
+    "state" | "requested_by_me" | "download_progress" | "episodes"
+  >,
 ): ChipStatus {
   return portalChip(series) ?? chip(PORTAL_STATE.in_library.tone, PORTAL_STATE.in_library.word);
 }
 
 /**
- * The note of a season in the portal series detail's season list, or `null` for a season
- * still open to request: Downloaded, Requested, or Coming for a season that still wants an
- * episode, on the tone of the matching title state.
+ * The note of a season in the portal series detail's season list, or `null` for a season with
+ * nothing to say: how many of its episodes are ready, Requested, or Coming for a season that
+ * still wants an episode.
  */
 export function portalSeasonChip(
   season: Pick<
     SeriesBrowseDetailView["season_states"][number],
-    "downloaded" | "requested" | "wanted"
+    "episodes" | "requested" | "wanted"
   >,
 ): ChipStatus | null {
-  if (season.downloaded) {
-    return chip(PORTAL_STATE.have.tone, "Downloaded");
+  const ready = episodesReadyChip(season.episodes);
+  if (ready !== null) {
+    return ready;
   }
   if (season.requested) {
     return chip(PORTAL_STATE.requested.tone, PORTAL_STATE.requested.word);
@@ -624,34 +683,46 @@ export type RequestCondition =
   | "not_in_library"
   | "searching"
   | "downloading"
-  | "seasons"
+  | "partly_ready"
   | "waiting_to_air"
+  | "in_cinemas"
   | "waiting_for_release"
   | "release_undated"
   | "not_released"
-  | "available";
+  | "available"
+  | "gone";
 
 /** A request's status line and the condition it reports. */
 export interface RequestLine {
   readonly status: ChipStatus;
   readonly condition: RequestCondition;
+  /** What goes under the status, muted. */
+  readonly detail: string | null;
+  /** How far the download the line reports has got, 0 to 1. */
+  readonly download: number | null;
 }
 
 function line({
   tone,
   word,
   condition,
-}: {
-  tone: StatusTone;
-  word: string;
-  condition: RequestCondition;
+  detail = null,
+  download = null,
+}: Entry & {
+  readonly condition: RequestCondition;
+  readonly detail?: string | null;
+  readonly download?: number | null;
 }): RequestLine {
-  return { status: chip(tone, word), condition };
+  return { status: chip(tone, word), condition, detail, download };
 }
 
 const SEASONS = { one: "season", many: "seasons" } as const;
 
-type Reading = Entry & { readonly sentence: string; readonly condition: RequestCondition };
+type Reading = Entry & {
+  readonly sentence: string;
+  readonly condition: RequestCondition;
+  readonly download?: number;
+};
 
 function searchingReading(
   progress: Extract<RequestProgress, { kind: "searching" }>,
@@ -724,10 +795,13 @@ function toAirReading(
   nowMs: number,
 ): Reading {
   const sentence =
-    progress.on === null
-      ? "Waiting to air, no date yet"
-      : `Waiting to air on ${formatDayMonth(progress.on, nowMs)}`;
+    nextEpisodeText({ aired: 0, next_airs_at: progress.on }, nowMs) ??
+    "Waiting to air, no date yet";
   return { tone: "upcoming", word: "Waiting", sentence, condition: "waiting_to_air" };
+}
+
+function downloadingSentence(progress: number): string {
+  return `Downloading, ${wholePercent(progress)}%`;
 }
 
 function reading({
@@ -735,7 +809,7 @@ function reading({
   year,
   nowMs,
 }: {
-  progress: Exclude<RequestProgress, { kind: "available" }>;
+  progress: Exclude<RequestProgress, { kind: "available" | "episodes" | "gone" }>;
   year: number | null | undefined;
   nowMs: number;
 }): Reading {
@@ -744,84 +818,169 @@ function reading({
       return {
         tone: "downloading",
         word: "Downloading",
-        sentence: `Downloading, ${wholePercent(progress.progress)}%`,
+        sentence: downloadingSentence(progress.progress),
         condition: "downloading",
+        download: progress.progress,
       };
     case "waiting_for_release":
       return waitingReading({ progress, year, nowMs });
+    case "in_cinemas":
+      return {
+        ...IN_CINEMAS,
+        sentence: inCinemasSince(progress.since, nowMs),
+        condition: "in_cinemas",
+      };
     case "waiting_to_air":
       return toAirReading(progress, nowMs);
     case "searching":
       return searchingReading(progress, nowMs);
-    case "seasons": {
-      const sentence = `${progress.complete} of ${formatCountOf(progress.requested, SEASONS)} complete`;
-      return progress.complete === 0
-        ? { tone: "off", word: "Searching", sentence, condition: "searching" }
-        : { tone: "downloading", word: "Partly downloaded", sentence, condition: "seasons" };
-    }
     default:
       return unreachable(progress, `Unhandled request progress: ${JSON.stringify(progress)}`);
   }
 }
 
-type RequestAudience = "operator" | "requester";
-
-const AVAILABLE_WORD = {
-  operator: "Available since",
-  requester: "In library since",
-} as const satisfies Record<RequestAudience, string>;
-
-function availableLine({
-  progress,
-  nowMs,
-  audience,
-}: {
-  progress: Extract<RequestProgress, { kind: "available" }>;
-  nowMs: number;
-  audience: RequestAudience;
-}): RequestLine {
-  const seasons =
-    progress.seasons === null || progress.seasons === 0
-      ? ""
-      : ` · ${formatCountOf(progress.seasons, SEASONS)}`;
-  return line({
-    tone: "available",
-    word: `${AVAILABLE_WORD[audience]} ${formatDayMonth(progress.since, nowMs)}${seasons}`,
-    condition: "available",
-  });
-}
-
-function progressLine({
-  progress,
-  year,
-  nowMs,
-  audience,
-}: {
-  progress: RequestProgress;
-  year: number | null | undefined;
-  nowMs: number;
-  audience: RequestAudience;
-}): RequestLine {
-  if (progress.kind === "available") {
-    return availableLine({ progress, nowMs, audience });
-  }
-  const { tone, word, sentence, condition } = reading({ progress, year, nowMs });
-  return line({ tone, word: audience === "operator" ? word : sentence, condition });
-}
+type OperatorRequest = Pick<
+  AdminRequestView,
+  "status" | "year" | "progress" | "library_id" | "decided_at"
+>;
+type OperatorProgress = NonNullable<AdminRequestView["progress"]>;
+type PortalProgress = NonNullable<RequestView["progress"]>;
 
 type RequestLineSubject =
-  | {
-      readonly audience: "operator";
-      readonly request: Pick<AdminRequestView, "status" | "year" | "progress" | "library_id">;
-    }
+  | { readonly audience: "operator"; readonly request: OperatorRequest }
   | {
       readonly audience: "requester";
       readonly request: Pick<RequestView, "status" | "year" | "progress">;
     };
 
+function sinceDay(what: "Available" | "In library", day: string, nowMs: number): string {
+  return `${what} since ${formatDayMonth(day, nowMs)}`;
+}
+
+const LOOKING = { tone: "off", condition: "searching" } as const;
+const TO_AIR = { tone: "upcoming", condition: "waiting_to_air" } as const;
+
+function readyCondition({ ready, aired }: { ready: number; aired: number }): RequestCondition {
+  return ready === aired ? "available" : "partly_ready";
+}
+
+function approvedEpisodesLine({
+  ready,
+  aired,
+  download_progress: download,
+}: Extract<OperatorProgress, { kind: "episodes" }>): RequestLine {
+  if (ready === 0) {
+    return line({ ...LOOKING, word: "Searching" });
+  }
+  if (download !== null) {
+    return line({
+      tone: "downloading",
+      word: "Downloading",
+      condition: "downloading",
+      download,
+    });
+  }
+  return ready === aired
+    ? line({ tone: "available", word: "Available", condition: "available" })
+    : line({ tone: "missing", word: "Partly downloaded", condition: "partly_ready" });
+}
+
+function completedEpisodesLine(
+  progress: Extract<OperatorProgress, { kind: "episodes" }>,
+  decidedAt: number | null | undefined,
+  nowMs: number,
+): RequestLine {
+  const { ready, aired, next_airs_at: next, complete_seasons: seasons } = progress;
+  if (ready === 0) {
+    return next === null
+      ? line({ ...LOOKING, word: "Searching" })
+      : line({ ...TO_AIR, word: "Waiting" });
+  }
+  if (ready < aired || decidedAt == null) {
+    const word = readyText(progress);
+    return line({ tone: "available", word, condition: readyCondition(progress) });
+  }
+  return line({
+    tone: "available",
+    word: `${sinceDay("Available", unixToIso(decidedAt), nowMs)} · ${formatCountOf(seasons, SEASONS)}`,
+    condition: "available",
+  });
+}
+
+function portalEpisodesLine(
+  progress: Extract<PortalProgress, { kind: "episodes" }>,
+  status: RequestView["status"],
+  nowMs: number,
+): RequestLine {
+  const { ready, download_progress: download } = progress;
+  const next = nextEpisodeText(progress, nowMs);
+  if (ready > 0) {
+    return line({
+      tone: "available",
+      word: readyText(progress),
+      condition: readyCondition(progress),
+      detail: download === null ? next : downloadingSentence(download),
+      download,
+    });
+  }
+  return status === "completed" && next !== null
+    ? line({ ...TO_AIR, word: next })
+    : line({ ...LOOKING, word: "Looking for it", detail: next });
+}
+
+const GONE = { tone: "off", word: "No longer in the library", condition: "gone" } as const;
+
+function operatorLine(
+  progress: OperatorProgress,
+  request: OperatorRequest,
+  nowMs: number,
+): RequestLine {
+  switch (progress.kind) {
+    case "available":
+      return line({
+        tone: "available",
+        word: sinceDay("Available", progress.since, nowMs),
+        condition: "available",
+      });
+    case "episodes":
+      return request.status === "completed"
+        ? completedEpisodesLine(progress, request.decided_at, nowMs)
+        : approvedEpisodesLine(progress);
+    case "gone":
+      return line(GONE);
+    default:
+      return line(reading({ progress, year: request.year, nowMs }));
+  }
+}
+
+function portalLine(
+  progress: PortalProgress,
+  request: Pick<RequestView, "status" | "year">,
+  nowMs: number,
+): RequestLine {
+  switch (progress.kind) {
+    case "available":
+      return line({
+        tone: "available",
+        word: sinceDay("In library", progress.since, nowMs),
+        condition: "available",
+      });
+    case "episodes":
+      return portalEpisodesLine(progress, request.status, nowMs);
+    case "gone":
+      return line(GONE);
+    default: {
+      const read = reading({ progress, year: request.year, nowMs });
+      return line({ ...read, word: read.sentence });
+    }
+  }
+}
+
 function unservedLine(subject: RequestLineSubject): RequestLine | null {
   if (subject.audience === "requester") {
-    return line({ tone: "upcoming", word: "Approved", condition: "approved" });
+    return subject.request.status === "completed"
+      ? null
+      : line({ tone: "upcoming", word: "Approved", condition: "approved" });
   }
   return subject.request.library_id == null
     ? line({ tone: "missing", word: "Not in library", condition: "not_in_library" })
@@ -830,24 +989,28 @@ function unservedLine(subject: RequestLineSubject): RequestLine | null {
 
 /**
  * A request's status line: by its `status` while pending or declined, else from its served
- * `progress`, a sentence for the requester and one word for the operator (Available keeps its
- * day); with none served, Approved for the requester, Not in library or `null` for the operator.
+ * `progress`, a sentence for the requester and one word for the operator (what a completed
+ * request brought reads in full); with none served, Approved or, once completed, `null` for the
+ * requester, Not in library or `null` for the operator.
  */
 export function requestLine(
   subject: RequestLineSubject,
   nowMs: number = Date.now(),
 ): RequestLine | null {
-  const { request, audience } = subject;
+  const { request } = subject;
   if (request.status === "pending") {
     return line({ tone: "upcoming", word: "Waiting for approval", condition: "pending" });
   }
   if (request.status === "declined") {
     return line({ tone: "failed", word: "Declined", condition: "declined" });
   }
-  if (request.progress == null) {
-    return unservedLine(subject);
+  if (subject.audience === "operator" && subject.request.progress != null) {
+    return operatorLine(subject.request.progress, subject.request, nowMs);
   }
-  return progressLine({ progress: request.progress, year: request.year, nowMs, audience });
+  if (subject.audience === "requester" && subject.request.progress != null) {
+    return portalLine(subject.request.progress, subject.request, nowMs);
+  }
+  return unservedLine(subject);
 }
 
 /**

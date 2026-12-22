@@ -1,6 +1,6 @@
 import type { AttentionView, HomeView, MissingSetting, SittingOutSourceView } from "@/lib/api";
 import { CAUSE_PHRASES, atTime } from "@/lib/connections";
-import { formatCount, formatCountOf, formatList } from "@/lib/format";
+import { dotJoin, formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { factChip, hardlinkChip, rootStateChip, sitOutChip, type ChipStatus } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
@@ -249,20 +249,23 @@ function hardlinksUnavailable(roots: AttentionView["hardlinks_unavailable"]): At
   ];
 }
 
+const KEEPS_SEARCHING = "cider keeps searching";
+
 function moviesWanted(missing: AttentionView["movies_missing"]): LibraryLine | null {
   if (!missing) {
     return null;
   }
-  const waiting = missing.waiting_for_release;
+  const { in_cinemas: inCinemas, waiting_for_release: notOut } = missing;
   return {
     kind: "movies_missing",
     to: ATTENTION_ROUTES.movies_missing,
     lead: `${formatCountOf(missing.count, { one: "movie", many: "movies" })} wanted`,
     rest: null,
     detail:
-      waiting === 0
-        ? "None waits for a home release"
-        : `${formatCount(waiting)} ${waiting === 1 ? "waits" : "wait"} for a home release`,
+      dotJoin([
+        inCinemas > 0 ? `${formatCount(inCinemas)} in cinemas` : null,
+        notOut > 0 ? `${formatCount(notOut)} not out yet` : null,
+      ]) || KEEPS_SEARCHING,
   };
 }
 
@@ -275,7 +278,7 @@ function albumsMissing(missing: AttentionView["albums_missing"]): LibraryLine | 
     to: ATTENTION_ROUTES.albums_missing,
     lead: `${formatCountOf(missing.count, { one: "album", many: "albums" })} missing tracks`,
     rest: null,
-    detail: "cider keeps searching",
+    detail: KEEPS_SEARCHING,
   };
 }
 

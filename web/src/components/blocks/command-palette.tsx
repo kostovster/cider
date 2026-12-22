@@ -29,7 +29,7 @@ import type {
 import { releaseYear } from "@/lib/musicMeta";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumChip, artistChip, libraryChip, seriesChip, type ChipStatus } from "@/lib/status";
+import { albumChip, artistChip, movieChip, seriesChip, type ChipStatus } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -135,7 +135,7 @@ function fromMovie(m: MovieView): LibraryHit {
     title: m.title,
     caption: caption("Movie", m.year),
     imageUrl: m.poster_url ?? null,
-    chip: libraryChip(m.state),
+    chip: movieChip(m),
   };
 }
 

@@ -14,7 +14,15 @@ import {
   type MovieBrowseDetailView,
   type SeriesBrowseDetailView,
 } from "@/lib/requestApi";
-import { closedSeriesChip, portalChip, portalSeasonChip, type ChipStatus } from "@/lib/status";
+import {
+  closedSeriesChip,
+  episodesReadyChip,
+  libraryChip,
+  nextEpisodeText,
+  portalChip,
+  portalSeasonChip,
+  type ChipStatus,
+} from "@/lib/status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -182,6 +190,35 @@ function TitleState({
   );
 }
 
+// What can be watched leads, and a download goes on under it; with nothing ready, its state.
+function SeriesState({ series, closed }: { series: SeriesBrowseDetailView; closed: boolean }) {
+  const ready = episodesReadyChip(series.episodes);
+  const status = ready ?? (closed ? closedSeriesChip(series) : portalChip(series));
+  if (status === null) {
+    return null;
+  }
+  const next = series.episodes === null ? null : nextEpisodeText(series.episodes);
+  const download = series.download_progress ?? null;
+  const bar = download === null ? null : <DownloadBar progress={download} />;
+  return (
+    <div className="mt-6 flex max-w-60 flex-col gap-2">
+      <StatusChip variant="line" status={status} className="text-body" />
+      {ready === null ? bar : null}
+      {next === null ? null : <p className="text-small text-muted-foreground">{next}</p>}
+      {ready === null || bar === null ? null : (
+        <>
+          <StatusChip
+            variant="line"
+            status={libraryChip("downloading", { progress: download })}
+            className="text-body"
+          />
+          {bar}
+        </>
+      )}
+    </div>
+  );
+}
+
 function RequestFailure({ message }: { message: string | null }) {
   return message === null ? null : (
     <p role="alert" className="mt-2 text-small text-status-failed">
@@ -291,12 +328,16 @@ function SeasonRow({
   onToggle: (number: number) => void;
 }) {
   const note = portalSeasonChip(season);
+  const next = note === null || season.episodes === null ? null : nextEpisodeText(season.episodes);
   const taken = !season.requestable;
   const text = (
     <>
       <span className="min-w-0">
         <span className="block text-body-m lg:text-body">{seasonName(season.number)}</span>
         {note ? <StatusChip variant="line" status={note} className="flex text-caption" /> : null}
+        {next === null ? null : (
+          <span className="block text-caption text-muted-foreground">{next}</span>
+        )}
       </span>
       <span className="shrink-0 text-small text-muted-foreground">
         {formatCountOf(season.episode_count, EPISODES)}
@@ -442,7 +483,7 @@ function SeasonChoiceRequest({
   );
 }
 
-// How a series can be asked for: not at all (its state shows), whole, or by season.
+// How a series can be asked for: not at all (its state stands alone), whole, or by season.
 type SeriesAsk = "state" | "whole" | "choose";
 
 function isClosed(series: SeriesBrowseDetailView): boolean {
@@ -497,7 +538,7 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
   };
 
   const requestBlock = {
-    state: <TitleState status={closedSeriesChip(series)} title={series} />,
+    state: null,
     whole: (
       <WholeSeriesRequest
         regular={regular.map((s) => s.number)}
@@ -538,6 +579,7 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
         ) : undefined
       }
     >
+      <SeriesState series={series} closed={ask === "state"} />
       {requestBlock}
     </TitlePage>
   );

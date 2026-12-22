@@ -108,6 +108,15 @@ describe("RowLine", () => {
     expect(screen.getByText("3 missing")).toHaveClass("text-status-missing");
   });
 
+  it("goes on after a status without a dot", () => {
+    const status = libraryChip("upcoming", { word: "In cinemas" });
+
+    expect(line([{ status, more: "since 18 Dec" }, "Not monitored"])).toHaveTextContent(
+      /^In cinemas since 18 Dec · Not monitored$/,
+    );
+    expect(screen.getByText("In cinemas")).toHaveClass("text-status-upcoming");
+  });
+
   it("draws nothing with nothing to say", () => {
     expect(line([null, { cut: "" }])).toBeEmptyDOMElement();
   });

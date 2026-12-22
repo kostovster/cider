@@ -159,6 +159,7 @@ export function makeMovie(overrides: Partial<MovieView> = {}): MovieView {
     id: 1,
     monitored: true,
     next_search_at: null,
+    only_in_cinemas_since: null,
     quality: null,
     quality_profile_id: 1,
     release_gate: null,
@@ -857,6 +858,14 @@ export function makeMeResponse(overrides: Partial<MeResponse> = {}): MeResponse 
   };
 }
 
+export function makeEpisodesReady(
+  ready: number,
+  aired: number,
+  nextAirsAt: string | null = null,
+): Schemas["EpisodesReadyView"] {
+  return { ready, aired, next_airs_at: nextAirsAt };
+}
+
 export function makeMovieCard(overrides: Partial<MovieCardView> = {}): MovieCardView {
   return {
     tmdb_id: 693134,
@@ -864,6 +873,7 @@ export function makeMovieCard(overrides: Partial<MovieCardView> = {}): MovieCard
     year: 2024,
     overview: "Paul Atreides unites with the Fremen.",
     poster_url: "https://img.example/dune2.jpg",
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -880,6 +890,7 @@ export function makeSeriesCard(overrides: Partial<SeriesCardView> = {}): SeriesC
     year: 2022,
     overview: "Mark leads a team whose memories are surgically divided.",
     poster_url: "https://img.example/severance.jpg",
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -903,6 +914,7 @@ export function makeMovieBrowseDetail(
     trailer_key: null,
     cast: ["Timothée Chalamet", "Zendaya"],
     certification: "PG-13",
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -928,7 +940,7 @@ export function makeSeriesBrowseDetail(
       {
         number: 1,
         episode_count: 10,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -936,7 +948,7 @@ export function makeSeriesBrowseDetail(
       {
         number: 2,
         episode_count: 10,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -948,6 +960,7 @@ export function makeSeriesBrowseDetail(
     status: "continuing",
     season_count: 2,
     episode_count: 18,
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -969,6 +982,7 @@ export function makeRequestView(overrides: Partial<RequestView> = {}): RequestVi
     season_partial: [],
     decline_reason: null,
     created_at: 1_700_000_000,
+    action: (overrides.status ?? "pending") === "pending" ? "cancel" : null,
     ...overrides,
   };
 }
@@ -1345,7 +1359,7 @@ export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
   },
   grabs_failed: { albums_failed: 74, albums_imported: 53 },
   hardlinks_unavailable: [{ root_folder_id: 3, path: "/music", clients: ["qBittorrent"] }],
-  movies_missing: { count: 12, waiting_for_release: 8 },
+  movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
   albums_missing: { count: 194 },
 };
 
@@ -2418,7 +2432,12 @@ export function makeRequestsMockup(now: Date): RequestsMockup {
         title: "Andor",
         year: 2022,
         requester_id: 4,
-        progress: { kind: "seasons", complete: 1, requested: 2 },
+        progress: {
+          kind: "episodes",
+          ...makeEpisodesReady(12, 24),
+          download_progress: null,
+          complete_seasons: 1,
+        },
       }),
       approved(6, 4, {
         title: "Wild Horse Nine",
@@ -2438,7 +2457,15 @@ export function makeRequestsMockup(now: Date): RequestsMockup {
         created_at: unixDaysFrom(now, -days - 5),
         decided_at: unixDaysFrom(now, -days),
         library_id: 200 + i,
-        progress: { kind: "available", since: iso(-days), seasons },
+        progress:
+          seasons === null
+            ? { kind: "available", since: iso(-days) }
+            : {
+                kind: "episodes",
+                ...makeEpisodesReady(8 * seasons, 8 * seasons),
+                download_progress: null,
+                complete_seasons: seasons,
+              },
       }),
     ),
     declined: [
@@ -2675,8 +2702,22 @@ export function makePortalTrendingSeries(): SeriesCardView[] {
   const series = (overrides: Partial<SeriesCardView>) =>
     makeSeriesCard({ poster_url: null, requestable: false, ...overrides });
   return [
-    series({ tvdb_id: 201, tmdb_id: 301, title: "MobLand", year: 2025, state: "partial" }),
-    series({ tvdb_id: 202, tmdb_id: 302, title: "Alien: Earth", year: 2025, state: "have" }),
+    series({
+      tvdb_id: 201,
+      tmdb_id: 301,
+      title: "MobLand",
+      year: 2025,
+      state: "partial",
+      episodes: makeEpisodesReady(8, 9),
+    }),
+    series({
+      tvdb_id: 202,
+      tmdb_id: 302,
+      title: "Alien: Earth",
+      year: 2025,
+      state: "have",
+      episodes: makeEpisodesReady(8, 8),
+    }),
     series({ tvdb_id: 203, tmdb_id: 303, title: "The Altruists", year: 2026, state: "requested" }),
     series({
       tvdb_id: 204,
@@ -2702,7 +2743,14 @@ export function makePortalTrendingSeries(): SeriesCardView[] {
       state: "downloading",
       download_progress: 0.18,
     }),
-    series({ tvdb_id: 207, tmdb_id: 307, title: "Tulsa King", year: 2022, state: "have" }),
+    series({
+      tvdb_id: 207,
+      tmdb_id: 307,
+      title: "Tulsa King",
+      year: 2022,
+      state: "have",
+      episodes: makeEpisodesReady(29, 29),
+    }),
     series({ tvdb_id: 208, tmdb_id: 308, title: "Neuromancer", year: 2026, state: "requested" }),
   ];
 }
@@ -2729,7 +2777,7 @@ export function makeRookieDetail(
       {
         number: 0,
         episode_count: 4,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -2737,7 +2785,7 @@ export function makeRookieDetail(
       ...ROOKIE_EPISODES.map((episodes, index) => ({
         number: index + 1,
         episode_count: episodes,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -2781,7 +2829,7 @@ export function makePortalRequests(): RequestView[] {
       tmdb_id: 103,
       status: "completed",
       created_at: 1_761_000_000,
-      progress: { kind: "available", since: "2026-11-02T10:00:00Z", seasons: null },
+      progress: { kind: "available", since: "2026-11-02T10:00:00Z" },
     }),
     request({
       id: 15,
@@ -2792,7 +2840,7 @@ export function makePortalRequests(): RequestView[] {
       tvdb_id: 209,
       status: "completed",
       created_at: 1_760_000_000,
-      progress: { kind: "available", since: "2026-10-14T10:00:00Z", seasons: 2 },
+      progress: { kind: "episodes", ...makeEpisodesReady(16, 16), download_progress: null },
     }),
   ];
 }

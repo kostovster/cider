@@ -13,7 +13,7 @@ import {
 } from "@/lib/format";
 import { outcomeAt, qualityTierLabel, releaseDayLine, releaseLine } from "@/lib/movieMeta";
 import { searchResultWord } from "@/lib/musicMeta";
-import { libraryChip, notMonitored, releaseDayChip } from "@/lib/status";
+import { movieChip, notMonitored, releaseDayChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn, unreachable } from "@/lib/utils";
 import { XL_UP, type Layout } from "@/hooks/useLayout";
@@ -60,7 +60,9 @@ function fileLine(movie: MovieView, progress: number | undefined): string {
     case "upcoming":
       return movie.release_gate ? releaseDayLine(movie.release_gate) : "Not out yet";
     case "missing":
-      return lastSearch(movie);
+      return movie.only_in_cinemas_since === null
+        ? lastSearch(movie)
+        : `Since ${formatDayMonth(movie.only_in_cinemas_since)}`;
     case "downloading":
       return `Downloading${percent(progress)}`;
     default:
@@ -102,7 +104,7 @@ function DesktopRow({
     <TableRow className="relative">
       <TitleCell movie={movie} />
       <TableCell className={TABLE_CELL}>
-        <StatusChip status={libraryChip(movie.state, { progress: progress ?? null })} />
+        <StatusChip status={movieChip(movie, { progress: progress ?? null })} />
       </TableCell>
       <TableCell
         className={cn(
@@ -208,7 +210,6 @@ function MovieTable({
   const row = (movie: MovieView) => (
     <DesktopRow key={movie.id} movie={movie} progress={progress.get(movie.id)} added={added} />
   );
-  const groups = grouped ? groupMissing(movies) : null;
   return (
     <div className={CARD_SURFACE}>
       <Table className="table-fixed">
@@ -220,14 +221,11 @@ function MovieTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {groups === null ? (
-            movies.map(row)
-          ) : (
-            <>
-              <TableGroup title="Nothing found" movies={groups.searched} span={span} row={row} />
-              <TableGroup title="Not out yet" movies={groups.notOut} span={span} row={row} />
-            </>
-          )}
+          {grouped
+            ? groupMissing(movies).map((group) => (
+                <TableGroup key={group.title} {...group} span={span} row={row} />
+              ))
+            : movies.map(row)}
         </TableBody>
       </Table>
     </div>
@@ -242,7 +240,7 @@ function nextSearch(movie: MovieView): string {
   return movie.search_tier === "daily" ? `Searched daily · next ${at}` : `Next search ${at}`;
 }
 
-function MissingRow({ movie }: { movie: MovieView }) {
+function MissingRow({ movie, grouped }: { movie: MovieView; grouped: boolean }) {
   const search = useSearchMissing({
     kind: "movie",
     id: movie.id,
@@ -254,7 +252,8 @@ function MissingRow({ movie }: { movie: MovieView }) {
       to={titlePath("movie", movie.id)}
       thumb={movieThumb(movie)}
       title={movie.title}
-      line={[yearOf(movie), libraryChip("missing"), { cut: nextSearch(movie) }]}
+      line={[{ cut: nextSearch(movie) }]}
+      {...(grouped ? {} : { status: movieChip(movie) })}
       action={{
         label: "Search",
         icon: Search,
@@ -266,9 +265,35 @@ function MissingRow({ movie }: { movie: MovieView }) {
   );
 }
 
-function PhoneRow({ movie, progress }: { movie: MovieView; progress: number | undefined }) {
+function CinemaRow({ movie, since }: { movie: MovieView; since: string }) {
+  return (
+    <ListRow
+      to={titlePath("movie", movie.id)}
+      thumb={movieThumb(movie)}
+      title={movie.title}
+      line={[
+        { status: movieChip(movie), more: `since ${formatDayMonth(since)}` },
+        notMonitored(movie),
+      ]}
+    />
+  );
+}
+
+// Under a heading of the Missing lens, which names their state, missing rows leave it out.
+function PhoneRow({
+  movie,
+  progress,
+  grouped,
+}: {
+  movie: MovieView;
+  progress: number | undefined;
+  grouped: boolean;
+}) {
+  if (movie.only_in_cinemas_since !== null) {
+    return <CinemaRow movie={movie} since={movie.only_in_cinemas_since} />;
+  }
   if (movie.state === "missing" && movie.monitored) {
-    return <MissingRow movie={movie} />;
+    return <MissingRow movie={movie} grouped={grouped} />;
   }
   const gate = movie.state === "upcoming" ? movie.release_gate : null;
   const detail = gate
@@ -282,9 +307,7 @@ function PhoneRow({ movie, progress }: { movie: MovieView; progress: number | un
       thumb={movieThumb(movie)}
       title={movie.title}
       line={[{ cut: dotJoin([yearOf(movie), detail]) }, notMonitored(movie)]}
-      status={
-        gate ? releaseDayChip(gate) : libraryChip(movie.state, { progress: progress ?? null })
-      }
+      status={gate ? releaseDayChip(gate) : movieChip(movie, { progress: progress ?? null })}
     />
   );
 }
@@ -309,7 +332,7 @@ function PhoneGroup({
       </h2>
       <ul>
         {movies.map((movie) => (
-          <PhoneRow key={movie.id} movie={movie} progress={progress.get(movie.id)} />
+          <PhoneRow key={movie.id} movie={movie} progress={progress.get(movie.id)} grouped />
         ))}
       </ul>
     </section>
@@ -318,8 +341,8 @@ function PhoneGroup({
 
 /**
  * The movies: a table from `lg` (Movie, Status, File, Size, Added), else 72 px rows;
- * the Missing lens groups them as Nothing found and Not out yet, a missing row with
- * its next search and a Search.
+ * the Missing lens groups them as Nothing found, Waiting for a home release and Not out
+ * yet, a row of the first with its next search and a Search.
  */
 export function MovieList({
   movies,
@@ -338,18 +361,18 @@ export function MovieList({
     return <MovieTable movies={movies} sort={sort} grouped={grouped} progress={progress} />;
   }
   if (grouped) {
-    const groups = groupMissing(movies);
     return (
       <div className="-mx-4">
-        <PhoneGroup title="Nothing found" movies={groups.searched} progress={progress} />
-        <PhoneGroup title="Not out yet" movies={groups.notOut} progress={progress} />
+        {groupMissing(movies).map((group) => (
+          <PhoneGroup key={group.title} {...group} progress={progress} />
+        ))}
       </div>
     );
   }
   return (
     <ul className="-mx-4">
       {movies.map((movie) => (
-        <PhoneRow key={movie.id} movie={movie} progress={progress.get(movie.id)} />
+        <PhoneRow key={movie.id} movie={movie} progress={progress.get(movie.id)} grouped={false} />
       ))}
     </ul>
   );

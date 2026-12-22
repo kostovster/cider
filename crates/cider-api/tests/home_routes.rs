@@ -360,6 +360,42 @@ async fn seed_missing_movie(h: &Harness, path: &str) -> SeededMovie {
 }
 
 #[tokio::test]
+async fn home_counts_the_wanted_movies_in_cinemas_apart_from_those_not_out_yet() {
+    use cider_storage::NewMovie;
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let placement = Placement::on_seeded_profile(&h.storage, MediaType::Movies, "/movies").await;
+    let day = |days: i64| Timestamp::from_second(now() + days * 86_400).expect("time");
+    for (tmdb, monitored, cinema, digital) in [
+        (1, true, Some(day(-4)), None),
+        (2, true, Some(day(-30)), Some(day(20))),
+        (3, true, Some(day(30)), None),
+        (4, true, Some(day(-200)), Some(day(-100))),
+        (5, false, Some(day(-4)), None),
+    ] {
+        h.storage
+            .movies()
+            .create(&NewMovie {
+                monitored,
+                in_cinemas_at: cinema,
+                digital_release_at: digital,
+                ..test_util::new_movie(tmdb, "Movie", placement)
+            })
+            .await
+            .expect("movie");
+    }
+
+    let (_, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        json!({ "count": 4, "in_cinemas": 2, "waiting_for_release": 1 }),
+        body["attention"]["movies_missing"],
+        "the fourth is out at home and the fifth not monitored",
+    );
+}
+
+#[tokio::test]
 async fn each_attention_condition_shows_when_it_holds() {
     use cider_api::{HardlinkCheck, HardlinkVerdict};
     use cider_storage::DownloadClientHealth;
@@ -417,7 +453,7 @@ async fn each_attention_condition_shows_when_it_holds() {
     assert_eq!(
         (
             StatusCode::OK,
-            json!({ "count": 1, "waiting_for_release": 0 }),
+            json!({ "count": 1, "in_cinemas": 0, "waiting_for_release": 0 }),
             json!([{ "root_folder_id": root, "path": path, "clients": ["qBittorrent"] }]),
             json!(1),
             json!({ "failing_sources": 0, "failing_clients": 1 }),

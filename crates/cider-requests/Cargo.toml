@@ -24,6 +24,7 @@ cider-events = { path = "../cider-events", features = ["test-util"] }
 cider-http = { path = "../cider-http" }
 cider-storage = { path = "../cider-storage", features = ["test-util"] }
 cider-test-support = { path = "../cider-test-support" }
+proptest = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 reqwest = { workspace = true }

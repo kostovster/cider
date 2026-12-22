@@ -11,6 +11,20 @@ export const server = setupServer(
   http.get("/api/calendar/tokens", () => HttpResponse.json([])),
 );
 
+/** `/ready` answers each boot id or failing status in turn, then the last one for good. */
+export function readyAnswering(...answers: (string | number)[]): void {
+  let call = 0;
+  server.use(
+    http.get("/ready", () => {
+      const answer = answers[Math.min(call, answers.length - 1)];
+      call += 1;
+      return typeof answer === "number"
+        ? new HttpResponse(null, { status: answer })
+        : HttpResponse.json({ status: "ready", boot_id: answer });
+    }),
+  );
+}
+
 /** `/ready` answers the boot before the save, then refuses until `back()` is called. */
 export function holdRestart(): { back: () => void } {
   let returned = false;

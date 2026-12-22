@@ -106,7 +106,7 @@ describe("needsYou", () => {
     expect(
       rows({
         grabs_failed: { albums_failed: 74, albums_imported: 53 },
-        movies_missing: { count: 12, waiting_for_release: 8 },
+        movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
         albums_missing: { count: 194 },
       }),
     ).toEqual([]);
@@ -310,7 +310,7 @@ describe("libraryLines", () => {
         to: "/admin/movies?lens=missing",
         lead: "12 movies wanted",
         rest: null,
-        detail: "8 wait for a home release",
+        detail: "5 in cinemas · 3 not out yet",
       },
       {
         kind: "albums_missing",
@@ -330,12 +330,15 @@ describe("libraryLines", () => {
   });
 
   it.each([
-    [0, "None waits for a home release"],
-    [1, "1 waits for a home release"],
-    [12, "12 wait for a home release"],
-  ])("says how many of 12 wanted movies wait for a home release (%i)", (waiting, detail) => {
+    [5, 3, "5 in cinemas · 3 not out yet"],
+    [5, 0, "5 in cinemas"],
+    [0, 3, "3 not out yet"],
+    [0, 0, "cider keeps searching"],
+  ])("says what of 12 wanted movies cannot be found yet (%i, %i)", (inCinemas, notOut, detail) => {
     const [movies] = libraryLines(
-      homeWith({ movies_missing: { count: 12, waiting_for_release: waiting } }),
+      homeWith({
+        movies_missing: { count: 12, in_cinemas: inCinemas, waiting_for_release: notOut },
+      }),
     );
     expect(movies?.detail).toBe(detail);
   });

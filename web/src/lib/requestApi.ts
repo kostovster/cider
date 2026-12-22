@@ -9,6 +9,7 @@ export type MovieCardView = Schemas["MovieCardView"];
 export type SeriesCardView = Schemas["SeriesCardView"];
 export type MovieBrowseDetailView = Schemas["MovieBrowseDetailView"];
 export type SeriesBrowseDetailView = Schemas["SeriesBrowseDetailView"];
+export type EpisodesReadyView = Schemas["EpisodesReadyView"];
 export type RequestView = Schemas["RequestView"];
 export type CreateMovieRequest = Schemas["CreateMovieRequest"];
 export type CreateSeriesRequest = Schemas["CreateSeriesRequest"];

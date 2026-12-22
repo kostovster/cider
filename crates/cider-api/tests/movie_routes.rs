@@ -10,15 +10,17 @@ use cider_api::movie_routes::test_fake::{BAD_REFERENCE_ID, FakeMovieLibrary};
 use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, build_router};
 use cider_core::{
-    ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory, MovieHistoryKind,
-    QualityTier, TmdbId, TrackerKind,
+    GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
+    MovieHistoryKind, QualityTier, TmdbId, TrackerKind,
 };
 use cider_events::{BearerToken, BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-use cider_search::{IndexerFailureView, ReleaseSearchView};
+use cider_search::{
+    IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseSearchView,
+};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    ActivitySubject, IndexerSearchOutcome, NewMovie, NewMovieFile, SearchDial, SearchOutcomeKind,
-    SourceCause, Storage, TargetSearchOutcome,
+    ActivitySubject, GrabTarget, IndexerSearchOutcome, NewGrab, NewMovie, NewMovieFile, SearchDial,
+    SearchOutcomeKind, SourceCause, Storage, TargetSearchOutcome,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
@@ -403,6 +405,97 @@ async fn movie_detail_carries_a_library_state() {
         body["state"]
             .as_str()
             .expect("the movie detail view carries a state"),
+    );
+}
+
+#[tokio::test]
+async fn a_missing_movie_says_since_when_it_is_only_in_cinemas_and_a_held_or_downloading_one_does_not()
+ {
+    let since =
+        Timestamp::from_second(Timestamp::now().as_second() - 4 * 86_400).expect("timestamp");
+    let in_cinemas = |id: i64, tmdb: u32| Movie {
+        tmdb_id: TmdbId::try_from(tmdb).expect("tmdb"),
+        in_cinemas_at: Some(since),
+        digital_release_at: None,
+        ..movie(id)
+    };
+    let movies = [
+        in_cinemas(1, 550),
+        in_cinemas(2, 551),
+        in_cinemas(3, 552),
+        Movie {
+            tmdb_id: TmdbId::try_from(553_u32).expect("tmdb"),
+            ..movie(4)
+        },
+    ];
+    let library = Arc::new(
+        movies
+            .iter()
+            .cloned()
+            .fold(FakeMovieLibrary::default(), FakeMovieLibrary::seed_movie)
+            .seed_last_imported(2, at(3_000)),
+    );
+    let h = harness(library, Vec::new()).await;
+    store_movies_like(&h.storage, &movies).await;
+    h.storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("abc".to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: 3,
+            }),
+            ..test_util::new_grab("rid", "Fight.Club.1080p", 1_000)
+        })
+        .await
+        .expect("grab");
+    h.hub
+        .publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
+            id: "abc".to_owned(),
+            client_id: 1,
+            name: "Fight.Club.1080p".to_owned(),
+            client: "qbittorrent".to_owned(),
+            category: String::new(),
+            progress: 0.5,
+            state: QueueStateView::Downloading,
+            size_bytes: 1_000,
+            downloaded_bytes: 500,
+            speed_bytes_per_sec: 250,
+            eta_secs: None,
+            save_path: "/dl".to_owned(),
+            movie_id: None,
+            series_id: None,
+            poster_url: None,
+            album_id: None,
+            artist_id: None,
+            title: None,
+            artist: None,
+        }]));
+
+    let (_, list) = h.send("GET", "/api/movies", None).await;
+    let (_, detail) = h.send("GET", "/api/movies/1", None).await;
+
+    let fact = |view: &Value| json!([view["state"], view["only_in_cinemas_since"]]);
+    let since = rfc3339::print(since);
+    assert_eq!(
+        (
+            vec![
+                json!(["missing", since]),
+                json!(["available", null]),
+                json!(["downloading", null]),
+                json!(["missing", null]),
+            ],
+            json!(["missing", since]),
+        ),
+        (
+            list.as_array()
+                .expect("a movie list")
+                .iter()
+                .map(fact)
+                .collect(),
+            fact(&detail),
+        ),
+        "the last movie is out at home: {list}",
     );
 }
 

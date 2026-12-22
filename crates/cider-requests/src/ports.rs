@@ -110,7 +110,8 @@ pub trait RequestMetadata: Send + Sync {
 #[async_trait]
 pub trait RequestLibrary: Send + Sync {
     /// Add a movie to the library, monitored, and return the library row id it
-    /// resolves to (a new insert or the existing row for an idempotent re-add).
+    /// resolves to: a new insert, or the existing row, monitored again when it
+    /// holds no file.
     ///
     /// # Errors
     /// Returns [`LibraryError`] when the add fails.

@@ -711,6 +711,36 @@ async fn the_calendar_without_the_tv_library_lists_a_movies_two_days_and_when_it
 }
 
 #[tokio::test]
+async fn a_cinema_day_carries_since_when_the_movie_is_only_in_cinemas() {
+    let harness = harness_disabled().await;
+    seed_movie_released_tomorrow(&harness.storage).await;
+    let since = whole_second(Timestamp::now() - SignedDuration::from_hours(24 * 2));
+    set_release_dates(
+        &harness.storage,
+        Some(since),
+        whole_second(Timestamp::now() + SignedDuration::from_hours(24)),
+    )
+    .await;
+
+    let (status, body) = harness
+        .send("GET", &format!("/api/calendar?{}", calendar_window()), None)
+        .await;
+
+    assert_eq!(StatusCode::OK, status, "calendar: {body}");
+    let served = serde_json::json!(cider_common::rfc3339::print(since));
+    assert_eq!(
+        vec![served.clone(), served],
+        body.as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["movie"]["only_in_cinemas_since"].clone())
+            .collect::<Vec<_>>(),
+        "on its cinema day and on its digital day still ahead: {body}",
+    );
+    harness.close().await;
+}
+
+#[tokio::test]
 async fn the_feed_carries_a_movies_release() {
     let aired_at = Timestamp::now();
     let harness = harness(vec![seed_entry(aired_at)]).await;

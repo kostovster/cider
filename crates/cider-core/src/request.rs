@@ -61,7 +61,7 @@ impl fmt::Display for RequestTargetKind {
 /// newtypes, so a target can never carry a zero or negative id. A movie is
 /// keyed by its TMDB id; a series by its TVDB id with an optional TMDB
 /// cross-reference (mirroring [`crate::Series`], where either id may be set).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RequestTarget {
     /// A movie, identified by TMDB id.
@@ -164,7 +164,7 @@ impl fmt::Display for RequestStatus {
 /// asks for particular seasons carries this with the requested season numbers.
 /// The set is sorted and deduplicated by construction, so it serializes to a
 /// stable JSON array for the storage `season_partial` column.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SeasonPartial {
     /// The requested season numbers (0 for specials).
