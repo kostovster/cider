@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE download_clients\n                   SET name = ?2, url = ?3, auth_kind = ?4, username = ?5,\n                       password_enc = ?6, path_mappings = ?7,\n                       enabled = ?8, downloads_dir = ?9\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   kind,\n                   url,\n                   auth_kind,\n                   username AS \"username?: String\",\n                   password_enc AS \"password_enc?: Vec<u8>\",\n                   path_mappings AS \"path_mappings!: String\",\n                   enabled AS \"enabled!: bool\",\n                   created_at AS \"created_at!: i64\",\n                   downloads_dir AS \"downloads_dir?: String\",\n                   last_health_check_at AS \"last_health_check_at?: i64\",\n                   health AS \"health?: String\",\n                   last_error AS \"last_error?: String\",\n                   unread_since AS \"unread_since?: i64\"",
+  "query": "UPDATE download_clients\n                   SET name = ?2, url = ?3, auth_kind = ?4, username = ?5,\n                       password_enc = ?6, path_mappings = ?7,\n                       enabled = ?8, downloads_dir = ?9,\n                       last_health_check_at = CASE WHEN ?10 THEN NULL ELSE last_health_check_at END,\n                       health = CASE WHEN ?10 THEN NULL ELSE health END,\n                       last_error = CASE WHEN ?10 THEN NULL ELSE last_error END,\n                       unread_since = CASE WHEN ?10 THEN NULL ELSE unread_since END\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   kind,\n                   url,\n                   auth_kind,\n                   username AS \"username?: String\",\n                   password_enc AS \"password_enc?: Vec<u8>\",\n                   path_mappings AS \"path_mappings!: String\",\n                   enabled AS \"enabled!: bool\",\n                   created_at AS \"created_at!: i64\",\n                   downloads_dir AS \"downloads_dir?: String\",\n                   last_health_check_at AS \"last_health_check_at?: i64\",\n                   health AS \"health?: String\",\n                   last_error AS \"last_error?: String\",\n                   unread_since AS \"unread_since?: i64\"",
   "describe": {
     "columns": [
       {
@@ -170,7 +170,7 @@
       }
     ],
     "parameters": {
-      "Right": 9
+      "Right": 10
     },
     "nullable": [
       false,
@@ -190,5 +190,5 @@
       true
     ]
   },
-  "hash": "b631b9571eb8d8acaf39fe8fe94e382439dd1174000af3aa6496e528cfe7e5d5"
+  "hash": "34bca8ae0adc9c9e081bbb75940aae59d023816a36fa403afce929dcb594f49f"
 }

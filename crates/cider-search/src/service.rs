@@ -14317,7 +14317,7 @@ mod test {
 
         storage
             .indexers()
-            .update(indexer_id, &edit)
+            .update(indexer_id, &edit, 1_000)
             .await
             .expect("edit the indexer");
         SearchService::new(&storage, cache.clone())

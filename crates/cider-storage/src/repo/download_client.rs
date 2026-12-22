@@ -11,13 +11,14 @@ use cider_common::config::SECRET_DISPLAY;
 use cider_common::crypto::Encryptor;
 use cider_core::{DownloadClientAuthKind, DownloadClientKind, Health};
 use serde::{Deserialize, Serialize};
-use sqlx::SqliteConnection;
+use sqlx::{Executor, Sqlite, SqliteConnection};
 
 use crate::error::StorageError;
 use crate::pool::Pool;
 
 use super::grab_history;
 use super::optional_secret;
+use super::slskd::{self, SharedEdit, SlskdHalf};
 
 /// One remote (container) → local (host) download-path prefix translation, as
 /// persisted in the `path_mappings` JSON column.
@@ -303,7 +304,7 @@ impl<'a> DownloadClientRepo<'a> {
     }
 
     /// Insert a download client and return the stored row with its password
-    /// decrypted.
+    /// decrypted. Of an slskd that is its client alone, without its source.
     ///
     /// # Errors
     /// Returns [`StorageError::Crypto`] if encryption fails, or
@@ -312,30 +313,7 @@ impl<'a> DownloadClientRepo<'a> {
         &self,
         client: &NewDownloadClient,
     ) -> Result<DownloadClientRecord, StorageError> {
-        let password_enc = optional_secret::encrypt(self.encryptor, client.password.as_deref())?;
-        let path_mappings = encode_mappings(&client.path_mappings)?;
-        let row = super::with_sql!(sqlx::query_as {
-            DownloadClientRow,
-            r#"INSERT INTO download_clients
-                   (name, kind, url, auth_kind, username, password_enc,
-                    path_mappings, enabled, created_at, downloads_dir)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-               RETURNING
-                   "# + download_client_row!(),
-            client.name,
-            client.kind.as_str(),
-            client.url,
-            client.auth_kind.as_str(),
-            client.username,
-            password_enc,
-            path_mappings,
-            client.enabled,
-            client.created_at,
-            client.downloads_dir,
-        })
-        .fetch_one(self.pool.write())
-        .await?;
-        self.decrypt_row(row)
+        insert(self.pool.write(), self.encryptor, client).await
     }
 
     /// Fetch a download client by id, or `None` if absent.
@@ -353,7 +331,7 @@ impl<'a> DownloadClientRepo<'a> {
         })
         .fetch_optional(self.pool.read())
         .await?;
-        row.map(|row| self.decrypt_row(row)).transpose()
+        row.map(|row| decrypt_row(self.encryptor, row)).transpose()
     }
 
     /// List every download client, oldest first.
@@ -370,7 +348,9 @@ impl<'a> DownloadClientRepo<'a> {
         })
         .fetch_all(self.pool.read())
         .await?;
-        rows.into_iter().map(|row| self.decrypt_row(row)).collect()
+        rows.into_iter()
+            .map(|row| decrypt_row(self.encryptor, row))
+            .collect()
     }
 
     /// List every enabled download client, oldest first, whatever its stored
@@ -393,11 +373,15 @@ impl<'a> DownloadClientRepo<'a> {
     ///
     /// A `None` field leaves its column unchanged and a `Some` replaces it; a
     /// `None` password keeps the stored secret. An update that enables a
-    /// disabled client restarts the stall clock of its open grabs at `at`.
+    /// disabled client restarts the stall clock of its open grabs at `at`. A
+    /// new address or credential leaves the client with no health until cider
+    /// reads it there. An slskd's new address and key reach its indexer too.
     ///
     /// # Errors
-    /// Returns [`StorageError::Crypto`] if encryption fails, or
-    /// [`StorageError::Query`] on any query failure.
+    /// Returns [`StorageError::Crypto`] if encryption fails,
+    /// [`StorageError::MalformedData`] if a stored row is inconsistent,
+    /// [`StorageError::SlskdTaken`] if the new address is another slskd's, or
+    /// [`StorageError::Query`] on any query failure; nothing is written then.
     pub async fn update(
         &self,
         id: i64,
@@ -408,58 +392,17 @@ impl<'a> DownloadClientRepo<'a> {
         let Some(current) = row(&mut tx, id).await? else {
             return Ok(None);
         };
-        // Nothing read this client's queue while it was disabled, so its grabs'
-        // progress stamps are stale.
-        if !current.enabled && update.enabled == Some(true) {
-            grab_history::restart_waiting_for_client(&mut tx, id, at).await?;
+        if decode_kind(id, &current.kind)? == DownloadClientKind::Soulseek {
+            let edit = SharedEdit {
+                from: &current.url,
+                to: update.url.as_deref(),
+                key: update.password.as_deref(),
+            };
+            slskd::carry(&mut tx, self.encryptor, SlskdHalf::Client, edit, at).await?;
         }
-        let password_enc = match update.password.as_deref() {
-            Some(plain) => optional_secret::encrypt(self.encryptor, Some(plain))?,
-            // The stored ciphertext rides verbatim, never decrypted and re-encrypted.
-            None => current.password_enc,
-        };
-        let name = update.name.as_ref().unwrap_or(&current.name);
-        let url = update.url.as_ref().unwrap_or(&current.url);
-        let auth_kind = match update.auth_kind {
-            Some(kind) => kind.as_str(),
-            None => &current.auth_kind,
-        };
-        let username = match update.username.as_ref() {
-            Some(username) => Some(username.clone()),
-            None => current.username,
-        };
-        let path_mappings = match update.path_mappings.as_ref() {
-            Some(mappings) => encode_mappings(mappings)?,
-            None => current.path_mappings,
-        };
-        let enabled = update.enabled.unwrap_or(current.enabled);
-        let downloads_dir = match update.downloads_dir.as_ref() {
-            Some(dir) => Some(dir.clone()),
-            None => current.downloads_dir,
-        };
-        let row = super::with_sql!(sqlx::query_as {
-            DownloadClientRow,
-            r#"UPDATE download_clients
-                   SET name = ?2, url = ?3, auth_kind = ?4, username = ?5,
-                       password_enc = ?6, path_mappings = ?7,
-                       enabled = ?8, downloads_dir = ?9
-                 WHERE id = ?1
-               RETURNING
-                   "# + download_client_row!(),
-            id,
-            name,
-            url,
-            auth_kind,
-            username,
-            password_enc,
-            path_mappings,
-            enabled,
-            downloads_dir,
-        })
-        .fetch_optional(&mut *tx)
-        .await?;
+        let written = write(&mut tx, self.encryptor, id, update, at).await?;
         tx.commit().await?;
-        row.map(|row| self.decrypt_row(row)).transpose()
+        Ok(written)
     }
 
     /// Delete a download client by id, refused while any grab recorded against
@@ -564,31 +507,141 @@ impl<'a> DownloadClientRepo<'a> {
         .await?;
         Ok(0 < written.rows_affected())
     }
+}
 
-    fn decrypt_row(&self, row: DownloadClientRow) -> Result<DownloadClientRecord, StorageError> {
-        Ok(DownloadClientRecord {
-            id: row.id,
-            name: row.name,
-            kind: DownloadClientKind::parse(&row.kind)
-                .ok_or_else(|| unknown(row.id, "kind", &row.kind))?,
-            url: row.url,
-            auth_kind: DownloadClientAuthKind::parse(&row.auth_kind)
-                .ok_or_else(|| unknown(row.id, "auth_kind", &row.auth_kind))?,
-            username: row.username,
-            password: optional_secret::decrypt(self.encryptor, row.password_enc)?,
-            path_mappings: decode_mappings(&row.path_mappings)?,
-            downloads_dir: row.downloads_dir,
-            enabled: row.enabled,
-            created_at: row.created_at,
-            last_health_check_at: row.last_health_check_at,
-            health: row
-                .health
-                .map(|word| Health::parse(&word).ok_or_else(|| unknown(row.id, "health", &word)))
-                .transpose()?,
-            last_error: row.last_error,
-            unread_since: row.unread_since,
-        })
+/// Insert `client` on the caller's executor, its password encrypted.
+///
+/// # Errors
+/// Those of [`DownloadClientRepo::create`].
+pub async fn insert<'executor, E>(
+    executor: E,
+    encryptor: &Encryptor,
+    client: &NewDownloadClient,
+) -> Result<DownloadClientRecord, StorageError>
+where
+    E: Executor<'executor, Database = Sqlite>,
+{
+    let password_enc = optional_secret::encrypt(encryptor, client.password.as_deref())?;
+    let path_mappings = encode_mappings(&client.path_mappings)?;
+    let row = super::with_sql!(sqlx::query_as {
+        DownloadClientRow,
+        r#"INSERT INTO download_clients
+                   (name, kind, url, auth_kind, username, password_enc,
+                    path_mappings, enabled, created_at, downloads_dir)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+               RETURNING
+                   "# + download_client_row!(),
+        client.name,
+        client.kind.as_str(),
+        client.url,
+        client.auth_kind.as_str(),
+        client.username,
+        password_enc,
+        path_mappings,
+        client.enabled,
+        client.created_at,
+        client.downloads_dir,
+    })
+    .fetch_one(executor)
+    .await?;
+    decrypt_row(encryptor, row)
+}
+
+/// Write `update` to download client `id` alone, on the caller's transaction,
+/// with what its grabs and its health owe the change; `None` when no row has
+/// `id`.
+///
+/// # Errors
+/// Those of [`DownloadClientRepo::update`], but for an slskd's.
+pub async fn write(
+    conn: &mut SqliteConnection,
+    encryptor: &Encryptor,
+    id: i64,
+    update: &DownloadClientUpdate,
+    at: i64,
+) -> Result<Option<DownloadClientRecord>, StorageError> {
+    let Some(current) = row(conn, id).await? else {
+        return Ok(None);
+    };
+    let stored_password = current.password_enc.clone();
+    let stored = decrypt_row(encryptor, current)?;
+    let next = stored.clone().with_update(update);
+    // Nothing read this client's queue while it was disabled, so its grabs'
+    // progress stamps are stale.
+    if !stored.enabled && next.enabled {
+        grab_history::restart_waiting_for_client(conn, id, at).await?;
     }
+    // An untouched password keeps its stored ciphertext.
+    let password_enc = if stored.password == next.password {
+        stored_password
+    } else {
+        optional_secret::encrypt(encryptor, next.password.as_deref())?
+    };
+    // What was found of the client at its old address says nothing of the new.
+    let unread = stored.url != next.url
+        || stored.auth_kind != next.auth_kind
+        || stored.username != next.username
+        || stored.password != next.password;
+    let auth_kind = next.auth_kind.as_str();
+    let path_mappings = encode_mappings(&next.path_mappings)?;
+    let row = super::with_sql!(sqlx::query_as {
+        DownloadClientRow,
+        r#"UPDATE download_clients
+                   SET name = ?2, url = ?3, auth_kind = ?4, username = ?5,
+                       password_enc = ?6, path_mappings = ?7,
+                       enabled = ?8, downloads_dir = ?9,
+                       last_health_check_at = CASE WHEN ?10 THEN NULL ELSE last_health_check_at END,
+                       health = CASE WHEN ?10 THEN NULL ELSE health END,
+                       last_error = CASE WHEN ?10 THEN NULL ELSE last_error END,
+                       unread_since = CASE WHEN ?10 THEN NULL ELSE unread_since END
+                 WHERE id = ?1
+               RETURNING
+                   "# + download_client_row!(),
+        id,
+        next.name,
+        next.url,
+        auth_kind,
+        next.username,
+        password_enc,
+        path_mappings,
+        next.enabled,
+        next.downloads_dir,
+        unread,
+    })
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| decrypt_row(encryptor, row)).transpose()
+}
+
+fn decrypt_row(
+    encryptor: &Encryptor,
+    row: DownloadClientRow,
+) -> Result<DownloadClientRecord, StorageError> {
+    Ok(DownloadClientRecord {
+        id: row.id,
+        name: row.name,
+        kind: decode_kind(row.id, &row.kind)?,
+        url: row.url,
+        auth_kind: DownloadClientAuthKind::parse(&row.auth_kind)
+            .ok_or_else(|| unknown(row.id, "auth_kind", &row.auth_kind))?,
+        username: row.username,
+        password: optional_secret::decrypt(encryptor, row.password_enc)?,
+        path_mappings: decode_mappings(&row.path_mappings)?,
+        downloads_dir: row.downloads_dir,
+        enabled: row.enabled,
+        created_at: row.created_at,
+        last_health_check_at: row.last_health_check_at,
+        health: row
+            .health
+            .map(|word| Health::parse(&word).ok_or_else(|| unknown(row.id, "health", &word)))
+            .transpose()?,
+        last_error: row.last_error,
+        unread_since: row.unread_since,
+    })
+}
+
+fn decode_kind(id: i64, kind: &str) -> Result<DownloadClientKind, StorageError> {
+    DownloadClientKind::parse(kind).ok_or_else(|| unknown(id, "kind", kind))
 }
 
 fn unknown(id: i64, column: &str, value: &str) -> StorageError {
@@ -597,7 +650,6 @@ fn unknown(id: i64, column: &str, value: &str) -> StorageError {
     ))
 }
 
-// Used to preserve a password the caller did not rotate without round-tripping it through decryption.
 async fn row(
     conn: &mut SqliteConnection,
     id: i64,

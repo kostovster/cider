@@ -15,10 +15,13 @@ use cider_core::{
     AuthKind, FormLoginCredential, IndexerAuth, IndexerCategory, IndexerTimeout, TrackerKind,
 };
 
+use sqlx::{Executor, Sqlite, SqliteConnection};
+
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::repo::SitOut;
-use crate::repo::sit_out;
+use crate::repo::sit_out::{self, edit, edit::DialEdit};
+use crate::repo::slskd::{self, SharedEdit, SlskdHalf};
 
 /// A configured indexer with its auth in plaintext.
 ///
@@ -256,6 +259,7 @@ impl<'a> IndexerRepo<'a> {
     }
 
     /// Insert an indexer and return the stored row with its secret decrypted.
+    /// Of an slskd that is its source alone, without its download client.
     ///
     /// # Errors
     /// Returns [`StorageError::Crypto`] if encryption fails,
@@ -263,31 +267,7 @@ impl<'a> IndexerRepo<'a> {
     /// serialised, [`StorageError::MalformedData`] if a read-back row is
     /// inconsistent, or [`StorageError::Query`] on any query failure.
     pub async fn create(&self, indexer: &NewIndexer) -> Result<IndexerRecord, StorageError> {
-        let encoded = self.encode_auth(&indexer.auth)?;
-        let categories = encode_categories(&indexer.categories)?;
-        let timeout_secs = indexer.timeout_secs.map(encode_timeout);
-        let row = super::with_sql!(sqlx::query_as {
-            IndexerRow,
-            r#"INSERT INTO indexers
-                   (name, kind, url, auth_kind, auth_secret_enc, categories,
-                    enabled, priority, timeout_secs, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-               RETURNING
-                   "# + indexer_row!(),
-            indexer.name,
-            indexer.kind.as_str(),
-            indexer.url,
-            encoded.kind,
-            encoded.secret_enc,
-            categories,
-            indexer.enabled,
-            indexer.priority,
-            timeout_secs,
-            indexer.created_at,
-        })
-        .fetch_one(self.pool.write())
-        .await?;
-        self.decrypt_row(row)
+        insert(self.pool.write(), self.encryptor, indexer).await
     }
 
     /// Fetch an indexer by id, or `None` if absent.
@@ -306,7 +286,7 @@ impl<'a> IndexerRepo<'a> {
         })
         .fetch_optional(self.pool.read())
         .await?;
-        row.map(|row| self.decrypt_row(row)).transpose()
+        row.map(|row| decrypt_row(self.encryptor, row)).transpose()
     }
 
     /// List every indexer, lowest `priority` first then by id.
@@ -324,75 +304,50 @@ impl<'a> IndexerRepo<'a> {
         })
         .fetch_all(self.pool.read())
         .await?;
-        rows.into_iter().map(|row| self.decrypt_row(row)).collect()
+        rows.into_iter()
+            .map(|row| decrypt_row(self.encryptor, row))
+            .collect()
     }
 
-    /// Apply a partial update and return the stored row with its secret
-    /// decrypted, or `None` if no row has `id`.
+    /// Apply a partial update made at `at` (Unix seconds) and return the stored
+    /// row with its secret decrypted, or `None` if no row has `id`.
     ///
     /// PATCH semantics (see [`IndexerUpdate`]): a `None` field leaves the
-    /// column unchanged; a `Some` replaces it. A `None` `auth` keeps the
-    /// stored `auth_kind` + ciphertext verbatim. A `Some(auth)` re-encodes the discriminator + secret.
+    /// column unchanged; a `Some` replaces it. A new address, credential or
+    /// timeout may make the row's run of failures due at once. An slskd's new
+    /// address and key reach its download client too.
     ///
     /// # Errors
     /// Returns [`StorageError::Crypto`] if encryption fails,
     /// [`StorageError::Json`] if the auth or `categories` cannot be
-    /// serialised, [`StorageError::MalformedData`] if a read-back row is
-    /// inconsistent, or [`StorageError::Query`] on any query failure.
+    /// serialised, [`StorageError::MalformedData`] if a stored row is
+    /// inconsistent, [`StorageError::SlskdTaken`] if the new address is another
+    /// slskd's, or [`StorageError::Query`] on any query failure; nothing is
+    /// written then.
     pub async fn update(
         &self,
         id: i64,
         update: &IndexerUpdate,
+        at: i64,
     ) -> Result<Option<IndexerRecord>, StorageError> {
-        let Some(current) = self.row(id).await? else {
+        let mut tx = self.pool.begin_immediate().await?;
+        let Some(current) = row(&mut tx, id).await? else {
             return Ok(None);
         };
-        let (auth_kind, auth_secret_enc) = match (&update.auth, &update.form_login_merge) {
-            (Some(auth), _) => {
-                let encoded = self.encode_auth(auth)?;
-                (encoded.kind, encoded.secret_enc)
-            }
-            (None, Some(merge)) => {
-                let stored =
-                    self.decode_auth(&current.auth_kind, current.auth_secret_enc.clone())?;
-                let encoded = self.encode_auth(&merge_form_login(&stored, merge)?)?;
-                (encoded.kind, encoded.secret_enc)
-            }
-            (None, None) => (current.auth_kind, current.auth_secret_enc),
-        };
-        let name = update.name.as_ref().unwrap_or(&current.name);
-        let url = update.url.as_ref().unwrap_or(&current.url);
-        let categories = match update.categories.as_ref() {
-            Some(categories) => encode_categories(categories)?,
-            None => current.categories,
-        };
-        let enabled = update.enabled.unwrap_or(current.enabled);
-        let priority = update.priority.unwrap_or(current.priority);
-        let timeout_secs = update
-            .timeout_secs
-            .map(encode_timeout)
-            .or(current.timeout_secs);
-        let row = super::with_sql!(sqlx::query_as {
-            IndexerRow,
-            r#"UPDATE indexers
-                   SET name = ?2, url = ?3, auth_kind = ?4, auth_secret_enc = ?5,
-                       categories = ?6, enabled = ?7, priority = ?8, timeout_secs = ?9
-                 WHERE id = ?1
-               RETURNING
-                   "# + indexer_row!(),
-            id,
-            name,
-            url,
-            auth_kind,
-            auth_secret_enc,
-            categories,
-            enabled,
-            priority,
-            timeout_secs,
-        })
-        .fetch_optional(self.pool.write())
-        .await?;
-        row.map(|row| self.decrypt_row(row)).transpose()
+        if decode_kind(id, &current.kind)? == TrackerKind::Soulseek {
+            let edit = SharedEdit {
+                from: &current.url,
+                to: update.url.as_deref(),
+                key: match &update.auth {
+                    Some(IndexerAuth::ApiKey(credential)) => Some(credential.key()),
+                    _ => None,
+                },
+            };
+            slskd::carry(&mut tx, self.encryptor, SlskdHalf::Source, edit, at).await?;
+        }
+        let written = write(&mut tx, self.encryptor, id, update, at).await?;
+        tx.commit().await?;
+        Ok(written)
     }
 
     /// Delete an indexer by id.
@@ -405,75 +360,170 @@ impl<'a> IndexerRepo<'a> {
             .await?;
         Ok(())
     }
+}
 
-    // Used by [`Self::update`] to preserve auth the caller did not rotate without round-tripping it through decryption.
-    async fn row(&self, id: i64) -> Result<Option<IndexerRow>, StorageError> {
-        let row = super::with_sql!(sqlx::query_as {
-            IndexerRow,
-            r#"SELECT
+/// Insert `indexer` on the caller's executor, its secret encrypted.
+///
+/// # Errors
+/// Those of [`IndexerRepo::create`].
+pub async fn insert<'executor, E>(
+    executor: E,
+    encryptor: &Encryptor,
+    indexer: &NewIndexer,
+) -> Result<IndexerRecord, StorageError>
+where
+    E: Executor<'executor, Database = Sqlite>,
+{
+    let encoded = encode_auth(encryptor, &indexer.auth)?;
+    let categories = encode_categories(&indexer.categories)?;
+    let timeout_secs = indexer.timeout_secs.map(encode_timeout);
+    let row = super::with_sql!(sqlx::query_as {
+        IndexerRow,
+        r#"INSERT INTO indexers
+                   (name, kind, url, auth_kind, auth_secret_enc, categories,
+                    enabled, priority, timeout_secs, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+               RETURNING
+                   "# + indexer_row!(),
+        indexer.name,
+        indexer.kind.as_str(),
+        indexer.url,
+        encoded.kind,
+        encoded.secret_enc,
+        categories,
+        indexer.enabled,
+        indexer.priority,
+        timeout_secs,
+        indexer.created_at,
+    })
+    .fetch_one(executor)
+    .await?;
+    decrypt_row(encryptor, row)
+}
+
+/// Write `update` to indexer `id` alone, on the caller's transaction, with
+/// what its run of failures owes a new address, credential or timeout; `None`
+/// when no row has `id`.
+///
+/// # Errors
+/// Those of [`IndexerRepo::update`], but for an slskd's.
+pub async fn write(
+    conn: &mut SqliteConnection,
+    encryptor: &Encryptor,
+    id: i64,
+    update: &IndexerUpdate,
+    at: i64,
+) -> Result<Option<IndexerRecord>, StorageError> {
+    let Some(current) = row(conn, id).await? else {
+        return Ok(None);
+    };
+    let stored_auth = EncodedAuth {
+        kind: current.auth_kind.clone(),
+        secret_enc: current.auth_secret_enc.clone(),
+    };
+    let stored = decrypt_row(encryptor, current)?;
+    let next = stored.clone().with_update(update)?;
+    let dial = DialEdit {
+        address: stored.url != next.url || stored.auth != next.auth,
+        timeout: stored.timeout_secs != next.timeout_secs,
+    };
+    // An untouched credential keeps its stored ciphertext.
+    let encoded = if stored.auth == next.auth {
+        stored_auth
+    } else {
+        encode_auth(encryptor, &next.auth)?
+    };
+    let categories = encode_categories(&next.categories)?;
+    let timeout_secs = next.timeout_secs.map(encode_timeout);
+    edit::note(conn, id, at, dial).await?;
+    let row = super::with_sql!(sqlx::query_as {
+        IndexerRow,
+        r#"UPDATE indexers
+                   SET name = ?2, url = ?3, auth_kind = ?4, auth_secret_enc = ?5,
+                       categories = ?6, enabled = ?7, priority = ?8, timeout_secs = ?9
+                 WHERE id = ?1
+               RETURNING
+                   "# + indexer_row!(),
+        id,
+        next.name,
+        next.url,
+        encoded.kind,
+        encoded.secret_enc,
+        categories,
+        next.enabled,
+        next.priority,
+        timeout_secs,
+    })
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| decrypt_row(encryptor, row)).transpose()
+}
+
+async fn row(conn: &mut SqliteConnection, id: i64) -> Result<Option<IndexerRow>, StorageError> {
+    let row = super::with_sql!(sqlx::query_as {
+        IndexerRow,
+        r#"SELECT
                    "# + indexer_row!() + r#"
                FROM indexers WHERE id = ?1"#,
-            id,
-        })
-        .fetch_optional(self.pool.read())
-        .await?;
-        Ok(row)
-    }
+        id,
+    })
+    .fetch_optional(conn)
+    .await?;
+    Ok(row)
+}
 
-    // [`AuthKind::None`] carries no secret, so its blob is `None`; every other kind serialises the whole enum to JSON and encrypts it.
-    fn encode_auth(&self, auth: &IndexerAuth) -> Result<EncodedAuth, StorageError> {
-        let kind = auth.kind().as_str().to_owned();
-        let secret_enc = if auth.has_secret() {
-            let plain = serde_json::to_vec(auth)?;
-            Some(self.encryptor.encrypt(&plain)?)
-        } else {
-            None
-        };
-        Ok(EncodedAuth { kind, secret_enc })
-    }
+// [`AuthKind::None`] carries no secret, so its blob is `None`; every other kind serialises the whole enum to JSON and encrypts it.
+fn encode_auth(encryptor: &Encryptor, auth: &IndexerAuth) -> Result<EncodedAuth, StorageError> {
+    let kind = auth.kind().as_str().to_owned();
+    let secret_enc = if auth.has_secret() {
+        let plain = serde_json::to_vec(auth)?;
+        Some(encryptor.encrypt(&plain)?)
+    } else {
+        None
+    };
+    Ok(EncodedAuth { kind, secret_enc })
+}
 
-    // An unrecognised `auth_kind`, or a secret-bearing kind with a NULL blob, is malformed stored data.
-    fn decode_auth(
-        &self,
-        auth_kind: &str,
-        auth_secret_enc: Option<Vec<u8>>,
-    ) -> Result<IndexerAuth, StorageError> {
-        let kind = AuthKind::parse(auth_kind).ok_or_else(|| {
-            StorageError::MalformedData(format!("unknown auth_kind {auth_kind:?}"))
-        })?;
-        if kind == AuthKind::None {
-            return Ok(IndexerAuth::None);
-        }
-        let blob = auth_secret_enc.ok_or_else(|| {
-            StorageError::MalformedData(format!("auth_kind {auth_kind:?} has no secret blob"))
-        })?;
-        let plain = self.encryptor.decrypt(&blob)?;
-        Ok(serde_json::from_slice::<IndexerAuth>(&plain)?)
+// An unrecognised `auth_kind`, or a secret-bearing kind with a NULL blob, is malformed stored data.
+fn decode_auth(
+    encryptor: &Encryptor,
+    auth_kind: &str,
+    auth_secret_enc: Option<Vec<u8>>,
+) -> Result<IndexerAuth, StorageError> {
+    let kind = AuthKind::parse(auth_kind)
+        .ok_or_else(|| StorageError::MalformedData(format!("unknown auth_kind {auth_kind:?}")))?;
+    if kind == AuthKind::None {
+        return Ok(IndexerAuth::None);
     }
+    let blob = auth_secret_enc.ok_or_else(|| {
+        StorageError::MalformedData(format!("auth_kind {auth_kind:?} has no secret blob"))
+    })?;
+    let plain = encryptor.decrypt(&blob)?;
+    Ok(serde_json::from_slice::<IndexerAuth>(&plain)?)
+}
 
-    fn decrypt_row(&self, row: IndexerRow) -> Result<IndexerRecord, StorageError> {
-        Ok(IndexerRecord {
-            id: row.id,
-            name: row.name,
-            kind: decode_kind(row.id, &row.kind)?,
-            url: row.url,
-            auth: self.decode_auth(&row.auth_kind, row.auth_secret_enc)?,
-            categories: decode_categories(row.id, &row.categories)?,
-            enabled: row.enabled,
-            priority: row.priority,
-            timeout_secs: decode_timeout(row.id, row.timeout_secs)?,
-            created_at: row.created_at,
-            last_health_check_at: row.last_health_check_at,
-            sit_out: sit_out::from_columns(
-                row.sit_out_cause,
-                row.sit_out_since,
-                row.sit_out_until,
-                row.sit_out_strikes,
-                row.sit_out_detail,
-                row.sit_out_judge,
-            )?,
-        })
-    }
+fn decrypt_row(encryptor: &Encryptor, row: IndexerRow) -> Result<IndexerRecord, StorageError> {
+    Ok(IndexerRecord {
+        id: row.id,
+        name: row.name,
+        kind: decode_kind(row.id, &row.kind)?,
+        url: row.url,
+        auth: decode_auth(encryptor, &row.auth_kind, row.auth_secret_enc)?,
+        categories: decode_categories(row.id, &row.categories)?,
+        enabled: row.enabled,
+        priority: row.priority,
+        timeout_secs: decode_timeout(row.id, row.timeout_secs)?,
+        created_at: row.created_at,
+        last_health_check_at: row.last_health_check_at,
+        sit_out: sit_out::from_columns(
+            row.sit_out_cause,
+            row.sit_out_since,
+            row.sit_out_until,
+            row.sit_out_strikes,
+            row.sit_out_detail,
+            row.sit_out_judge,
+        )?,
+    })
 }
 
 fn decode_kind(id: i64, kind: &str) -> Result<TrackerKind, StorageError> {
@@ -872,6 +922,7 @@ mod test {
                     priority: Some(3),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -886,6 +937,7 @@ mod test {
                     timeout_secs: Some(timeout(12)),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -921,6 +973,7 @@ mod test {
                     priority: Some(42),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -947,6 +1000,7 @@ mod test {
                     auth: Some(rotated.clone()),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -979,6 +1033,7 @@ mod test {
                     }),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -1007,6 +1062,7 @@ mod test {
                     }),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -1035,6 +1091,7 @@ mod test {
                     }),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -1064,6 +1121,7 @@ mod test {
                     }),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await;
         assert!(
@@ -1087,6 +1145,7 @@ mod test {
                     auth: Some(IndexerAuth::None),
                     ..IndexerUpdate::default()
                 },
+                1_000,
             )
             .await
             .expect("update")
@@ -1099,7 +1158,7 @@ mod test {
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.indexers();
         let result = repo
-            .update(9_999, &IndexerUpdate::default())
+            .update(9_999, &IndexerUpdate::default(), 1_000)
             .await
             .expect("update");
         assert_eq!(None, result);
@@ -1154,7 +1213,7 @@ mod test {
 
         let unsaved = created.clone().with_update(&update).expect("with_update");
         let stored = repo
-            .update(created.id, &update)
+            .update(created.id, &update, 1_000)
             .await
             .expect("update")
             .expect("some");
@@ -1201,7 +1260,7 @@ mod test {
 
             let unsaved = created.clone().with_update(&update).expect("with_update");
             let stored = repo
-                .update(created.id, &update)
+                .update(created.id, &update, 1_000)
                 .await
                 .expect("update")
                 .expect("some");

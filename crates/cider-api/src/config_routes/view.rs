@@ -277,6 +277,10 @@ pub struct IndexerView {
     /// wait has passed.
     #[schema(required = true)]
     pub sit_out: Option<IndexerSitOutView>,
+    /// The download client at the same slskd, which a new address or key of
+    /// this indexer reaches too; `None` for any other indexer.
+    #[schema(required = true)]
+    pub download_client_id: Option<i64>,
 }
 
 impl IndexerView {
@@ -306,11 +310,13 @@ impl IndexerView {
             avg_search_ms: stats.avg_search_ms,
             last_search_at: stats.last_search_at,
             sit_out: stats.sit_out,
+            download_client_id: stats.download_client_id,
         }
     }
 }
 
-/// What cider recorded of an indexer's runs, searches and grabs.
+/// What cider recorded of an indexer's runs, searches and grabs, and the
+/// download client it shares an slskd with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexerStats {
     /// Its health as served: `unhealthy` while it sits out for a failure,
@@ -327,6 +333,8 @@ pub struct IndexerStats {
     pub last_search_at: Option<i64>,
     /// Its run of failures, while it holds.
     pub sit_out: Option<IndexerSitOutView>,
+    /// The download client at the same slskd.
+    pub download_client_id: Option<i64>,
 }
 
 /// An indexer's run of failures while the default searches leave it out.
@@ -388,6 +396,11 @@ pub struct CreateIndexerRequest {
     #[serde(default)]
     #[schema(minimum = 1, maximum = 25)]
     pub timeout_secs: Option<u32>,
+    /// Where an slskd puts finished downloads, for a `soulseek` indexer alone:
+    /// it is added as a download client too. Required unless a download client
+    /// has the same address.
+    #[serde(default)]
+    pub downloads_dir: Option<String>,
 }
 
 /// Body of `POST /api/indexers/test`: indexer settings to probe without saving
@@ -526,10 +539,17 @@ pub struct DownloadClientView {
     /// can.
     #[schema(required = true)]
     pub unread_since: Option<i64>,
+    /// The indexer at the same slskd, which a new address or key of this
+    /// client reaches too; `null` for any other client.
+    #[schema(required = true)]
+    pub indexer_id: Option<i64>,
 }
 
-impl From<DownloadClientRecord> for DownloadClientView {
-    fn from(record: DownloadClientRecord) -> Self {
+impl DownloadClientView {
+    /// The view of `record`, which shares its slskd with the indexer
+    /// `indexer_id` or with none.
+    #[must_use]
+    pub fn new(record: DownloadClientRecord, indexer_id: Option<i64>) -> Self {
         Self {
             id: record.id,
             name: record.name,
@@ -550,6 +570,7 @@ impl From<DownloadClientRecord> for DownloadClientView {
             health: record.health.map(HealthView::from),
             last_error: record.last_error,
             unread_since: record.unread_since,
+            indexer_id,
         }
     }
 }

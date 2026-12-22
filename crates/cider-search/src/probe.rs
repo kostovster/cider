@@ -103,6 +103,9 @@ impl ProbeOutcome {
 const TEST_SEARCH_QUERY: &str = "test";
 const TEST_SEARCH_LIMIT: u32 = 1;
 
+const AS_A_SOURCE: &str = "As a source: ";
+const AS_A_CLIENT: &str = "As a download client: ";
+
 /// Probe `record` as `by` probes it, by the probe its run's judge names, and
 /// record the probe on its run.
 ///
@@ -444,6 +447,36 @@ async fn probe_built_client(
     }
 }
 
+/// Probe one slskd as the source and as the download client it is to be, each
+/// built afresh, never cached.
+///
+/// The client finds whatever is wrong with the address and the key, so when it
+/// cannot be read the verdict is its own. Otherwise a failure of one of the two
+/// alone names which.
+pub async fn probe_slskd(
+    source: &IndexerRecord,
+    client: &DownloadClientRecord,
+    policy: EgressPolicy,
+) -> ClientProbe {
+    let (searches, fetches) = tokio::join!(
+        probe_indexer(source, policy.clone()),
+        probe_download_client(client, policy, CategoryWrites::Never),
+    );
+    let source_fault = match searches {
+        IndexerProbe::Verdict(outcome) => outcome.reason().map(str::to_owned),
+        IndexerProbe::RateLimited { reason, .. } | IndexerProbe::Cut { reason } => Some(reason),
+    };
+    match (fetches, source_fault) {
+        (ClientProbe::Answers, Some(reason)) => ClientProbe::Faulty {
+            reason: format!("{AS_A_SOURCE}{reason}"),
+        },
+        (ClientProbe::Faulty { reason }, None) => ClientProbe::Faulty {
+            reason: format!("{AS_A_CLIENT}{reason}"),
+        },
+        (probe, _) => probe,
+    }
+}
+
 /// Whether cider reads the queue of the download client a stored record
 /// describes, probed afresh and writing nothing.
 ///
@@ -490,8 +523,8 @@ mod test {
     use crate::service;
 
     use super::{
-        CategoryWrites, ClientProbe, IndexerProbe, ProbeOutcome, Probed, StoredProbe,
-        download_client_answers, probe_download_client, probe_indexer,
+        AS_A_CLIENT, AS_A_SOURCE, CategoryWrites, ClientProbe, IndexerProbe, ProbeOutcome, Probed,
+        StoredProbe, download_client_answers, probe_download_client, probe_indexer, probe_slskd,
     };
 
     // Every probe fixture below is a wiremock server on `127.0.0.1`, which the fail-closed default policy refuses — these tests exercise the probe, not the guard, so they carry the operator's opt-in explicitly.
@@ -1295,7 +1328,7 @@ mod test {
         };
         storage
             .indexers()
-            .update(id, &enabled(false))
+            .update(id, &enabled(false), 1_000)
             .await
             .expect("disable");
 
@@ -1531,6 +1564,37 @@ mod test {
             probe_download_client(&record, permissive(), CategoryWrites::Never).await,
             "the /test verdict names the state of an slskd whose queue still reads"
         );
+    }
+
+    #[tokio::test]
+    async fn a_probe_of_both_halves_of_an_slskd_names_the_one_that_failed_alone() {
+        let up = slskd_reading("Connected, LoggedIn", no_transfers()).await;
+        let off = slskd_reading("Disconnecting", no_transfers()).await;
+        let folder = tempfile::tempdir().expect("downloads directory");
+        let readable = folder.path().display().to_string();
+        let gone = folder.path().join("gone").display().to_string();
+        let mut seen = Vec::new();
+        for (source, client, downloads) in [
+            (&up, &up, &readable),
+            (&off, &up, &readable),
+            (&up, &up, &gone),
+            (&off, &off, &readable),
+        ] {
+            let probe = probe_slskd(
+                &indexer_record(TrackerKind::Soulseek, &source.uri()),
+                &slskd_record(&client.uri(), downloads),
+                permissive(),
+            )
+            .await;
+            seen.push(match probe {
+                ClientProbe::Answers => "answers",
+                ClientProbe::Faulty { reason } if reason.starts_with(AS_A_SOURCE) => "source",
+                ClientProbe::Faulty { reason } if reason.starts_with(AS_A_CLIENT) => "client",
+                ClientProbe::Faulty { .. } => "both",
+                ClientProbe::NoAnswer { .. } => "no answer",
+            });
+        }
+        assert_eq!(vec!["answers", "source", "client", "both"], seen);
     }
 
     #[tokio::test]

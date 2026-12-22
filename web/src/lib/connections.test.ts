@@ -51,6 +51,7 @@ const CLIENT: DownloadClientView = {
   path_mappings: [],
   created_at: 1,
   unread_since: null,
+  indexer_id: null,
 };
 
 describe("hostOf", () => {

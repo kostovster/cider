@@ -90,6 +90,8 @@ pub mod series;
 pub mod session;
 pub mod setup_settings;
 mod sit_out;
+#[cfg(feature = "crypto")]
+mod slskd;
 pub mod soulseek_expectation;
 #[cfg(feature = "crypto")]
 pub mod subscriber;
@@ -213,9 +215,11 @@ pub use series::{
 pub use session::{NewSession, SessionRecord, SessionRepo};
 pub use setup_settings::{SetupSettings, SetupSettingsRepo};
 pub use sit_out::{
-    DialEdit, Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange,
-    SitOutDetail, SitOutNote, SitOutRepo, SourceCause,
+    Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange, SitOutDetail,
+    SitOutNote, SitOutRepo, SourceCause,
 };
+#[cfg(feature = "crypto")]
+pub use slskd::{SlskdAddresses, SlskdHalf, SlskdRepo};
 pub use soulseek_expectation::SoulseekExpectationRepo;
 #[cfg(feature = "crypto")]
 pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, SubscriberUpdate};

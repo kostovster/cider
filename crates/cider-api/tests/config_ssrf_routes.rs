@@ -1099,6 +1099,7 @@ async fn each_indexer_serves_its_imported_grabs_and_how_long_it_takes_to_answer(
                 name: Some("TPB".to_owned()),
                 ..IndexerUpdate::default()
             },
+            base,
         )
         .await
         .expect("the indexer is renamed");

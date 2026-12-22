@@ -20,6 +20,7 @@ import type {
   UserView,
   WebhooksSettingsView,
 } from "@/lib/api";
+import { isSoulseek } from "@/lib/connections";
 import {
   EMPTY_ROOT_FOLDER,
   HOME_MOCKUP_ATTENTION,
@@ -108,6 +109,7 @@ function client(
     created_at: ADDED,
     health: "healthy",
     unread_since: null,
+    indexer_id: null,
     ...use,
   };
 }
@@ -373,8 +375,11 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
       }),
       indexer(4, "slskd", "soulseek", "healthy", {
         url: "http://127.0.0.1:5030",
+        auth_kind: "api_key",
+        has_secret: true,
         imported_count: 942,
         last_search_at: nowSecs - 3 * 60,
+        download_client_id: 2,
       }),
     ],
     clients: [
@@ -385,6 +390,7 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
       }),
       client(2, "slskd", "soulseek", "http://127.0.0.1:5030", {
         downloads_dir: "/library/soulseek",
+        indexer_id: 4,
       }),
     ],
     blocklist: makeBlocklistMockup(now),
@@ -443,6 +449,15 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
     security: { api_key_pepper: { present: true, source: "loaded" } },
     version: "0.48.2",
     sessions: makeSessionsMockup(now),
+  };
+}
+
+/** The mockup before its slskd was added: neither the source nor the download client. */
+export function withoutSlskd(mockup: SettingsMockup): SettingsMockup {
+  return {
+    ...mockup,
+    indexers: mockup.indexers.filter((indexer) => !isSoulseek(indexer)),
+    clients: mockup.clients.filter((client) => !isSoulseek(client)),
   };
 }
 

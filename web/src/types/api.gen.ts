@@ -847,7 +847,11 @@ export interface paths {
         /** `GET /api/download-clients` — list every configured client. */
         get: operations["list_download_clients"];
         put?: never;
-        /** `POST /api/download-clients` — create a client; returns the stored view. */
+        /**
+         * `POST /api/download-clients` — create a client; returns the stored view.
+         * @description A `soulseek` one is created with the indexer of the same slskd, unless one
+         *     has its address already.
+         */
         post: operations["create_download_client"];
         delete?: never;
         options?: never;
@@ -867,9 +871,10 @@ export interface paths {
         /**
          * `POST /api/download-clients/test` — probe download-client settings before
          *     they are saved.
-         * @description Probes a whole new client, or unsaved changes applied over a stored one.
-         *     The settings pass the same checks a save runs, and nothing is persisted:
-         *     not the settings, not the probe's health, and nothing on the client.
+         * @description Probes a whole new client, or unsaved changes applied over a stored one; a
+         *     new slskd as the source it is added as too. The settings pass the same
+         *     checks a save runs, and nothing is persisted: not the settings, not the
+         *     probe's health, and nothing on the client.
          */
         post: operations["test_unsaved_download_client"];
         delete?: never;
@@ -892,7 +897,11 @@ export interface paths {
         delete: operations["delete_download_client"];
         options?: never;
         head?: never;
-        /** `PATCH /api/download-clients/{id}` — partial update; returns the view. */
+        /**
+         * `PATCH /api/download-clients/{id}` — partial update; returns the view.
+         * @description A `soulseek` one's new address and key reach the indexer of the same slskd
+         *     too.
+         */
         patch: operations["update_download_client"];
         trace?: never;
     };
@@ -1081,7 +1090,11 @@ export interface paths {
         /** `GET /api/indexers` — list every configured indexer. */
         get: operations["list_indexers"];
         put?: never;
-        /** `POST /api/indexers` — create an indexer; returns the stored view. */
+        /**
+         * `POST /api/indexers` — create an indexer; returns the stored view.
+         * @description A `soulseek` one is created with the download client of the same slskd,
+         *     unless one has its address already.
+         */
         post: operations["create_indexer"];
         delete?: never;
         options?: never;
@@ -1100,9 +1113,10 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/indexers/test` — probe indexer settings before they are saved.
-         * @description Probes a whole new indexer, or unsaved changes applied over a stored one.
-         *     The settings pass the same checks a save runs, and nothing is persisted:
-         *     not the settings, and not the probe's health.
+         * @description Probes a whole new indexer, or unsaved changes applied over a stored one; a
+         *     new slskd as the download client it is added as too. The settings pass the
+         *     same checks a save runs, and nothing is persisted: not the settings, and not
+         *     the probe's health.
          */
         post: operations["test_unsaved_indexer"];
         delete?: never;
@@ -1125,7 +1139,11 @@ export interface paths {
         delete: operations["delete_indexer"];
         options?: never;
         head?: never;
-        /** `PATCH /api/indexers/{id}` — partial update; returns the stored view. */
+        /**
+         * `PATCH /api/indexers/{id}` — partial update; returns the stored view.
+         * @description A `soulseek` one's new address and key reach the download client of the
+         *     same slskd too.
+         */
         patch: operations["update_indexer"];
         trace?: never;
     };
@@ -4358,6 +4376,12 @@ export interface components {
             auth: components["schemas"]["AuthInput"];
             /** @description Category strings this indexer is queried for. */
             categories?: string[];
+            /**
+             * @description Where an slskd puts finished downloads, for a `soulseek` indexer alone:
+             *     it is added as a download client too. Required unless a download client
+             *     has the same address.
+             */
+            downloads_dir?: string | null;
             /** @description Whether the search loop includes this indexer. */
             enabled: boolean;
             /** @description Backend discriminant. */
@@ -4570,6 +4594,12 @@ export interface components {
              * @description Surrogate primary key.
              */
             id: number;
+            /**
+             * Format: int64
+             * @description The indexer at the same slskd, which a new address or key of this
+             *     client reaches too; `null` for any other client.
+             */
+            indexer_id: number | null;
             /** @description Backend discriminant (`qbittorrent`, `soulseek`, `sabnzbd` or `nzbget`). */
             kind: string;
             /** @description Why it is unhealthy, or `None`. */
@@ -5161,6 +5191,12 @@ export interface components {
              * @description Creation time, Unix seconds.
              */
             created_at: number;
+            /**
+             * Format: int64
+             * @description The download client at the same slskd, which a new address or key of
+             *     this indexer reaches too; `None` for any other indexer.
+             */
+            download_client_id: number | null;
             /** @description Whether the search loop includes this indexer. */
             enabled: boolean;
             /** @description Whether the stored auth carries a secret. The value is never returned. */
@@ -10682,6 +10718,13 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadClientView"];
                 };
             };
+            /** @description A soulseek download client has that address already; nothing was created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     test_unsaved_download_client: {
@@ -10715,6 +10758,13 @@ export interface operations {
             };
             /** @description No such download client (`existing` mode) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another slskd has that address already; nothing was dialled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10784,6 +10834,13 @@ export interface operations {
             };
             /** @description No such download client */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another slskd has that address already; nothing was changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11163,6 +11220,13 @@ export interface operations {
                     "application/json": components["schemas"]["IndexerView"];
                 };
             };
+            /** @description A soulseek indexer has that address already; nothing was created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     test_unsaved_indexer: {
@@ -11196,6 +11260,13 @@ export interface operations {
             };
             /** @description No such indexer (`existing` mode) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another slskd has that address already; nothing was dialled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11258,6 +11329,13 @@ export interface operations {
             };
             /** @description No such indexer */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another slskd has that address already; nothing was changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
