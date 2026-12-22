@@ -15,9 +15,11 @@ import {
   apiError,
   makeAlbum,
   makeArtistPageMockup,
+  makeQueueItem,
   makeSearchMissingView as tally,
 } from "@/test/fixtures";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
+import { Where } from "@/test/where";
 import { ArtistDetail } from "@/routes/admin/ArtistDetail";
 
 const MOCKUP = makeArtistPageMockup();
@@ -34,18 +36,53 @@ function serveArtist(detail: ArtistDetailView = MOCKUP): { reads: number } {
   return counter;
 }
 
-function renderArtist(queryClient?: QueryClient) {
+// Releases cider only lists: nothing on disk, not monitored, no track list read.
+const LISTED = (
+  [
+    [400, "Ep", "Bears in Space", 2010],
+    [401, "Single", "Work", 2013],
+    [402, "Single", "Heart of the Congos", null],
+  ] as const
+).map(([id, release_type, title, year]) =>
+  makeAlbum({
+    id,
+    release_type,
+    title,
+    released_at: year === null ? null : `${year}-01-01T00:00:00Z`,
+    monitored: false,
+    state: "upcoming",
+  }),
+);
+
+function renderArtist({
+  queryClient,
+  query = "",
+}: { queryClient?: QueryClient; query?: string } = {}) {
   return renderWithProviders(
     <>
       <Routes>
         <Route path="/admin/artists/:id" element={<ArtistDetail />} />
         <Route path="/admin/artists" element={<p>Music page</p>} />
       </Routes>
+      <Where />
       <Toaster />
     </>,
-    [`/admin/artists/${MOCKUP.artist.id}`],
+    [`/admin/artists/${MOCKUP.artist.id}${query}`],
     queryClient === undefined ? {} : { queryClient },
   );
+}
+
+function address() {
+  const [search = "", how] = (screen.getByTestId("where").textContent ?? "").split(" ");
+  const params = new URLSearchParams(search);
+  return { open: params.get("open"), from: params.get("from"), how };
+}
+
+function folds(): (string | null)[][] {
+  return screen.getAllByRole("heading", { level: 3 }).map((heading) => {
+    const fold = within(heading).getByRole("button");
+    return [fold.textContent, fold.getAttribute("aria-expanded")];
+  });
 }
 
 async function loaded() {
@@ -74,34 +111,36 @@ function cards(group: string): string[][] {
 }
 
 describe("ArtistDetail header", () => {
-  it("names the artist, its releases and monitoring, and the incomplete release", async () => {
+  it("counts the releases in the library and names the incomplete one", async () => {
     stubDesktop();
     serveArtist();
     renderArtist();
 
     await loaded();
     expect(screen.getByRole("link", { name: "Music" })).toHaveAttribute("href", "/admin/artists");
-    expect(screen.getByText("8 releases · Monitored")).toBeInTheDocument();
-    const sentence = screen.getByText(/^7 of 8 complete/);
+    const sentence = screen.getByText(/^8 in your library/);
     expect(sentence).toHaveTextContent(
-      "7 of 8 complete · Take a Look Around (Remixes) is missing 1 track",
+      "8 in your library · Take a Look Around (Remixes) is missing 1 track",
     );
     expect(
       within(sentence).getByRole("link", { name: "Take a Look Around (Remixes)" }),
     ).toHaveAttribute("href", "/admin/albums/105");
   });
 
-  it("names two incomplete releases and counts more", async () => {
+  it.each([
+    [2, "Be Strong and Take a Look Around (Remixes) are missing tracks"],
+    [3, "3 releases are missing tracks"],
+  ])("names two incomplete releases and counts more: %i", async (count, clause) => {
     stubDesktop();
     const albums = MOCKUP.albums.map((album, i) =>
-      i < 2 ? { ...album, have_track_count: 0, state: "missing" as const } : album,
+      i < count - 1 ? { ...album, have_track_count: 1, state: "missing" as const } : album,
     );
     serveArtist({ ...MOCKUP, albums });
     renderArtist();
 
     await loaded();
-    expect(screen.getByText(/^7 of 8 complete/)).toHaveTextContent(
-      "7 of 8 complete · 3 releases are missing tracks",
+    expect(screen.getByText(/^8 in your library/)).toHaveTextContent(
+      `8 in your library · ${clause}`,
     );
   });
 
@@ -114,15 +153,86 @@ describe("ArtistDetail header", () => {
     renderArtist();
 
     await loaded();
-    expect(screen.getByText(/^7 of 8 complete/)).toHaveTextContent(/^7 of 8 complete$/);
+    expect(screen.getByText(/^8 in your library/)).toHaveTextContent(/^8 in your library$/);
   });
 
-  it("shows the count as a chip on the phone", async () => {
+  it("names the incomplete release under the chip on the phone", async () => {
     serveArtist();
     renderArtist();
 
     await loaded();
-    expect(screen.getByText("7 of 8 complete")).toHaveClass("text-status-missing", "rounded-full");
+    expect(screen.getByText("8 in your library")).toHaveClass(
+      "text-status-available",
+      "rounded-full",
+    );
+    expect(screen.getByText(/is missing 1 track$/)).toHaveTextContent(
+      /^Take a Look Around \(Remixes\) is missing 1 track$/,
+    );
+  });
+
+  it.each([
+    ["phone", MOCKUP.albums.slice(0, 1), "Downloading 45%"],
+    ["phone", MOCKUP.albums, "Take a Look Around (Remixes) is missing 1 track · downloading 45%"],
+    ["desktop", MOCKUP.albums.slice(0, 1), "1 in your library · downloading 45%"],
+  ])("says on the %s how far the artist's download is", async (width, albums, words) => {
+    if (width === "desktop") {
+      stubDesktop();
+    }
+    serveArtist({ ...MOCKUP, albums });
+    const sockets: { send: (data: string) => void }[] = [];
+    renderMusicInShell(`/admin/artists/${MOCKUP.artist.id}`, (client) => sockets.push(client));
+
+    await loaded();
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    const item = makeQueueItem({
+      progress: 0.45,
+      state: { kind: "downloading" },
+      artist_id: MOCKUP.artist.id,
+      album_id: 100,
+    });
+    act(() => sockets[0]?.send(JSON.stringify({ type: "queue.update", payload: [item] })));
+
+    const header = screen.getByRole("banner");
+    expect(await within(header).findByText(/ownloading 45%$/)).toHaveTextContent(words, {
+      normalizeWhitespace: true,
+    });
+  });
+
+  it("draws nothing under the chip on the phone while nothing is missing or downloading", async () => {
+    serveArtist({ ...MOCKUP, albums: MOCKUP.albums.slice(0, 2) });
+    renderArtist();
+
+    await loaded();
+    const chip = screen.getByText("2 in your library");
+    expect(chip.closest("div")?.nextElementSibling).toBeNull();
+  });
+
+  it("says with an empty ring that nothing is in the library yet", async () => {
+    serveArtist({ ...MOCKUP, albums: [LISTED[0] ?? makeAlbum()] });
+    renderArtist();
+
+    await loaded();
+    expect(screen.getByText("Nothing in your library yet")).toHaveClass("text-muted-foreground");
+  });
+
+  it("says cider adds their new albums whatever is monitored", async () => {
+    serveArtist({ ...MOCKUP, artist: { ...MOCKUP.artist, monitored: false } });
+    renderArtist();
+
+    await loaded();
+    expect(screen.getByText("cider adds their new albums")).toBeInTheDocument();
+  });
+
+  it.each([
+    [[], "cider adds nothing new by them"],
+    [["Album", "Ep"], "cider adds their new releases"],
+    [["Single"], "cider adds their new releases"],
+  ])("says what a new release brings when the profile allows %j", async (types, words) => {
+    serveArtist({ ...MOCKUP, new_release_types: types });
+    renderArtist();
+
+    await loaded();
+    expect(screen.getByText(words)).toBeInTheDocument();
   });
 
   it("draws the artist's initials where no image is served", async () => {
@@ -134,27 +244,107 @@ describe("ArtistDetail header", () => {
   });
 });
 
-describe("ArtistDetail discography", () => {
-  it("groups the releases by type, oldest first, each with its year, tracks and chip", async () => {
+describe("ArtistDetail releases", () => {
+  it("leads with the albums in the library, monitored or not", async () => {
     stubDesktop();
-    serveArtist();
+    const albums = MOCKUP.albums
+      .slice(0, 6)
+      .map((album) =>
+        album.id === 100 || album.id === 105 ? { ...album, monitored: false } : album,
+      );
+    serveArtist({ ...MOCKUP, albums });
     renderArtist();
 
     await loaded();
-    expect(sections()).toEqual(["Albums2", "EPs3", "Singles3", "About", "History"]);
-    expect(cards("Albums")).toEqual([
-      ["Be Strong", "2012 · 24 tracks", "Complete"],
+    expect(sections()).toEqual(["In your library6", "About", "History"]);
+    expect(cards("In your library")).toEqual([
       ["The Night Is Young", "2014 · 12 tracks", "Complete"],
-    ]);
-    expect(cards("Singles")).toEqual([
-      ["Take a Look Around (Remixes)", "2012 · 5 tracks", "4 of 5 tracks"],
-      ["Warm & Easy", "2012 · 5 tracks", "Complete"],
-      ["Angel (Touch Me)", "2014 · 5 tracks", "Complete"],
+      ["Be Strong", "2012 · 24 tracks", "Complete"],
+      ["Be Strong (Remixes)", "2012 · 3 tracks", "Complete"],
+      ["Take a Look Around (Remixes)", "2012 · Not monitored", "4 of 5 tracks"],
+      ["The Todd Terry Mixes", "2012 · 4 tracks", "Complete"],
+      ["Curious Nature Remixes", "2011 · 5 tracks", "Complete"],
     ]);
     expect(screen.getByRole("link", { name: /^Be Strong2012/ })).toHaveAttribute(
       "href",
       "/admin/albums/100",
     );
+  });
+
+  it("lists what is wanted after them", async () => {
+    serveArtist({
+      ...MOCKUP,
+      albums: [
+        ...MOCKUP.albums,
+        makeAlbum({ id: 300, title: "Untold", state: "upcoming", released_at: null }),
+        makeAlbum({ id: 301, title: "Expected", track_count: 9 }),
+      ],
+    });
+    renderArtist();
+
+    await loaded();
+    expect(sections()).toEqual(["In your library8", "Wanted2", "About", "History"]);
+    expect(cards("Wanted")).toEqual([
+      ["Expected", "1997", "Missing"],
+      ["Untold", "", "No track list yet"],
+    ]);
+  });
+
+  it("folds the rest into one line per type", async () => {
+    serveArtist({ ...MOCKUP, albums: [...MOCKUP.albums, ...LISTED] });
+    renderArtist();
+
+    await loaded();
+    expect(sections()).toEqual(["In your library8", "More by The 2 Bears3", "About", "History"]);
+    expect(folds()).toEqual([
+      ["EPs 1", "false"],
+      ["Singles 2", "false"],
+    ]);
+    expect(screen.queryByText("Heart of the Congos")).not.toBeInTheDocument();
+  });
+
+  it("opens a type in place and keeps it in the address", async () => {
+    const user = userEvent.setup();
+    serveArtist({ ...MOCKUP, albums: [...MOCKUP.albums, ...LISTED] });
+    renderArtist({ query: "?open=Ep,Mixtape&from=home" });
+
+    await loaded();
+    expect(folds()).toEqual([
+      ["EPs 1", "true"],
+      ["Singles 2", "false"],
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Singles 2" }));
+    expect(address()).toEqual({ open: "Ep,Single", from: "home", how: "REPLACE" });
+    expect(screen.getByRole("link", { name: /^Heart of the Congos/ })).toHaveAttribute(
+      "href",
+      "/admin/albums/402",
+    );
+
+    await user.click(screen.getByRole("button", { name: "EPs 1" }));
+    await user.click(screen.getByRole("button", { name: "Singles 2" }));
+    expect(address()).toEqual({ open: null, from: "home", how: "REPLACE" });
+    expect(screen.queryByText("Heart of the Congos")).not.toBeInTheDocument();
+  });
+
+  it("shows no track count for a release it never read", async () => {
+    serveArtist({ ...MOCKUP, albums: [...MOCKUP.albums, ...LISTED] });
+    renderArtist({ query: "?open=Ep,Single" });
+
+    await loaded();
+    expect(
+      screen
+        .getAllByRole("link", { name: /^(Bears in Space|Heart of the Congos|Work)/ })
+        .map((link) => link.textContent),
+    ).toEqual(["Bears in Space2010", "Work2013", "Heart of the CongosNo year"]);
+  });
+
+  it("titles the folded list Releases when nothing is held or wanted", async () => {
+    serveArtist({ ...MOCKUP, albums: LISTED });
+    renderArtist();
+
+    await loaded();
+    expect(sections()).toEqual(["Releases3", "About", "History"]);
   });
 
   it("lays the grid out as 160 px covers from lg and two up below it", async () => {
@@ -170,14 +360,14 @@ describe("ArtistDetail discography", () => {
     serveArtist({
       ...MOCKUP,
       albums: [
-        ...MOCKUP.albums,
-        makeAlbum({ id: 200, title: "Spoken", release_type: "Audiobook" }),
+        makeAlbum({ id: 200, title: "Spoken", release_type: "Audiobook", monitored: false }),
+        ...LISTED,
       ],
     });
     renderArtist();
 
     await loaded();
-    expect(sections()).toEqual(["Albums2", "EPs3", "Singles3", "Audiobook1", "About", "History"]);
+    expect(folds().map(([name]) => name)).toEqual(["EPs 1", "Singles 2", "Audiobook 1"]);
   });
 
   it("reads an artist with no releases as having none", async () => {
@@ -224,6 +414,7 @@ function historyLines(): string[][] {
 
 describe("ArtistDetail history", () => {
   it("lists the artist's history, a line per album, kind and day, newest first, each album a link", async () => {
+    stubDesktop();
     serveArtist();
     renderArtist();
 
@@ -255,7 +446,38 @@ describe("ArtistDetail history", () => {
     expect(release?.parentElement).toHaveClass("truncate");
   });
 
+  it("opens the album from a whole history row on the phone", async () => {
+    serveArtist();
+    renderArtist();
+
+    await loaded();
+    const list = screen.getByRole("heading", { level: 2, name: "History" }).parentElement
+      ?.nextElementSibling as HTMLElement;
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((row) => {
+          const link = within(row).getByRole("link");
+          return [link.textContent, link.getAttribute("href"), link === row.firstElementChild];
+        }),
+    ).toEqual(
+      (
+        [
+          ["Take a Look Around (Remixes)", "Imported 4 tracks", 105],
+          ["Take a Look Around (Remixes)", "Grabbed 5 tracks", 105],
+          ["Be Strong", "Imported 24 tracks", 100],
+          ["Be Strong", "Failed 24 tracks", 100],
+        ] as const
+      ).map(([album, event, id], i) => [
+        `${album} ${formatDayMonth(MOCKUP.history[i]?.at ?? "")} ${event}`,
+        `/admin/albums/${id}`,
+        true,
+      ]),
+    );
+  });
+
   it("names what a line's file notes record in words, with no file path", async () => {
+    stubDesktop();
     const at = "2026-11-18T12:00:00Z";
     const line = { album_id: 100, release_title: null, track_count: 3, at };
     serveArtist({
@@ -298,7 +520,25 @@ describe("ArtistDetail actions", () => {
     await loaded();
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Grabbed 1 missing album")).toBeInTheDocument();
+    expect(await screen.findByText(`Downloading 1 album by ${NAME}`)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["another album downloads", "downloading" as const, true, true],
+    ["nothing it watches lacks a track", "available" as const, false, false],
+  ])("draws Search missing by the artist's albums while %s", async (_, state, missing, drawn) => {
+    serveArtist({
+      ...MOCKUP,
+      artist: { ...MOCKUP.artist, state },
+      albums: MOCKUP.albums.map((album) =>
+        album.state === "missing" ? { ...album, monitored: missing } : album,
+      ),
+    });
+    renderArtist();
+
+    await loaded();
+    expect(screen.queryAllByRole("button", { name: "Search missing" })).toHaveLength(drawn ? 1 : 0);
+    expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
   });
 
   it("shows a failed Search missing under the header", async () => {
@@ -414,7 +654,7 @@ describe("ArtistDetail actions", () => {
       http.patch("/api/artists/1", () => HttpResponse.json({ ...MOCKUP.artist, monitored: false })),
     );
     const queryClient = clientHoldingHome();
-    renderArtist(queryClient);
+    renderArtist({ queryClient });
 
     await loaded();
     await user.click(screen.getByRole("button", { name: "Monitored" }));
@@ -436,7 +676,7 @@ describe("ArtistDetail actions", () => {
       }),
     );
     const queryClient = clientHoldingHome();
-    renderArtist(queryClient);
+    renderArtist({ queryClient });
 
     await loaded();
     await user.click(screen.getByRole("button", { name: "More actions" }));

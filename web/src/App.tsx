@@ -80,6 +80,10 @@ function RedirectKeepingQuery({ to }: { to: string }) {
 
 // Toasts sit bottom-centre, clear of the phone tab bar and the home indicator.
 const TOAST_OFFSET = { bottom: "var(--toast-bottom)" } as const;
+// A notice's button is a 44 px target on the phone, over sonner's own more specific 24 px.
+const TOAST_OPTIONS = {
+  classNames: { actionButton: "max-lg:h-11! max-lg:px-4! max-lg:text-small!" },
+} as const;
 
 export function App() {
   const { resolvedTheme } = useTheme();
@@ -152,6 +156,7 @@ export function App() {
         position="bottom-center"
         offset={TOAST_OFFSET}
         mobileOffset={TOAST_OFFSET}
+        toastOptions={TOAST_OPTIONS}
       />
     </>
   );

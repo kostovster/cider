@@ -1,11 +1,29 @@
 import type { SearchMissingView } from "@/lib/api";
+import { formatCountOf } from "@/lib/format";
+import { albumCountLabel } from "@/lib/musicMeta";
 import { unreachable } from "@/lib/utils";
 
-type SearchMissingKind = "movie" | "series" | "artist";
+/**
+ * What a Search missing runs over: a movie, for a file or for a better copy than the one it
+ * holds, a series' missing episodes, an artist's monitored albums, or one album. The title
+ * is what its notice names.
+ */
+export type SearchMissingTarget =
+  | {
+      readonly kind: "movie";
+      readonly id: number;
+      readonly title: string;
+      readonly seeks: "file" | "better_copy";
+    }
+  | {
+      readonly kind: "series" | "artist" | "album";
+      readonly id: number;
+      readonly title: string;
+    };
 
 /** Whether the run failed outright rather than finding nothing or running out of time. */
 export function searchMissingFailed(
-  kind: SearchMissingKind | "album",
+  kind: SearchMissingTarget["kind"],
   result: SearchMissingView,
 ): boolean {
   // A movie is one item, so any error is the whole run; a series, an artist or
@@ -16,95 +34,65 @@ export function searchMissingFailed(
     : result.errored > 0 && result.grabbed === 0 && result.unreached === 0;
 }
 
-/** The sentence that confirms a finished Search missing run, as its toast. */
-export function searchMissingMessage(kind: SearchMissingKind, result: SearchMissingView): string {
-  switch (kind) {
+/** What a finished Search missing run says, naming its title, and whether it found something. */
+export function searchNotice(
+  target: SearchMissingTarget,
+  result: SearchMissingView,
+): { readonly found: boolean; readonly text: string } {
+  const { considered, grabbed, unreached } = result;
+  const title = `“${target.title}”`;
+  if (grabbed > 0) {
+    return { found: true, text: `${foundWords(target, grabbed)}${theOthers(target, unreached)}` };
+  }
+  if (considered === 0) {
+    return {
+      found: false,
+      text:
+        unreached > 0
+          ? `${title} is searched in the background`
+          : `Nothing left to search for ${title}`,
+    };
+  }
+  if (target.kind === "movie" && target.seeks === "better_copy") {
+    return { found: false, text: `No better copy of ${title} found` };
+  }
+  const yet = unreached > 0 ? " yet" : "";
+  return {
+    found: false,
+    text: `Nothing found for ${title}${yet}${theOthers(target, unreached)}`,
+  };
+}
+
+function foundWords(target: SearchMissingTarget, grabbed: number): string {
+  const title = `“${target.title}”`;
+  switch (target.kind) {
     case "movie":
-      return movieMessage(result);
+      return target.seeks === "better_copy"
+        ? `Downloading a better copy of ${title}`
+        : `Downloading ${title}`;
     case "series":
-      return seriesMessage(result);
+      return `Downloading ${formatCountOf(grabbed, { one: "release", many: "releases" })} for ${title}`;
     case "artist":
-      return artistMessage(result);
+      return `Downloading ${albumCountLabel(grabbed)} by ${target.title}`;
+    case "album":
+      return `Downloading ${title}`;
     default:
-      return unreachable(kind, `Unknown search-missing kind: ${String(kind)}`);
+      return unreachable(target, `Unknown search target: ${String(target)}`);
   }
 }
 
-const RAN_OUT_OF_TIME = "The search ran out of time";
-
-// A search the run's time limit cut short counts as errored, and the wanted ones
-// after it as unreached.
-function ranOutOfTime(result: SearchMissingView): boolean {
-  return result.errored > 0 && result.unreached > 0;
-}
-
-function movieMessage(result: SearchMissingView): string {
-  if (result.grabbed > 0) {
-    return "Grabbed a release";
+// `unreached` counts searches, not episodes: a season pack and each episode it covers are
+// searched separately. An artist has one search per album.
+function theOthers(target: SearchMissingTarget, unreached: number): string {
+  if (unreached === 0) {
+    return "";
   }
-  if (result.unreached > 0) {
-    return "Left for the background search";
+  if (target.kind === "artist") {
+    return unreached === 1
+      ? ". The other album is searched in the background."
+      : `. The other ${albumCountLabel(unreached)} are searched in the background.`;
   }
-  if (result.considered === 0) {
-    return "Nothing to grab: already have it, or not monitored";
-  }
-  return "Searched and found no release";
-}
-
-function seriesMessage(result: SearchMissingView): string {
-  // `unreached` counts searches, not episodes: a season pack and each episode it
-  // covers are searched separately.
-  const searches = `search${result.unreached === 1 ? "" : "es"} left for the background search`;
-  const leftover = result.unreached > 0 ? `, ${result.unreached} more ${searches}` : "";
-  if (result.grabbed > 0) {
-    return `Grabbed ${result.grabbed} missing episode${result.grabbed === 1 ? "" : "s"}${leftover}`;
-  }
-  if (result.considered === 0) {
-    if (result.unreached === 0) {
-      return "Nothing missing to grab";
-    }
-    return `${result.unreached} ${searches}`;
-  }
-  if (ranOutOfTime(result)) {
-    return `${RAN_OUT_OF_TIME}${leftover}`;
-  }
-  return `Searched ${result.considered} missing episode${
-    result.considered === 1 ? "" : "s"
-  } and found no release${leftover}`;
-}
-
-function artistMessage(result: SearchMissingView): string {
-  const leftover =
-    result.unreached > 0 ? `, ${result.unreached} left for the background search` : "";
-  if (result.grabbed > 0) {
-    return `Grabbed ${result.grabbed} missing album${result.grabbed === 1 ? "" : "s"}${leftover}`;
-  }
-  if (result.considered === 0) {
-    if (result.unreached === 0) {
-      return "Nothing missing to grab";
-    }
-    return `${result.unreached} missing album${
-      result.unreached === 1 ? "" : "s"
-    } left for the background search`;
-  }
-  if (ranOutOfTime(result)) {
-    return `${RAN_OUT_OF_TIME}${leftover}`;
-  }
-  return `Searched ${result.considered} missing album${
-    result.considered === 1 ? "" : "s"
-  } and found no release${leftover}`;
-}
-
-/** The sentence that confirms one album's finished Search missing run, naming it. */
-export function albumSearchMissingMessage(title: string, result: SearchMissingView): string {
-  if (result.grabbed > 0) {
-    return `Grabbed ${title}`;
-  }
-  if (result.unreached > 0) {
-    return `${title} is left for the background search`;
-  }
-  if (result.considered === 0) {
-    return `Nothing missing to grab for ${title}`;
-  }
-  return `No release found for ${title}`;
+  return unreached === 1
+    ? ". The other search runs in the background."
+    : `. The other ${formatCountOf(unreached, { one: "search", many: "searches" })} run in the background.`;
 }

@@ -1,14 +1,25 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Disc3, Download, Ellipsis, Eye, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  Check,
+  Disc3,
+  Download,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { api, type AlbumDetailView, type AlbumRescanView } from "@/lib/api";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumStateChip, stoppedWatchingText } from "@/lib/status";
+import { albumStateChip, isMissing, stoppedWatchingText } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
@@ -21,10 +32,9 @@ import {
   HEADER_ACTION,
   HEADER_ICON,
   HeaderButton,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
+  PrimaryAction,
   ReadFailed,
-  SearchMissingButton,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { ManualImportDialog } from "@/components/blocks/manual-import-dialog";
@@ -248,13 +258,13 @@ function AlbumMenu({
       <DropdownMenuContent align="end">
         {onMonitor === undefined ? null : (
           <DropdownMenuItem onSelect={onMonitor}>
-            <Eye />
+            {monitored ? <EyeOff /> : <Eye />}
             {monitored ? "Stop monitoring" : "Monitor"}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={onFindReleases}>
-          <Search />
-          Find releases
+          <FindReleasesIcon />
+          {FIND_RELEASES}
         </DropdownMenuItem>
         <DropdownMenuItem disabled={refreshing} onSelect={onRefresh}>
           <RefreshCw />
@@ -307,6 +317,7 @@ function useAlbumActions(detail: AlbumDetailView) {
   const manualImport = useManualImport(detail.album.id);
   return {
     ...mutations,
+    missing: isMissing(detail.album),
     handleDelete,
     manualImport,
     dialogs: (
@@ -338,15 +349,19 @@ function menuProps({ actions, monitored, onFindReleases }: ActionRowProps) {
 
 // Below `lg` the menu carries Monitored, as drawn.
 function AlbumActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }) {
-  const { search, monitor, manualImport } = props.actions;
+  const { missing, search, monitor, manualImport } = props.actions;
   const { monitored } = props;
   return (
     <>
-      <SearchMissingButton
-        className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}
-        busy={search.isPending}
-        onSearch={() => search.mutate()}
-      />
+      {missing ? (
+        <PrimaryAction
+          phone={phone}
+          icon={Search}
+          label="Search missing"
+          busy={search.isPending}
+          onAct={() => search.mutate()}
+        />
+      ) : null}
       <HeaderButton
         {...(phone ? {} : { ref: manualImport.ref })}
         phone={phone}

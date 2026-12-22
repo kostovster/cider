@@ -306,7 +306,7 @@ describe("Requests (R2-16)", () => {
       within(section("Approved")).getByRole("button", { name: "Search for Klara and the Sun" }),
     );
 
-    expect(await screen.findByText("Klara and the Sun: Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading “Klara and the Sun”")).toBeInTheDocument();
     expect(searched).toEqual(["103"]);
   });
 
@@ -334,7 +334,7 @@ describe("Requests (R2-16)", () => {
       await screen.findByRole("button", { name: "Search for Klara and the Sun" }),
     );
 
-    expect(await screen.findByText("Klara and the Sun: Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading “Klara and the Sun”")).toBeInTheDocument();
     expect(queryClient.getQueryState(["movies"])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(["home"])?.isInvalidated).toBe(true);
   });
@@ -356,7 +356,7 @@ describe("Requests (R2-16)", () => {
     expect(await within(rowOf("Klara and the Sun")).findByRole("alert")).toHaveTextContent(
       "The search failed.",
     );
-    expect(screen.queryByText(/Klara and the Sun:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/“Klara and the Sun”/)).not.toBeInTheDocument();
   });
 
   it("puts a failed search under its row, with no toast", async () => {
@@ -376,7 +376,7 @@ describe("Requests (R2-16)", () => {
     expect(await within(rowOf("Klara and the Sun")).findByRole("alert")).toHaveTextContent(
       "indexers unreachable",
     );
-    expect(screen.queryByText(/Klara and the Sun:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/“Klara and the Sun”/)).not.toBeInTheDocument();
   });
 
   it("reads Search again on the phone, as a full-width button", async () => {

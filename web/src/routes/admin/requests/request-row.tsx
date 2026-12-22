@@ -409,8 +409,8 @@ function SearchButton({
   onError: (error: unknown) => void;
 }) {
   const search = useSearchMissing(
-    { kind: "movie", id: movieId },
-    { subject: request.title, alsoInvalidates: SEARCHED_REQUEST_LISTS },
+    { kind: "movie", id: movieId, title: request.title, seeks: "file" },
+    { alsoInvalidates: SEARCHED_REQUEST_LISTS },
   );
   const handleClick = () => {
     onError(null);

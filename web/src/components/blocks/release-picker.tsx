@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { Inbox, Package, Search as SearchIcon, Settings, TriangleAlert, X } from "lucide-react";
 import { Link } from "react-router";
 
@@ -27,6 +26,7 @@ import { seasonName } from "@/lib/seasons";
 import { BLOCKLISTED } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
+import { useDownloadsNotice } from "@/hooks/useDownloadsNotice";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
@@ -141,6 +141,8 @@ function grabLibrary(target: ReleaseTarget): LibraryMediaView | null {
 
 export interface ReleasePickerProps {
   target: ReleaseTarget;
+  /** What a grab's notice names; the release itself for a `query` target, which names no title. */
+  subject?: string;
   /**
    * Search at once rather than behind a Search now button. Pass `true` only
    * where opening the picker already asks for the search.
@@ -155,6 +157,7 @@ export interface ReleasePickerProps {
 
 export function ReleasePicker({
   target,
+  subject,
   autoSearch = false,
   replaces,
   showQueryControls = false,
@@ -187,7 +190,13 @@ export function ReleasePicker({
       {target.kind === "query" && showQueryControls ? (
         <QueryControls target={target} {...(onQueryChange ? { onChange: onQueryChange } : {})} />
       ) : null}
-      <ReleaseResults target={target} query={search} enabled={enabled} replaces={replaces} />
+      <ReleaseResults
+        target={target}
+        subject={subject}
+        query={search}
+        enabled={enabled}
+        replaces={replaces}
+      />
     </div>
   );
 }
@@ -221,7 +230,9 @@ export function ReleasePickerDialog({
   });
   const profile = profiles.data?.find((p) => p.id === profileId);
   const open = target !== null;
-  const picker = target ? <ReleasePicker target={target} autoSearch replaces={replaces} /> : null;
+  const picker = target ? (
+    <ReleasePicker target={target} subject={subject} autoSearch replaces={replaces} />
+  ) : null;
 
   return (
     <Dialog
@@ -412,11 +423,13 @@ function targetLabel(target: ReleaseTarget): string {
 
 function ReleaseResults({
   target,
+  subject,
   query,
   enabled,
   replaces,
 }: {
   target: ReleaseTarget;
+  subject: string | undefined;
   query: ReturnType<typeof useQuery<ReleaseSearchView, unknown>>;
   enabled: boolean;
   replaces: string | undefined;
@@ -547,6 +560,7 @@ function ReleaseResults({
               <ReleaseItem
                 key={row.release_id}
                 target={target}
+                subject={subject ?? row.title}
                 row={row}
                 searchedAt={query.dataUpdatedAt}
                 layout={layout}
@@ -669,6 +683,7 @@ function ReleaseTags({ row, usenet }: { row: ReleaseView; usenet: boolean }) {
 
 function ReleaseItem({
   target,
+  subject,
   row,
   searchedAt,
   layout,
@@ -676,6 +691,7 @@ function ReleaseItem({
   usenet,
 }: {
   target: ReleaseTarget;
+  subject: string;
   row: ReleaseView;
   searchedAt: number;
   layout: Layout;
@@ -685,7 +701,7 @@ function ReleaseItem({
   const age = row.published_at > 0 ? formatReleaseAge(row.published_at) : null;
   const source = row.indexers.join(", ");
   const quality = row.quality ? releaseTierLabel(row.quality) : null;
-  const { grab, done } = useGrab(target, row, searchedAt);
+  const { grab, done } = useGrab({ target, subject, row, searchedAt });
   const action = (
     <GrabAction
       target={target}
@@ -760,8 +776,19 @@ function isAlreadyDownloading(error: unknown): boolean {
 
 // A row stays Grabbed until the search answers again after its grab ended, while a grab still
 // running and the hint dialog survive any re-read: the row is never remounted for one.
-function useGrab(target: ReleaseTarget, row: ReleaseView, searchedAt: number) {
+function useGrab({
+  target,
+  subject,
+  row,
+  searchedAt,
+}: {
+  target: ReleaseTarget;
+  subject: string;
+  row: ReleaseView;
+  searchedAt: number;
+}) {
   const queryClient = useQueryClient();
+  const notifyDownload = useDownloadsNotice();
   const shownAnswer = useRef(searchedAt);
   useEffect(() => {
     shownAnswer.current = searchedAt;
@@ -776,7 +803,7 @@ function useGrab(target: ReleaseTarget, row: ReleaseView, searchedAt: number) {
     },
     onSuccess: () => {
       setDoneFor(shownAnswer.current);
-      toast.success(`Grabbed “${row.title}”, follow it under Downloading on Home`);
+      notifyDownload(`Downloading ${subject}`);
       const library = grabLibrary(target);
       if (library !== null) {
         void invalidateLibrary(queryClient, library);

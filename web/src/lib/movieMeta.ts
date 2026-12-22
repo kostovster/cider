@@ -164,7 +164,7 @@ function cadenceWords(secs: number): string {
 }
 
 /**
- * Why Search now waits: "Searching starts on 3 Dec, then every 4 hours.", or, for an
+ * When cider starts searching for a movie not out yet: "Searching starts on 3 Dec, then every 4 hours.", or, for an
  * unmonitored movie, its day and that it is not searched.
  */
 export function searchStartsNote(

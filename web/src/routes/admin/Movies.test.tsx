@@ -232,7 +232,7 @@ describe("Movies list", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Search: Klara and the Sun" }));
 
-    expect(await screen.findByText("Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading “Klara and the Sun”")).toBeInTheDocument();
   });
 
   it("shows a failed row search under its row, not in a toast", async () => {

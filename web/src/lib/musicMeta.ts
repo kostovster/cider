@@ -47,6 +47,16 @@ export function releaseTypeSingularLabel(type: string): string {
   return RELEASE_TYPE_SINGULAR_LABELS[type] ?? type;
 }
 
+/** What cider does with an artist's new releases, by the release types it monitors of them. */
+export function newReleasesLine(types: readonly string[]): string {
+  if (types.length === 0) {
+    return "cider adds nothing new by them";
+  }
+  return types.every((type) => type === "Album")
+    ? "cider adds their new albums"
+    : "cider adds their new releases";
+}
+
 /** The uppercased first letter of an artist's name for the placeholder tile, or "?" when empty. */
 export function artistInitial(name: string): string {
   return initialOf(name) || "?";

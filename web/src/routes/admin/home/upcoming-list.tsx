@@ -1,9 +1,10 @@
 import { useId, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Clock, List, Search, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 
 import type { CalendarItemView } from "@/lib/api";
 import { addDays, dayKey, isSameDay } from "@/lib/calendarDates";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { formatCountOf, formatDayHeading } from "@/lib/format";
 import { episodeReleasesSubject, movieReleasesSubject } from "@/lib/releaseHeading";
 import {
@@ -30,12 +31,7 @@ import type { Windows } from "@/routes/admin/home/upcoming-reads";
 
 const PHONE_FIRST_DAYS = 7;
 
-type PickAction = "Search" | "Find releases";
-
-const PICK_ICON: Record<PickAction, LucideIcon> = { Search, "Find releases": List };
-
 interface Pick {
-  readonly action: PickAction;
   readonly rowTitle: string;
   readonly target: ReleaseTarget;
   readonly subject: string;
@@ -48,7 +44,6 @@ function pickOf(row: UpcomingRow): Pick | null {
       const { series, episode, season_number } = row.item;
       return episode.state === "missing"
         ? {
-            action: "Search",
             rowTitle: rowTitle(row),
             target: { kind: "episode", seriesId: series.id, episodeId: episode.id },
             subject: episodeReleasesSubject({ series, seasonNumber: season_number, episode }),
@@ -60,7 +55,6 @@ function pickOf(row: UpcomingRow): Pick | null {
       const { movie } = row.item;
       return movie.state === "missing"
         ? {
-            action: "Find releases",
             rowTitle: rowTitle(row),
             target: { kind: "movie", id: movie.id },
             subject: movieReleasesSubject(movie),
@@ -85,24 +79,23 @@ function PickButton({
   layout: Layout;
   onPick: (pick: Pick) => void;
 }) {
-  const Icon = PICK_ICON[pick.action];
   return layout === "desktop" ? (
     <Button
       variant="outline"
       className="h-8 px-3 text-small has-[>svg]:px-3"
       onClick={() => onPick(pick)}
     >
-      <Icon className="size-4" aria-hidden />
-      {pick.action}
+      <FindReleasesIcon className="size-4" aria-hidden />
+      {FIND_RELEASES}
     </Button>
   ) : (
     <button
       type="button"
-      aria-label={`${pick.action}: ${pick.rowTitle}`}
+      aria-label={`${FIND_RELEASES}: ${pick.rowTitle}`}
       onClick={() => onPick(pick)}
       className={PHONE_ICON_BUTTON}
     >
-      <Icon className="size-5" aria-hidden />
+      <FindReleasesIcon className="size-5" aria-hidden />
     </button>
   );
 }

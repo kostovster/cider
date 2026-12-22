@@ -243,7 +243,12 @@ function nextSearch(movie: MovieView): string {
 }
 
 function MissingRow({ movie }: { movie: MovieView }) {
-  const search = useSearchMissing({ kind: "movie", id: movie.id });
+  const search = useSearchMissing({
+    kind: "movie",
+    id: movie.id,
+    title: movie.title,
+    seeks: "file",
+  });
   return (
     <ListRow
       to={titlePath("movie", movie.id)}
