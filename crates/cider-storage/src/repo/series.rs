@@ -660,11 +660,10 @@ impl<'a> SeriesRepo<'a> {
         tx.commit().await.map_err(StorageError::from)
     }
 
-    /// Take over what the provider says of series `id` at `now`, in one
-    /// transaction: its metadata from `patch`, and its seasons and episodes from
-    /// `children`, whose `monitored` flags are ignored. A stored row keeps its id
-    /// and `monitored`, a new season follows the series' New seasons switch, and
-    /// none is deleted. `None` if no row has `id`.
+    /// Take over what the provider says of series `id` at `now`: its metadata from
+    /// `patch`, its seasons and episodes from `children`, whose `monitored` flags
+    /// are ignored. A stored row keeps its id and `monitored`, a new season follows
+    /// the New seasons switch, and none is deleted. `None` if no row has `id`.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
