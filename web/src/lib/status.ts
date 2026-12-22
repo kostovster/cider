@@ -92,8 +92,8 @@ export function libraryChip(
 
 /**
  * Whether cider looks for something of the title: monitored, and served `missing`, a
- * state that by itself says nothing about being monitored. A title's chip in a list, a
- * discography or the palette is amber only while this holds for something the chip counts.
+ * state that by itself says nothing about being monitored. In a list, the chip of an
+ * artist, an album or a series is amber only while this holds.
  */
 export function isMissing(item: { state: LibraryState; monitored: boolean }): boolean {
   return item.monitored && item.state === "missing";
@@ -225,7 +225,7 @@ export function seriesChip(
   if (held === 0 && total > 0 && series.monitored && series.state === "upcoming") {
     return libraryChip("upcoming");
   }
-  // A series missing only a special is served `missing` too, with its counted episodes whole.
+  // A missing special alone is served `missing` too, and must not turn a "Complete" amber.
   if (held < total && isMissing(series)) {
     return chip("missing", seriesHolding(series));
   }

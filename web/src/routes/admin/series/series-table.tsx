@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
 
 import type { SeriesView } from "@/lib/api";
-import { dotJoin, formatCount } from "@/lib/format";
+import { formatCount } from "@/lib/format";
 import { libraryChip, notMonitored, seriesChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
@@ -28,10 +28,10 @@ import {
   type SeriesSort,
 } from "@/routes/admin/series/series-list";
 
-function seriesLine(series: SeriesView, lead: string): (LinePart | null)[] {
+function seriesLine(series: SeriesView, lead: readonly LinePart[]): (LinePart | null)[] {
   const missing = series.missing_episodes;
   return [
-    { cut: lead },
+    ...lead,
     missing > 0 ? libraryChip("missing", { word: `${formatCount(missing)} missing` }) : null,
     notMonitored(series),
   ];
@@ -56,7 +56,7 @@ function SeriesRow({
               {series.title}
             </Link>
             <RowLine
-              parts={seriesLine(series, dotJoin([series.network || null, seasonsLabel(series)]))}
+              parts={seriesLine(series, [{ cut: series.network ?? "" }, seasonsLabel(series)])}
             />
           </span>
         </span>
@@ -125,10 +125,11 @@ function SeriesTable({
   );
 }
 
-function phoneLead(series: SeriesView, now: Date): string {
-  return series.next_airing
-    ? nextAiringLine(series.next_airing, now)
-    : series.network || seasonsLabel(series);
+function phoneLead(series: SeriesView, now: Date): LinePart {
+  if (series.next_airing) {
+    return { cut: nextAiringLine(series.next_airing, now) };
+  }
+  return series.network ? { cut: series.network } : seasonsLabel(series);
 }
 
 /** The series: a table from `lg`, else 73 px rows; next airing leads each row. */
@@ -156,7 +157,7 @@ export function SeriesList({
           to={titlePath("series", row.id)}
           thumb={seriesThumb(row)}
           title={row.title}
-          line={seriesLine(row, phoneLead(row, now))}
+          line={seriesLine(row, [phoneLead(row, now)])}
           status={seriesChip(row, { progress: progress.get(row.id) ?? null })}
         />
       ))}

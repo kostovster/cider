@@ -101,6 +101,18 @@ describe("Series list", () => {
     ).toHaveClass("text-status-missing");
   });
 
+  it.each([
+    ["Cartoon Network", 10],
+    ["Paramount+ with Showtime", 3],
+  ])("cuts the network %s in a narrow table, never the season count", async (network, seasons) => {
+    stubDesktop();
+    serveSeries([makeSeriesView({ title: "Long", network, season_count: seasons })]);
+    renderSeries();
+
+    expect(await screen.findByText(network)).toHaveClass("truncate");
+    expect(screen.getByText(`${seasons} seasons`)).toHaveClass("shrink-0");
+  });
+
   it("puts the next airing first on a phone row, else the network, else the seasons", async () => {
     serveSeries([...MOCKUP, makeSeriesView({ id: 900, title: "Nameless", network: null })]);
     renderSeries();

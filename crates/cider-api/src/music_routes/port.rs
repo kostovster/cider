@@ -81,7 +81,6 @@ pub struct ArtistDetail {
 pub struct AlbumDetail {
     /// The album.
     pub album: Album,
-    /// The album's track facets.
     pub facets: AlbumTrackFacets,
     /// The owning artist's id.
     pub artist_id: i64,
