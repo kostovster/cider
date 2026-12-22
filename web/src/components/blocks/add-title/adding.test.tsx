@@ -50,7 +50,6 @@ function openPick(pick: AddPick) {
   return openAddDialog({ step: "add", pick });
 }
 
-/** Records what a POST to `route` sends and answers it with `answer`. */
 function stubPost(route: string, answer: () => Response | Promise<Response>) {
   const sent: unknown[] = [];
   server.use(
@@ -68,7 +67,6 @@ function stubDune() {
   server.use(http.get("/api/movies/lookup", () => HttpResponse.json([DUNE])));
 }
 
-/** Holds an answer back until it is called. */
 function held(answer: () => Response) {
   let release: () => void = () => {};
   const released = new Promise<void>((resolve) => {

@@ -5,9 +5,9 @@ import { api } from "@/lib/api";
 import { albumAddedNotice } from "@/lib/musicMeta";
 import { invalidateLibrary } from "@/lib/ws";
 
-/** One album of an artist the library holds, by its MusicBrainz release group. */
 interface HeldArtistAlbum {
   readonly artistId: number;
+  // Its MusicBrainz id.
   readonly releaseGroup: string;
 }
 

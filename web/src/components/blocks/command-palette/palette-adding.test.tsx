@@ -22,7 +22,6 @@ const SILO = movieCandidate();
 
 beforeEach(resetPalette);
 
-/** Records what each add of a movie sends and answers it once `answered` is done. */
 function stubAdd(answered: Promise<void> = Promise.resolve()) {
   const sent: unknown[] = [];
   server.use(
