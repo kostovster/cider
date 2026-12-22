@@ -87,11 +87,11 @@ describe("albumAddedNotice", () => {
 
   it("says an album out by now, or of no known date, is searched now", () => {
     const now = "Added “Arecibo”, searching now";
-    expect([
-      notice("2026-01-01T00:00:00Z"),
-      notice("2026-12-22T18:00:00Z"),
-      notice(null),
-    ]).toEqual([now, now, now]);
+    expect([notice("2026-01-01T00:00:00Z"), notice("2026-12-22T18:00:00Z"), notice(null)]).toEqual([
+      now,
+      now,
+      now,
+    ]);
   });
 });
 

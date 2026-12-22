@@ -23,6 +23,7 @@ import {
   makeReleaseSearch,
   makeReleaseView,
   makeSearchMissingView as tally,
+  makeTrackView,
 } from "@/test/fixtures";
 import { cellTexts, renderMusicInShell, stubDesktop } from "@/test/music";
 import { Where } from "@/test/where";
@@ -224,6 +225,27 @@ describe("AlbumDetail header", () => {
   });
 });
 
+const TWO_DISCS: AlbumDetailView = {
+  ...MOCKUP.detail,
+  tracks: (
+    [
+      [1, 1, "Airbag", 316_000],
+      [1, 2, "Lucky", null],
+      [2, 1, "Polyethylene", 316_000],
+    ] as const
+  ).map(([disc_number, number, title, duration_ms], i) =>
+    makeTrackView({
+      id: 700 + i,
+      disc_number,
+      number,
+      title,
+      duration_ms,
+      has_file: false,
+      state: "missing",
+    }),
+  ),
+};
+
 describe("AlbumDetail tracks", () => {
   it("lists every track with its file state, time, format and size from lg", async () => {
     stubDesktop();
@@ -239,7 +261,7 @@ describe("AlbumDetail tracks", () => {
         .map((cell) => cell.textContent),
     ).toEqual(["#", "Title", "File", "Time", "Format", "Size", "Actions"]);
     expect(rows.map((row) => cellTexts(row))).toEqual([
-      ["1", "Take a Look Around", "Missing", "5:16", "None", "None", ""],
+      ["1", "Take a Look Around", "Missing", "5:16", "", "", ""],
       [
         "2",
         "Take a Look Around (The 2 Bears vs. House of House remix)",
@@ -272,6 +294,53 @@ describe("AlbumDetail tracks", () => {
     expect(screen.getByText("/music/The 2 Bears/Take a Look Around (Remixes) (2012)")).toHaveClass(
       "font-mono",
     );
+  });
+
+  it("numbers a multi-disc album per disc, under a row of its own from lg", async () => {
+    stubDesktop();
+    serveAlbum({ detail: TWO_DISCS });
+    renderAlbum();
+
+    await loaded();
+    const [, ...rows] = within(await screen.findByRole("table")).getAllByRole("row");
+    expect(rows.map((row) => cellTexts(row).slice(0, 2))).toEqual([
+      ["Disc 1"],
+      ["1", "Airbag"],
+      ["2", "Lucky"],
+      ["Disc 2"],
+      ["1", "Polyethylene"],
+    ]);
+  });
+
+  it("numbers a multi-disc album per disc, each disc a list of its own on the phone", async () => {
+    serveAlbum({ detail: TWO_DISCS });
+    renderAlbum();
+
+    await loaded();
+    const discs = [
+      await screen.findByRole("list", { name: "Disc 1" }),
+      screen.getByRole("list", { name: "Disc 2" }),
+    ];
+    expect(
+      discs.map((disc) =>
+        within(disc)
+          .getAllByRole("listitem")
+          .map((row) => row.textContent),
+      ),
+    ).toEqual([["1AirbagMissing · 5:16", "2LuckyMissing"], ["1PolyethyleneMissing · 5:16"]]);
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
+    ).toEqual(["Disc 1", "Disc 2"]);
+  });
+
+  it("leaves the time, format and size of a track without them empty", async () => {
+    stubDesktop();
+    serveAlbum({ detail: TWO_DISCS });
+    renderAlbum();
+
+    await loaded();
+    const row = within(await screen.findByRole("table")).getByRole("row", { name: /Lucky/ });
+    expect(cellTexts(row)).toEqual(["2", "Lucky", "Missing", "", "", "", ""]);
   });
 
   it("searches the album's releases from the missing track's row", async () => {

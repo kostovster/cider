@@ -79,7 +79,7 @@ export function isMultiDisc(tracks: readonly TrackSlot[]): boolean {
   return new Set(tracks.map((track) => track.disc_number)).size > 1;
 }
 
-/** A track's number as the screens show it: "2", or "2-1" on a multi-disc album. */
+/** A track's number where no disc is named beside it: "2", or "2-1" on a multi-disc album. */
 export function trackNumber(track: TrackSlot, multiDisc: boolean): string {
   return multiDisc ? `${track.disc_number}-${track.number}` : `${track.number}`;
 }
