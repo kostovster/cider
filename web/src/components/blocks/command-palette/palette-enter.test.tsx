@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 
+import { stubLists } from "@/test/add-title";
 import { apiError } from "@/test/fixtures";
 import {
   albumHit,
@@ -203,11 +204,17 @@ describe("CommandPalette, what Enter does", () => {
     const asked = new Promise<void>((resolve) => {
       answer = resolve;
     });
+    stubLists();
     stubTmdb([]);
+    const sent: unknown[] = [];
     server.use(
       http.get("/api/movies/lookup", async () => {
         await asked;
         return HttpResponse.json([movieCandidate({ title: "Gladiator", tmdb_id: 98 })]);
+      }),
+      http.post("/api/movies", async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json({ id: 1, title: "Gladiator", release_gate: null });
       }),
     );
     const user = userEvent.setup();
@@ -223,8 +230,9 @@ describe("CommandPalette, what Enter does", () => {
     await waitFor(() => expect(selectedRow()).toHaveTextContent("Gladiator"));
     fireEvent.keyDown(field(), { key: "Enter", repeat: true });
 
-    // No add is stubbed: one would fail the test.
-    expect(screen.getByRole("option", { name: /Gladiator/ })).toHaveTextContent(/Add$/);
+    await user.type(field(), "s");
+    await screen.findByRole("option", { name: /Search TMDB for “gladiators”/ });
+    expect(sent).toEqual([]);
     expect(onClose).not.toHaveBeenCalled();
   });
 
