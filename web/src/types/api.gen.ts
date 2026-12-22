@@ -4203,7 +4203,7 @@ export interface components {
              *     `Soundtrack`, `Other`).
              */
             release_type: string;
-            /** @description Its library state, ignoring downloads in flight. */
+            /** @description Its library state. */
             state: components["schemas"]["LibraryState"];
             /** @description Its title. */
             title: string;
@@ -4252,9 +4252,8 @@ export interface components {
             /** @description The day it comes out (RFC3339). */
             date: string;
             /**
-             * @description The movie. Its `state` ignores downloads in flight, its
-             *     `best_quality_reached` is `false`, and its `next_search_at` and
-             *     `search_tier` are `null`.
+             * @description The movie. Its `best_quality_reached` is `false`, and its
+             *     `next_search_at` and `search_tier` are `null`.
              */
             movie: components["schemas"]["MovieView"];
             /** @description The release that comes out. */

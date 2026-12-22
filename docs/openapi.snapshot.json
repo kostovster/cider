@@ -2244,7 +2244,7 @@
           },
           "state": {
             "$ref": "#/components/schemas/LibraryState",
-            "description": "Its library state, ignoring downloads in flight."
+            "description": "Its library state."
           },
           "title": {
             "description": "Its title.",
@@ -2387,7 +2387,7 @@
           },
           "movie": {
             "$ref": "#/components/schemas/MovieView",
-            "description": "The movie. Its `state` ignores downloads in flight, its\n`best_quality_reached` is `false`, and its `next_search_at` and\n`search_tier` are `null`."
+            "description": "The movie. Its `best_quality_reached` is `false`, and its\n`next_search_at` and `search_tier` are `null`."
           },
           "release": {
             "$ref": "#/components/schemas/CalendarReleaseView",

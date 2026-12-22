@@ -29,7 +29,7 @@ use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
 use crate::library_state::{
-    LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
+    self, LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
 };
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
@@ -162,13 +162,8 @@ pub(crate) async fn series_views(
     now: Timestamp,
 ) -> Result<Vec<SeriesView>, CiderError> {
     let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
-    let mut downloading_episodes = HashSet::new();
-    for &series_id in &ids {
-        if downloading.contains(&(GrabTargetKind::Series, series_id)) {
-            downloading_episodes
-                .extend(downloading_episode_ids(storage, handles, series_id).await?);
-        }
-    }
+    let downloading_episodes =
+        library_state::downloading_episodes(storage, handles, downloading, &ids).await?;
     let counts = storage
         .episodes()
         .monitored_counts_for_series(&ids, &downloading_episodes, now.as_second())
@@ -931,6 +926,7 @@ pub async fn series_history(
 pub async fn calendar(
     State(storage): State<Storage>,
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(hub): State<EventHub>,
     params: AppQuery<CalendarParams>,
 ) -> Result<Json<Vec<CalendarItemView>>, CiderError> {
     let params = params.into_inner();
@@ -938,11 +934,12 @@ pub async fn calendar(
     let end = parse_rfc3339("end", &params.end)?;
     let items =
         items::in_window(&storage, library.as_deref(), start..end, params.monitored).await?;
+    let downloading = items::Downloading::among(&items, &storage, &hub).await?;
     let now = time::now_whole_second();
     Ok(Json(
         items
             .into_iter()
-            .map(|item| CalendarItemView::new(item, now))
+            .map(|item| CalendarItemView::new(item, &downloading, now))
             .collect(),
     ))
 }

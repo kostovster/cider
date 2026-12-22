@@ -678,16 +678,13 @@ pub struct CalendarEntryView {
 }
 
 impl CalendarEntryView {
-    /// Project a calendar entry onto the wire view at reference time `now`.
-    ///
-    /// The calendar does not read the download queue (a
-    /// secondary surface), so the in-flight overlay is not applied here — an
-    /// aired, file-less entry reads `missing`, a future one `upcoming`.
-    pub(crate) fn with_now(entry: CalendarEntry, now: Timestamp) -> Self {
+    /// The entry as served at `now`; `is_downloading` says whether the episode is.
+    pub(crate) fn new(entry: CalendarEntry, is_downloading: bool, now: Timestamp) -> Self {
         // A calendar entry sits in its window by its own air date, so its
         // season's first air date is never read.
         let airing = EpisodeAiring::new(entry.episode.aired_at, None);
-        let episode_state = cider_core::episode_state(entry.has_file, false, airing, now).into();
+        let episode_state =
+            cider_core::episode_state(entry.has_file, is_downloading, airing, now).into();
         Self {
             episode: EpisodeView::new(
                 entry.episode,

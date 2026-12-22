@@ -204,6 +204,26 @@ pub(crate) async fn downloading_episode_ids(
         .collect())
 }
 
+/// The episodes of `series` downloading now; `downloading` holds the titles
+/// that are.
+///
+/// # Errors
+/// [`CiderError`] on an open-grab-coverage read failure.
+pub(crate) async fn downloading_episodes(
+    storage: &Storage,
+    handles: &HashMap<String, f32>,
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    series: &[i64],
+) -> Result<HashSet<i64>, CiderError> {
+    let mut episodes = HashSet::new();
+    for &id in series {
+        if downloading.contains(&(GrabTargetKind::Series, id)) {
+            episodes.extend(downloading_episode_ids(storage, handles, id).await?);
+        }
+    }
+    Ok(episodes)
+}
+
 /// Which of `titles` cider still searches for at `now`: a monitored movie with
 /// no file or sought in a better copy, a series missing an aired monitored
 /// episode or seeking a better copy of one, and a monitored album that is not
