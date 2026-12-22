@@ -96,13 +96,11 @@ describe("libraryChip", () => {
 
 describe("isMissing", () => {
   it("leaves out what is not monitored, which the served state does not", () => {
-    expect(
-      [
-        { state: "missing", monitored: true },
-        { state: "missing", monitored: false },
-        { state: "upcoming", monitored: true },
-      ].map((item) => isMissing(item as Parameters<typeof isMissing>[0])),
-    ).toEqual([true, false, false]);
+    expect([
+      isMissing({ state: "missing", monitored: true }),
+      isMissing({ state: "missing", monitored: false }),
+      isMissing({ state: "upcoming", monitored: true }),
+    ]).toEqual([true, false, false]);
   });
 });
 
@@ -181,9 +179,24 @@ const ALBUM_ROWS = [
     { tone: "upcoming", word: "No track list yet" },
   ],
   [
+    "with no track list, not monitored, ahead of its release",
+    album({ state: "upcoming", released_at: AHEAD, track_count: 0, monitored: false }),
+    { tone: "off", word: "Not in library" },
+  ],
+  [
     "with nothing on disk, monitored",
     album({ state: "missing" }),
     { tone: "missing", word: "Missing" },
+  ],
+  [
+    "with nothing on disk, not monitored, served missing",
+    album({ state: "missing", monitored: false }),
+    { tone: "off", word: "Not in library" },
+  ],
+  [
+    "of optional tracks alone, none on disk, monitored",
+    album({ state: "upcoming" }),
+    { tone: "off", word: "Not in library" },
   ],
 ] as const;
 

@@ -92,7 +92,8 @@ export function libraryChip(
 
 /**
  * Whether cider looks for something of the title: monitored, and served `missing`, a
- * state that by itself says nothing about being monitored.
+ * state that by itself says nothing about being monitored. A title's chip in a list, a
+ * discography or the palette is amber only while this holds for something the chip counts.
  */
 export function isMissing(item: { state: LibraryState; monitored: boolean }): boolean {
   return item.monitored && item.state === "missing";
@@ -109,7 +110,8 @@ const COMPLETE = { word: "Complete" } as const;
 
 /**
  * The chip of an artist by its albums: its download, "2 incomplete" for its missing ones,
- * else Complete or "17 of 18 complete" of the ones it holds; `null` when it holds none.
+ * else Complete or "17 of 18 complete" of the ones it holds; `null` when it holds none and
+ * none is missing or downloading.
  */
 export function artistChip(
   artist: Pick<
@@ -158,21 +160,22 @@ function albumEntry(
   if (album.have_track_count > 0) {
     return libraryChip("available", COMPLETE);
   }
-  if (!album.monitored) {
-    return chip("off", "Not in library");
+  if (isMissing(album)) {
+    return libraryChip("missing");
   }
-  if (album.released_at && Date.parse(album.released_at) > nowMs) {
+  if (album.monitored && album.released_at && Date.parse(album.released_at) > nowMs) {
     return libraryChip("upcoming");
   }
-  return album.track_count === 0
-    ? libraryChip("upcoming", { word: "No track list yet" })
-    : libraryChip("missing");
+  if (album.monitored && album.track_count === 0) {
+    return libraryChip("upcoming", { word: "No track list yet" });
+  }
+  return chip("off", "Not in library");
 }
 
 /**
- * The chip of an album: its download, what it holds ("Complete", "12 of 13 tracks", amber
- * while a track is missing), or with nothing on disk Not in library, Upcoming, No track
- * list yet or Missing.
+ * The chip of an album: its download, what it holds ("Complete", "12 of 13 tracks"), or with
+ * nothing on disk Missing, Upcoming before its release, No track list yet, or Not in library
+ * when cider seeks none of it.
  */
 export function albumChip(
   album: AlbumStatus,
@@ -197,7 +200,6 @@ export function albumStateChip(
 
 const EPISODES = { one: "episode", many: "episodes" } as const;
 
-// What a series holds: "No episodes yet", "Complete" or "1 of 39 episodes".
 function seriesHolding(series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">): string {
   const { downloaded_episodes: held, total_episodes: total } = series;
   if (total === 0) {
@@ -209,8 +211,8 @@ function seriesHolding(series: Pick<SeriesView, "downloaded_episodes" | "total_e
 }
 
 /**
- * The chip of a series: its download, Upcoming with only episodes to air, else what it
- * holds, amber while an episode is missing.
+ * The chip of a series: its download, Upcoming with only episodes to air, else how many of
+ * its episodes it holds, the specials not counted.
  */
 export function seriesChip(
   series: Pick<SeriesView, "state" | "monitored" | "downloaded_episodes" | "total_episodes">,
@@ -223,7 +225,7 @@ export function seriesChip(
   if (held === 0 && total > 0 && series.monitored && series.state === "upcoming") {
     return libraryChip("upcoming");
   }
-  // A missing special leaves the held count whole, so it is no amber "Complete".
+  // A series missing only a special is served `missing` too, with its counted episodes whole.
   if (held < total && isMissing(series)) {
     return chip("missing", seriesHolding(series));
   }
