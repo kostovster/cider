@@ -12,7 +12,7 @@ import { formatCount, formatCountOf, formatUnixDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { runBulk } from "@/lib/runBulk";
 import { useLayout, type Layout } from "@/hooks/useLayout";
-import { useLibraryList, type Lens } from "@/hooks/useLibraryList";
+import { useLibraryList, useShownRows, type Lens } from "@/hooks/useLibraryList";
 import { LensChips } from "@/components/blocks/lens-chips";
 import { QueryBand } from "@/components/blocks/query-band";
 import { BackLink } from "@/components/primitives/back-link";
@@ -297,19 +297,9 @@ function BlocklistHeader({ layout }: { layout: Layout }) {
   );
 }
 
-function usePage(key: string): { readonly shown: number; readonly more: () => void } {
-  const [page, setPage] = useState({ key, shown: BLOCKLIST_PAGE });
-  // A new search or lens starts again at the first page.
-  if (page.key !== key) {
-    setPage({ key, shown: BLOCKLIST_PAGE });
-  }
-  const shown = page.key === key ? page.shown : BLOCKLIST_PAGE;
-  return { shown, more: () => setPage({ key, shown: shown + BLOCKLIST_PAGE }) };
-}
-
 /**
- * Settings › Downloading › Blocklist: the blocked releases, 50 at a time, searched
- * and narrowed in the URL; Unblock per row and Unblock all over every release the
+ * Settings › Downloading › Blocklist: the blocked releases, 50 at a time, searched,
+ * narrowed and extended in the URL; Unblock per row and Unblock all over every release the
  * search and the lens match, the rows not shown yet included.
  */
 export function Blocklist() {
@@ -320,7 +310,7 @@ export function Blocklist() {
     lenses: LENSES,
     nameOf: blockedNames,
   });
-  const page = usePage(`${list.lens}\n${list.search}`);
+  const [shown, showMore] = useShownRows(BLOCKLIST_PAGE);
   const { unblocking, running, failure, handleUnblockAll, dialog } = useUnblocking();
 
   return (
@@ -380,7 +370,7 @@ export function Blocklist() {
             );
           }
           const Row = layout === "desktop" ? DesktopRow : PhoneRow;
-          const rows = list.visible.slice(0, page.shown);
+          const rows = list.visible.slice(0, shown);
           const left = list.visible.length - rows.length;
           const next = Math.min(left, BLOCKLIST_PAGE);
           return (
@@ -393,7 +383,7 @@ export function Blocklist() {
               {left === 0 ? null : (
                 <button
                   type="button"
-                  onClick={page.more}
+                  onClick={showMore}
                   className="flex min-h-14 w-full items-center justify-center border-t border-border px-4 text-body-m font-medium text-link outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-12 lg:text-body"
                 >
                   {layout === "desktop" && left > BLOCKLIST_PAGE
