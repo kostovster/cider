@@ -100,47 +100,35 @@ export function isMissing(item: { state: LibraryState; monitored: boolean }): bo
 
 const COMPLETE = { word: "Complete" } as const;
 
-const UNMONITORED: Entry = { tone: "off", word: "Unmonitored" };
-
-// Upcoming ignores `progress`, as libraryChip adds a percent to Downloading alone.
-function listChip(
-  item: { state: LibraryState; monitored: boolean },
-  {
-    available,
-    missing,
-    progress,
-  }: { available?: string; missing: string; progress: number | null },
-): ChipStatus {
-  if (!item.monitored) {
-    return chip(UNMONITORED.tone, UNMONITORED.word);
-  }
-  switch (item.state) {
-    case "available":
-      return libraryChip("available", available === undefined ? {} : { word: available });
-    case "missing":
-      return libraryChip("missing", { word: missing });
-    case "downloading":
-    case "upcoming":
-      return libraryChip(item.state, { progress });
-    default:
-      return unreachable(item.state, `Unhandled library state: ${String(item.state)}`);
-  }
-}
-
 /**
- * The chip of an artist in the music list: Unmonitored while no album is monitored,
- * else its served state, Complete for available and "N incomplete" for missing, where
- * `incomplete` counts its missing albums; `progress` (0–1) adds its percent to Downloading.
+ * The chip of an artist by its albums: its download, "2 incomplete" for its missing ones,
+ * else Complete or "17 of 18 complete" of the ones it holds; `null` when it holds none.
  */
 export function artistChip(
-  artist: Pick<ArtistView, "state" | "monitored">,
-  { incomplete, progress }: { incomplete: number; progress: number | null },
-): ChipStatus {
-  return listChip(artist, {
-    available: "Complete",
-    missing: `${formatCount(incomplete)} incomplete`,
-    progress,
-  });
+  artist: Pick<
+    ArtistView,
+    "state" | "held_album_count" | "complete_album_count" | "missing_albums"
+  >,
+  { progress }: { progress: number | null },
+): ChipStatus | null {
+  const { held_album_count: held, complete_album_count: complete } = artist;
+  if (artist.state === "downloading") {
+    return libraryChip("downloading", { progress });
+  }
+  if (artist.missing_albums.length > 0) {
+    return libraryChip("missing", {
+      word: `${formatCount(artist.missing_albums.length)} incomplete`,
+    });
+  }
+  if (held === 0) {
+    return null;
+  }
+  return libraryChip(
+    "available",
+    complete === held
+      ? COMPLETE
+      : { word: `${formatCount(complete)} of ${formatCount(held)} complete` },
+  );
 }
 
 type AlbumStatus = Pick<

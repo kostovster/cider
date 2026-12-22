@@ -1,8 +1,7 @@
 import { useMemo } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { MicVocal } from "lucide-react";
 
-import { api, type AlbumListItemView, type ArtistView } from "@/lib/api";
+import { api, type ArtistView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { downloadProgressByArtist } from "@/lib/queueProgress";
@@ -20,60 +19,44 @@ import { ContentContainer } from "@/components/primitives/content-container";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { ArtistList } from "@/routes/admin/music/artist-list";
 import {
-  artistLenses,
+  ARTIST_LENSES,
   artistMatches,
-  isMissing,
-  missingByArtist,
   sortArtists,
   sortByMissing,
   type MusicLens,
 } from "@/routes/admin/music/music-list";
 import { SearchAllButton, SearchAllStatus } from "@/routes/admin/music/search-all";
 
-function subtitle(albums: readonly AlbumListItemView[]): string {
-  const missing = albums.filter(isMissing);
-  if (missing.length === 0) {
+function missingAlbumCount(artists: readonly ArtistView[]): number {
+  return artists.reduce((sum, artist) => sum + artist.missing_albums.length, 0);
+}
+
+function subtitle(artists: readonly ArtistView[]): string {
+  const missing = missingAlbumCount(artists);
+  if (missing === 0) {
     return "No monitored album is missing tracks";
   }
-  const artists = new Set(missing.map((album) => album.artist_id)).size;
-  return `${formatCountOf(missing.length, {
+  const across = artists.filter((artist) => artist.missing_albums.length > 0).length;
+  return `${formatCountOf(missing, {
     one: "monitored album",
     many: "monitored albums",
-  })} missing tracks across ${formatCountOf(artists, { one: "artist", many: "artists" })}`;
+  })} missing tracks across ${formatCountOf(across, { one: "artist", many: "artists" })}`;
 }
 
 function ArtistsBody({
   list,
-  albums,
-  missing,
   layout,
-  onClear,
 }: {
   list: LibraryList<ArtistView, MusicLens>;
-  albums: UseQueryResult<AlbumListItemView[]>;
-  missing: ReadonlyMap<number, number>;
   layout: Layout;
-  onClear: () => void;
 }) {
   const { items: queue } = useQueueContext();
   const progressByArtist = useMemo(() => downloadProgressByArtist(queue ?? []), [queue]);
   const missingLens = list.lens === "missing";
   const artists = useMemo(
-    () => (missingLens ? sortByMissing(list.visible, missing) : sortArtists(list.visible)),
-    [missingLens, list.visible, missing],
+    () => (missingLens ? sortByMissing(list.visible) : sortArtists(list.visible)),
+    [missingLens, list.visible],
   );
-  const rows =
-    artists.length === 0 ? (
-      <ZeroResults icon={MicVocal} noun="artists" onClear={onClear} />
-    ) : (
-      <ArtistList
-        artists={artists}
-        byLetter={!missingLens}
-        layout={layout}
-        missingByArtist={missing}
-        progressByArtist={progressByArtist}
-      />
-    );
   return (
     <>
       <LibraryControls list={list} placeholder="Search artists" />
@@ -91,13 +74,15 @@ function ArtistsBody({
           />
         }
       >
-        {missingLens ? (
-          // Missing reads the albums: until they load, it cannot say who misses one.
-          <LibraryListState query={albums} libraryEmpty={false} noun="albums" firstRun={null}>
-            {rows}
-          </LibraryListState>
+        {artists.length === 0 ? (
+          <ZeroResults icon={MicVocal} noun="artists" onClear={list.clear} />
         ) : (
-          rows
+          <ArtistList
+            artists={artists}
+            missingLens={missingLens}
+            layout={layout}
+            progressByArtist={progressByArtist}
+          />
         )}
       </LibraryListState>
     </>
@@ -106,17 +91,17 @@ function ArtistsBody({
 
 function MusicHeader({
   layout,
-  albums,
+  artists,
   missingLens,
   missingSearch,
 }: {
   layout: Layout;
-  albums: readonly AlbumListItemView[] | undefined;
+  artists: readonly ArtistView[] | undefined;
   missingLens: boolean;
   missingSearch: MissingSearch;
 }) {
   // Search all runs on every missing album, whatever the search box narrows the list to.
-  const missingTotal = (albums ?? []).filter(isMissing).length;
+  const missingTotal = missingAlbumCount(artists ?? []);
   return (
     <LibraryHeader
       layout={layout}
@@ -124,9 +109,9 @@ function MusicHeader({
       kind="artist"
       addLabel="Add artist"
       description={
-        albums === undefined ? undefined : (
+        artists === undefined ? undefined : (
           <>
-            {subtitle(albums)}
+            {subtitle(artists)}
             <SearchAllStatus search={missingSearch} />
           </>
         )
@@ -143,45 +128,23 @@ function MusicHeader({
 /** Music: the artists with their lenses, Missing the ones missing an album, most first. */
 export function Artists() {
   const layout = useLayout();
-  const albums = useQuery({
-    queryKey: queryKeys.albums({}),
-    queryFn: ({ signal }) => api.listAlbums({}, signal),
-  });
-  const missing = useMemo(() => missingByArtist(albums.data ?? []), [albums.data]);
-  const lenses = useMemo(() => artistLenses(missing), [missing]);
-  const loaded = useLibraryList({
+  const artists = useLibraryList({
     queryKey: queryKeys.artists({}),
     queryFn: (signal) => api.listArtists({}, signal),
-    lenses,
+    lenses: ARTIST_LENSES,
     matches: artistMatches,
   });
-  // Missing counts from the albums: until they answer, its count is unknown, not 0.
-  const artists: LibraryList<ArtistView, MusicLens> =
-    albums.data === undefined
-      ? {
-          ...loaded,
-          chips: loaded.chips.map((chip) =>
-            chip.value === "missing" ? { ...chip, count: null } : chip,
-          ),
-        }
-      : loaded;
   const missingSearch = useMissingSearch();
 
   return (
     <ContentContainer>
       <MusicHeader
         layout={layout}
-        albums={albums.data}
+        artists={artists.query.data}
         missingLens={artists.lens === "missing"}
         missingSearch={missingSearch}
       />
-      <ArtistsBody
-        list={artists}
-        albums={albums}
-        missing={missing}
-        layout={layout}
-        onClear={artists.clear}
-      />
+      <ArtistsBody list={artists} layout={layout} />
     </ContentContainer>
   );
 }

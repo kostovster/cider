@@ -1,6 +1,7 @@
-import type { AlbumListItemView, ArtistView, LibraryState } from "@/lib/api";
+import type { ArtistView } from "@/lib/api";
+import { formatCount } from "@/lib/format";
 import { compareForIndex } from "@/lib/letters";
-import { artistInitial } from "@/lib/musicMeta";
+import { artistInitial, trackCountLabel } from "@/lib/musicMeta";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { Thumb } from "@/components/primitives/artwork";
 
@@ -15,25 +16,15 @@ export function artistThumb(artist: ArtistView): Thumb {
 
 export type MusicLens = "all" | "missing" | "monitored" | "unmonitored";
 
-/**
- * Missing: monitored and served `missing`. An album's served state ignores whether it
- * is monitored, so an unmonitored album without files reads `missing` too.
- */
-export function isMissing(item: { state: LibraryState; monitored: boolean }): boolean {
-  return item.monitored && item.state === "missing";
-}
-
-/** The artist lenses; Missing keeps the artists `missing` counts (missing albums by artist id). */
-export function artistLenses(
-  missing: ReadonlyMap<number, number>,
-): readonly [Lens<ArtistView, MusicLens>, ...Lens<ArtistView, MusicLens>[]] {
-  return [
-    { value: "all", label: "All", keeps: () => true },
-    { value: "missing", label: "Missing", keeps: (artist) => missing.has(artist.id) },
-    { value: "monitored", label: "Monitored", keeps: (artist) => artist.monitored },
-    { value: "unmonitored", label: "Unmonitored", keeps: (artist) => !artist.monitored },
-  ];
-}
+export const ARTIST_LENSES: readonly [
+  Lens<ArtistView, MusicLens>,
+  ...Lens<ArtistView, MusicLens>[],
+] = [
+  { value: "all", label: "All", keeps: () => true },
+  { value: "missing", label: "Missing", keeps: (artist) => artist.missing_albums.length > 0 },
+  { value: "monitored", label: "Monitored", keeps: (artist) => artist.monitored },
+  { value: "unmonitored", label: "Not monitored", keeps: (artist) => !artist.monitored },
+];
 
 export function artistMatches(artist: ArtistView, needle: string): boolean {
   return artist.name.toLocaleLowerCase().includes(needle);
@@ -45,21 +36,24 @@ export function sortArtists(artists: readonly ArtistView[]): ArtistView[] {
 }
 
 /** The artists with the most missing albums first, then by name. */
-export function sortByMissing(
-  artists: readonly ArtistView[],
-  missing: ReadonlyMap<number, number>,
-): ArtistView[] {
-  const count = (artist: ArtistView) => missing.get(artist.id) ?? 0;
-  return [...artists].sort((a, b) => count(b) - count(a) || compareForIndex(a.name, b.name));
+export function sortByMissing(artists: readonly ArtistView[]): ArtistView[] {
+  return [...artists].sort(
+    (a, b) => b.missing_albums.length - a.missing_albums.length || compareForIndex(a.name, b.name),
+  );
 }
 
-/** How many albums each artist has missing, by artist id. */
-export function missingByArtist(albums: readonly AlbumListItemView[]): Map<number, number> {
-  const counts = new Map<number, number>();
-  for (const album of albums) {
-    if (isMissing(album)) {
-      counts.set(album.artist_id, (counts.get(album.artist_id) ?? 0) + 1);
-    }
+/**
+ * What an artist misses, in the order served: "2 Slow Stories · 2 tracks missing" for one
+ * album, else the first two named and the rest counted; `null` with nothing missing.
+ */
+export function missingLine({ missing_albums: missing }: ArtistView): string | null {
+  const [first, second, ...rest] = missing;
+  if (first === undefined) {
+    return null;
   }
-  return counts;
+  if (second === undefined) {
+    return `${first.title} · ${trackCountLabel(first.missing_tracks)} missing`;
+  }
+  const named = `${first.title}, ${second.title}`;
+  return rest.length === 0 ? named : `${named} and ${formatCount(rest.length)} more`;
 }

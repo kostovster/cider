@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   AdminRequestView,
   AlbumView,
+  ArtistView,
   HardlinkStateView,
   LibraryState,
   RootFolderView,
@@ -11,7 +12,7 @@ import type {
   TrackView,
 } from "@/lib/api";
 import type { MovieCardView } from "@/lib/requestApi";
-import { EMPTY_ROOT_FOLDER, makeAlbum, makeSeriesView } from "@/test/fixtures";
+import { EMPTY_ROOT_FOLDER, makeAlbum, makeArtist, makeSeriesView } from "@/test/fixtures";
 import {
   albumChip,
   albumStateChip,
@@ -106,25 +107,42 @@ describe("isMissing", () => {
 });
 
 describe("artistChip", () => {
-  const SERVED = {
-    available: { tone: "available", word: "Complete" },
-    missing: { tone: "missing", word: "3 incomplete" },
-    downloading: { tone: "downloading", word: "Downloading 40%" },
-    upcoming: { tone: "upcoming", word: "Upcoming" },
-  } as const satisfies Record<LibraryState, unknown>;
+  const artist = (overrides: Partial<ArtistView>) =>
+    makeArtist({
+      state: "available",
+      held_album_count: 18,
+      complete_album_count: 17,
+      ...overrides,
+    });
+  const missing = [
+    { id: 1, title: "Redux", missing_tracks: 2 },
+    { id: 2, title: "Undo", missing_tracks: 12 },
+  ];
 
-  it.each(Object.entries(SERVED))("words a monitored %s artist", (state, expected) => {
-    const chip = artistChip(
-      { state: state as LibraryState, monitored: true },
-      { incomplete: 3, progress: 0.4 },
-    );
-    expect(word(chip)).toEqual(expected);
-  });
-
-  it("reads Unmonitored, hollow, whatever the state of an artist with no monitored album", () => {
-    expect(
-      word(artistChip({ state: "missing", monitored: false }, { incomplete: 2, progress: null })),
-    ).toEqual({ tone: "off", word: "Unmonitored" });
+  it.each([
+    [
+      "downloading, whatever it holds",
+      artist({ state: "downloading", missing_albums: missing }),
+      { tone: "downloading", word: "Downloading 45%" },
+    ],
+    [
+      "missing albums",
+      artist({ state: "missing", missing_albums: missing }),
+      { tone: "missing", word: "2 incomplete" },
+    ],
+    ["nothing held", artist({ held_album_count: 0, complete_album_count: 0 }), null],
+    [
+      "every held album whole, none monitored",
+      artist({ complete_album_count: 18, monitored: false }),
+      { tone: "available", word: "Complete" },
+    ],
+    [
+      "a held album in part that nothing seeks",
+      artist({ state: "upcoming" }),
+      { tone: "available", word: "17 of 18 complete" },
+    ],
+  ] as const)("words an artist with %s", (_, view, expected) => {
+    expect(word(artistChip(view, { progress: 0.45 }))).toEqual(expected);
   });
 });
 

@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse } from "msw";
 
-import type { QueueItemView } from "@/lib/api";
-import { apiError, makeAlbumListItem, makeArtist } from "@/test/fixtures";
+import type { ArtistView, QueueItemView } from "@/lib/api";
+import { apiError, makeArtist } from "@/test/fixtures";
 import {
   MUSIC_MOCKUP,
   cellTexts,
   chipNames,
+  htmlElement,
   mockupArtists,
   renderMusic,
   renderMusicInShell,
-  serveMusicLists,
+  serveArtists,
   stubDesktop,
   stubWidth,
 } from "@/test/music";
@@ -28,16 +28,16 @@ afterEach(() => {
 
 describe("Music lists", () => {
   it("counts every lens of the artists from one load, as the mockup draws", async () => {
-    serveMusicLists();
+    serveArtists();
     renderMusic();
 
     await screen.findByText("Sun Ra");
-    expect(chipNames()).toEqual(["All 409", "Missing 106", "Monitored 280", "Unmonitored 129"]);
+    expect(chipNames()).toEqual(["All 409", "Missing 106", "Monitored 280", "Not monitored 129"]);
   });
 
   it("says how many monitored albums miss tracks across how many artists", async () => {
     stubDesktop();
-    serveMusicLists();
+    serveArtists();
     renderMusic();
 
     expect(
@@ -46,8 +46,8 @@ describe("Music lists", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Music" })).toBeInTheDocument();
   });
 
-  it("filters by lens and search on the client, replacing the URL, never loading again", async () => {
-    const calls = serveMusicLists();
+  it("reads the list once and never the albums, whatever the lens and the search", async () => {
+    const loads = serveArtists();
     renderMusic();
     await screen.findByText("Sun Ra");
 
@@ -55,23 +55,38 @@ describe("Music lists", () => {
     await userEvent.type(screen.getByRole("searchbox", { name: "Search artists" }), "sun");
 
     expect(screen.getByTestId("where")).toHaveTextContent("?lens=missing&q=sun REPLACE");
-    expect(chipNames()).toEqual(["All 1", "Missing 1", "Monitored 1", "Unmonitored 0"]);
+    expect(chipNames()).toEqual(["All 1", "Missing 1", "Monitored 1", "Not monitored 0"]);
     expect(screen.getByText("Sun Ra")).toBeInTheDocument();
     expect(screen.queryByText("20syl")).toBeNull();
-    expect(calls).toEqual({ artists: 1, albums: 1 });
+    // An albums request has no handler here, which fails the test.
+    expect(loads).toEqual([""]);
   });
 
-  it("reads an artist's chip as the mockup words it", async () => {
-    serveMusicLists(mockupArtists("The 2 Bears", "20syl", "6th Borough Project"));
+  it("says what each artist holds on a phone row, monitored or not", async () => {
+    serveArtists([
+      ...mockupArtists("The 2 Bears", "20syl", "6th Borough Project", "Adam F", "Alligatorz"),
+      makeArtist({ id: 900, name: "Zero 7", state: "available", album_count: 4, monitored: false }),
+    ]);
     renderMusic();
 
-    const bears = await screen.findByRole("link", { name: /The 2 Bears/ });
-    expect(within(bears).getByText("1 incomplete")).toHaveClass("text-status-missing");
-    expect(within(bears).getByText("8 albums")).toBeInTheDocument();
-    const syl = screen.getByRole("link", { name: /20syl/ });
-    expect(within(syl).getByText("Complete")).toHaveClass("text-status-available");
-    const borough = screen.getByRole("link", { name: /6th Borough Project/ });
-    expect(within(borough).getByText("Unmonitored")).toHaveClass("text-muted-foreground");
+    await screen.findByText("Zero 7");
+    const rows = screen.getAllByRole("link").map((link) => {
+      const copy = htmlElement(link.cloneNode(true) as Element);
+      copy.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
+      return [...copy.querySelectorAll("span > span.block, [data-visual-part]")].map(
+        (part) => part.textContent,
+      );
+    });
+    expect(rows).toEqual([
+      ["The 2 Bears", "7 albums", "1 incomplete"],
+      ["20syl", "7 albums", "Complete"],
+      ["6th Borough Project", "2 albums · Not monitored", "Complete"],
+      ["Adam F", "2 albums · Not monitored", "1 of 2 complete"],
+      ["Alligatorz", "1 album", "Complete"],
+      ["Zero 7", "No albums · Not monitored"],
+    ]);
+    expect(screen.getByText("1 incomplete")).toHaveClass("text-status-missing");
+    expect(screen.getByText("1 of 2 complete")).toHaveClass("text-status-available");
   });
 
   it("files the phone artists under letter headers, # first, with the A–Z strip", async () => {
@@ -79,44 +94,43 @@ describe("Music lists", () => {
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
       scrolled.push(this.textContent ?? "");
     });
-    serveMusicLists(mockupArtists("The 2 Bears", "Actraiser", "Blu", "Sun Ra"));
+    serveArtists(mockupArtists("The 2 Bears", "Actraiser", "Blu", "Sun Ra"));
     renderMusic();
     await screen.findByText("Sun Ra");
 
     const headers = within(screen.getByRole("region", { name: "Artists" })).getAllByRole("heading");
     expect(headers.slice(0, 3).map((h) => h.textContent)).toEqual(["#", "A", "B"]);
     const first = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
-    expect(first[0]).toBe(`/admin/artists/${MUSIC_MOCKUP.artists[0]?.id}`);
+    expect(first[0]).toBe(`/admin/artists/${MUSIC_MOCKUP[0]?.id}`);
 
     await userEvent.click(screen.getByRole("button", { name: "S" }));
     expect(scrolled).toEqual(["S"]);
     vi.restoreAllMocks();
   });
 
-  it("lists the desktop artists as a table with letter group rows", async () => {
+  it("shows how many of an artist's releases are in the library", async () => {
     stubDesktop();
-    serveMusicLists(mockupArtists("The 2 Bears", "20syl", "6th Borough Project", "Actraiser"));
+    serveArtists([
+      ...mockupArtists("The 2 Bears", "20syl", "6th Borough Project"),
+      makeArtist({ id: 900, name: "Actraiser", state: "available", album_count: 4 }),
+    ]);
     renderMusic();
 
     const table = await screen.findByRole("table");
-    const rows = within(table).getAllByRole("row");
-    expect(
-      within(rows[0] as HTMLElement)
-        .getAllByRole("columnheader")
-        .map((h) => h.textContent),
-    ).toEqual(["Artist", "Status", "Albums", "Monitored albums"]);
-    expect(rows.slice(1, 6).map(cellTexts)).toEqual([
+    expect(within(table).getAllByRole("row").slice(1).map(cellTexts)).toEqual([
       ["#"],
-      ["The 2 Bears", "1 incomplete", "8", "8 of 8"],
-      ["20syl", "Complete", "7", "7 of 7"],
-      ["6th Borough Project", "Unmonitored", "3", "None"],
+      ["The 2 Bears", "1 incomplete", "7 of 8"],
+      ["20syl", "Complete", "7 of 7"],
+      ["6th Borough ProjectNot monitored", "Complete", "2 of 3"],
       ["A"],
+      ["Actraiser", "", "None"],
     ]);
+    expect(within(table).getByText("None")).toHaveClass("text-muted-foreground");
   });
 
   it("offers no sort menu: the artists file under letters whatever ?sort= says", async () => {
     stubDesktop();
-    serveMusicLists(mockupArtists("The 2 Bears", "Actraiser", "Blu", "Sun Ra"));
+    serveArtists(mockupArtists("The 2 Bears", "The Allergies", "Alligatorz", "Blu", "Sun Ra"));
     renderMusic("/admin/artists?sort=imported");
 
     const table = await screen.findByRole("table");
@@ -124,13 +138,13 @@ describe("Music lists", () => {
       within(table)
         .getAllByRole("row")
         .slice(1)
-        .map((row) => cellTexts(row)[0]),
-    ).toEqual(["#", "The 2 Bears", "A", "Actraiser", "B", "Blu", "S", "Sun Ra"]);
+        .map((row) => cellTexts(row)[0]?.replace("Not monitored", "")),
+    ).toEqual(["#", "The 2 Bears", "A", "The Allergies", "Alligatorz", "B", "Blu", "S", "Sun Ra"]);
     expect(screen.queryByRole("button", { name: /^Sort:/ })).toBeNull();
   });
 
   it("offers no sort menu on the phone either", async () => {
-    serveMusicLists(mockupArtists("Sun Ra"));
+    serveArtists(mockupArtists("Sun Ra"));
     renderMusic("/admin/artists?sort=added");
 
     await screen.findByText("Sun Ra");
@@ -140,37 +154,25 @@ describe("Music lists", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([
-    [1024, ["Artist", "Status", "Monitored albums"], ["The 2 Bears", "1 incomplete", "8 of 8"]],
-    [
-      1280,
-      ["Artist", "Status", "Albums", "Monitored albums"],
-      ["The 2 Bears", "1 incomplete", "8", "8 of 8"],
-    ],
-  ])(
-    "shows at %i px the columns %j, the letter rows spanning them",
-    async (width, heads, bears) => {
+  it.each([1024, 1440])(
+    "shows the same three columns at %i px, the letter rows spanning them",
+    async (width) => {
       stubWidth(width);
-      serveMusicLists(mockupArtists("The 2 Bears"));
+      serveArtists(mockupArtists("The 2 Bears"));
       renderMusic();
 
       const table = await screen.findByRole("table");
-      const rows = within(table).getAllByRole("row");
       expect(
-        within(rows[0] as HTMLElement)
+        within(table)
           .getAllByRole("columnheader")
           .map((h) => h.textContent),
-      ).toEqual(heads);
-      expect(within(rows[1] as HTMLElement).getByRole("cell")).toHaveAttribute(
-        "colspan",
-        String(heads.length),
-      );
-      expect(cellTexts(rows[2] as HTMLElement)).toEqual(bears);
+      ).toEqual(["Artist", "Status", "In library"]);
+      expect(within(table).getByRole("cell", { name: "#" })).toHaveAttribute("colspan", "3");
     },
   );
 
   it("opens Add artist from the phone title row", async () => {
-    serveMusicLists();
+    serveArtists();
     renderMusic();
     await screen.findByText("Sun Ra");
 
@@ -186,12 +188,9 @@ describe("Music lists", () => {
 
 describe("Music in the shell", () => {
   it("shows an artist's live download percent from the queue socket", async () => {
-    serveMusicLists({
-      artists: [
-        makeArtist({ id: 7, name: "Downloading Artist", state: "downloading", album_count: 3 }),
-      ],
-      albums: [],
-    });
+    serveArtists([
+      makeArtist({ id: 7, name: "Downloading Artist", state: "downloading", album_count: 3 }),
+    ]);
     const queue: QueueItemView[] = [
       {
         id: "h",
@@ -219,35 +218,26 @@ describe("Music in the shell", () => {
   });
 });
 
-// Bjork and Can miss one monitored album each, Air two; Bjork's served state is
-// downloading, for her other album. Dido has every album, and Enya misses only an
-// unmonitored one.
-function missingLibrary() {
-  const album = (id: number, artist: number, state: "missing" | "available" | "downloading") =>
-    makeAlbumListItem({ id, artist_id: artist, state });
-  return {
-    artists: [
-      makeArtist({ id: 1, name: "Can", sort_name: "Can", state: "missing" }),
-      makeArtist({ id: 2, name: "Bjork", sort_name: "Bjork", state: "downloading" }),
-      makeArtist({ id: 3, name: "Air", sort_name: "Air", state: "missing" }),
-      makeArtist({ id: 4, name: "Dido", sort_name: "Dido", state: "available" }),
-      makeArtist({ id: 5, name: "Enya", sort_name: "Enya", state: "missing", monitored: false }),
-    ],
-    albums: [
-      album(1, 1, "missing"),
-      album(2, 2, "missing"),
-      album(3, 2, "downloading"),
-      album(4, 3, "missing"),
-      album(5, 3, "missing"),
-      album(6, 4, "available"),
-      makeAlbumListItem({ id: 7, artist_id: 5, state: "missing", monitored: false }),
-    ],
-  };
+// Can misses one album, Bjork one beside the album downloading for her, Air three
+// and Clutchy Hopkins two; Dido misses none.
+function missingLibrary(): ArtistView[] {
+  const missing = (...titles: string[]): Partial<ArtistView> => ({
+    held_album_count: 4,
+    complete_album_count: 4,
+    missing_albums: titles.map((title, i) => ({ id: i + 1, title, missing_tracks: i + 1 })),
+  });
+  return [
+    makeArtist({ id: 1, name: "Can", ...missing("Future Days") }),
+    makeArtist({ id: 2, name: "Bjork", ...missing("Post"), state: "downloading" }),
+    makeArtist({ id: 3, name: "Air", ...missing("10 000 Hz Legend", "Moon Safari", "Pocket") }),
+    makeArtist({ id: 4, name: "Dido", ...missing(), state: "available", monitored: false }),
+    makeArtist({ id: 5, name: "The Clutchy Hopkins", ...missing("Futility", "Here and Now") }),
+  ];
 }
 
 describe("Music lists artists only", () => {
   it("draws no Artists/Albums tabs, and a stale ?tab=albums opens the artists", async () => {
-    serveMusicLists(mockupArtists("Sun Ra"));
+    serveArtists(mockupArtists("Sun Ra"));
     renderMusic("/admin/artists?tab=albums");
 
     expect(await screen.findByText("Sun Ra")).toBeInTheDocument();
@@ -256,28 +246,29 @@ describe("Music lists artists only", () => {
     expect(screen.queryByRole("radio", { name: "Artists" })).toBeNull();
   });
 
-  it("keeps on Missing the artists with a missing monitored album, most missing first", async () => {
-    serveMusicLists(missingLibrary());
+  it("names what is missing on the Missing lens, most missing albums first", async () => {
+    serveArtists(missingLibrary());
     renderMusic("/admin/artists?lens=missing");
 
     await screen.findByText("Air");
-    expect(chipNames()).toEqual(["All 5", "Missing 3", "Monitored 4", "Unmonitored 1"]);
+    expect(chipNames()).toEqual(["All 5", "Missing 4", "Monitored 4", "Not monitored 1"]);
     const list = screen.getByRole("list", { name: "Artists" });
     expect(
       within(list)
         .getAllByRole("link")
-        .map((link) => link.textContent),
+        .map((link) => link.querySelector("span > span:last-child")?.textContent),
     ).toEqual([
-      expect.stringContaining("Air"),
-      expect.stringContaining("Bjork"),
-      expect.stringContaining("Can"),
+      "10 000 Hz Legend, Moon Safari and 1 more",
+      "Futility, Here and Now",
+      "Post · 1 track missing",
+      "Future Days · 1 track missing",
     ]);
     expect(within(list).queryByRole("heading")).toBeNull();
   });
 
-  it("lists the desktop Missing lens in that order with no letter rows", async () => {
+  it("names it under the artist on the desktop too, with no letter rows", async () => {
     stubDesktop();
-    serveMusicLists(missingLibrary());
+    serveArtists(missingLibrary());
     renderMusic("/admin/artists?lens=missing");
 
     const table = await screen.findByRole("table");
@@ -286,53 +277,28 @@ describe("Music lists artists only", () => {
         .getAllByRole("row")
         .slice(1)
         .map((row) => cellTexts(row)[0]),
-    ).toEqual(["Air", "Bjork", "Can"]);
+    ).toEqual([
+      "Air10 000 Hz Legend, Moon Safari and 1 more",
+      "The Clutchy HopkinsFutility, Here and Now",
+      "BjorkPost · 1 track missing",
+      "CanFuture Days · 1 track missing",
+    ]);
   });
 
   it("offers Search all N on the desktop Missing lens in place of Add artist", async () => {
     stubDesktop();
-    serveMusicLists();
+    serveArtists();
     renderMusic("/admin/artists?lens=missing");
 
     expect(await screen.findByRole("button", { name: "Search all 194" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add artist" })).toBeNull();
   });
 
-  it("shows on Missing a failed album read with a working Retry", async () => {
-    let attempts = 0;
-    serveMusicLists({
-      ...missingLibrary(),
-      albums: () => {
-        attempts += 1;
-        return attempts === 1
-          ? apiError(500, "internal", "boom")
-          : HttpResponse.json(missingLibrary().albums);
-      },
-    });
-    renderMusic("/admin/artists?lens=missing");
-
-    expect(await screen.findByText("boom")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Air")).toBeInTheDocument();
-  });
-
-  it("shows no Missing count while the album read has failed", async () => {
-    serveMusicLists({
-      artists: [makeArtist({ id: 1, name: "Can", sort_name: "Can", state: "missing" })],
-      albums: () => apiError(500, "internal", "boom"),
-    });
-    renderMusic();
-
-    expect(await screen.findByText("Can")).toBeInTheDocument();
-    expect(chipNames()).toEqual(["All 1", "Missing", "Monitored 1", "Unmonitored 0"]);
-  });
-
-  it("shows the lenses with no count when the lists cannot be read", async () => {
-    const failed = () => apiError(500, "internal", "boom");
-    serveMusicLists({ artists: failed, albums: failed });
+  it("shows the lenses with no count when the list cannot be read", async () => {
+    serveArtists(() => apiError(500, "internal", "boom"));
     renderMusic();
 
     expect(await screen.findByText("boom")).toBeInTheDocument();
-    expect(chipNames()).toEqual(["All", "Missing", "Monitored", "Unmonitored"]);
+    expect(chipNames()).toEqual(["All", "Missing", "Monitored", "Not monitored"]);
   });
 });

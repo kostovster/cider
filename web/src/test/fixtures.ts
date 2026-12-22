@@ -1426,7 +1426,7 @@ const FILLER_WORDS = [
 ] as const;
 const FILLER_KINDS = ["Ensemble", "Collective", "Quartet", "Trio", "Orchestra", "Club"] as const;
 
-// 409 artists: 280 monitored (106 of them missing an album), 129 unmonitored; 2,539
+// 409 artists: 280 monitored (106 of them missing an album), 129 not; 2,539
 // albums: 698 monitored, 194 of them missing.
 const FILLER_MISSING = 99;
 const FILLER_COMPLETE = 165;
@@ -1460,46 +1460,30 @@ function fillerArtists(): MockupArtist[] {
   ];
 }
 
-// The 02 music mockups' library: 409 artists (Missing 106, Monitored 280, Unmonitored 129) and 2,539 albums (Missing 194 across 106 artists, Monitored 698, Unmonitored 1,841), with the drawn artist rows and missing groups.
-export function makeMusicMockup(): {
-  artists: ArtistView[];
-  albums: AlbumListItemView[];
-} {
-  const artists: ArtistView[] = [];
-  const albums: AlbumListItemView[] = [];
-  [...MOCKUP_ARTISTS, ...fillerArtists()].forEach(([name, count, monitored, missing], i) => {
+// The 02 music mockups' library: 409 artists (Missing 106, Monitored 280, Not monitored 129) and 2,539 albums (Missing 194 across 106 artists), with the drawn artist rows and missing groups. A monitored artist holds its monitored albums but the missing ones; one not monitored holds all but one of its albums, every fourth such artist one of them in part.
+export function makeMusicMockup(): ArtistView[] {
+  return [...MOCKUP_ARTISTS, ...fillerArtists()].map(([name, count, monitored, missing], i) => {
     const id = i + 1;
     const drawn = MOCKUP_MISSING[name] ?? [];
-    artists.push(
-      makeArtist({
-        id,
-        name,
-        sort_name: name.replace(/^The /, ""),
-        mb_id: null,
-        album_count: count,
-        monitored_album_count: monitored,
-        monitored: monitored > 0,
-        state: missing > 0 ? "missing" : "available",
-      }),
-    );
-    for (let j = 0; j < count; j += 1) {
-      const isMissing = j < missing;
-      albums.push(
-        makeAlbumListItem({
-          id: id * 100 + j,
-          artist_id: id,
-          artist_name: name,
-          title: drawn[j] ?? `${name} LP ${j + 1}`,
-          monitored: j < monitored,
-          released_at: `${1950 + ((id + j) % 20)}-06-01T00:00:00Z`,
-          track_count: 10,
-          have_track_count: isMissing ? 0 : 10,
-          state: isMissing ? "missing" : "available",
-        }),
-      );
-    }
+    const held = monitored > 0 ? monitored - missing : count - 1;
+    return makeArtist({
+      id,
+      name,
+      sort_name: name.replace(/^The /, ""),
+      mb_id: null,
+      album_count: count,
+      monitored_album_count: monitored,
+      held_album_count: held,
+      complete_album_count: monitored > 0 || i % 4 > 0 ? held : held - 1,
+      missing_albums: Array.from({ length: missing }, (_, j) => ({
+        id: id * 100 + j,
+        title: drawn[j] ?? `${name} LP ${j + 1}`,
+        missing_tracks: 1 + (j % 12),
+      })),
+      monitored: monitored > 0,
+      state: missing > 0 ? "missing" : "available",
+    });
   });
-  return { artists, albums };
 }
 
 export function makeQueueItem(overrides: Partial<QueueItemView> = {}): QueueItemView {

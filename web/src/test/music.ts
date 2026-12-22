@@ -1,12 +1,12 @@
 import { createElement, Fragment } from "react";
-import { expect, vi } from "vitest";
+import { vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { http, HttpResponse, ws } from "msw";
 import { Toaster } from "sonner";
 
-import type { AlbumListItemView, ArtistView } from "@/lib/api";
+import type { ArtistView } from "@/lib/api";
 import { App } from "@/App";
-import { server } from "@/test/server";
+import { serveList, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { makeHomeView, makeIdentity, makeMusicMockup, makeSetupStatus } from "@/test/fixtures";
 import { Artists } from "@/routes/admin/Artists";
@@ -14,13 +14,8 @@ import { Where } from "@/test/where";
 
 export const MUSIC_MOCKUP = makeMusicMockup();
 
-export function mockupArtists(...names: string[]): {
-  artists: ArtistView[];
-  albums: AlbumListItemView[];
-} {
-  const artists = MUSIC_MOCKUP.artists.filter((artist) => names.includes(artist.name));
-  const ids = new Set(artists.map((artist) => artist.id));
-  return { artists, albums: MUSIC_MOCKUP.albums.filter((album) => ids.has(album.artist_id)) };
+export function mockupArtists(...names: string[]): ArtistView[] {
+  return MUSIC_MOCKUP.filter((artist) => names.includes(artist.name));
 }
 
 export function stubDesktop(): void {
@@ -41,28 +36,11 @@ export function stubWidth(width: number): void {
   }));
 }
 
-// Answers the two music lists, counting the loads; each must load unfiltered.
-export function serveMusicLists({
-  artists = MUSIC_MOCKUP.artists,
-  albums = MUSIC_MOCKUP.albums,
-}: {
-  artists?: ArtistView[] | (() => Response);
-  albums?: AlbumListItemView[] | (() => Response);
-} = {}): { artists: number; albums: number } {
-  const calls = { artists: 0, albums: 0 };
-  server.use(
-    http.get("/api/artists", ({ request }) => {
-      calls.artists += 1;
-      expect(new URL(request.url).search, "the list loads unfiltered").toBe("");
-      return typeof artists === "function" ? artists() : HttpResponse.json(artists);
-    }),
-    http.get("/api/albums", ({ request }) => {
-      calls.albums += 1;
-      expect(new URL(request.url).search, "the list loads unfiltered").toBe("");
-      return typeof albums === "function" ? albums() : HttpResponse.json(albums);
-    }),
-  );
-  return calls;
+/** Answers the artist list with `body`, or what it returns; returns each load's query. */
+export function serveArtists(
+  body: readonly ArtistView[] | (() => Response) = MUSIC_MOCKUP,
+): string[] {
+  return serveList("/api/artists", body);
 }
 
 export function renderMusic(entry = "/admin/artists") {

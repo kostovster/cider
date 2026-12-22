@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw";
 import type { MissingSearchProgress } from "@/lib/api";
 import { apiError, makeSearchMissingView } from "@/test/fixtures";
 import { server } from "@/test/server";
-import { mockupArtists, renderMusicInShell, serveMusicLists, stubDesktop } from "@/test/music";
+import { mockupArtists, renderMusicInShell, serveArtists, stubDesktop } from "@/test/music";
 
 const MISSING_ROUTE = "/admin/artists?lens=missing";
 
@@ -29,7 +29,7 @@ function progress(
 function renderMissing(start: () => Response | Promise<Response>) {
   const sockets: { send: (data: string) => void }[] = [];
   // Ten missing albums, one of them by The 2 Bears.
-  const lists = serveMusicLists(mockupArtists("The 2 Bears", "Johnny Clarke"));
+  const loads = serveArtists(mockupArtists("The 2 Bears", "Johnny Clarke"));
   server.use(http.post("/api/albums/search-missing", start));
   renderMusicInShell(MISSING_ROUTE, (client) => sockets.push(client));
   return {
@@ -39,7 +39,7 @@ function renderMissing(start: () => Response | Promise<Response>) {
         sockets[0]?.send(JSON.stringify({ type: "missing_search.progress", payload: frame })),
       );
     },
-    albumReads: () => lists.albums,
+    loads: () => loads.length,
   };
 }
 
@@ -66,7 +66,7 @@ describe("Search all", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeEnabled();
-    await waitFor(() => expect(run.albumReads()).toBe(2));
+    await waitFor(() => expect(run.loads()).toBe(2));
   });
 
   it("names the searches that failed beside the run, not in a toast", async () => {

@@ -7,7 +7,7 @@ import { HttpResponse } from "msw";
 import type { AddTitleKind } from "@/store/add-title";
 import { useUiStore } from "@/store";
 import { apiError, makeMoviesMockup, makeSeriesListMockup } from "@/test/fixtures";
-import { MUSIC_MOCKUP, htmlElement, serveMusicLists, stubDesktop } from "@/test/music";
+import { MUSIC_MOCKUP, htmlElement, serveArtists, stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
 import { serveList } from "@/test/server";
 import { PhoneSearchContext } from "@/components/primitives/phone-search-context";
@@ -73,13 +73,9 @@ const LISTS: readonly ListPage[] = [
     Page: Artists,
     path: "/admin/artists",
     serve: (list) => {
-      serveMusicLists(
-        list === "empty"
-          ? { artists: [], albums: [] }
-          : { artists: listBody(list, MUSIC_MOCKUP.artists) },
-      );
+      serveArtists(listBody(list, MUSIC_MOCKUP));
     },
-    mockup: () => HttpResponse.json(MUSIC_MOCKUP.artists),
+    mockup: () => HttpResponse.json(MUSIC_MOCKUP),
     firstTitle: "Sun Ra",
     emptyTitle: "No artists yet",
     add: { label: "Add artist", kind: "artist" },
