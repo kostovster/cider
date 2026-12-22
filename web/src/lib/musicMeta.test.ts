@@ -5,6 +5,7 @@ import {
   albumCountLabel,
   isMultiDisc,
   releaseYear,
+  refusedSearchSentence,
   searchResultSentence,
   searchResultWord,
   trackCountLabel,
@@ -61,6 +62,39 @@ describe("searchResultSentence", () => {
       "Nothing found",
     ]);
   });
+});
+
+describe("refusedSearchSentence", () => {
+  it.each([
+    [{ reason: "all_refused", candidates: 429 }, "429 releases, none accepted"],
+    [
+      { reason: "all_identity_rejected", candidates: 12, sample_titles: [] },
+      "12 releases, none was this album",
+    ],
+    [{ reason: "unconfirmed", candidates: 3 }, "3 releases, none could be confirmed"],
+    [{ reason: "all_blocklisted", candidates: 13 }, "13 releases, all blocklisted"],
+    [{ reason: "all_judged", candidates: 5 }, "5 releases, all tried"],
+    [{ reason: "all_refused", candidates: 1 }, "1 release, not accepted"],
+    [
+      { reason: "all_identity_rejected", candidates: 1, sample_titles: [] },
+      "1 release, not this album",
+    ],
+    [{ reason: "unconfirmed", candidates: 1 }, "1 release, not confirmed"],
+    [{ reason: "all_blocklisted", candidates: 1 }, "1 release, blocklisted"],
+    [{ reason: "all_judged", candidates: 1 }, "1 release, tried"],
+    [
+      { reason: "all_refused", candidates: 1_234, missed_sources: ["The Pirate Bay"] },
+      "1,234 releases, none accepted; The Pirate Bay sat out this search",
+    ],
+    [{ reason: "no_results" }, null],
+    [{ reason: "grabbed", candidates: 3, release_title: "R" }, null],
+    [{ reason: "no_capable_client", candidates: 2 }, null],
+  ] as const satisfies readonly (readonly [SearchResultView, string | null])[])(
+    "says how %j ended",
+    (result, sentence) => {
+      expect(refusedSearchSentence(result)).toBe(sentence);
+    },
+  );
 });
 
 describe("releaseYear", () => {

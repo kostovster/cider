@@ -141,6 +141,38 @@ export function searchResultSentence(
   return missed.length === 0 ? word : `${word}; ${formatList(missed)} sat out this search`;
 }
 
+const REFUSED_SEARCH = {
+  all_refused: { one: "not accepted", many: "none accepted" },
+  all_identity_rejected: { one: "not this album", many: "none was this album" },
+  unconfirmed: { one: "not confirmed", many: "none could be confirmed" },
+  all_blocklisted: { one: "blocklisted", many: "all blocklisted" },
+  all_judged: { one: "tried", many: "all tried" },
+} as const satisfies Partial<
+  Record<SearchResultView["reason"], { readonly one: string; readonly many: string }>
+>;
+
+type RefusedSearch = Extract<SearchResultView, { reason: keyof typeof REFUSED_SEARCH }>;
+
+function isRefused(result: SearchResultView): result is RefusedSearch {
+  return Object.hasOwn(REFUSED_SEARCH, result.reason);
+}
+
+/**
+ * How an album's search that found releases and took none ended ("429 releases, none
+ * accepted"), with the sources it missed; `null` for a search that ended otherwise.
+ */
+export function refusedSearchSentence(result: SearchResultView): string | null {
+  if (!isRefused(result)) {
+    return null;
+  }
+  const words = REFUSED_SEARCH[result.reason];
+  const found = formatCountOf(result.candidates, { one: "release", many: "releases" });
+  return searchResultSentence(
+    result,
+    `${found}, ${result.candidates === 1 ? words.one : words.many}`,
+  );
+}
+
 const AUDIO_QUALITY_LABELS: Record<string, string> = {
   Flac: "FLAC",
   Mp3_320: "MP3-320",
