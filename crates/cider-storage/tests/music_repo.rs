@@ -2162,6 +2162,36 @@ async fn artist_lacking_three_studio_albums(storage: &Storage) -> i64 {
 }
 
 #[tokio::test]
+async fn an_album_stored_as_left_out_is_no_studio_album_until_the_discography_lists_it() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Brian Eno").await;
+    let albums = storage.albums();
+    albums
+        .create_left_out(&NewAlbum {
+            mb_id: Some(mbid(ALBUM_MB)),
+            ..monitored_album(artist, "Live in Praha", false)
+        })
+        .await
+        .expect("the album");
+
+    let stored = albums.studio_albums_lacking(artist).await;
+    albums
+        .note_discography(artist, &[mbid(ALBUM_MB)])
+        .await
+        .expect("a re-check finding the album listed");
+    let listed = albums.studio_albums_lacking(artist).await;
+
+    assert_eq!(
+        (0, 1),
+        (
+            stored.expect("the count"),
+            listed.expect("the count once listed")
+        ),
+        "the mark holds from the insert until a re-check lists the album",
+    );
+}
+
+#[tokio::test]
 async fn studio_albums_are_monitored_only_under_the_number_the_artist_lacks() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let artist = artist_lacking_three_studio_albums(&storage).await;
@@ -2196,7 +2226,10 @@ async fn of_two_requests_for_the_same_studio_albums_only_one_monitors_them() {
         albums.monitor_studio_albums(artist, 3),
     );
 
-    let mut answers = [first, second].map(|answer| answer.expect("the write"));
+    let mut answers = [
+        first.expect("the first write"),
+        second.expect("the second write"),
+    ];
     answers.sort_by_key(|answer| *answer != StudioMonitoring::Monitored);
     assert_eq!(
         [

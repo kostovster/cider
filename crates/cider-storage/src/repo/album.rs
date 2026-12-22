@@ -224,6 +224,25 @@ impl<'a> AlbumRepo<'a> {
     /// inconsistent, or [`StorageError::Query`] on any other query failure (an
     /// unknown `artist_id` violates the FK).
     pub async fn create(&self, album: &NewAlbum) -> Result<Album, StorageError> {
+        self.insert(album, false).await
+    }
+
+    /// Insert an album the artist's discography leaves out, or is not known to
+    /// list, and return the stored row.
+    ///
+    /// # Errors
+    /// [`StorageError::AlreadyExists`] if the `mb_id` is already tracked,
+    /// [`StorageError::MalformedData`] if a read-back row is inconsistent, or
+    /// [`StorageError::Query`] on any other query failure.
+    pub async fn create_left_out(&self, album: &NewAlbum) -> Result<Album, StorageError> {
+        self.insert(album, true).await
+    }
+
+    async fn insert(
+        &self,
+        album: &NewAlbum,
+        left_out_of_discography: bool,
+    ) -> Result<Album, StorageError> {
         let mb_id = album.mb_id.as_ref().map(|id| id.as_str().to_owned());
         let release_type = album.release_type.as_str();
         let released_at = album.released_at.map(datetime_to_unix);
@@ -234,8 +253,9 @@ impl<'a> AlbumRepo<'a> {
         let row = sqlx::query_as!(
             AlbumRow,
             r#"INSERT INTO albums
-                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url,
+                    left_out_of_discography)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                RETURNING
                    id AS "id!: i64",
                    artist_id AS "artist_id!: i64",
@@ -252,6 +272,7 @@ impl<'a> AlbumRepo<'a> {
             released_at,
             album.monitored,
             cover_art_url,
+            left_out_of_discography,
         )
         .fetch_one(self.pool.write())
         .await
