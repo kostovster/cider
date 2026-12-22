@@ -1,4 +1,5 @@
 import type { AlbumDetailView } from "@/lib/api";
+import { isMissing } from "@/lib/status";
 
 export type AlbumMainAction =
   | { readonly kind: "search" }
@@ -13,7 +14,7 @@ export function albumMainAction({ album, tracks }: AlbumDetailView): AlbumMainAc
     return null;
   }
   if (album.monitored) {
-    return album.state === "missing" ? { kind: "search" } : null;
+    return isMissing(album) ? { kind: "search" } : null;
   }
   const lacks = tracks.length === 0 || tracks.some((track) => track.state === "missing");
   if (!album.mb_id || !lacks) {

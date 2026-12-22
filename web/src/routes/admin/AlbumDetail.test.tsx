@@ -520,7 +520,6 @@ describe("AlbumDetail history", () => {
 
 const RELEASE_GROUP = "b1392450-e666-3926-a536-22c65f834433";
 
-// An album cider only lists: not watched, nothing on disk, no track list read.
 const UNWATCHED: AlbumDetailView = {
   ...MOCKUP.detail,
   album: {
@@ -535,7 +534,6 @@ const UNWATCHED: AlbumDetailView = {
   history: [],
 };
 
-// The header's actions by name, in their order.
 function rowNames(): (string | null)[] {
   const row = screen.getByRole("button", { name: "More album actions" }).parentElement;
   return within(row ?? document.body)

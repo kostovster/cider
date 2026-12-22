@@ -1481,7 +1481,7 @@ enum FacetScope<'ids> {
     Artists(&'ids str),
 }
 
-// The ids of the artist's studio albums to get. Which tracks an album wants stays the facets' rule.
+// Which tracks an album wants stays the facets' rule.
 fn push_studio_albums_lacking(
     builder: &mut QueryBuilder<Sqlite>,
     artist_id: i64,

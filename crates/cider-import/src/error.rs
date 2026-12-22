@@ -256,8 +256,8 @@ pub enum ImportError {
         release_group: String,
     },
 
-    /// An album add named a release group another artist's album holds, so
-    /// nothing was added.
+    /// An add named a release group another artist's album holds, so nothing was
+    /// added.
     #[error(
         "release group {release_group} is another artist's album in the library; nothing was added"
     )]

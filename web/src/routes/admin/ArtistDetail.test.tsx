@@ -512,7 +512,6 @@ describe("ArtistDetail history", () => {
   });
 });
 
-// The artist with only `watched` monitored, all on disk in full, and `lacking` studio albums to get.
 function watching(watched: readonly number[], lacking: number): ArtistDetailView {
   return {
     ...MOCKUP,
@@ -530,7 +529,6 @@ function watching(watched: readonly number[], lacking: number): ArtistDetailView
   };
 }
 
-// The artist's page over a library that keeps which albums are watched.
 function serveWatching(watched: readonly number[]) {
   const albums = new Set(watched);
   server.use(

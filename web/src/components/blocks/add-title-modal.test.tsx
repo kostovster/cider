@@ -199,7 +199,6 @@ function stubConfig() {
 
 const HELD_RADIOHEAD = makeArtist({ id: 77, mb_id: ALBUM_CANDIDATE.artist_mb_id ?? "" });
 
-// Radiohead as its page reads it after an add that picked OK Computer.
 const NEW_RADIOHEAD = makeArtistDetail({
   artist: makeArtist({ id: 9, mb_id: ALBUM_CANDIDATE.artist_mb_id ?? "" }),
   albums: [
@@ -213,7 +212,6 @@ function stubAlbumOfNewArtist() {
   server.use(http.get("/api/artists", () => HttpResponse.json([])));
 }
 
-// Answers the artist add, then the read of artist 9 with `detail`, or a failure for none.
 function stubAddedArtist(detail: ArtistDetailView | null) {
   const bodies: unknown[] = [];
   server.use(

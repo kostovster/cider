@@ -2011,7 +2011,6 @@ mod test {
         storage.close().await;
     }
 
-    // The release groups of `artist_id`, each with whether its album is monitored.
     async fn monitoring_by_release_group(
         storage: &Storage,
         artist_id: i64,
