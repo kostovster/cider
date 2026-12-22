@@ -219,7 +219,8 @@ pub fn duration_secs(secs: u64, field: &str) -> Result<i64, CiderError> {
 /// is not required (unlike the artwork allowlist).
 ///
 /// # Errors
-/// As [`validate_egress_url`].
+/// [`CiderError::LocalNetworkRefused`] for a host only `allow_private` would
+/// admit; [`CiderError::BadRequest`] for any other refused one or a bad URL.
 pub fn validate_plex_url(url: &str, allow_private: bool) -> Result<(), CiderError> {
     validate_egress_url(url, allow_private, PLEX_URL_LABEL)
 }
@@ -228,7 +229,8 @@ pub fn validate_plex_url(url: &str, allow_private: bool) -> Result<(), CiderErro
 /// with a host, or whose IP-literal host is a blocked egress target.
 ///
 /// # Errors
-/// As [`validate_egress_url`].
+/// [`CiderError::LocalNetworkRefused`] for a host only `allow_private` would
+/// admit; [`CiderError::BadRequest`] for any other refused one or a bad URL.
 pub fn validate_jellyfin_url(url: &str, allow_private: bool) -> Result<(), CiderError> {
     validate_egress_url(url, allow_private, JELLYFIN_URL_LABEL)
 }

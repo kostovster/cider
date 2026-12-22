@@ -15,20 +15,19 @@ use cider_common::settings_validation::{
     validate_egress_url,
 };
 use cider_core::{DownloadClientAuthKind, DownloadClientKind};
-use cider_search::{AdapterCache, CategoryWrites, ClientProbe, probe_download_client, probe_slskd};
+use cider_search::{AdapterCache, CategoryWrites, ClientProbe};
 use cider_storage::{
     DownloadClientRecord, DownloadClientUpdate, NewDownloadClient, PathMappingPair, SlskdAddresses,
     Storage, StorageError,
 };
 use jiff::Timestamp;
 
-use crate::config_routes::render_client_probe;
 use crate::config_routes::settings::{self, CredentialRequest, StoredCredential};
 use crate::config_routes::view::{
     CreateDownloadClientRequest, DownloadClientView, PathMappingView, ProbeDownloadClientRequest,
     ProbeResult, UpdateDownloadClientRequest,
 };
-use crate::config_routes::{indexers, slskd};
+use crate::config_routes::{self, indexers, slskd};
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -519,8 +518,12 @@ pub async fn test_download_client(
         .by_id(id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let probe =
-        probe_download_client(&record, policy.egress(), CategoryWrites::CreateWhenMissing).await;
+    let probe = cider_search::probe_download_client(
+        &record,
+        policy.egress(),
+        CategoryWrites::CreateWhenMissing,
+    )
+    .await;
     if !matches!(probe, ClientProbe::NoAnswer { .. }) {
         clients.forget_download(id);
     }
@@ -528,7 +531,7 @@ pub async fn test_download_client(
         .download_clients()
         .update_health(id, &probe.verdict(), Timestamp::now().as_second())
         .await?;
-    Ok(render_client_probe(&probe))
+    Ok(config_routes::render_client_probe(&probe))
 }
 
 /// `POST /api/download-clients/test` — probe download-client settings before
@@ -564,10 +567,11 @@ pub async fn test_unsaved_download_client(
         ProbeDownloadClientRequest::Existing { id, changes } => {
             let target = load_for_update(&storage, &policy, id, changes).await?;
             let candidate = target.stored.with_update(&target.update);
-            probe_download_client(&candidate, policy.egress(), CategoryWrites::Never).await
+            cider_search::probe_download_client(&candidate, policy.egress(), CategoryWrites::Never)
+                .await
         }
     };
-    Ok(render_client_probe(&probe))
+    Ok(config_routes::render_client_probe(&probe))
 }
 
 async fn probe_new(
@@ -586,9 +590,13 @@ async fn probe_new(
     let client = unsaved_record(new);
     Ok(match source_too {
         Some(source) => {
-            probe_slskd(&indexers::unsaved_record(source), &client, policy.egress()).await
+            cider_search::probe_slskd(&indexers::unsaved_record(source), &client, policy.egress())
+                .await
         }
-        None => probe_download_client(&client, policy.egress(), CategoryWrites::Never).await,
+        None => {
+            cider_search::probe_download_client(&client, policy.egress(), CategoryWrites::Never)
+                .await
+        }
     })
 }
 
@@ -772,11 +780,12 @@ mod test {
         result
     }
 
-    // Refuses every login until `accepts` is on.
     async fn qbittorrent_whose_password_changes(accepts: &Arc<AtomicBool>) -> MockServer {
         let server = MockServer::start().await;
         let accepting = Arc::clone(accepts);
         Mock::given(path("/api/v2/auth/login"))
+            .and(body_string_contains("username=admin"))
+            .and(body_string_contains(format!("password={STORED_PASSWORD}")))
             .respond_with(move |_request: &Request| {
                 if accepting.load(Ordering::SeqCst) {
                     ResponseTemplate::new(204)

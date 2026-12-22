@@ -508,7 +508,8 @@ impl<'a> DownloadClientRepo<'a> {
 /// Insert `client` on the caller's executor, its password encrypted.
 ///
 /// # Errors
-/// Those of [`DownloadClientRepo::create`].
+/// [`StorageError::Crypto`] if encryption fails, [`StorageError::Query`] on a
+/// query failure.
 pub async fn insert<'executor, E>(
     executor: E,
     encryptor: &Encryptor,
@@ -548,7 +549,7 @@ where
 /// `id`.
 ///
 /// # Errors
-/// Those of [`DownloadClientRepo::update`], but for an slskd's.
+/// A crypto, decode or query failure.
 pub async fn write(
     conn: &mut SqliteConnection,
     encryptor: &Encryptor,

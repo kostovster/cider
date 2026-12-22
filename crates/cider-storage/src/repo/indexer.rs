@@ -359,7 +359,7 @@ impl<'a> IndexerRepo<'a> {
 /// Insert `indexer` on the caller's executor, its secret encrypted.
 ///
 /// # Errors
-/// Those of [`IndexerRepo::create`].
+/// A crypto, serialisation, decode or query failure.
 pub async fn insert<'executor, E>(
     executor: E,
     encryptor: &Encryptor,
@@ -400,7 +400,7 @@ where
 /// when no row has `id`.
 ///
 /// # Errors
-/// Those of [`IndexerRepo::update`], but for an slskd's.
+/// A crypto, serialisation, decode or query failure.
 pub async fn write(
     conn: &mut SqliteConnection,
     encryptor: &Encryptor,

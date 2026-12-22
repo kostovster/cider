@@ -147,17 +147,17 @@ fn map_plex_probe(err: PlexError) -> ProbeError {
 }
 
 fn plex_failure(err: PlexError, not_found: &str) -> ProbeError {
-    ProbeError::new(match err {
-        PlexError::EgressRefused { source } => return egress_failure(&source),
-        PlexError::AuthFailed { .. } => PLEX_AUTH_FAILED,
-        PlexError::NotFound { .. } => not_found,
-        PlexError::Redirected => PLEX_REDIRECTED,
-        PlexError::Unreachable { .. } => PLEX_UNREACHABLE,
-        PlexError::Rejected { .. } => PLEX_REJECTED,
+    match err {
+        PlexError::EgressRefused { source } => egress_failure(&source),
+        PlexError::AuthFailed { .. } => ProbeError::new(PLEX_AUTH_FAILED),
+        PlexError::NotFound { .. } => ProbeError::new(not_found),
+        PlexError::Redirected => ProbeError::new(PLEX_REDIRECTED),
+        PlexError::Unreachable { .. } => ProbeError::new(PLEX_UNREACHABLE),
+        PlexError::Rejected { .. } => ProbeError::new(PLEX_REJECTED),
         PlexError::Other { .. } => {
             unreachable!("invariant: only building a Plex client fails as Other")
         }
-    })
+    }
 }
 
 // Neither client follows a redirect, so the refused address is always the
@@ -174,34 +174,39 @@ fn egress_failure(refused: &EgressRefused) -> ProbeError {
 // reads: never a status, a response body or an error chain.
 // An egress refusal reads as the guard's own text.
 fn map_jellyfin_probe(err: JellyfinError) -> ProbeError {
-    ProbeError::new(match err {
-        JellyfinError::EgressRefused { source } => return egress_failure(&source),
-        JellyfinError::Unreachable { .. } => "Could not reach a Jellyfin server at this address. \
-             Check the address and that Jellyfin is running."
-            .to_owned(),
-        JellyfinError::Redirected => "This address redirects. Use the server's own address, \
+    match err {
+        JellyfinError::EgressRefused { source } => egress_failure(&source),
+        JellyfinError::Unreachable { .. } => ProbeError::new(
+            "Could not reach a Jellyfin server at this address. \
+             Check the address and that Jellyfin is running.",
+        ),
+        JellyfinError::Redirected => ProbeError::new(
+            "This address redirects. Use the server's own address, \
              including its base path if Jellyfin has one (for example \
-             http://host:8096/jellyfin), or use https:// if the server redirects there."
-            .to_owned(),
-        JellyfinError::NotFound { .. } => "Nothing at this address answers as a Jellyfin \
-             server. Check the address and the base path, without a /web path."
-            .to_owned(),
-        JellyfinError::NotJellyfin => "The server at this address is not a Jellyfin server. \
-             Use the server's own address, without a /web path."
-            .to_owned(),
-        JellyfinError::AuthFailed { .. } => "Jellyfin did not accept this API key. Create one \
-             in Jellyfin under Dashboard, API Keys, and paste it here."
-            .to_owned(),
+             http://host:8096/jellyfin), or use https:// if the server redirects there.",
+        ),
+        JellyfinError::NotFound { .. } => ProbeError::new(
+            "Nothing at this address answers as a Jellyfin \
+             server. Check the address and the base path, without a /web path.",
+        ),
+        JellyfinError::NotJellyfin => ProbeError::new(
+            "The server at this address is not a Jellyfin server. \
+             Use the server's own address, without a /web path.",
+        ),
+        JellyfinError::AuthFailed { .. } => ProbeError::new(
+            "Jellyfin did not accept this API key. Create one \
+             in Jellyfin under Dashboard, API Keys, and paste it here.",
+        ),
         JellyfinError::Decode { .. } => {
-            "Jellyfin answered, but cider could not read its library list.".to_owned()
+            ProbeError::new("Jellyfin answered, but cider could not read its library list.")
         }
-        JellyfinError::Rejected { .. } => "Jellyfin refused the request. Check the address \
-             and the API key."
-            .to_owned(),
+        JellyfinError::Rejected { .. } => {
+            ProbeError::new("Jellyfin refused the request. Check the address and the API key.")
+        }
         JellyfinError::Other { .. } => {
-            "cider could not build a request to Jellyfin from this API key.".to_owned()
+            ProbeError::new("cider could not build a request to Jellyfin from this API key.")
         }
-    })
+    }
 }
 
 // Map a Plex library-listing failure onto a [`ProbeError`]: the sentences
