@@ -2943,9 +2943,8 @@ impl<'a> SearchService<'a> {
     ///
     /// # Errors
     /// [`SearchServiceError::StillGrabbed`] for a finished job whose completed
-    /// output a grab still waits on, [`DownloadError::NoAnswer`] when a client
-    /// takes no connection or more than a few seconds for its queue, any other
-    /// [`SearchServiceError`] when a queue does not read or the client refuses.
+    /// output a grab still waits on, [`DownloadError::NoAnswer`] for a client
+    /// silent for a few seconds, any other [`SearchServiceError`] as it fails.
     pub async fn remove(
         &self,
         external_id: &str,
