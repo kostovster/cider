@@ -57,6 +57,12 @@ export interface ConfirmOptions {
   /** A muted line under the second checkbox's label. */
   extraCheckboxDetail?: React.ReactNode;
   /**
+   * Renders a checkbox above the two others that decides for them: ticked, it
+   * ticks and locks both and names the confirm button; unticked, both hold what
+   * they held. Its state is returned as `takeover`.
+   */
+  takeover?: { label: React.ReactNode; detail: React.ReactNode; confirmLabel: string } | undefined;
+  /**
    * Runs on confirm, given the checkbox choices, with the dialog open and the
    * confirm button pending. It resolving closes the dialog and resolves
    * `confirm()`; it resolving to other options keeps the dialog open to ask
@@ -101,6 +107,7 @@ const SPINNER =
 export interface ConfirmResult {
   checkbox: boolean;
   extraCheckbox: boolean;
+  takeover: boolean;
 }
 
 // Which confirm is current: a loader or an action that settles late checks it.
@@ -124,6 +131,7 @@ export function useConfirmDialog(): UseConfirmDialog {
   const [phase, setPhase] = useState<Phase | null>(null);
   const [checkbox, setCheckbox] = useState(false);
   const [extraCheckbox, setExtraCheckbox] = useState(false);
+  const [takeover, setTakeover] = useState(false);
   // Set together with the phase: a loader or an action can settle before the
   // next render, and must see which confirm is current.
   const pendingRef = useRef<PendingConfirm | null>(null);
@@ -132,11 +140,13 @@ export function useConfirmDialog(): UseConfirmDialog {
   const layout = useLayout();
   const checkboxId = useId();
   const extraCheckboxId = useId();
+  const takeoverId = useId();
 
   const ready = useCallback((options: ConfirmOptions) => {
     setPhase({ kind: "ready", options });
     setCheckbox(options.checkboxDefault ?? false);
     setExtraCheckbox(false);
+    setTakeover(false);
   }, []);
 
   const close = useCallback((focusAfter?: HTMLElement | null) => {
@@ -190,7 +200,11 @@ export function useConfirmDialog(): UseConfirmDialog {
       return;
     }
     const { options } = phase;
-    const result = { checkbox, extraCheckbox };
+    const result = {
+      checkbox: takeover || checkbox,
+      extraCheckbox: takeover || extraCheckbox,
+      takeover,
+    };
     if (options.action) {
       setPhase({ kind: "running", options });
       let next: ConfirmOptions | undefined;
@@ -271,11 +285,24 @@ export function useConfirmDialog(): UseConfirmDialog {
   );
   const checkboxes = (
     <>
+      {options?.takeover
+        ? checkboxRow({
+            id: takeoverId,
+            shaped: shape !== undefined,
+            checked: takeover,
+            // The running button keeps the name it was pressed under.
+            disabled: running,
+            onChange: setTakeover,
+            label: options.takeover.label,
+            detail: options.takeover.detail,
+          })
+        : null}
       {options?.checkboxLabel
         ? checkboxRow({
             id: checkboxId,
             shaped: shape !== undefined,
-            checked: checkbox,
+            checked: takeover || checkbox,
+            disabled: takeover,
             onChange: setCheckbox,
             label: options.checkboxLabel,
           })
@@ -284,7 +311,8 @@ export function useConfirmDialog(): UseConfirmDialog {
         ? checkboxRow({
             id: extraCheckboxId,
             shaped: shape !== undefined,
-            checked: extraCheckbox,
+            checked: takeover || extraCheckbox,
+            disabled: takeover,
             onChange: setExtraCheckbox,
             label: options.extraCheckboxLabel,
             detail: options.extraCheckboxDetail,
@@ -343,7 +371,9 @@ export function useConfirmDialog(): UseConfirmDialog {
       ) : ConfirmIcon ? (
         <ConfirmIcon className={sheet ? "size-5" : undefined} aria-hidden />
       ) : null}
-      {options?.confirmLabel ?? "Confirm"}
+      {(takeover ? options?.takeover?.confirmLabel : undefined) ??
+        options?.confirmLabel ??
+        "Confirm"}
     </Button>
   );
   const dialog = (
@@ -508,6 +538,7 @@ function checkboxRow({
   id,
   shaped,
   checked,
+  disabled,
   onChange,
   label,
   detail,
@@ -515,6 +546,7 @@ function checkboxRow({
   id: string;
   shaped: boolean;
   checked: boolean;
+  disabled: boolean;
   onChange: (checked: boolean) => void;
   label: React.ReactNode;
   detail?: React.ReactNode;
@@ -522,16 +554,26 @@ function checkboxRow({
   if (!shaped) {
     return (
       <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={checked} onCheckedChange={(value) => onChange(value === true)} />
+        <Checkbox
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={(value) => onChange(value === true)}
+        />
         {label}
       </label>
     );
   }
   return (
-    <label className="grid min-h-11 cursor-pointer grid-cols-[20px_minmax(0,1fr)] items-start gap-3 py-3">
+    <label
+      className={cn(
+        "grid min-h-11 grid-cols-[20px_minmax(0,1fr)] items-start gap-3 py-3",
+        disabled ? "cursor-default" : "cursor-pointer",
+      )}
+    >
       <Checkbox
         className="mt-0.5 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
         checked={checked}
+        disabled={disabled}
         onCheckedChange={(value) => onChange(value === true)}
         aria-labelledby={`${id}-label`}
         aria-describedby={detail ? `${id}-detail` : undefined}

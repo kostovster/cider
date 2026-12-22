@@ -143,6 +143,71 @@ describe("a movie only in cinemas", () => {
   });
 });
 
+describe("a missing movie that held a file", () => {
+  const nowMs = new Date(2026, 11, 22, 11, 0).getTime();
+  const lost = makeMovie({
+    state: "missing",
+    last_search_at: new Date(2026, 11, 18, 10, 12).toISOString(),
+    last_outcome: {
+      since: new Date(2026, 11, 18, 10, 12).toISOString(),
+      season_pack: false,
+      result: { reason: "no_results" },
+    },
+    next_search_at: new Date(2026, 11, 22, 14, 12).toISOString(),
+    search_tier: "regular",
+  });
+  const sentenceOf = (movie: MovieView, fileWentAt: string | null) =>
+    movieSentence({
+      movie,
+      acquisition: makeAcquisitionStatus(),
+      progress: undefined,
+      fileWentAt,
+      nowMs,
+    });
+  const looking = {
+    sentence: "Looking for another copy",
+    detail: "Searched on 18 Dec · next search 14:12",
+  };
+
+  it("reads its last search's grab as a copy it no longer has", () => {
+    const grabbed: MovieView = {
+      ...lost,
+      last_outcome: {
+        since: new Date(2026, 11, 18, 10, 12).toISOString(),
+        season_pack: false,
+        result: { reason: "grabbed", candidates: 1, release_title: "Dune.2021.2160p.WEB-DL" },
+      },
+    };
+    expect(sentenceOf(grabbed, null)).toEqual(looking);
+  });
+
+  it("does not blame a search made while it still had the file", () => {
+    expect(sentenceOf(lost, new Date(2026, 11, 22, 10, 58).toISOString())).toEqual(looking);
+  });
+
+  it("says how the search since the delete ended", () => {
+    expect(sentenceOf(lost, new Date(2026, 11, 18, 10, 12).toISOString())).toEqual({
+      ...looking,
+      sentence: "Nothing found",
+    });
+  });
+
+  it("is looked for before any search of it is known", () => {
+    expect(
+      sentenceOf(
+        { ...lost, last_search_at: null, last_outcome: null },
+        new Date(2026, 11, 22, 10, 58).toISOString(),
+      ),
+    ).toEqual({ sentence: "Looking for another copy", detail: "Next search 14:12" });
+  });
+
+  it("says no such thing while it is not monitored", () => {
+    expect(
+      sentenceOf({ ...lost, monitored: false }, new Date(2026, 11, 22, 10, 58).toISOString()),
+    ).toEqual({ sentence: "No file", detail: "Not monitored" });
+  });
+});
+
 describe("a next try on the following day", () => {
   it("does not read as a time later today", () => {
     // Four failures in a row back the movie off 32 h: failed 08:00 today, next try 16:00 tomorrow.

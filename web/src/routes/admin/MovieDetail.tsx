@@ -166,7 +166,9 @@ function MovieHeader({
 }) {
   const { items } = useQueueContext();
   const progress = downloadProgressByMovie(items ?? []).get(movie.id);
-  const state = movieSentence({ movie, acquisition, progress });
+  const history = useMovieHistory(movie.id);
+  const fileWentAt = history.data?.find((row) => row.event === "deleted")?.created_at ?? null;
+  const state = movieSentence({ movie, acquisition, progress, fileWentAt });
   const gate = movie.release_gate;
   const cadenceSecs = facts.settings.data?.rss_min_recheck_secs;
   return (
@@ -427,11 +429,15 @@ function historyEntry(row: MovieHistoryView): HistoryEntry {
   };
 }
 
-function MovieHistory({ movieId }: { movieId: number }) {
-  const history = useQuery({
+function useMovieHistory(movieId: number) {
+  return useQuery({
     queryKey: queryKeys.movieHistory(movieId),
     queryFn: ({ signal }) => api.movieHistory(movieId, signal),
   });
+}
+
+function MovieHistory({ movieId }: { movieId: number }) {
+  const history = useMovieHistory(movieId);
   return (
     <QueryBand
       query={history}

@@ -423,12 +423,27 @@ function del<T>(path: string, query?: Record<string, QueryValue>): Promise<T> {
   return request<T>(path, { method: "DELETE", query });
 }
 
-function fileDeleteQuery(
-  path: string,
-  fromDisk: boolean,
-  blocklist: boolean,
-): Record<string, QueryValue> {
-  return { path, delete_from_disk: fromDisk, blocklist_release: blocklist };
+/**
+ * What the delete of one file is for: taking it from the library, or getting another
+ * copy, which also takes it off the disk and blocks its release.
+ */
+export type FileDeletePurpose =
+  | { readonly kind: "delete"; readonly fromDisk: boolean; readonly blocklist: boolean }
+  | { readonly kind: "get_another" };
+
+type ListedFile = Pick<MovieFileView, "id" | "path" | "size_bytes">;
+
+// `path` and `size_bytes` echo the listed file: file ids are reused, and a copy that
+// replaces a file can take its path too, so the server deletes only the row that still
+// holds both and answers 404 otherwise.
+function fileDeleteQuery(file: ListedFile, purpose: FileDeletePurpose): Record<string, QueryValue> {
+  return {
+    path: file.path,
+    size_bytes: file.size_bytes,
+    ...(purpose.kind === "get_another"
+      ? { get_another_copy: true }
+      : { delete_from_disk: purpose.fromDisk, blocklist_release: purpose.blocklist }),
+  };
 }
 
 export interface SearchParams {
@@ -606,18 +621,14 @@ export const api = {
   listMovieFiles(id: number, signal?: AbortSignal): Promise<MovieFileView[]> {
     return get<MovieFileView[]>(`/api/movies/${id}/files`, signal);
   },
-  // `path` echoes the listed file's path: file ids are reused, so the server
-  // deletes only the row that still holds it and answers 404 otherwise.
   deleteMovieFile(
     id: number,
-    fileId: number,
-    path: string,
-    deleteFromDisk: boolean,
-    blocklistRelease: boolean,
+    file: ListedFile,
+    purpose: FileDeletePurpose,
   ): Promise<DeleteFileOutcome> {
     return del<DeleteFileOutcome>(
-      `/api/movies/${id}/files/${fileId}`,
-      fileDeleteQuery(path, deleteFromDisk, blocklistRelease),
+      `/api/movies/${id}/files/${file.id}`,
+      fileDeleteQuery(file, purpose),
     );
   },
   lookupMovies(query: string, year?: number, signal?: AbortSignal): Promise<MovieCandidateView[]> {
@@ -688,18 +699,15 @@ export const api = {
   ): Promise<EpisodeFileView[]> {
     return get<EpisodeFileView[]>(`/api/series/${id}/episodes/${episodeId}/files`, signal);
   },
-  // `path` echoes the listed file's path, as for `deleteMovieFile`.
   deleteEpisodeFile(
     id: number,
     episodeId: number,
-    fileId: number,
-    path: string,
-    deleteFromDisk: boolean,
-    blocklistRelease: boolean,
+    file: ListedFile,
+    purpose: FileDeletePurpose,
   ): Promise<DeleteFileOutcome> {
     return del<DeleteFileOutcome>(
-      `/api/series/${id}/episodes/${episodeId}/files/${fileId}`,
-      fileDeleteQuery(path, deleteFromDisk, blocklistRelease),
+      `/api/series/${id}/episodes/${episodeId}/files/${file.id}`,
+      fileDeleteQuery(file, purpose),
     );
   },
   lookupSeries(query: string, year?: number, signal?: AbortSignal): Promise<SeriesCandidateView[]> {
@@ -796,17 +804,14 @@ export const api = {
   listAlbumFiles(albumId: number, signal?: AbortSignal): Promise<TrackFileView[]> {
     return get<TrackFileView[]>(`/api/albums/${albumId}/files`, signal);
   },
-  // `path` echoes the listed file's path, as for `deleteMovieFile`.
   deleteAlbumFile(
     albumId: number,
-    fileId: number,
-    path: string,
-    deleteFromDisk: boolean,
-    blocklistRelease: boolean,
+    file: ListedFile,
+    purpose: FileDeletePurpose,
   ): Promise<DeleteFileOutcome> {
     return del<DeleteFileOutcome>(
-      `/api/albums/${albumId}/files/${fileId}`,
-      fileDeleteQuery(path, deleteFromDisk, blocklistRelease),
+      `/api/albums/${albumId}/files/${file.id}`,
+      fileDeleteQuery(file, purpose),
     );
   },
   lookupArtists(query: string, signal?: AbortSignal): Promise<ArtistCandidateView[]> {

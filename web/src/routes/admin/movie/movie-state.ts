@@ -34,6 +34,24 @@ function outcomeSentence(result: SearchResultView): string {
     : searchResultSentence(result);
 }
 
+function lastSearched(movie: MovieView): string | null {
+  return movie.last_outcome
+    ? outcomeAt(movie.last_outcome, movie.last_search_at)
+    : (movie.last_search_at ?? null);
+}
+
+// A search that ended in a grab, or that ran while the movie still held its file, says
+// nothing of the search for the copy it lacks now.
+function missingSentence(movie: MovieView, fileWentAt: string | null): string {
+  const searched = lastSearched(movie);
+  const heldThen =
+    fileWentAt !== null && (searched === null || Date.parse(searched) < Date.parse(fileWentAt));
+  if (heldThen || movie.last_outcome?.result.reason === "grabbed") {
+    return "Looking for another copy";
+  }
+  return movie.last_outcome ? outcomeSentence(movie.last_outcome.result) : "Not searched yet";
+}
+
 function searchedAt(rfc3339: string, nowMs: number): string {
   return new Date(rfc3339).toDateString() === new Date(nowMs).toDateString()
     ? `today at ${formatNearTime(rfc3339, nowMs)}`
@@ -41,9 +59,7 @@ function searchedAt(rfc3339: string, nowMs: number): string {
 }
 
 function searchLine(movie: MovieView, nowMs: number): string | null {
-  const searched = movie.last_outcome
-    ? outcomeAt(movie.last_outcome, movie.last_search_at)
-    : movie.last_search_at;
+  const searched = lastSearched(movie);
   const line = dotJoin([
     searched ? `Searched ${searchedAt(searched, nowMs)}` : null,
     movie.next_search_at
@@ -81,17 +97,20 @@ function betterCopyLine(movie: MovieView, progress: number | undefined, nowMs: n
 /**
  * The movie's sentence from what is served: its state, the release it waits for, how its
  * last search ended and when the next runs, the better copy it is sought for, or what its
- * acquisition read says holds it; `progress` (0–1) is its running download's.
+ * acquisition read says holds it; `progress` (0–1) is its running download's, `fileWentAt`
+ * when its last file was deleted.
  */
 export function movieSentence({
   movie,
   acquisition,
   progress,
+  fileWentAt = null,
   nowMs = Date.now(),
 }: {
   movie: MovieView;
   acquisition: AcquisitionStatusView | undefined;
   progress: number | undefined;
+  fileWentAt?: string | null;
   nowMs?: number;
 }): MovieSentence {
   const unwatched = movie.best_quality_reached ? BEST_QUALITY : notMonitored(movie);
@@ -126,10 +145,10 @@ export function movieSentence({
       if (held !== null) {
         return held;
       }
-      const searched = movie.last_outcome
-        ? outcomeSentence(movie.last_outcome.result)
-        : "Not searched yet";
-      return { sentence: inCinemas ?? searched, detail: searchLine(movie, nowMs) };
+      return {
+        sentence: inCinemas ?? missingSentence(movie, fileWentAt),
+        detail: searchLine(movie, nowMs),
+      };
     }
     default:
       return unreachable(movie.state, `Unhandled library state: ${String(movie.state)}`);

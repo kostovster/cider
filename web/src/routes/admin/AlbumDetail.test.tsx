@@ -12,6 +12,7 @@ import type {
   AcquisitionStatusView,
   AlbumDetailView,
   SetAlbumMonitoredRequest,
+  TrackView,
 } from "@/lib/api";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
@@ -431,6 +432,74 @@ describe("AlbumDetail tracks", () => {
     expect(
       within(dialog).getByText("05 - Take a Look Around (Caze Nove mix).mp3"),
     ).toBeInTheDocument();
+  });
+
+  // Track 1 is missing, track 5 is the one deleted; the rest change per case.
+  const withTracks = (changes: Record<number, Partial<TrackView>>): AlbumDetailView => ({
+    ...MOCKUP.detail,
+    tracks: MOCKUP.detail.tracks.map((track) => ({ ...track, ...changes[track.number] })),
+  });
+  const GONE = { has_file: false, state: "missing" } as const;
+
+  it.each([
+    [
+      "the tracks it wants and lacks, never an optional one or the deleted one",
+      withTracks({
+        2: GONE,
+        3: { has_file: false, state: "optional", edition_extra: "optional" },
+      }),
+      "Searches for one now, and for the album’s 2 missing tracks",
+    ],
+    [
+      "nothing else once it lacks none",
+      withTracks({ 1: { has_file: true, state: "available" } }),
+      "Searches for one now",
+    ],
+  ])("getting another copy of a track searches for %s", async (_what, detail, words) => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum({ detail });
+    renderAlbum();
+
+    await loaded();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Track actions: Take a Look Around (Caze Nove mix)",
+      }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete file" }));
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Get another copy" }),
+    ).toHaveAccessibleDescription(words);
+  });
+
+  it("offers no other copy of an optional track, and one of a track wanted again", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum({
+      detail: withTracks({
+        4: { edition_extra: "wanted" },
+        5: { edition_extra: "optional" },
+      }),
+    });
+    renderAlbum();
+    await loaded();
+
+    const offered: boolean[] = [];
+    for (const title of ["The Wild Geese Totally Swedged Out", "Caze Nove mix"]) {
+      await user.click(
+        await screen.findByRole("button", {
+          name: `Track actions: Take a Look Around (${title})`,
+        }),
+      );
+      await user.click(await screen.findByRole("menuitem", { name: "Delete file" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete this file?" });
+      offered.push(within(dialog).queryByRole("checkbox", { name: "Get another copy" }) !== null);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    }
+
+    expect(offered).toEqual([true, false]);
   });
 
   it("marks Home and the calendar stale once a track's file delete went through", async () => {

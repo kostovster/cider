@@ -103,9 +103,14 @@ describe("isLibraryOff", () => {
   });
 });
 
-// File ids are reused, so each file delete echoes the path of the file row the page listed and the server deletes only a row still holding it.
-describe("file deletes echo the listed file's path", () => {
-  const listedPath = "/data/media/Am\u00e9lie (2001) & Co/Am\u00e9lie 1080p.mkv";
+// File ids are reused, so each file delete echoes the path and size of the file row the page listed and the server deletes only a row still holding both.
+describe("file deletes echo the listed file", () => {
+  const listed = {
+    id: 42,
+    path: "/data/media/Am\u00e9lie (2001) & Co/Am\u00e9lie 1080p.mkv",
+    size_bytes: 8_100_000_000,
+  };
+  const echo = { path: listed.path, size_bytes: "8100000000" };
 
   function captureDelete(pattern: string): () => unknown {
     let seen: unknown = null;
@@ -123,39 +128,43 @@ describe("file deletes echo the listed file's path", () => {
     return () => seen;
   }
 
-  it("sends the listed path with a movie file delete", async () => {
+  it("sends the listed file with a movie file delete", async () => {
     const seen = captureDelete("/api/movies/:id/files/:fileId");
 
-    await api.deleteMovieFile(7, 42, listedPath, true, false);
+    await api.deleteMovieFile(7, listed, { kind: "delete", fromDisk: true, blocklist: false });
 
     expect(seen()).toEqual({
       method: "DELETE",
       path: "/api/movies/7/files/42",
-      query: { path: listedPath, delete_from_disk: "true", blocklist_release: "false" },
+      query: { ...echo, delete_from_disk: "true", blocklist_release: "false" },
     });
   });
 
-  it("sends the listed path with an episode file delete", async () => {
+  it("sends the listed file with an episode file delete", async () => {
     const seen = captureDelete("/api/series/:id/episodes/:episodeId/files/:fileId");
 
-    await api.deleteEpisodeFile(3, 11, 42, listedPath, false, true);
+    await api.deleteEpisodeFile(3, 11, listed, {
+      kind: "delete",
+      fromDisk: false,
+      blocklist: true,
+    });
 
     expect(seen()).toEqual({
       method: "DELETE",
       path: "/api/series/3/episodes/11/files/42",
-      query: { path: listedPath, delete_from_disk: "false", blocklist_release: "true" },
+      query: { ...echo, delete_from_disk: "false", blocklist_release: "true" },
     });
   });
 
-  it("sends the listed path with an album file delete", async () => {
+  it("asks for another copy in place of the two choices it includes", async () => {
     const seen = captureDelete("/api/albums/:albumId/files/:fileId");
 
-    await api.deleteAlbumFile(5, 42, listedPath, true, true);
+    await api.deleteAlbumFile(5, listed, { kind: "get_another" });
 
     expect(seen()).toEqual({
       method: "DELETE",
       path: "/api/albums/5/files/42",
-      query: { path: listedPath, delete_from_disk: "true", blocklist_release: "true" },
+      query: { ...echo, get_another_copy: "true" },
     });
   });
 

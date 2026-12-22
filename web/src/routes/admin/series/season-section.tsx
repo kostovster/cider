@@ -196,15 +196,8 @@ function EpisodeFiles({ seriesId, episode }: { seriesId: number; episode: Episod
             note: `This file backs ${siblings} episodes, so deleting it removes it for all of them. The episodes stay in your library.`,
           }
         : {}),
-      remove: (deleteFromDisk, blocklistRelease) =>
-        api.deleteEpisodeFile(
-          seriesId,
-          episode.id,
-          file.id,
-          file.path,
-          deleteFromDisk,
-          blocklistRelease,
-        ),
+      anotherCopy: { missingTracks: 0 },
+      remove: (purpose) => api.deleteEpisodeFile(seriesId, episode.id, file, purpose),
       refresh,
     });
   };
