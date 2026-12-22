@@ -636,6 +636,69 @@ describe("Series page", () => {
     expect(scrolled).toHaveBeenCalled();
   });
 
+  it("flips new seasons and re-reads the series", async () => {
+    serveSeries();
+    const on = MOBLAND.detail;
+    const off = { ...on, new_seasons: { monitored: false, season_number: 3 } };
+    let sent: unknown;
+    server.use(
+      http.get("/api/series/1", () => HttpResponse.json(sent === undefined ? on : off)),
+      http.patch("/api/series/1", async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json(off.series);
+      }),
+    );
+    renderAtRoute();
+
+    const card = await screen.findByRole("switch", { name: "New seasons" });
+    expect(card).toBeChecked();
+    expect(card).toHaveAccessibleDescription("Season 3 downloads when it airs");
+    // The name and the caption are the switch's own label.
+    await userEvent.click(screen.getByText("New seasons"));
+
+    await waitFor(() => expect(card).not.toBeChecked());
+    expect(card).toHaveAccessibleDescription("Season 3 won't download");
+    expect(sent).toEqual({ new_seasons: false });
+  });
+
+  it.each([
+    {
+      why: "TMDB not answering",
+      failure: () => apiError(502, "upstream", "an upstream service failed"),
+      words: "Couldn't read this series from TMDB, so nothing changed. Try again.",
+    },
+    {
+      why: "the server's own reason",
+      failure: () => apiError(503, "unavailable", "tv library disabled"),
+      words: "tv library disabled",
+    },
+    {
+      why: "no answer at all",
+      failure: () => HttpResponse.error(),
+      words: "Couldn't change new seasons.",
+    },
+  ])("shows why the switch could not change: $why", async ({ failure, words }) => {
+    serveSeries({
+      detail: { ...MOBLAND.detail, new_seasons: { monitored: false, season_number: 3 } },
+    });
+    server.use(http.patch("/api/series/1", failure));
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("switch", { name: "New seasons" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(screen.getByRole("switch", { name: "New seasons" })).not.toBeChecked();
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
+
+  it("has no switch for an ended series", async () => {
+    serveSeries({ detail: { ...MOBLAND.detail, new_seasons: null } });
+    renderAtRoute();
+
+    await screen.findByRole("switch", { name: "Monitor season 2" });
+    expect(screen.queryByText("New seasons")).toBeNull();
+  });
+
   it("lists the history newest first, four rows then the earlier events", async () => {
     stubDesktop();
     serveSeries();

@@ -69,6 +69,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
+import { NewSeasonsCard } from "@/routes/admin/series/new-seasons";
 import { SeasonSection } from "@/routes/admin/series/season-section";
 
 /** The series page: its header, every season as a section (newest open), and its history. */
@@ -150,6 +151,9 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
         spacing="video"
       />
       <SeriesAlerts actions={actions} />
+      {detail.new_seasons ? (
+        <NewSeasonsCard seriesId={series.id} newSeasons={detail.new_seasons} />
+      ) : null}
       <SectionHeading title="Seasons" count={seasons.length} spacing="video" />
       <Seasons
         series={series}

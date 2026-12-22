@@ -563,6 +563,7 @@ export function makeSeasonDetailView(overrides: Partial<SeasonDetailView> = {}):
 export function makeSeriesDetailView(overrides: Partial<SeriesDetailView> = {}): SeriesDetailView {
   return {
     series: makeSeriesView(),
+    new_seasons: { monitored: true, season_number: 2 },
     seasons: [makeSeasonDetailView()],
     recent_history: [],
     ...overrides,
@@ -2183,6 +2184,7 @@ export function makeMobLandMockup(now: Date = new Date()): {
       },
       state: "missing",
     }),
+    new_seasons: { monitored: true, season_number: 3 },
     seasons: [
       makeSeasonDetailView({
         id: 1,

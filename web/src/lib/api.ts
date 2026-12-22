@@ -266,10 +266,19 @@ const UNAUTHORIZED = 401;
 const NOT_FOUND = 404;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
+const UPSTREAM_CODE = "upstream";
 
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === NOT_FOUND;
+}
+
+/**
+ * Whether `error` is the API's `upstream` envelope: a service cider asked failed. Its message
+ * never names the service, so the caller says which one it was.
+ */
+export function isUpstreamFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.code === UPSTREAM_CODE;
 }
 
 /**
@@ -626,6 +635,9 @@ export const api = {
   },
   listEpisodes(id: number, signal?: AbortSignal): Promise<EpisodeView[]> {
     return get<EpisodeView[]>(`/api/series/${id}/episodes`, signal);
+  },
+  setNewSeasonsMonitored(id: number, monitored: boolean): Promise<SeriesView> {
+    return patch<SeriesView>(`/api/series/${id}`, { new_seasons: monitored });
   },
   setSeasonMonitored(id: number, number: number, monitored: boolean): Promise<SeasonView> {
     return patch<SeasonView>(`/api/series/${id}/seasons/${number}`, { monitored });
