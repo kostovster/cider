@@ -275,7 +275,7 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
       >
         {phone ? (
           <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
-            <div className="min-w-0 flex-1 [&_[data-slot=command-input-wrapper]]:h-11 [&_[data-slot=command-input-wrapper]]:rounded-lg [&_[data-slot=command-input-wrapper]]:border [&_[data-slot=command-input-wrapper]]:border-input [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]]:py-0 [&_[data-slot=command-input-wrapper]>kbd]:hidden [&_[data-slot=command-input-wrapper]>svg]:text-foreground [&_[data-slot=command-input]]:text-body-m">
+            <div className="min-w-0 flex-1 [&_[data-slot=command-input-wrapper]]:h-11 [&_[data-slot=command-input-wrapper]]:rounded-lg [&_[data-slot=command-input-wrapper]]:border [&_[data-slot=command-input-wrapper]]:border-input [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]]:py-0 [&_[data-slot=command-input-wrapper]>kbd]:hidden [&_[data-slot=command-input-wrapper]>svg]:text-foreground [&_[data-slot=command-input]]:h-11 [&_[data-slot=command-input]]:text-body-m">
               <CommandInput {...field} />
             </div>
             <button
@@ -382,6 +382,7 @@ export function CommandPalette() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         showCloseButton={false}
+        data-visual-scope
         className={cn(
           "gap-0 overflow-hidden p-0",
           layout === "desktop"

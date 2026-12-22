@@ -52,6 +52,7 @@ export function AddTitleModal({
     >
       <DialogContent
         showCloseButton={false}
+        data-visual-scope
         className={cn(
           "gap-0 p-0",
           phone

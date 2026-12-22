@@ -4,6 +4,9 @@ import { ErrorState } from "@/components/primitives/error-state";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { CommandGroup } from "@/components/ui/command";
 
+// The light green word is under 4.5:1 on a selected row's fill, so the chip there brings its own.
+const CHIP = "in-data-[selected=true]:bg-card in-[[cmdk-item]:hover]:bg-card";
+
 /** The library's own titles; nothing while it has none under the words. */
 export function LibraryGroup({
   hits,
@@ -40,7 +43,7 @@ export function LibraryGroup({
             caption={hit.caption}
             onSelect={hit.run}
           >
-            {hit.chip ? <StatusChip status={hit.chip} /> : null}
+            {hit.chip ? <StatusChip status={hit.chip} className={CHIP} /> : null}
           </TitleRow>
         ))
       )}
