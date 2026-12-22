@@ -3010,15 +3010,13 @@ impl<'a> SearchService<'a> {
         }
     }
 
-    /// Remove a queue item from a **specific** download client by its row id,
-    /// optionally deleting its files. A client row that no longer exists yields
-    /// [`SearchServiceError::NoDownloadClient`]; there is nothing to remove.
+    /// Remove a queue item from the download client with row id `download_client`,
+    /// with its files when `delete_files`.
     ///
     /// # Errors
-    /// Returns [`SearchServiceError::NoDownloadClient`] when the client row is
-    /// absent, [`SearchServiceError::StillGrabbed`] while an open grab waits on
-    /// the download, [`SearchServiceError::Storage`] on a read failure, or
-    /// [`SearchServiceError::Download`] on a client failure.
+    /// [`SearchServiceError::NoDownloadClient`] when the client row is absent,
+    /// [`SearchServiceError::StillGrabbed`] while an open grab waits on the
+    /// download, else a read or client failure.
     pub async fn remove_on_client(
         &self,
         download_client: i64,

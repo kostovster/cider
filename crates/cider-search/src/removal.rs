@@ -5,17 +5,13 @@ use cider_storage::Storage;
 
 use crate::service::SearchServiceError;
 
-/// Remove `handle`'s download from `client`, with its files when `delete_files`,
-/// once no open grab waits on it.
-///
-/// A finished job's completed output goes too, but never where it is, holds or
-/// lies inside a library root folder or cider's data directory.
+/// Remove `handle`'s download from `client`, with its files when `delete_files`.
+/// A finished job's completed output goes too, except in or around a library root
+/// folder or cider's data directory.
 ///
 /// # Errors
 /// [`SearchServiceError::StillGrabbed`] while an open grab names the download,
-/// [`SearchServiceError::Storage`] on a failed read, and
-/// [`SearchServiceError::Download`] when the client fails or a delete is refused;
-/// the download is kept then.
+/// else a failed read, a client failure or a refused delete. It is kept then.
 pub async fn remove_from_client(
     storage: &Storage,
     client: &dyn DownloadClient,
