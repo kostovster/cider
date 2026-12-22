@@ -3,6 +3,7 @@
 //!
 //! The composition root is the only place adapters get wired to API ports.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use cider_api::{
     AddSeries, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor as ApiSeasonMonitor,
     SeriesLibrary, SeriesSource,
 };
-use cider_core::{MediaType, RequestTarget, TargetSummary, TmdbId, TvdbId};
+use cider_core::{MediaType, RequestTarget, SeriesStatus, TargetSummary, TmdbId, TvdbId};
 use cider_events::{EventBus, LibraryPublisher};
 use cider_import::{AddMovie, ImportError};
 use cider_metadata::tmdb::TmdbProvider;
@@ -108,6 +109,22 @@ impl RequestCollaborators {
             .await
             .map(|series| series.map(|s| s.id))
     }
+
+    async fn first_unlisted(
+        &self,
+        series_id: i64,
+        season_numbers: &BTreeSet<u16>,
+    ) -> Result<Option<u16>, StorageError> {
+        let listed: BTreeSet<u16> = self
+            .storage
+            .seasons()
+            .by_series(series_id)
+            .await?
+            .into_iter()
+            .map(|season| season.number)
+            .collect();
+        Ok(season_numbers.difference(&listed).next().copied())
+    }
 }
 
 #[async_trait]
@@ -197,16 +214,32 @@ impl RequestLibrary for RequestCollaborators {
         // The series is added monitoring no season, then what the request asks
         // for is turned on (no add-wizard policy names either set). An
         // already-present series is reused, so its seasons are turned on too.
-        let id = match self.series_id(tvdb_id).await? {
-            Some(id) => id,
+        let held = self.storage.series().by_tvdb_id(tvdb_id).await?;
+        let id = match &held {
+            Some(series) => series.id,
             None => self.add_new_series(tvdb_id).await?,
         };
         let tv = self.tv()?;
         let turned_on_new_seasons = match monitor {
-            // Every season is asked for, so one that came out unseen meanwhile
-            // may arrive monitored: nothing is refreshed before the switch.
-            SeasonMonitor::WholeSeries => self.storage.series().monitor_whole_series(id).await?,
+            SeasonMonitor::WholeSeries => {
+                // The next sync brings a running series the seasons it lacks,
+                // monitored; none reads an ended one.
+                if held.is_some_and(|series| matches!(series.status, SeriesStatus::Ended)) {
+                    tv.refresh_series(id, Timestamp::now())
+                        .await
+                        .map_err(add_failure)?;
+                }
+                self.storage.series().monitor_whole_series(id).await?
+            }
             SeasonMonitor::Only { season_numbers } => {
+                if self.first_unlisted(id, season_numbers).await?.is_some() {
+                    tv.refresh_series(id, Timestamp::now())
+                        .await
+                        .map_err(add_failure)?;
+                    if let Some(number) = self.first_unlisted(id, season_numbers).await? {
+                        return Err(LibraryError::SeasonNotListed { number });
+                    }
+                }
                 for &number in season_numbers {
                     tv.set_season_monitored(id, number, true)
                         .await
@@ -624,12 +657,12 @@ mod tests {
         TvdbId,
     };
     use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
-    use cider_requests::{ImportedTarget, RequestError, RequestLibrary, SeasonMonitor};
+    use cider_requests::{Approver, ImportedTarget, RequestError, RequestLibrary, SeasonMonitor};
     use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, storage};
     use cider_storage::{
         DecideOutcome, NewEpisode, NewQualityProfile, NewRequest, NewRootFolder, NewSeason,
-        NewSeasonWithEpisodes, NewSeries, RequestDecision, Storage,
+        NewSeasonWithEpisodes, NewSeries, RequestDecision, SeriesUpdate, Storage,
     };
     use jiff::{SignedDuration, Timestamp};
     use std::collections::{BTreeSet, HashMap};
@@ -853,9 +886,8 @@ mod tests {
 
     #[tokio::test]
     async fn add_series_is_ok_when_the_series_is_already_in_the_library() {
-        // The series twin: a whole-series request whose series is already
-        // present is idempotent-OK. The provider here knows no series, so the
-        // Ok proves that the duplicate never reaches the add.
+        // The provider here knows no series, so the Ok proves that a running
+        // series already present never reaches the add.
         let server = MockServer::start().await;
         let TestStorage { storage, dir: _dir } = storage().await;
         let collaborators = wired_collaborators(&storage, &server);
@@ -923,7 +955,7 @@ mod tests {
             .series()
             .create(&cider_storage::NewSeries {
                 year: Some(2002),
-                status: cider_core::SeriesStatus::Ended,
+                status: cider_core::SeriesStatus::Continuing,
                 added_at: Timestamp::now(),
                 ..test_util::new_series(
                     tvdb_id.get(),
@@ -2178,14 +2210,14 @@ mod tests {
         (monitored, episodes_followed)
     }
 
-    async fn approved_series_request(harness: &Harness, partial: Option<&[u16]>) -> i64 {
+    async fn pending_series_request(harness: &Harness, partial: Option<&[u16]>) -> i64 {
         let user = harness
             .storage
             .users()
             .create("sam", "!seed", Role::User, 1)
             .await
             .expect("user");
-        let request = harness
+        harness
             .storage
             .requests()
             .create(&NewRequest {
@@ -2203,12 +2235,17 @@ mod tests {
                 created_at: 1,
             })
             .await
-            .expect("request");
+            .expect("request")
+            .id
+    }
+
+    async fn approved_series_request(harness: &Harness, partial: Option<&[u16]>) -> i64 {
+        let request_id = pending_series_request(harness, partial).await;
         harness
             .storage
             .requests()
             .decide(
-                request.id,
+                request_id,
                 &RequestDecision {
                     from: RequestStatus::Pending,
                     status: RequestStatus::Approved,
@@ -2219,7 +2256,18 @@ mod tests {
             )
             .await
             .expect("approve");
-        request.id
+        request_id
+    }
+
+    async fn request_status(harness: &Harness, request_id: i64) -> RequestStatus {
+        harness
+            .storage
+            .requests()
+            .by_id(request_id)
+            .await
+            .expect("by_id")
+            .expect("present")
+            .status
     }
 
     async fn status_after_import(harness: &Harness, request_id: i64) -> RequestStatus {
@@ -2231,14 +2279,7 @@ mod tests {
             [ImportedTarget::Series { tvdb_id: tvdb() }],
         )
         .await;
-        harness
-            .storage
-            .requests()
-            .by_id(request_id)
-            .await
-            .expect("by_id")
-            .expect("present")
-            .status
+        request_status(harness, request_id).await
     }
 
     #[tokio::test]
@@ -2288,8 +2329,6 @@ mod tests {
         harness.storage.close().await;
     }
 
-    // What `monitor` answers for the series twice in a row, and its switch after
-    // each.
     async fn asked_twice(harness: &Harness, monitor: &SeasonMonitor) -> [(bool, Option<bool>); 2] {
         let mut answers = [(false, None); 2];
         for answer in &mut answers {
@@ -2345,6 +2384,134 @@ mod tests {
             assert_eq!(BTreeSet::from([1]), monitoring(&harness).await.0);
             harness.storage.close().await;
         }
+    }
+
+    async fn stored_seasons(harness: &Harness) -> Vec<(u16, bool)> {
+        let id = harness
+            .storage
+            .series()
+            .by_tvdb_id(tvdb())
+            .await
+            .expect("series read")
+            .expect("series stored")
+            .id;
+        harness
+            .storage
+            .seasons()
+            .by_series(id)
+            .await
+            .expect("seasons")
+            .iter()
+            .map(|season| (season.number, season.monitored))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_requested_season_the_library_does_not_list_yet_is_monitored_alone() {
+        let harness = harness(seasons_fake(four_seasons())).await;
+        store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
+
+        let added = harness
+            .collaborators
+            .add_series(
+                tvdb(),
+                &SeasonMonitor::Only {
+                    season_numbers: BTreeSet::from([1, 3]),
+                },
+            )
+            .await
+            .expect("the approval's add");
+        let after_the_approval = stored_seasons(&harness).await;
+        let tv = harness.collaborators.tv.clone().expect("tv");
+        cider_api::SeriesLibrary::refresh_series(&*tv, added.id, Timestamp::now())
+            .await
+            .expect("the next sync");
+
+        let asked_for = vec![(0, false), (1, true), (2, false), (3, true)];
+        assert_eq!(
+            [asked_for.clone(), asked_for],
+            [after_the_approval, stored_seasons(&harness).await],
+            "season 2 came out meanwhile and nobody asked for it",
+        );
+        harness.storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_request_for_a_season_that_cannot_be_monitored_stays_waiting() {
+        use cider_test_support::fake_series_metadata::SeriesCall;
+
+        let unread = seasons_fake(four_seasons())
+            .failing(SeriesCall::Series, FakeFailure::Unreachable(String::new()));
+        let gone = seasons_fake(four_seasons());
+        for (provider, asked, status) in [(unread, 3, 502), (gone, 9, 422)] {
+            let harness = harness(provider).await;
+            store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
+            let request_id = pending_series_request(&harness, Some(&[1, asked])).await;
+
+            let refused = harness
+                .collaborators
+                .service(&harness.collaborators.events)
+                .approve_request(request_id, Approver::Operator, Timestamp::now())
+                .await
+                .expect_err("the approval fails");
+
+            let label = refused.to_string();
+            assert_eq!(
+                (status, RequestStatus::Pending, Some(&(1, false))),
+                (
+                    cider_common::error::CiderError::from(refused)
+                        .status()
+                        .as_u16(),
+                    request_status(&harness, request_id).await,
+                    stored_seasons(&harness)
+                        .await
+                        .iter()
+                        .find(|(number, _)| *number == 1),
+                ),
+                "season 1 is not turned on alone: {label}",
+            );
+            harness.storage.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_whole_series_request_brings_the_seasons_an_ended_series_does_not_list_yet() {
+        let harness = harness(seasons_fake(four_seasons())).await;
+        let tvdb_id = tvdb();
+        store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
+        let id = harness
+            .storage
+            .series()
+            .by_tvdb_id(tvdb_id)
+            .await
+            .expect("series read")
+            .expect("series stored")
+            .id;
+        harness
+            .storage
+            .series()
+            .update(
+                id,
+                &SeriesUpdate {
+                    status: Some(SeriesStatus::Ended),
+                    ..SeriesUpdate::default()
+                },
+            )
+            .await
+            .expect("the series ended");
+
+        harness
+            .collaborators
+            .add_series(tvdb_id, &SeasonMonitor::WholeSeries)
+            .await
+            .expect("the approval's add");
+
+        assert_eq!(
+            vec![(0, false), (1, true), (2, true), (3, true)],
+            stored_seasons(&harness).await,
+            "no later sync reads an ended series, so the approval does",
+        );
+        harness.storage.close().await;
     }
 
     #[tokio::test]

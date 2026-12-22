@@ -23,13 +23,14 @@ use cider_storage::{AliasWrite, EpisodeWithFile, NextAiring, SeasonEpisodeCounts
 /// The default is [`Self::LatestOnly`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SeasonMonitor {
-    /// Monitor only the latest season (the currently-airing one for a
-    /// `Continuing` series, else the last season with any aired episode).
+    /// Monitor the latest season (the currently-airing one for a `Continuing`
+    /// series, else the last season with any aired episode) and every season yet
+    /// to start, those the series gains later included.
     #[default]
     LatestOnly,
-    /// Monitor every season.
+    /// Monitor every season, those the series gains later included.
     All,
-    /// Monitor no season.
+    /// Monitor no season, now or later.
     None,
 }
 
@@ -249,17 +250,17 @@ pub trait SeriesLibrary: Send + Sync {
     async fn delete(&self, id: i64, delete_from_disk: bool) -> Result<(), ImportError>;
 
     /// Set a season's monitored flag, cascading to that season's episodes.
-    /// Returns the updated season, or `None` when the series /
-    /// season is absent.
+    /// Returns the updated season.
     ///
     /// # Errors
-    /// Returns [`ImportError`] on a persistence failure.
+    /// [`ImportError::SeasonNotFound`] when the series or the season is absent,
+    /// or [`ImportError`] on a persistence failure.
     async fn set_season_monitored(
         &self,
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError>;
+    ) -> Result<Season, ImportError>;
 
     /// Set an episode's monitored flag. Returns the updated episode, or `None`
     /// when the series / episode is absent.

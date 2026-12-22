@@ -260,23 +260,24 @@ impl SeriesLibrary for TvCollaborators {
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError> {
-        let Some(season) = self
+    ) -> Result<Season, ImportError> {
+        let season = self
             .storage()
             .seasons()
             .by_series_and_number(series_id, season_number)
             .await?
-        else {
-            return Ok(None);
-        };
+            .ok_or(ImportError::SeasonNotFound {
+                series_id,
+                number: season_number,
+            })?;
         self.storage()
             .seasons()
             .set_monitored_with_episodes(season.id, monitored)
             .await?;
-        Ok(Some(Season {
+        Ok(Season {
             monitored,
             ..season
-        }))
+        })
     }
 
     async fn set_episode_monitored(

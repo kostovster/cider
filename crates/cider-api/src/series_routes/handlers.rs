@@ -571,9 +571,8 @@ pub async fn set_season_monitored(
     library
         .set_season_monitored(id, number, monitored)
         .await
-        .map_err(map_import_error)?
         .map(|season| Json(SeasonView::from(season)))
-        .ok_or(CiderError::NotFound)
+        .map_err(map_import_error)
 }
 
 /// `PATCH /api/series/{id}/episodes/{episode_id}` — set an episode's monitored

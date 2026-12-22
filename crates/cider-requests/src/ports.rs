@@ -42,6 +42,13 @@ pub enum LibraryError {
     /// A store read the add depends on failed.
     #[error("storage: {0}")]
     Storage(#[from] StorageError),
+    /// The series was read from its metadata provider, which lists no such
+    /// season.
+    #[error("the metadata provider lists no season {number} of this series")]
+    SeasonNotListed {
+        /// The requested season number.
+        number: u16,
+    },
     /// The add failed.
     #[error("library add failed: {reason}")]
     Failed {

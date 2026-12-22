@@ -330,19 +330,22 @@ impl SeriesLibrary for FakeSeriesLibrary {
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError> {
+    ) -> Result<Season, ImportError> {
         *self.last_season_toggle.lock().expect("lock") =
             Some((series_id, season_number, monitored));
-        Ok(self
-            .seasons
+        self.seasons
             .lock()
             .expect("lock")
             .get(&(series_id, season_number))
             .cloned()
-            .map(|mut season| {
-                season.monitored = monitored;
-                season
-            }))
+            .map(|season| Season {
+                monitored,
+                ..season
+            })
+            .ok_or(ImportError::SeasonNotFound {
+                series_id,
+                number: season_number,
+            })
     }
 
     async fn set_episode_monitored(
