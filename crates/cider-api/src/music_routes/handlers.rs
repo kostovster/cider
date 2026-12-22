@@ -10,6 +10,7 @@ use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
     Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile, MonitoredChild,
+    ReleaseType,
 };
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, NewMetadataProfile, Storage};
@@ -283,12 +284,29 @@ pub async fn get_artist(
     detail.artist = with_cover_fallback(detail.artist, &covers);
     let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
     let notes = album_notes(&storage, &detail.albums).await?;
+    let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
         detail,
         &downloading_albums,
         &notes,
+        new_release_types,
         time::now_whole_second(),
     )))
+}
+
+async fn new_release_types(
+    storage: &Storage,
+    artist: &Artist,
+) -> Result<Vec<ReleaseType>, CiderError> {
+    // The discography re-check walks only the artists MusicBrainz knows.
+    if artist.mb_id.is_none() {
+        return Ok(Vec::new());
+    }
+    let profile = storage
+        .metadata_profiles()
+        .by_id(artist.metadata_profile_id)
+        .await?;
+    Ok(profile.map_or_else(Vec::new, |profile| profile.allowed_release_types))
 }
 
 /// `GET /api/albums/{id}` — fetch one album's full detail (tracks, file

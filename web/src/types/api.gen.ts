@@ -3587,6 +3587,11 @@ export interface components {
              */
             image_url?: string | null;
             /**
+             * @description The release types cider monitors when the artist puts out something new;
+             *     empty when it brings nothing new.
+             */
+            new_release_types: string[];
+            /**
              * Format: int32
              * @description Every album's `track_count`, summed.
              */

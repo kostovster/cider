@@ -494,6 +494,7 @@ export function makeArtistDetail(overrides: Partial<ArtistDetailView> = {}): Art
     bio_source_url: null,
     track_total: 0,
     complete_album_count: 0,
+    new_release_types: ["Album"],
     ...overrides,
   };
 }

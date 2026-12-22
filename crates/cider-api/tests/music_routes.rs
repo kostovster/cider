@@ -2657,6 +2657,47 @@ async fn an_album_of_only_optional_tracks_all_on_disk_reads_available_with_its_r
     h.close().await;
 }
 
+#[tokio::test]
+async fn an_artist_detail_names_the_release_types_its_profile_brings() {
+    let unlinked = Artist {
+        mb_id: None,
+        ..artist(2)
+    };
+    let library = FakeArtistLibrary::default()
+        .seed_detail(bare_detail(artist(1)))
+        .seed_detail(bare_detail(unlinked));
+    let h = harness(Arc::new(library)).await;
+    let profile = h
+        .storage
+        .metadata_profiles()
+        .by_id(1)
+        .await
+        .expect("profile")
+        .expect("a seeded profile");
+
+    let (_, linked) = h.send("GET", "/api/artists/1", None).await;
+    let (_, unlinked) = h.send("GET", "/api/artists/2", None).await;
+
+    assert_eq!(
+        (
+            json!(
+                profile
+                    .allowed_release_types
+                    .into_iter()
+                    .map(ReleaseType::as_str)
+                    .collect::<Vec<_>>()
+            ),
+            json!([]),
+        ),
+        (
+            linked["new_release_types"].clone(),
+            unlinked["new_release_types"].clone(),
+        ),
+        "an artist with no MusicBrainz id is never re-checked, so it brings nothing new",
+    );
+    h.close().await;
+}
+
 async fn next_progress(
     frames: &mut tokio::sync::broadcast::Receiver<cider_api::ws::ServerEvent>,
 ) -> Value {

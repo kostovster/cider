@@ -451,6 +451,9 @@ pub struct ArtistDetailView {
     /// Albums whose tracks are all backed by a file (and which have at least one
     /// track).
     pub complete_album_count: u32,
+    /// The release types cider monitors when the artist puts out something new;
+    /// empty when it brings nothing new.
+    pub new_release_types: Vec<String>,
 }
 
 impl ArtistDetailView {
@@ -462,6 +465,7 @@ impl ArtistDetailView {
         detail: ArtistDetail,
         downloading_albums: &HashSet<i64>,
         album_notes: &AlbumNotes,
+        new_release_types: Vec<ReleaseType>,
         now: Timestamp,
     ) -> Self {
         let ArtistDetail {
@@ -519,6 +523,10 @@ impl ArtistDetailView {
             history: history.into_iter().map(HistoryLineView::from).collect(),
             track_total,
             complete_album_count: counts.complete,
+            new_release_types: new_release_types
+                .into_iter()
+                .map(release_type_str)
+                .collect(),
         }
     }
 }
@@ -1114,8 +1122,13 @@ mod test {
             history: vec![],
             album_facets,
         };
-        let view =
-            ArtistDetailView::assemble(detail, &HashSet::new(), &AlbumNotes::default(), at(2_000));
+        let view = ArtistDetailView::assemble(
+            detail,
+            &HashSet::new(),
+            &AlbumNotes::default(),
+            Vec::new(),
+            at(2_000),
+        );
         assert_eq!(
             vec![MissingAlbumView {
                 id: 10,

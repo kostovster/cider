@@ -1317,6 +1317,13 @@
               "null"
             ]
           },
+          "new_release_types": {
+            "description": "The release types cider monitors when the artist puts out something new;\nempty when it brings nothing new.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "track_total": {
             "description": "Every album's `track_count`, summed.",
             "format": "int32",
@@ -1330,7 +1337,8 @@
           "albums",
           "history",
           "track_total",
-          "complete_album_count"
+          "complete_album_count",
+          "new_release_types"
         ],
         "type": "object"
       },
