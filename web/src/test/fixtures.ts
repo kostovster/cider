@@ -640,8 +640,6 @@ export function makeCalendarAlbum(
   };
 }
 
-const DAY_MS = 86_400_000;
-
 export interface UpcomingMockup {
   // The last 7 days.
   readonly past: CalendarItemView[];
@@ -1355,17 +1353,6 @@ export function makeHomeMockup(): HomeView {
   });
 }
 
-type MockupResult = Schemas["SearchResultView"];
-
-const NOTHING_FOUND: MockupResult = { reason: "no_results" };
-const BLOCKLISTED: MockupResult = { reason: "all_blocklisted", candidates: 4 };
-const GRAB_FAILED: MockupResult = { reason: "grab_error", candidates: 2, release_title: "Release" };
-const REJECTED: MockupResult = {
-  reason: "all_identity_rejected",
-  candidates: 3,
-  sample_titles: ["Other Album"],
-};
-
 // A drawn artist: album count, monitored albums, and missing albums among them.
 type MockupArtist = readonly [name: string, albums: number, monitored: number, missing: number];
 
@@ -1400,40 +1387,14 @@ const MOCKUP_ARTISTS: readonly MockupArtist[] = [
   ["Röyksopp", 9, 5, 5],
 ];
 
-// The drawn missing albums, each with its year, last outcome and days since its search.
-const MOCKUP_MISSING: Readonly<
-  Record<
-    string,
-    readonly (readonly [title: string, year: number, result: MockupResult, daysAgo: number])[]
-  >
-> = {
-  "Sun Ra": [
-    ["Space Is the Place", 1973, NOTHING_FOUND, 5],
-    ["Lanquidity", 1978, NOTHING_FOUND, 5],
-    ["Astro Black", 1972, BLOCKLISTED, 6],
-  ],
-  Blu: [
-    ["Good to Be Home", 2014, NOTHING_FOUND, 5],
-    ["Afrika", 2023, GRAB_FAILED, 7],
-    ["Bad News", 2023, NOTHING_FOUND, 5],
-  ],
-  "Johnny Clarke": [
-    ["None Shall Escape", 1974, NOTHING_FOUND, 6],
-    ["Authorized Version", 2001, REJECTED, 6],
-  ],
-  "Paco Moreno": [
-    ["Tom Selleck", 2020, NOTHING_FOUND, 5],
-    ["No Problemo", 2020, NOTHING_FOUND, 5],
-  ],
-  "Little Feat": [
-    ["Dixie Chicken", 1973, GRAB_FAILED, 8],
-    ["Feats Don't Fail Me Now", 1974, NOTHING_FOUND, 5],
-  ],
-  Röyksopp: [
-    ["Melody A.M.", 2001, BLOCKLISTED, 6],
-    ["The Understanding", 2005, NOTHING_FOUND, 5],
-    ["Junior", 2009, NOTHING_FOUND, 5],
-  ],
+// The drawn missing albums, by title.
+const MOCKUP_MISSING: Readonly<Record<string, readonly string[]>> = {
+  "Sun Ra": ["Astro Black", "Lanquidity", "Space Is the Place"],
+  Blu: ["Afrika", "Bad News", "Good to Be Home"],
+  "Johnny Clarke": ["Authorized Version", "None Shall Escape"],
+  "Paco Moreno": ["No Problemo", "Tom Selleck"],
+  "Little Feat": ["Dixie Chicken", "Feats Don't Fail Me Now"],
+  Röyksopp: ["Junior", "Melody A.M.", "The Understanding"],
 };
 
 const FILLER_WORDS = [
@@ -1499,8 +1460,8 @@ function fillerArtists(): MockupArtist[] {
   ];
 }
 
-// The 02 music mockups' library: 409 artists (Missing 106, Monitored 280, Unmonitored 129) and 2,539 albums (Missing 194 across 106 artists, Monitored 698, Unmonitored 1,841), with the drawn artist rows and missing groups; searches dated before `now`.
-export function makeMusicMockup(now: Date): {
+// The 02 music mockups' library: 409 artists (Missing 106, Monitored 280, Unmonitored 129) and 2,539 albums (Missing 194 across 106 artists, Monitored 698, Unmonitored 1,841), with the drawn artist rows and missing groups.
+export function makeMusicMockup(): {
   artists: ArtistView[];
   albums: AlbumListItemView[];
 } {
@@ -1522,27 +1483,18 @@ export function makeMusicMockup(now: Date): {
       }),
     );
     for (let j = 0; j < count; j += 1) {
-      const [title, year, result, daysAgo] = drawn[j] ?? [
-        `${name} LP ${j + 1}`,
-        1950 + ((id + j) % 20),
-        NOTHING_FOUND,
-        5,
-      ];
       const isMissing = j < missing;
-      const searchedAt = new Date(now.getTime() - daysAgo * DAY_MS).toISOString();
       albums.push(
         makeAlbumListItem({
           id: id * 100 + j,
           artist_id: id,
           artist_name: name,
-          title,
+          title: drawn[j] ?? `${name} LP ${j + 1}`,
           monitored: j < monitored,
-          released_at: `${year}-06-01T00:00:00Z`,
+          released_at: `${1950 + ((id + j) % 20)}-06-01T00:00:00Z`,
           track_count: 10,
           have_track_count: isMissing ? 0 : 10,
           state: isMissing ? "missing" : "available",
-          last_search_at: isMissing ? searchedAt : null,
-          last_outcome: isMissing ? { since: searchedAt, season_pack: false, result } : null,
         }),
       );
     }

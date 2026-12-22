@@ -12,7 +12,7 @@ import { makeHomeView, makeIdentity, makeMusicMockup, makeSetupStatus } from "@/
 import { Artists } from "@/routes/admin/Artists";
 import { Where } from "@/test/where";
 
-export const MUSIC_MOCKUP = makeMusicMockup(new Date());
+export const MUSIC_MOCKUP = makeMusicMockup();
 
 export function mockupArtists(...names: string[]): {
   artists: ArtistView[];
