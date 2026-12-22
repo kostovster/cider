@@ -146,14 +146,9 @@ fn next_weekly(today_fire: &Zoned, now: &Zoned, target: Weekday) -> Zoned {
 
 /// The DB-driven cleanup loop. A policy or cadence change applies without a
 /// restart. Idle until `enabled` is set.
-pub async fn run_cleanup_loop(
-    storage: Storage,
-    event_bus: Arc<EventBus>,
-    library: Arc<dyn LibraryPublisher>,
-    plex: Option<Arc<PlexClient>>,
-) {
+pub async fn run_cleanup_loop(engine: CleanupEngine) {
     loop {
-        let settings = match storage.cleanup_settings().get().await {
+        let settings = match engine.storage.cleanup_settings().get().await {
             Ok(settings) => settings,
             Err(err) => {
                 tracing::warn!(error = %err, "[cleanup] settings read failed; retrying");
@@ -182,41 +177,11 @@ pub async fn run_cleanup_loop(
             continue;
         }
         tokio::time::sleep(wait).await;
-        fire(&storage, &event_bus, &*library, plex.as_deref()).await;
+        engine.fire().await;
         // Sleep past the fire time so the next `duration_until_next` rolls to
         // the following occurrence rather than re-firing this one.
         tokio::time::sleep(POLL_INTERVAL).await;
     }
-}
-
-async fn fire(
-    storage: &Storage,
-    event_bus: &EventBus,
-    library: &dyn LibraryPublisher,
-    plex: Option<&PlexClient>,
-) {
-    let settings = match storage.cleanup_settings().get().await {
-        Ok(settings) => settings,
-        Err(err) => {
-            tracing::warn!(error = %err, "[cleanup] settings read failed at fire time; skipped");
-            return;
-        }
-    };
-    if !settings.enabled {
-        return;
-    }
-    let Some(plex) = plex else {
-        tracing::error!("cleanup enabled but no Plex server is set in Settings; nothing cleaned");
-        return;
-    };
-    run_once(
-        storage,
-        event_bus,
-        library,
-        plex,
-        &resolve_policy(&settings, None),
-    )
-    .await;
 }
 
 struct MoviePlan {
@@ -1100,9 +1065,8 @@ enum PlanError {
     File(String),
 }
 
-/// The [`CleanupPort`] backing the `/api/cleanup/run` + `/api/cleanup/accounts`
-/// routes: runs a sweep now under the stored policy, or lists the Plex
-/// accounts for the watcher-rule picker.
+/// The watched-media cleanup: the scheduled runs, runs started by hand and the
+/// Plex accounts for the watcher-rule picker.
 #[derive(Clone)]
 pub struct CleanupEngine {
     storage: Storage,
@@ -1126,6 +1090,30 @@ impl CleanupEngine {
             library,
             plex,
         }
+    }
+
+    async fn fire(&self) {
+        let settings = match self.storage.cleanup_settings().get().await {
+            Ok(settings) => settings,
+            Err(err) => {
+                tracing::warn!(error = %err, "[cleanup] settings read failed at fire time; skipped");
+                return;
+            }
+        };
+        if !settings.enabled {
+            return;
+        }
+        let Some(plex) = &self.plex else {
+            tracing::error!(
+                "cleanup enabled but no Plex server is set in Settings; nothing cleaned"
+            );
+            return;
+        };
+        self.run(plex, &resolve_policy(&settings, None)).await;
+    }
+
+    async fn run(&self, plex: &PlexClient, policy: &CleanupPolicy) -> CleanupReport {
+        run_once(&self.storage, &self.event_bus, &*self.library, plex, policy).await
     }
 }
 
@@ -1159,14 +1147,9 @@ impl CleanupPort for CleanupEngine {
         if execute && !settings.enabled {
             return Err(CleanupError::Disabled);
         }
-        Ok(run_once(
-            &self.storage,
-            &self.event_bus,
-            &*self.library,
-            plex,
-            &resolve_policy(&settings, Some(!execute)),
-        )
-        .await)
+        Ok(self
+            .run(plex, &resolve_policy(&settings, Some(!execute)))
+            .await)
     }
 }
 

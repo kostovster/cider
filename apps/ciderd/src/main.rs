@@ -473,15 +473,16 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         Some(provider)
     };
 
-    // The watched-media cleanup engine, shared by the run-now REST route
-    // and the daily loop over the one Plex client (unconfigured Plex is a 503 on
+    // The watched-media cleanup engine, one for the run-now REST route and the
+    // daily loop, so the two never run at once (unconfigured Plex is a 409 on
     // run-now, an idle loop otherwise).
-    let cleanup_port: Arc<dyn cider_api::CleanupPort> = Arc::new(cleanup::CleanupEngine::new(
+    let cleanup_engine = cleanup::CleanupEngine::new(
         storage.clone(),
         Arc::clone(&event_bus),
         Arc::clone(&loop_publisher),
         plex.clone(),
-    ));
+    );
+    let cleanup_port: Arc<dyn cider_api::CleanupPort> = Arc::new(cleanup_engine.clone());
 
     // Artwork proxy: cache under the data dir (the DB file's parent). The
     // managed cider-http client (never raw reqwest) is built lazily on the first
@@ -634,12 +635,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // The watched-media cleanup loop is DB-driven, not a fixed-interval
     // job: it re-reads the `cleanup_settings` row every poll so a policy or
     // cadence change applies without a restart, and stays idle until enabled.
-    tokio::spawn(cleanup::run_cleanup_loop(
-        storage.clone(),
-        Arc::clone(&event_bus),
-        Arc::clone(&loop_publisher),
-        plex.clone(),
-    ));
+    tokio::spawn(cleanup::run_cleanup_loop(cleanup_engine));
     // First-run library scan: the walk → parse → match → adopt
     // engine, spawned like the other DB-driven background loops and idle until an
     // operator starts a scan. Wired even when some providers are unconfigured —
