@@ -20,6 +20,7 @@ mod movies;
 mod music;
 mod orphan_sweep;
 mod pepper;
+mod plex_links;
 mod queue_poll;
 mod reconcile;
 mod reload;
@@ -483,6 +484,11 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     );
     let cleanup_port: Arc<dyn cider_api::CleanupPort> = Arc::new(cleanup_engine.clone());
 
+    let plex_links: Arc<dyn cider_api::PlexLinks> = Arc::new(plex_links::LibraryInPlex::new(
+        storage.clone(),
+        plex.clone(),
+    ));
+
     // Artwork proxy: cache under the data dir (the DB file's parent). The
     // managed cider-http client (never raw reqwest) is built lazily on the first
     // cache miss inside the cache.
@@ -545,6 +551,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_ops,
         browse: browse_provider,
         probe,
+        plex_links,
         security_status,
         restart: restart.clone(),
     });

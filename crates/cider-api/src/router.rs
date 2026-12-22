@@ -126,6 +126,7 @@ use crate::user_routes::{
 };
 
 use crate::openapi::OPENAPI_JSON;
+use crate::plex_links::PlexLinks;
 use crate::ready::ready_handler;
 use crate::spa::spa_handler;
 use crate::version::version_handler;
@@ -133,7 +134,7 @@ use crate::ws::{EventHub, ws_handler};
 #[cfg(feature = "test-util")]
 use crate::{
     config_routes::cleanup::NullCleanup, config_routes::library_scan::NullScanReviewExecutor,
-    credential_probe::NoopProbe, movie_routes::test_fake::FakeMovieLibrary,
+    credential_probe::NoopProbe, movie_routes::test_fake::FakeMovieLibrary, plex_links::NoPlex,
 };
 
 // JSON-only API surface; 1 MiB is well above anything the operator submits to us today.
@@ -338,6 +339,8 @@ pub struct RouterDeps {
     pub browse: Option<Arc<dyn BrowseProvider>>,
     /// Credential probes the metadata, Plex and Jellyfin settings routes run.
     pub probe: Arc<dyn CredentialProbe>,
+    /// Port the `…/plex-link` routes find a title in Plex through.
+    pub plex_links: Arc<dyn PlexLinks>,
     /// Secret posture `GET /api/security-status` reports.
     pub security_status: SecurityStatus,
     /// In-place restart a metadata, Plex or Jellyfin settings save asks for.
@@ -378,6 +381,7 @@ impl RouterDeps {
             request_ops: None,
             browse: None,
             probe: Arc::new(NoopProbe),
+            plex_links: Arc::new(NoPlex),
             security_status: SecurityStatus::default(),
             restart: RestartTrigger::new(),
         }

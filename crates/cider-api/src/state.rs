@@ -19,6 +19,7 @@ use crate::config_routes::library_scan::{ReviewDecisionLock, ScanReviewExecutor}
 use crate::credential_probe::CredentialProbe;
 use crate::movie_routes::MovieLibrary;
 use crate::music_routes::ArtistLibrary;
+use crate::plex_links::PlexLinks;
 use crate::ready::BootId;
 use crate::request_routes::{BrowseProvider, RequestOps};
 use crate::restart::RestartTrigger;
@@ -219,6 +220,8 @@ pub struct ApiState {
     /// The credential probes the metadata, Plex and Jellyfin settings PUT and
     /// `/test` handlers run.
     pub probe: Arc<dyn CredentialProbe>,
+    /// The port the `…/plex-link` routes find a title in Plex through.
+    pub plex_links: Arc<dyn PlexLinks>,
     /// Read-only secret posture surfaced by `GET /api/security-status`.
     pub security_status: SecurityStatus,
     /// The in-place restart a handler asks for.
@@ -255,6 +258,7 @@ impl ApiState {
             request_ops,
             browse,
             probe,
+            plex_links,
             security_status,
             restart,
         } = deps;
@@ -278,6 +282,7 @@ impl ApiState {
             request_ops,
             browse,
             probe,
+            plex_links,
             security_status,
             restart,
             boot_id: BootId::new(),
