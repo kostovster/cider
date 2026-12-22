@@ -781,8 +781,9 @@ pub trait DownloadClient: Send + Sync {
     /// Probe client reachability and authentication.
     ///
     /// # Errors
-    /// Returns [`DownloadError`] when the client is unreachable or rejects
-    /// authentication.
+    /// Returns [`DownloadError::AuthFailed`] only when the client refuses the
+    /// sign-in its queue needs too, any other [`DownloadError`] when it is
+    /// unreachable or fails otherwise.
     async fn health(&self) -> Result<(), DownloadError>;
 
     /// The client's default save directory, as a **host** path.

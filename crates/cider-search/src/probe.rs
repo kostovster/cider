@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use cider_common::redact::redact_url_for_display;
 use cider_common::settings_validation::{EgressPolicy, INDEXER_URL_LABEL};
 use cider_core::{IndexerTimeout, TrackerKind};
-use cider_download::{CategoryWrites, DownloadClient, build as build_download};
+use cider_download::{CategoryWrites, DownloadClient, DownloadError, build as build_download};
 use cider_http::cache::CacheStatus;
 use cider_http::egress;
 use cider_indexers::{Indexer, IndexerError, SearchRequest, build as build_tracker};
@@ -425,10 +425,13 @@ async fn probe_built_client(
                 "a download client failed its probe"
             );
             let reason = client.endpoint().failure(&err);
-            // No error says whether the queue reads: an unreadable folder and a
-            // refused login are both a refusal. So it is read.
+            // A refused sign-in refuses the queue too, and asking again would
+            // count as a second failed sign-in. No other error says whether the
+            // queue reads, so it is read.
             let left = deadline.saturating_duration_since(Instant::now());
-            if matches!(within_budget(left, client.queue()).await, Ok(Ok(_items))) {
+            if !matches!(err, DownloadError::AuthFailed { .. })
+                && matches!(within_budget(left, client.queue()).await, Ok(Ok(_items)))
+            {
                 ClientProbe::Faulty { reason }
             } else {
                 ClientProbe::NoAnswer {
@@ -1602,6 +1605,82 @@ mod test {
             told,
             "a failed Test is a fault only where the queue still reads, and only a client whose \
              queue does not read is deleted past its open grabs"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_test_with_a_wrong_password_signs_in_once() {
+        for refusal in [
+            ResponseTemplate::new(200).set_body_string("Fails."),
+            ResponseTemplate::new(401),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/v2/auth/login"))
+                .respond_with(refusal)
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(403))
+                .mount(&server)
+                .await;
+            let record = DownloadClientRecord {
+                auth_kind: DownloadClientAuthKind::Password,
+                username: Some("admin".to_owned()),
+                password: Some("wrong".to_owned()),
+                ..download_record(DownloadClientKind::Qbittorrent, &server.uri())
+            };
+
+            let probe = probe_download_client(&record, permissive(), CategoryWrites::Never).await;
+
+            assert!(
+                matches!(probe, ClientProbe::NoAnswer { .. }),
+                "a client that refuses the login does not serve its queue: {probe:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sabnzbd_that_refuses_only_the_category_is_a_fault() {
+        let server = MockServer::start().await;
+        Mock::given(query_param("mode", "queue"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"queue": {"paused": false, "noofslots_total": 0, "slots": []}}
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(query_param("mode", "history"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                {"history": {"noofslots": 0, "slots": []}}
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(query_param("mode", "get_cats"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"categories": ["*", "movies"]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(query_param("mode", "set_config"))
+            .respond_with(
+                ResponseTemplate::new(403).set_body_string("External internet access denied"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let probe = probe_download_client(
+            &sabnzbd_record(&server.uri()),
+            permissive(),
+            CategoryWrites::CreateWhenMissing,
+        )
+        .await;
+
+        assert!(
+            matches!(probe, ClientProbe::Faulty { .. }),
+            "its queue reads, so its downloads are not lost to cider: {probe:?}"
         );
     }
 
