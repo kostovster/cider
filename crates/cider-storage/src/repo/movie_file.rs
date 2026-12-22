@@ -12,7 +12,7 @@ use cider_core::{MovieFile, MovieHistoryKind, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite};
 
-use super::activity_event::{self, ActivitySubject, CopySettled};
+use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::blocklist::{self, BlocklistKind};
 use super::convert::{
     datetime_to_unix, i64_to_u64, str_to_quality, u64_to_i64, unix_to_datetime, write_error,
@@ -326,11 +326,11 @@ impl<'a> MovieFileRepo<'a> {
     }
 
     /// Delete the file `file_id` at `path` owned by `history.movie_id` and
-    /// linked to `grab_id` (`None` for an unlinked row), record `history` and
+    /// linked to `grab_id` (`None` for an unlinked row), record `history`,
+    /// forget how the last search of a movie left without a file ended, and
     /// write what `asked` names, all of it or nothing.
     ///
-    /// Returns `false`, having written nothing, when no row matches all four;
-    /// an id alone does not name a file, since ids are reused.
+    /// Returns `false`, having written nothing, when no row matches all four.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure, or
@@ -358,6 +358,8 @@ impl<'a> MovieFileRepo<'a> {
         let matched = deleted.rows_affected() != 0;
         if matched {
             movie_history::insert_with(&mut *tx, history).await?;
+            activity_event::forget_search_while_held(&mut tx, LostFile::Movie(history.movie_id))
+                .await?;
             if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
                 blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
             }
@@ -420,6 +422,8 @@ impl<'a> MovieFileRepo<'a> {
                     created_at: deleted_at,
                 };
                 movie_history::insert_with(&mut *tx, &history).await?;
+                activity_event::forget_search_while_held(&mut tx, LostFile::Movie(movie_id))
+                    .await?;
                 activity_event::remonitor_if_auto_unmonitored(
                     &mut tx,
                     ActivitySubject::Movie(movie_id),

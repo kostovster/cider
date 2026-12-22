@@ -11,7 +11,8 @@
 //! A `search_outcome` row records how the last search of a subject ended
 //! ([`SearchEnd`]). A subject keeps at most one: a search that ends the way
 //! the latest one did, with the same reason naming the same sources, writes
-//! nothing, and one that ends another way replaces it.
+//! nothing, and one that ends another way replaces it. The delete of a file
+//! forgets the outcome of what it leaves without one.
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -725,6 +726,54 @@ async fn unmonitor(
         }
     };
     Ok(done.rows_affected() == 1)
+}
+
+/// What a deleted file backed, by id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostFile {
+    Movie(i64),
+    Episode(i64),
+    Track(i64),
+}
+
+/// Forget on `conn` how the last search ended of what a file just deleted
+/// there was held for: the movie, the episode and its season, or the track's
+/// album. One another file still backs keeps it.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(crate) async fn forget_search_while_held(
+    conn: &mut SqliteConnection,
+    lost: LostFile,
+) -> Result<(), StorageError> {
+    match lost {
+        LostFile::Movie(id) => sqlx::query!(
+            "DELETE FROM activity_event
+             WHERE kind = 'search_outcome' AND subject_kind = 'movie' AND subject_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM movie_files WHERE movie_id = ?1)",
+            id,
+        ),
+        // The season's outcome is a pack search's, which left the held episode out.
+        LostFile::Episode(id) => sqlx::query!(
+            "DELETE FROM activity_event
+             WHERE kind = 'search_outcome'
+               AND ((subject_kind = 'episode' AND subject_id = ?1)
+                 OR (subject_kind = 'season'
+                     AND subject_id = (SELECT season_id FROM episodes WHERE id = ?1)))
+               AND NOT EXISTS (SELECT 1 FROM episode_file_episodes WHERE episode_id = ?1)",
+            id,
+        ),
+        LostFile::Track(id) => sqlx::query!(
+            "DELETE FROM activity_event
+             WHERE kind = 'search_outcome' AND subject_kind = 'album'
+               AND subject_id = (SELECT album_id FROM tracks WHERE id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM track_files WHERE track_id = ?1)",
+            id,
+        ),
+    }
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Monitor `subject` again on `conn` when cider itself unmonitored it: it is
@@ -1617,13 +1666,20 @@ mod test {
     }
 
     mod lost_file {
-        use cider_core::QualityTier;
+        use cider_core::{
+            EpisodeFile, MovieFile, MovieHistoryKind, QualityTier, TrackFile, TrackHistoryKind,
+        };
 
-        use crate::repo::{NewEpisodeFile, NewMovieFile, NewTrack, NewTrackFile};
+        use crate::error::StorageError;
+        use crate::repo::{
+            NewEpisodeFile, NewMovieFile, NewMovieHistory, NewTrack, NewTrackFile, NewTrackHistory,
+            OnDelete,
+        };
         use crate::test_util::{TestStorage, at, storage};
 
         use super::{
-            ActivitySubject, Library, Storage, auto_unmonitor, cutoff_sweep, library, monitored,
+            ActivitySubject, Library, Storage, TargetSearchOutcome, auto_unmonitor, cutoff_sweep,
+            latest_outcome, library, monitored, record_outcome, stored,
         };
 
         #[tokio::test]
@@ -1747,7 +1803,84 @@ mod test {
             storage.close().await;
         }
 
+        #[tokio::test]
+        async fn a_lost_file_forgets_the_search_made_while_it_was_held() {
+            for loss in [
+                Loss::Vanished,
+                Loss::Deleted(None),
+                Loss::Deleted(Some(OnDelete::GetAnother(None))),
+            ] {
+                let TestStorage { storage, dir: _dir } = storage().await;
+                let library = library(&storage).await;
+                let nothing = TargetSearchOutcome::NoResults;
+                for subject in library.subjects() {
+                    record_outcome(&storage, subject, &nothing, 500).await;
+                }
+
+                lose_every_file_by(&storage, &library, loss).await;
+
+                let mut forgotten = Vec::new();
+                let mut since = Vec::new();
+                for subject in library.subjects() {
+                    forgotten.push(latest_outcome(&storage, &[subject]).await);
+                    record_outcome(&storage, subject, &nothing, 900).await;
+                    since.push(latest_outcome(&storage, &[subject]).await);
+                }
+                assert_eq!(
+                    (
+                        vec![None; 4],
+                        library
+                            .subjects()
+                            .map(|subject| Some(stored(subject, 900, nothing.clone())))
+                            .to_vec(),
+                    ),
+                    (forgotten, since),
+                    "{loss:?}: how a search ended while the file was held says nothing of the \
+                     file that is missing now, and the next search is kept though it ends the \
+                     same way",
+                );
+                storage.close().await;
+            }
+        }
+
+        #[tokio::test]
+        async fn a_file_lost_beside_another_keeps_how_its_movie_was_searched() {
+            for loss in [
+                Loss::Vanished,
+                Loss::Deleted(Some(OnDelete::GetAnother(None))),
+            ] {
+                let TestStorage { storage, dir: _dir } = storage().await;
+                let library = library(&storage).await;
+                let movie = ActivitySubject::Movie(library.movie);
+                record_outcome(&storage, movie, &TargetSearchOutcome::NoResults, 500).await;
+                storage
+                    .movie_files()
+                    .insert(&movie_file(library.movie, "/library/movies/kept.mkv"))
+                    .await
+                    .expect("the kept file");
+
+                lose_every_file_by(&storage, &library, loss).await;
+
+                assert_eq!(
+                    Some(stored(movie, 500, TargetSearchOutcome::NoResults)),
+                    latest_outcome(&storage, &[movie]).await,
+                    "{loss:?}: the movie still holds a file, so its last search still speaks of it"
+                );
+                storage.close().await;
+            }
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        enum Loss {
+            Vanished,
+            Deleted(Option<OnDelete<'static>>),
+        }
+
         async fn lose_every_file(storage: &Storage, library: &Library) {
+            lose_every_file_by(storage, library, Loss::Vanished).await;
+        }
+
+        async fn lose_every_file_by(storage: &Storage, library: &Library, loss: Loss) {
             let movie_file = storage
                 .movie_files()
                 .insert(&movie_file(library.movie, "/library/movies/movie.mkv"))
@@ -1796,24 +1929,60 @@ mod test {
                 .await
                 .expect("track file");
 
-            assert!(
-                storage
-                    .movie_files()
-                    .delete_vanished(movie_file.id, &movie_file.path, library.movie, at(600))
-                    .await
-                    .expect("retire the movie file")
-                    && storage
+            let retired = match loss {
+                Loss::Vanished => [
+                    storage
+                        .movie_files()
+                        .delete_vanished(movie_file.id, &movie_file.path, library.movie, at(600))
+                        .await,
+                    storage
                         .episode_files()
                         .delete_vanished(episode_file.id, &episode_file.path, at(600))
-                        .await
-                        .expect("retire the episode file")
-                    && storage
+                        .await,
+                    storage
                         .track_files()
                         .delete_vanished(track_file.id, &track_file.path, track.id, at(600))
-                        .await
-                        .expect("retire the track file"),
-                "each file row is retired"
-            );
+                        .await,
+                ],
+                Loss::Deleted(asked) => {
+                    delete_each(storage, (&movie_file, &episode_file, &track_file), asked).await
+                }
+            }
+            .map(|matched| matched.expect("the file's row goes"));
+            assert_eq!([true; 3], retired, "each file row is retired");
+        }
+
+        async fn delete_each(
+            storage: &Storage,
+            (movie, episode, track): (&MovieFile, &EpisodeFile, &TrackFile),
+            asked: Option<OnDelete<'_>>,
+        ) -> [Result<bool, StorageError>; 3] {
+            let movie_row = NewMovieHistory {
+                movie_id: movie.movie_id,
+                event: MovieHistoryKind::Deleted,
+                detail: None,
+                created_at: at(600),
+            };
+            let track_row = NewTrackHistory {
+                track_id: track.track_id,
+                kind: TrackHistoryKind::Deleted,
+                release_title: None,
+                created_at: at(600),
+            };
+            [
+                storage
+                    .movie_files()
+                    .delete_recorded(movie.id, &movie.path, None, &movie_row, asked)
+                    .await,
+                storage
+                    .episode_files()
+                    .delete_recorded(episode.id, &episode.path, None, &[], asked)
+                    .await,
+                storage
+                    .track_files()
+                    .delete_recorded(track.id, &track.path, None, &track_row, asked)
+                    .await,
+            ]
         }
 
         fn movie_file(movie_id: i64, path: &str) -> NewMovieFile {

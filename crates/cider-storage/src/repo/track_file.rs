@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 use cider_core::{MbId, QualityTier, Track, TrackFile, TrackHistoryKind};
 use sqlx::{Executor, QueryBuilder, Sqlite, SqliteConnection};
 
-use super::activity_event::{self, ActivitySubject, CopySettled};
+use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::album;
 use super::blocklist::{self, BlocklistKind};
 use super::convert::{
@@ -576,12 +576,12 @@ impl<'a> TrackFileRepo<'a> {
     }
 
     /// Delete the file `file_id` at `path` owned by `history.track_id` and
-    /// linked to `grab_id` (`None` for an unlinked row), record `history` and
-    /// write what `asked` names, all of it or nothing. Another copy monitors
-    /// the track's album.
+    /// linked to `grab_id` (`None` for an unlinked row), record `history`,
+    /// forget how the last search of the album of a track left without a file
+    /// ended, and write what `asked` names, all of it or nothing. Another copy
+    /// monitors the track's album.
     ///
-    /// Returns `false`, having written nothing, when no row matches all four;
-    /// an id alone does not name a file, since ids are reused.
+    /// Returns `false`, having written nothing, when no row matches all four.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure, or
@@ -609,6 +609,8 @@ impl<'a> TrackFileRepo<'a> {
         let matched = deleted.rows_affected() != 0;
         if matched {
             track_history::insert_with(&mut *tx, history).await?;
+            activity_event::forget_search_while_held(&mut tx, LostFile::Track(history.track_id))
+                .await?;
             if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
                 blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
             }
@@ -673,6 +675,8 @@ impl<'a> TrackFileRepo<'a> {
                     created_at: deleted_at,
                 };
                 track_history::insert_with(&mut *tx, &history).await?;
+                activity_event::forget_search_while_held(&mut tx, LostFile::Track(track_id))
+                    .await?;
                 let album_id =
                     sqlx::query_scalar!("SELECT album_id FROM tracks WHERE id = ?1", track_id)
                         .fetch_one(&mut *tx)
