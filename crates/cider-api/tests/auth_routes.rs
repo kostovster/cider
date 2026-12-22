@@ -1023,6 +1023,62 @@ async fn an_admin_updates_a_user_role_and_username() {
 }
 
 #[tokio::test]
+async fn no_account_is_created_or_renamed_without_a_name() {
+    let h = harness().await;
+    let admin = h.seed_user("admin", "pw", Role::Admin).await;
+    let (sid, csrf) = h.seed_session(admin).await;
+    let bob = h.seed_user("bob", "pw", Role::User).await;
+
+    for username in ["", "  "] {
+        for (method, uri, body) in [
+            (
+                "POST",
+                "/api/users".to_owned(),
+                json!({"username": username, "password": "pw", "role": "user"}),
+            ),
+            (
+                "PATCH",
+                format!("/api/users/{bob}"),
+                json!({"username": username, "role": "admin"}),
+            ),
+        ] {
+            let (status, body) = h
+                .send(
+                    method,
+                    &uri,
+                    &[cookie(&sid), ("x-csrf-token", csrf.clone())],
+                    Some(body),
+                )
+                .await;
+            assert_eq!(
+                (
+                    StatusCode::BAD_REQUEST,
+                    json!({"code": "bad_request", "message": "username must not be empty"}),
+                ),
+                (status, body),
+                "{method} {uri} with {username:?}",
+            );
+        }
+    }
+    let (_, users) = h.send("GET", "/api/users", &[cookie(&sid)], None).await;
+    let accounts: Vec<_> = users
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|user| (user["username"].clone(), user["role"].clone()))
+        .collect();
+    assert_eq!(
+        vec![
+            (json!("admin"), json!("admin")),
+            (json!("bob"), json!("user"))
+        ],
+        accounts,
+        "a refused change changes nothing",
+    );
+    h.storage.close().await;
+}
+
+#[tokio::test]
 async fn an_admin_can_toggle_auto_approve_and_it_round_trips() {
     let h = harness().await;
     let admin = h.seed_user("admin", "pw", Role::Admin).await;

@@ -91,6 +91,13 @@ pub enum UserUpdateOutcome {
     UsernameTaken(String),
 }
 
+fn refuse_blank(username: &str) -> Result<(), StorageError> {
+    if username.trim().is_empty() {
+        return Err(StorageError::BlankUsername);
+    }
+    Ok(())
+}
+
 /// Persistence for the `users` table. Borrows the pool for the call's
 /// duration so it is zero-alloc to construct.
 #[derive(Debug)]
@@ -108,8 +115,9 @@ impl<'a> UserRepo<'a> {
     /// Insert a user and return the stored row (including its assigned id).
     ///
     /// # Errors
-    /// Returns [`StorageError::AlreadyExists`] on a duplicate `username` (a
-    /// 409 at the API) or [`StorageError::Query`] on any other query failure.
+    /// Returns [`StorageError::BlankUsername`] on a blank `username`,
+    /// [`StorageError::AlreadyExists`] on a duplicate one (a 409 at the API) or
+    /// [`StorageError::Query`] on any other query failure.
     pub async fn create(
         &self,
         username: &str,
@@ -117,6 +125,7 @@ impl<'a> UserRepo<'a> {
         role: Role,
         created_at: i64,
     ) -> Result<UserRecord, StorageError> {
+        refuse_blank(username)?;
         let stored_role = role.as_str();
         let row = sqlx::query_as!(
             UserRow,
@@ -274,13 +283,17 @@ impl<'a> UserRepo<'a> {
     /// revokes the user's sessions in the same transaction.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure, or
+    /// Returns [`StorageError::BlankUsername`] on a blank new login name,
+    /// [`StorageError::Query`] on a query failure, or
     /// [`StorageError::MalformedData`] for a stored role outside the two.
     pub async fn update_guarded(
         &self,
         id: i64,
         update: &UserUpdate,
     ) -> Result<UserUpdateOutcome, StorageError> {
+        if let Some(username) = &update.username {
+            refuse_blank(username)?;
+        }
         let mut tx = self.pool.begin_immediate().await?;
         let Some(stored) = sqlx::query_scalar!("SELECT role FROM users WHERE id = ?1", id)
             .fetch_optional(&mut *tx)

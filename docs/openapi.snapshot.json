@@ -18539,7 +18539,7 @@
             "description": "The created account"
           },
           "400": {
-            "description": "The role was not `admin` or `user`"
+            "description": "The role was not `admin` or `user`, or the username or the password is empty"
           },
           "409": {
             "description": "The username already exists"
@@ -18642,7 +18642,7 @@
             "description": "The updated account"
           },
           "400": {
-            "description": "The role was not `admin` or `user`"
+            "description": "The role was not `admin` or `user`, or the username or the password is empty"
           },
           "404": {
             "description": "No account with that id"

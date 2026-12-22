@@ -359,9 +359,6 @@ pub async fn bootstrap(
     if !verify_double_submit(expected.as_str(), &body.token) {
         return CiderError::Forbidden.into_response();
     }
-    if body.username.trim().is_empty() {
-        return CiderError::BadRequest("username must not be empty".to_owned()).into_response();
-    }
 
     let hash = match hash_password(&body.password) {
         Ok(hash) => hash,

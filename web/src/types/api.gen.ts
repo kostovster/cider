@@ -14622,7 +14622,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14696,7 +14696,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;
