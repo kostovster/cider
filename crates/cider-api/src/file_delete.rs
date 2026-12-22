@@ -2,8 +2,8 @@
 //!
 //! The movie, episode and track file deletes share the disk removal confined
 //! to root folders, the blocklist entry for the file's release, the outcome
-//! they answer and the log of a committed delete; the four title deletes
-//! share [`DeleteTitleParams`].
+//! they answer, the log of a committed delete and the search for another copy;
+//! the four title deletes share [`DeleteTitleParams`].
 
 use std::path::PathBuf;
 
@@ -19,9 +19,15 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::movie_routes::error;
+use crate::search_missing::{self, SearchMissingSummary};
+use crate::ws::{EventHub, LibraryChange};
 
 // Distinct from the reconciler's own reasons so an operator reading the list can tell a release they rejected from one the reconciler retired.
 const REASON_OPERATOR_DELETE: &str = "deleted by operator";
+
+// The size every file the route tests seed records.
+#[cfg(test)]
+const TEST_FILE_SIZE: &str = "5";
 
 /// Query parameters shared by the four title deletes: `DELETE /api/movies/{id}`,
 /// `/api/series/{id}`, `/api/artists/{id}` and `/api/albums/{id}`. Any other
@@ -46,6 +52,10 @@ pub struct DeleteFileParams {
     /// the caller never listed. A row whose path differs answers 404 and
     /// nothing is deleted.
     pub path: String,
+    /// The `size_bytes` of the file the caller listed. Required: a copy that
+    /// replaced the file can take both its id and its path. A row of another
+    /// size answers 404 and nothing is deleted.
+    pub size_bytes: u64,
     /// When `true`, also remove the file from disk; when absent or `false`,
     /// only the database row is removed. Defaults to `false`.
     #[serde(default)]
@@ -56,23 +66,106 @@ pub struct DeleteFileParams {
     /// not poison the release.
     #[serde(default)]
     pub blocklist_release: bool,
+    /// When `true`, get another copy: the file leaves the disk and its release
+    /// is blocklisted, whatever the two flags above say, the movie, every
+    /// episode the file backed or the track's album is monitored, and its
+    /// search for missing starts on a task of its own. Defaults to `false`.
+    #[serde(default)]
+    pub get_another_copy: bool,
+}
+
+impl DeleteFileParams {
+    /// Whether the caller listed a file at `path` of `size_bytes`.
+    pub(crate) fn echo(&self, path: &str, size_bytes: u64) -> bool {
+        self.path == path && self.size_bytes == size_bytes
+    }
+
+    pub(crate) const fn purpose(&self) -> DeletePurpose {
+        if self.get_another_copy {
+            DeletePurpose::GetAnother
+        } else {
+            DeletePurpose::Delete {
+                from_disk: self.delete_from_disk,
+                blocklist: self.blocklist_release,
+            }
+        }
+    }
+}
+
+/// What the delete of one file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeletePurpose {
+    /// The file goes from the library.
+    Delete {
+        /// Whether it leaves the disk too.
+        from_disk: bool,
+        /// Whether its release is blocklisted.
+        blocklist: bool,
+    },
+    /// Another copy takes its place: the file leaves the disk, its release is
+    /// blocklisted and what it backed is monitored and searched.
+    GetAnother,
+}
+
+impl DeletePurpose {
+    pub(crate) const fn leaves_disk(self) -> bool {
+        match self {
+            Self::Delete { from_disk, .. } => from_disk,
+            Self::GetAnother => true,
+        }
+    }
+
+    const fn blocklists(self) -> bool {
+        match self {
+            Self::Delete { blocklist, .. } => blocklist,
+            Self::GetAnother => true,
+        }
+    }
+
+    pub(crate) const fn gets_another(self) -> bool {
+        matches!(self, Self::GetAnother)
+    }
+
+    fn asked(self, entry: Option<&NewBlocklistEntry>) -> Option<OnDelete<'_>> {
+        match self {
+            Self::Delete { .. } => entry.map(OnDelete::Blocklist),
+            Self::GetAnother => Some(OnDelete::GetAnother(entry)),
+        }
+    }
 }
 
 #[cfg(test)]
 impl DeleteFileParams {
-    /// The delete's query as the page sends it: the two flags plus the path of
-    /// the file row the page listed, parsed by the route's extractor.
-    // allow-reason: a test-only builder whose query is well-formed by construction
-    #[allow(clippy::expect_used)]
+    /// The delete's query as the page sends it: the two flags plus the path and
+    /// size of the file row the page listed, parsed by the route's extractor.
     pub(crate) fn echoing(
         delete_from_disk: bool,
         blocklist_release: bool,
         path: &str,
     ) -> AppQuery<Self> {
+        Self::queried(&[
+            ("delete_from_disk", &delete_from_disk.to_string()),
+            ("blocklist_release", &blocklist_release.to_string()),
+            ("size_bytes", TEST_FILE_SIZE),
+            ("path", path),
+        ])
+    }
+
+    /// The query of a delete that asks for another copy, whose two other flags
+    /// stay at their defaults.
+    pub(crate) fn getting_another(path: &str, size_bytes: u64) -> AppQuery<Self> {
+        Self::queried(&[
+            ("get_another_copy", "true"),
+            ("size_bytes", &size_bytes.to_string()),
+            ("path", path),
+        ])
+    }
+
+    // allow-reason: a test-only builder whose query is well-formed by construction
+    #[allow(clippy::expect_used)]
+    fn queried(pairs: &[(&str, &str)]) -> AppQuery<Self> {
         let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("delete_from_disk", &delete_from_disk.to_string())
-            .append_pair("blocklist_release", &blocklist_release.to_string())
-            .append_pair("path", path)
+            .extend_pairs(pairs)
             .finish();
         let Query(params) = Query::try_from_uri(
             &format!("/files?{query}")
@@ -127,8 +220,8 @@ pub enum Unresolved {
     NoneInferred,
 }
 
-/// The release a deleted file came from, `None` unless `params` asks to
-/// blocklist it.
+/// The release a deleted file came from, `None` unless `purpose` blocklists
+/// it.
 ///
 /// A file linked to grab `grab_id` resolves through that grab alone:
 /// [`ReleaseOrigin::Linked`] once it has left the open state, else
@@ -138,7 +231,7 @@ pub enum Unresolved {
 /// The [`StorageError`] of the grab read, or the one `infer` returns.
 pub async fn resolve_origin<Infer, Inference>(
     storage: &Storage,
-    params: &DeleteFileParams,
+    purpose: DeletePurpose,
     grab_id: Option<i64>,
     infer: Infer,
 ) -> Result<Option<ReleaseOrigin>, StorageError>
@@ -146,7 +239,7 @@ where
     Infer: FnOnce() -> Inference,
     Inference: Future<Output = Result<Option<GrabRecord>, StorageError>>,
 {
-    if !params.blocklist_release {
+    if !purpose.blocklists() {
         return Ok(None);
     }
     match grab_id {
@@ -169,9 +262,9 @@ where
     .map(Some)
 }
 
-/// Commit a resolved file delete: its blocklist entry, the file's removal from
-/// disk when asked, then `record`, the repo's recorded delete, given the
-/// delete's time and that entry.
+/// Commit a resolved file delete: the file's removal from disk when `purpose`
+/// takes it, then `record`, the repo's recorded delete, given the delete's time
+/// and what it writes beside the delete.
 ///
 /// # Errors
 /// The disk removal's error; [`CiderError::NotFound`] when `record` removed no
@@ -181,7 +274,7 @@ pub(crate) async fn commit<Record>(
     media: MediaType,
     file_id: i64,
     path: &str,
-    params: &DeleteFileParams,
+    purpose: DeletePurpose,
     origin: Option<&ReleaseOrigin>,
     record: Record,
 ) -> Result<DeleteFileOutcome, CiderError>
@@ -189,20 +282,41 @@ where
     Record: AsyncFnOnce(Timestamp, Option<OnDelete<'_>>) -> Result<bool, StorageError>,
 {
     let now = Timestamp::now();
-    let blocklist_entry = blocklist_origin(params, origin.and_then(ReleaseOrigin::grab), now);
-    if params.delete_from_disk {
+    let blocklist_entry = blocklist_origin(purpose, origin.and_then(ReleaseOrigin::grab), now);
+    if purpose.leaves_disk() {
         remove_from_disk(storage, media, path).await?;
     }
     require_committed(
-        record(now, blocklist_entry.as_ref().map(OnDelete::Blocklist)).await,
+        record(now, purpose.asked(blocklist_entry.as_ref())).await,
         file_id,
         path,
-        params,
+        purpose,
     )?;
     Ok(DeleteFileOutcome::blocklisting(
-        params,
+        purpose,
         blocklist_entry.as_ref(),
     ))
+}
+
+/// Start the search for another copy of the title `id` a deleted file was of,
+/// on a task of its own, and publish `change` once it ended.
+///
+/// Call it only once the delete has committed, so the search finds the title
+/// wanted and its release blocklisted.
+pub(crate) fn search_again<F>(
+    media: MediaType,
+    id: i64,
+    hub: EventHub,
+    change: LibraryChange,
+    search: F,
+) where
+    F: Future<Output = Result<Option<SearchMissingSummary>, ImportError>> + Send + 'static,
+{
+    search_missing::start_after_add(media, id, async move {
+        let summary = search.await;
+        hub.publish_library(change);
+        summary
+    });
 }
 
 async fn remove_from_disk(
@@ -225,7 +339,7 @@ pub fn trace(
     target_id: i64,
     file_id: i64,
     path: &str,
-    params: &DeleteFileParams,
+    purpose: DeletePurpose,
     origin: Option<&ReleaseOrigin>,
 ) {
     tracing::info!(
@@ -233,8 +347,9 @@ pub fn trace(
         target_id,
         file_id,
         path,
-        delete_from_disk = params.delete_from_disk,
-        blocklist_release = params.blocklist_release,
+        delete_from_disk = purpose.leaves_disk(),
+        blocklist_release = purpose.blocklists(),
+        get_another_copy = purpose.gets_another(),
         "operator deleted an imported file"
     );
     match origin {
@@ -269,11 +384,11 @@ fn trace_blocklisted(media: &str, file_id: i64, path: &str, resolution: &str, gr
 }
 
 fn blocklist_origin(
-    params: &DeleteFileParams,
+    purpose: DeletePurpose,
     grab: Option<&GrabRecord>,
     now: Timestamp,
 ) -> Option<NewBlocklistEntry> {
-    grab.filter(|_grab| params.blocklist_release)
+    grab.filter(|_grab| purpose.blocklists())
         .map(|grab| NewBlocklistEntry {
             release_id: grab.release_id.clone(),
             title: Some(grab.title.clone()),
@@ -289,8 +404,8 @@ fn blocklist_origin(
 /// `Ok(false)` — the row was removed, replaced or re-linked after the route
 /// resolved it — is a 404 with nothing written. A storage failure maps through
 /// [`CiderError::from`] with the database unchanged, and a retry completes the
-/// delete. Either way, with `delete_from_disk` the disk file may already be
-/// gone, so the outcome is also logged at `warn` naming the file.
+/// delete. Either way a file the delete takes off the disk may already be gone,
+/// so the outcome is also logged at `warn` naming the file.
 ///
 /// # Errors
 /// [`CiderError::NotFound`] when no row matched, or the storage error mapped
@@ -299,12 +414,12 @@ pub fn require_committed(
     result: Result<bool, StorageError>,
     file_id: i64,
     path: &str,
-    params: &DeleteFileParams,
+    purpose: DeletePurpose,
 ) -> Result<(), CiderError> {
     match result {
         Ok(true) => Ok(()),
         Ok(false) => {
-            if params.delete_from_disk {
+            if purpose.leaves_disk() {
                 tracing::warn!(
                     file_id,
                     path,
@@ -315,7 +430,7 @@ pub fn require_committed(
             Err(CiderError::NotFound)
         }
         Err(err) => {
-            if params.delete_from_disk {
+            if purpose.leaves_disk() {
                 tracing::warn!(
                     file_id,
                     path,
@@ -350,12 +465,12 @@ pub struct DeleteFileOutcome {
 impl DeleteFileOutcome {
     #[must_use]
     const fn blocklisting(
-        params: &DeleteFileParams,
+        purpose: DeletePurpose,
         blocklist_entry: Option<&NewBlocklistEntry>,
     ) -> Self {
         Self {
             blocklisted: blocklist_entry.is_some(),
-            blocklist_unresolved: params.blocklist_release && blocklist_entry.is_none(),
+            blocklist_unresolved: purpose.blocklists() && blocklist_entry.is_none(),
         }
     }
 }
@@ -371,20 +486,45 @@ mod test {
     use cider_storage::{GrabRecord, GrabTarget, GrabbedBy};
     use jiff::Timestamp;
 
-    use super::{DeleteFileParams, blocklist_origin, require_committed};
+    use super::{DeleteFileParams, DeletePurpose, blocklist_origin, require_committed};
 
     #[test]
-    fn a_delete_that_echoes_no_listed_path_is_refused() {
+    fn a_delete_that_does_not_echo_the_listed_file_is_refused() {
         // The file id alone can name a file the page never listed (ids are
-        // reused), so the listed file's path is a required parameter; the route
-        // answers 400 before any row is read.
-        let uri: Uri = "/api/movies/1/files/2?delete_from_disk=true&blocklist_release=true"
-            .parse()
-            .expect("a valid request uri");
+        // reused, and so is the path of a file a picked copy replaced), so the
+        // listed file's path and size are required; the route answers 400
+        // before any row is read.
+        for echoed in ["size_bytes=5", "path=/data/movies/a.mkv"] {
+            let uri: Uri = format!("/api/movies/1/files/2?get_another_copy=true&{echoed}")
+                .parse()
+                .expect("a valid request uri");
 
+            assert!(
+                Query::<DeleteFileParams>::try_from_uri(&uri).is_err(),
+                "a delete query with only {echoed} does not parse",
+            );
+        }
+    }
+
+    #[test]
+    fn getting_another_copy_takes_the_file_off_the_disk_whatever_the_other_flags_say() {
+        let purposes = [(false, false), (true, false), (false, true), (true, true)].map(
+            |(delete_from_disk, blocklist_release)| {
+                DeleteFileParams {
+                    path: "/data/movies/a.mkv".to_owned(),
+                    size_bytes: 5,
+                    delete_from_disk,
+                    blocklist_release,
+                    get_another_copy: true,
+                }
+                .purpose()
+            },
+        );
+
+        assert_eq!([DeletePurpose::GetAnother; 4], purposes);
         assert!(
-            Query::<DeleteFileParams>::try_from_uri(&uri).is_err(),
-            "a delete query without the listed file's path does not parse",
+            DeletePurpose::GetAnother.leaves_disk() && DeletePurpose::GetAnother.blocklists(),
+            "a kept file would hold the next copy's name, an unblocked release come back"
         );
     }
 
@@ -410,10 +550,9 @@ mod test {
             failure_reason: None,
         };
         let entry = blocklist_origin(
-            &DeleteFileParams {
-                path: "/data/movies/kept.mkv".to_owned(),
-                delete_from_disk: false,
-                blocklist_release: false,
+            DeletePurpose::Delete {
+                from_disk: true,
+                blocklist: false,
             },
             Some(&grab),
             Timestamp::now(),
@@ -431,20 +570,21 @@ mod test {
         // The `warn!` a disk delete adds is not captured: tracing caches callsite
         // interest globally, so capture is only reliable in a serialized lane,
         // which this crate does not have.
-        for delete_from_disk in [true, false] {
-            let result = require_committed(
-                Ok(false),
-                7,
-                "/data/movies/gone.mkv",
-                &DeleteFileParams {
-                    path: "/data/movies/gone.mkv".to_owned(),
-                    delete_from_disk,
-                    blocklist_release: false,
-                },
-            );
+        for purpose in [
+            DeletePurpose::Delete {
+                from_disk: true,
+                blocklist: false,
+            },
+            DeletePurpose::Delete {
+                from_disk: false,
+                blocklist: false,
+            },
+            DeletePurpose::GetAnother,
+        ] {
+            let result = require_committed(Ok(false), 7, "/data/movies/gone.mkv", purpose);
             assert!(
                 matches!(result, Err(CiderError::NotFound)),
-                "a row removed or replaced mid-delete is a 404 (delete_from_disk={delete_from_disk}), got {result:?}"
+                "a row removed or replaced mid-delete is a 404 ({purpose:?}), got {result:?}"
             );
         }
     }

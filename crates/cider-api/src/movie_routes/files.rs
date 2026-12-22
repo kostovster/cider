@@ -1,5 +1,7 @@
 //! `/api/movies/{id}/files` — the imported-file surface for the movies UI.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
@@ -7,8 +9,12 @@ use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, MediaType, MovieHistoryKind};
 use cider_storage::{NewMovieHistory, Storage};
 
-use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
+use crate::config_routes::time;
+use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams, DeletePurpose};
+use crate::movie_routes::handlers;
+use crate::movie_routes::port::MovieLibrary;
 use crate::movie_routes::view::MovieFileView;
+use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/movies/{id}/files` — list the imported files backing a movie.
 #[utoipa::path(
@@ -36,15 +42,18 @@ pub async fn list_movie_files(
 /// `DELETE /api/movies/{id}/files/{file_id}` — remove one imported file.
 ///
 /// 404 when the movie does not exist, when the file does not exist, when the
-/// file exists but belongs to a different movie or holds a path other than the
-/// echoed `path` (the id now names another file), or when it is removed
-/// or replaced while the delete runs. With `delete_from_disk=true` the on-disk
-/// file is removed first, only when it lies in a movies root folder (409 with
-/// nothing removed otherwise; a file already gone counts as removed); the row
-/// delete, its `deleted` history row and any blocklist entry then commit
-/// together or not at all. A storage failure therefore leaves the database
-/// unchanged, though with `delete_from_disk=true` the file may already be gone
-/// from disk; retrying completes the delete.
+/// file exists but belongs to a different movie or is not the echoed one (the
+/// id now names another file), or when it is removed or replaced while the
+/// delete runs. With `delete_from_disk=true` the on-disk file is removed first,
+/// only when it lies in a movies root folder (409 with nothing removed
+/// otherwise; a file already gone counts as removed); the row delete, its
+/// `deleted` history row and any blocklist entry then commit together or not at
+/// all. A storage failure therefore leaves the database unchanged, though with
+/// `delete_from_disk=true` the file may already be gone from disk; retrying
+/// completes the delete.
+///
+/// `get_another_copy=true` monitors the movie in that same commit and then
+/// searches it on a task of its own, which the answer does not wait for.
 #[utoipa::path(
     delete,
     path = "/api/movies/{id}/files/{file_id}",
@@ -56,30 +65,38 @@ pub async fn list_movie_files(
     ),
     responses(
         (status = 200, description = "Deleted", body = DeleteFileOutcome),
-        (status = 400, description = "Missing or malformed query (path is required)"),
+        (status = 400, description = "Missing or malformed query (path and size_bytes are required)"),
         (status = 404, description = "No such movie or file"),
-        (status = 409, description = "The file lies outside every reachable movies root folder; nothing deleted")
+        (status = 409, description = "The file lies outside every reachable movies root folder; nothing deleted"),
+        (status = 503, description = "Another copy was asked for and the movie library is not configured; nothing deleted")
     ),
     security(("api_key" = []))
 )]
 pub async fn delete_movie_file(
+    State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
+    State(hub): State<EventHub>,
     Path((id, file_id)): Path<(i64, i64)>,
     params: AppQuery<DeleteFileParams>,
 ) -> Result<Json<DeleteFileOutcome>, CiderError> {
     let params = params.into_inner();
+    let purpose = params.purpose();
+    let searched_by = purpose
+        .gets_another()
+        .then(|| handlers::require(library))
+        .transpose()?;
     let files = storage.movie_files();
     let file = files
         .by_id(file_id)
         .await?
-        .filter(|file| file.movie_id == id && file.path == params.path)
+        .filter(|file| file.movie_id == id && params.echo(&file.path, file.size_bytes))
         .ok_or(CiderError::NotFound)?;
     // A row that records its landing grab resolves through that grab alone.
     // An unlinked row (recorded before files kept the link, or landed
     // by no grab) keeps the movie-grained inference: the movie's newest
     // imported grab, which is the deleted file's own only while the movie
     // holds files from one landed release.
-    let origin = file_delete::resolve_origin(&storage, &params, file.grab_id, || async {
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, || async {
         storage
             .grab_history()
             .latest_imported_for_target(GrabTargetKind::Movie, id)
@@ -91,28 +108,34 @@ pub async fn delete_movie_file(
         MediaType::Movies,
         file_id,
         &file.path,
-        &params,
+        purpose,
         origin.as_ref(),
-        async |now, blocklist_entry| {
+        async |now, asked| {
             let history = NewMovieHistory {
                 movie_id: id,
                 event: MovieHistoryKind::Deleted,
-                detail: Some(deleted_detail(&file.path, &params)),
+                detail: Some(deleted_detail(&file.path, purpose)),
                 created_at: now,
             };
             files
-                .delete_recorded(file_id, &file.path, file.grab_id, &history, blocklist_entry)
+                .delete_recorded(file_id, &file.path, file.grab_id, &history, asked)
                 .await
         },
     )
     .await?;
-    file_delete::trace("movie", id, file_id, &file.path, &params, origin.as_ref());
+    file_delete::trace("movie", id, file_id, &file.path, purpose, origin.as_ref());
+    if let Some(library) = searched_by {
+        let change = LibraryChange::new(MediaType::Movies, LibraryAction::Changed, id);
+        file_delete::search_again(MediaType::Movies, id, hub, change, async move {
+            library.search_missing(id, time::now_whole_second()).await
+        });
+    }
     Ok(Json(outcome))
 }
 
 // The `movie_history.detail` for a manual delete: the path that went and whether it left the disk, so the row answers "what happened to my file?" without a second lookup.
-fn deleted_detail(path: &str, params: &DeleteFileParams) -> String {
-    let disposition = if params.delete_from_disk {
+fn deleted_detail(path: &str, purpose: DeletePurpose) -> String {
+    let disposition = if purpose.leaves_disk() {
         "removed from disk"
     } else {
         "row removed, file left on disk"
@@ -126,9 +149,11 @@ mod test {
 
     use std::path::PathBuf;
 
+    use axum::Json;
     use axum::extract::{Path, State};
     use axum::http::StatusCode;
     use cider_common::api::AppQuery;
+    use cider_common::error::CiderError;
     use cider_core::{
         GrabStatus, GrabTargetKind, MediaType, MovieFile, MovieHistory, MovieHistoryKind,
         QualityTier, TmdbId,
@@ -141,8 +166,15 @@ mod test {
     use cider_test_support::file_grab_link::FileTable;
     use jiff::Timestamp;
     use tempfile::TempDir;
+    use tokio::sync::Semaphore;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-    use super::{DeleteFileOutcome, DeleteFileParams, delete_movie_file};
+    use super::{
+        Arc, DeleteFileOutcome, DeleteFileParams, EventHub, LibraryAction, LibraryChange,
+        MovieLibrary,
+    };
+    use crate::movie_routes::test_fake::FakeMovieLibrary;
+    use crate::ws::ServerEvent;
 
     const RELEASE_ID: &str = "release-that-landed";
     const RELEASE_TITLE: &str = "The Odyssey The Making Of An Epic 2026 1080p WEBRip";
@@ -491,13 +523,7 @@ mod test {
                 .expect("the seeded file row exists")
                 .path,
         );
-        let from_disk = || {
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            })
-        };
+        let from_disk = || DeleteFileParams::echoing(true, false, &path.to_string_lossy());
         cider_test_support::fail_inserts(&storage, "movie_history").await;
         delete_movie_file(
             State(storage.clone()),
@@ -903,11 +929,283 @@ mod test {
         file_id: i64,
         blocklist_release: bool,
     ) -> AppQuery<DeleteFileParams> {
-        AppQuery::new(DeleteFileParams {
-            path: file_path(storage, file_id).await,
-            delete_from_disk: false,
-            blocklist_release,
-        })
+        DeleteFileParams::echoing(false, blocklist_release, &file_path(storage, file_id).await)
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_deletes_blocklists_monitors_and_then_searches() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        seeded_imported_grab(&storage, movie_id).await;
+        unmonitor(&storage, movie_id).await;
+        let path = PathBuf::from(file_path(&storage, file_id).await);
+        let gate = Arc::new(Semaphore::new(0));
+        let (steps_tx, mut steps) = unbounded_channel();
+        let library = FakeMovieLibrary::default()
+            .gate_searches(Arc::clone(&gate))
+            .report_steps(steps_tx);
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+
+        let outcome = super::delete_movie_file(
+            State(Some(Arc::new(library))),
+            State(storage.clone()),
+            State(hub),
+            Path((movie_id, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .expect("delete");
+        let started = steps.recv().await.expect("a step");
+
+        let after = delete_footprint(&storage, movie_id).await;
+        assert_eq!(
+            (
+                BLOCKLISTED,
+                format!("search {movie_id}"),
+                false,
+                Vec::new(),
+                vec![Some(format!(
+                    "operator deleted {} (removed from disk)",
+                    path.display()
+                ))],
+                vec![RELEASE_ID.to_owned()],
+                true,
+            ),
+            (
+                outcome.0,
+                started,
+                path.exists(),
+                after.files,
+                after
+                    .history
+                    .into_iter()
+                    .map(|row| row.detail)
+                    .collect::<Vec<_>>(),
+                blocklisted_releases(&storage).await,
+                is_monitored(&storage, movie_id).await,
+            ),
+            "the answer comes while the search waits, and the search finds the file gone from \
+             disk and library, its release blocklisted and the movie wanted",
+        );
+        assert!(
+            frames.try_recv().is_err(),
+            "open pages are told once the search ended, not before"
+        );
+        gate.add_permits(1);
+        assert_eq!(
+            ServerEvent::LibraryUpdate(LibraryChange::new(
+                MediaType::Movies,
+                LibraryAction::Changed,
+                movie_id
+            )),
+            frames.recv().await.expect("a frame"),
+        );
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_of_a_file_of_no_known_release_deletes_and_searches() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        let path = file_path(&storage, file_id).await;
+        let (library, mut steps) = searching_library();
+
+        let outcome = super::delete_movie_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((movie_id, file_id)),
+            DeleteFileParams::getting_another(&path, 5),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(
+            (UNRESOLVED, Some(format!("search {movie_id}")), false),
+            (
+                outcome.0,
+                steps.recv().await,
+                std::path::Path::new(&path).exists(),
+            ),
+            "the caller learns that the same release may come back",
+        );
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_with_no_library_configured_deletes_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        seeded_imported_grab(&storage, movie_id).await;
+        unmonitor(&storage, movie_id).await;
+        let path = PathBuf::from(file_path(&storage, file_id).await);
+        let before = delete_footprint(&storage, movie_id).await;
+
+        let refused = delete_movie_file(
+            State(storage.clone()),
+            Path((movie_id, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .map(|outcome| outcome.0)
+        .map_err(|err| err.status());
+
+        assert_eq!(
+            (Err(StatusCode::SERVICE_UNAVAILABLE), true, before, false),
+            (
+                refused,
+                path.exists(),
+                delete_footprint(&storage, movie_id).await,
+                is_monitored(&storage, movie_id).await,
+            ),
+            "nothing could search for another copy, so this one stays",
+        );
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_of_a_file_outside_every_root_changes_and_searches_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, _held) = seeded_movie_with_file(&storage, &dir).await;
+        seeded_imported_grab(&storage, movie_id).await;
+        unmonitor(&storage, movie_id).await;
+        let outside = TempDir::new().expect("a folder no root holds");
+        let path = outside.path().join("elsewhere.mkv");
+        std::fs::write(&path, b"video").expect("write fixture file");
+        let file_id = movie_file_at(&storage, movie_id, &path).await;
+        let before = delete_footprint(&storage, movie_id).await;
+        let (library, mut steps) = searching_library();
+
+        let refused = super::delete_movie_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((movie_id, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .map(|outcome| outcome.0)
+        .map_err(|err| err.status());
+
+        assert_eq!(
+            (Err(StatusCode::CONFLICT), true, before, false, None),
+            (
+                refused,
+                path.exists(),
+                delete_footprint(&storage, movie_id).await,
+                is_monitored(&storage, movie_id).await,
+                steps.recv().await,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_took_the_listed_files_id_and_name_is_never_deleted_for_it() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        seeded_imported_grab(&storage, movie_id).await;
+        unmonitor(&storage, movie_id).await;
+        let path = PathBuf::from(file_path(&storage, file_id).await);
+        let before = delete_footprint(&storage, movie_id).await;
+        let (library, mut steps) = searching_library();
+
+        // The page listed a file of 9 bytes; the copy that replaced it holds 5.
+        let mut stale: DeleteFileParams =
+            DeleteFileParams::echoing(true, true, &path.to_string_lossy()).into_inner();
+        stale.size_bytes = 9;
+        let refused = [
+            super::delete_movie_file(
+                State(Some(library)),
+                State(storage.clone()),
+                State(EventHub::new()),
+                Path((movie_id, file_id)),
+                DeleteFileParams::getting_another(&path.to_string_lossy(), 9),
+            )
+            .await,
+            delete_movie_file(
+                State(storage.clone()),
+                Path((movie_id, file_id)),
+                AppQuery::new(stale),
+            )
+            .await,
+        ]
+        .map(|answer| answer.map(|outcome| outcome.0).map_err(|err| err.status()));
+
+        assert_eq!(
+            ([Err(StatusCode::NOT_FOUND); 2], true, before, false, None),
+            (
+                refused,
+                path.exists(),
+                delete_footprint(&storage, movie_id).await,
+                is_monitored(&storage, movie_id).await,
+                steps.recv().await,
+            ),
+            "neither delete touches the disk or the database, and nothing is searched",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_asks_for_no_other_copy_monitors_and_searches_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        seeded_imported_grab(&storage, movie_id).await;
+        unmonitor(&storage, movie_id).await;
+        let path = file_path(&storage, file_id).await;
+        let (library, mut steps) = searching_library();
+
+        let outcome = super::delete_movie_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((movie_id, file_id)),
+            DeleteFileParams::echoing(true, true, &path),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(
+            (BLOCKLISTED, false, None),
+            (
+                outcome.0,
+                is_monitored(&storage, movie_id).await,
+                steps.recv().await,
+            ),
+        );
+    }
+
+    // Its steps end once the delete dropped the library without searching it.
+    fn searching_library() -> (Arc<dyn MovieLibrary>, UnboundedReceiver<String>) {
+        let (steps_tx, steps) = unbounded_channel();
+        (
+            Arc::new(FakeMovieLibrary::default().report_steps(steps_tx)),
+            steps,
+        )
+    }
+
+    async fn unmonitor(storage: &Storage, movie_id: i64) {
+        storage
+            .movies()
+            .set_monitored(movie_id, false)
+            .await
+            .expect("unmonitor");
+    }
+
+    async fn is_monitored(storage: &Storage, movie_id: i64) -> bool {
+        storage
+            .movies()
+            .by_id(movie_id)
+            .await
+            .expect("by_id")
+            .expect("the movie")
+            .movie
+            .monitored
+    }
+
+    // A delete that asks for no other copy needs no library configured.
+    async fn delete_movie_file(
+        storage: State<Storage>,
+        target: Path<(i64, i64)>,
+        params: AppQuery<DeleteFileParams>,
+    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
+        super::delete_movie_file(State(None), storage, State(EventHub::new()), target, params).await
     }
 
     async fn movie_file_at(storage: &Storage, movie_id: i64, path: &std::path::Path) -> i64 {
@@ -926,11 +1224,7 @@ mod test {
     }
 
     fn from_disk(path: &std::path::Path) -> AppQuery<DeleteFileParams> {
-        AppQuery::new(DeleteFileParams {
-            path: path.to_string_lossy().into_owned(),
-            delete_from_disk: true,
-            blocklist_release: false,
-        })
+        DeleteFileParams::echoing(true, false, &path.to_string_lossy())
     }
 
     // Every row a movie-file delete can write, read back whole so "the delete applied nothing" is one comparison.

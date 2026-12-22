@@ -140,8 +140,8 @@ impl MissingSearchProgress {
     }
 }
 
-/// Start the search-missing of the `media` title `id` just added, got or given a
-/// new release name, on a task of its own.
+/// Start the search-missing of the `media` title `id` just added, got, given a
+/// new release name or asked for another copy, on a task of its own.
 ///
 /// The write never waits for it nor fails with it, and a failed search is logged
 /// at WARN.
@@ -152,7 +152,7 @@ where
     tokio::spawn(
         async move {
             if let Err(err) = search.await {
-                tracing::warn!(media = %media, id, error = %err, "the search of a title just added, got or given a new release name failed");
+                tracing::warn!(media = %media, id, error = %err, "the search of a title just added, got, given a new release name or asked for another copy failed");
             }
         }
         .in_current_span(),

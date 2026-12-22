@@ -1,15 +1,21 @@
 //! `/api/albums/{album_id}/files` — the imported-file surface for the music
 //! library.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, MediaType, TrackHistoryKind};
+use cider_core::{EditionExtra, GrabTargetKind, MediaType, Track, TrackHistoryKind};
 use cider_storage::{NewTrackHistory, Storage};
 
+use crate::config_routes::time;
 use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
+use crate::music_routes::handlers;
+use crate::music_routes::port::ArtistLibrary;
 use crate::music_routes::view::TrackFileView;
+use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/albums/{album_id}/files` — list every imported file backing the
 /// album's tracks.
@@ -45,8 +51,8 @@ pub async fn list_album_files(
 
 /// `DELETE /api/albums/{album_id}/files/{file_id}` — remove one imported file.
 ///
-/// 404 when the file does not exist, when it holds a path other than the echoed
-/// `path` (the id now names another file), when its track does not belong
+/// 404 when the file does not exist, when it is not the echoed one (the id now
+/// names another file), when its track does not belong
 /// to the addressed album (an unknown album likewise cannot match any track),
 /// or when it is removed or replaced while the delete runs. With
 /// `delete_from_disk=true` the on-disk file is removed first, only when it lies
@@ -56,6 +62,11 @@ pub async fn list_album_files(
 /// track / album / artist and their monitored state stay. A storage failure
 /// therefore leaves the database unchanged, though with `delete_from_disk=true`
 /// the file may already be gone from disk; retrying completes the delete.
+///
+/// `get_another_copy=true` monitors the album in that same commit and then
+/// searches its missing tracks on a task of its own, which the answer does not
+/// wait for. An optional track, which is never searched for, answers 409 with
+/// nothing deleted.
 #[utoipa::path(
     delete,
     path = "/api/albums/{album_id}/files/{file_id}",
@@ -67,23 +78,31 @@ pub async fn list_album_files(
     ),
     responses(
         (status = 200, description = "Deleted", body = DeleteFileOutcome),
-        (status = 400, description = "Missing or malformed query (path is required)"),
+        (status = 400, description = "Missing or malformed query (path and size_bytes are required)"),
         (status = 404, description = "No such album or file"),
-        (status = 409, description = "The file lies outside every reachable music root folder; nothing deleted")
+        (status = 409, description = "The file lies outside every reachable music root folder, or another copy of an optional track was asked for; nothing deleted"),
+        (status = 503, description = "Another copy was asked for and the music library is not configured; nothing deleted")
     ),
     security(("api_key" = []))
 )]
 pub async fn delete_album_file(
+    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
+    State(hub): State<EventHub>,
     Path((album_id, file_id)): Path<(i64, i64)>,
     params: AppQuery<DeleteFileParams>,
 ) -> Result<Json<DeleteFileOutcome>, CiderError> {
     let params = params.into_inner();
+    let purpose = params.purpose();
+    let searched_by = purpose
+        .gets_another()
+        .then(|| handlers::require(library))
+        .transpose()?;
     let files = storage.track_files();
     let file = files
         .by_id(file_id)
         .await?
-        .filter(|file| file.path == params.path)
+        .filter(|file| params.echo(&file.path, file.size_bytes))
         .ok_or(CiderError::NotFound)?;
     let track = storage
         .tracks()
@@ -91,12 +110,21 @@ pub async fn delete_album_file(
         .await?
         .filter(|track| track.album_id == album_id)
         .ok_or(CiderError::NotFound)?;
+    let artist_id = storage
+        .albums()
+        .by_id(album_id)
+        .await?
+        .ok_or(CiderError::NotFound)?
+        .artist_id;
+    if purpose.gets_another() {
+        refuse_unsearched(&storage, &track).await?;
+    }
     // A row that records its landing grab resolves through that grab alone.
     // An unlinked row (recorded before files kept the link, or landed
     // by no grab) keeps the album-grained inference: the album's newest
     // imported grab, which is the deleted file's own only while the album
     // holds files from one landed release.
-    let origin = file_delete::resolve_origin(&storage, &params, file.grab_id, || async {
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, || async {
         storage
             .grab_history()
             .latest_imported_for_target(GrabTargetKind::Album, album_id)
@@ -108,9 +136,9 @@ pub async fn delete_album_file(
         MediaType::Music,
         file_id,
         &file.path,
-        &params,
+        purpose,
         origin.as_ref(),
-        async |now, blocklist_entry| {
+        async |now, asked| {
             let history = NewTrackHistory {
                 track_id: track.id,
                 kind: TrackHistoryKind::Deleted,
@@ -118,7 +146,7 @@ pub async fn delete_album_file(
                 created_at: now,
             };
             files
-                .delete_recorded(file_id, &file.path, file.grab_id, &history, blocklist_entry)
+                .delete_recorded(file_id, &file.path, file.grab_id, &history, asked)
                 .await
         },
     )
@@ -128,10 +156,30 @@ pub async fn delete_album_file(
         track.id,
         file_id,
         &file.path,
-        &params,
+        purpose,
         origin.as_ref(),
     );
+    if let Some(library) = searched_by {
+        let change = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
+        file_delete::search_again(MediaType::Music, album_id, hub, change, async move {
+            library
+                .search_album_missing(album_id, time::now_whole_second())
+                .await
+        });
+    }
     Ok(Json(outcome))
+}
+
+async fn refuse_unsearched(storage: &Storage, track: &Track) -> Result<(), CiderError> {
+    let extras = storage.tracks().edition_extras(track.album_id).await?;
+    match extras.get(&track.id) {
+        Some(EditionExtra::Optional) => Err(CiderError::Conflict(
+            "This track is optional, so cider never looks for a copy of it. Mark the track as \
+             wanted first, or delete its file without getting another copy."
+                .to_owned(),
+        )),
+        Some(EditionExtra::Wanted) | None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +188,7 @@ mod test {
 
     use std::collections::BTreeSet;
 
+    use axum::Json;
     use axum::extract::{Path, State};
     use axum::http::StatusCode;
     use cider_common::api::AppQuery;
@@ -153,8 +202,14 @@ mod test {
         BlocklistEntry, NewAlbum, NewArtist, NewQualityProfile, NewRootFolder, NewTrack, Storage,
     };
     use tempfile::TempDir;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-    use super::{DeleteFileOutcome, DeleteFileParams, delete_album_file, list_album_files};
+    use super::{
+        Arc, ArtistLibrary, DeleteFileOutcome, DeleteFileParams, EditionExtra, EventHub,
+        LibraryAction, LibraryChange, list_album_files,
+    };
+    use crate::music_routes::test_fake::FakeArtistLibrary;
+    use crate::ws::ServerEvent;
 
     const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome {
         blocklisted: false,
@@ -280,11 +335,241 @@ mod test {
     }
 
     fn keep_on_disk(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
-        AppQuery::new(DeleteFileParams {
-            path: listed.to_string_lossy().into_owned(),
-            delete_from_disk: false,
-            blocklist_release: false,
-        })
+        DeleteFileParams::echoing(false, false, &listed.to_string_lossy())
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_of_a_track_wants_and_searches_its_album_alone() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (album, track) = seeded_album(&storage).await;
+        unmonitor(&storage, album).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        let (library, mut steps) = searching_library();
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+
+        let outcome = super::delete_album_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(hub),
+            Path((album, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .expect("delete");
+        let searched = [steps.recv().await, steps.recv().await];
+
+        let artist = storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .artist_id;
+        assert_eq!(
+            (
+                DeleteFileOutcome {
+                    blocklisted: false,
+                    blocklist_unresolved: true,
+                },
+                false,
+                None,
+                true,
+                [Some(format!("album {album}")), None],
+                ServerEvent::LibraryUpdate(LibraryChange::new(
+                    MediaType::Music,
+                    LibraryAction::Changed,
+                    artist,
+                )),
+            ),
+            (
+                outcome.0,
+                path.exists(),
+                storage.track_files().by_id(file_id).await.expect("by_id"),
+                is_monitored(&storage, album).await,
+                searched,
+                frames.recv().await.expect("a frame"),
+            ),
+            "the file goes, its album is wanted, only that album is searched, and open pages \
+             are told of the artist once the search ended",
+        );
+    }
+
+    #[tokio::test]
+    async fn another_copy_of_an_optional_track_is_refused_until_the_track_is_wanted() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (album, track) = seeded_album(&storage).await;
+        unmonitor(&storage, album).await;
+        storage
+            .tracks()
+            .mark_edition_extras(album, &[track], at(3))
+            .await
+            .expect("mark the track off the standard edition");
+        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        let before = delete_footprint(&storage, file_id, track).await;
+        let (library, mut steps) = searching_library();
+
+        let refused = super::delete_album_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((album, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .map(|outcome| outcome.0)
+        .map_err(|err| (err.status(), err.to_string()));
+
+        assert_eq!(
+            (
+                Err((
+                    StatusCode::CONFLICT,
+                    "conflict: This track is optional, so cider never looks for a copy of it. \
+                     Mark the track as wanted first, or delete its file without getting \
+                     another copy."
+                        .to_owned()
+                )),
+                true,
+                before,
+                false,
+                None,
+            ),
+            (
+                refused,
+                path.exists(),
+                delete_footprint(&storage, file_id, track).await,
+                is_monitored(&storage, album).await,
+                steps.recv().await,
+            ),
+            "an optional track is never searched for, so its file stays",
+        );
+
+        storage
+            .tracks()
+            .set_edition_extra(album, track, EditionExtra::Wanted)
+            .await
+            .expect("want the track");
+        let (library, mut steps) = searching_library();
+        let _outcome = super::delete_album_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((album, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .expect("a wanted track gets another copy");
+        assert_eq!(Some(format!("album {album}")), steps.recv().await);
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_with_no_music_library_configured_deletes_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
+        let (album, track) = seeded_album(&storage).await;
+        unmonitor(&storage, album).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        let before = delete_footprint(&storage, file_id, track).await;
+
+        let refused = delete_album_file(
+            State(storage.clone()),
+            Path((album, file_id)),
+            DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
+        )
+        .await
+        .map(|outcome| outcome.0)
+        .map_err(|err| err.status());
+
+        assert_eq!(
+            (Err(StatusCode::SERVICE_UNAVAILABLE), true, before, false),
+            (
+                refused,
+                path.exists(),
+                delete_footprint(&storage, file_id, track).await,
+                is_monitored(&storage, album).await,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn getting_another_copy_of_a_track_file_changed_or_outside_every_root_does_nothing() {
+        let TestStorage { storage, dir } = storage().await;
+        let (album, track) = seeded_album(&storage).await;
+        unmonitor(&storage, album).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "outside.flac", track).await;
+        let before = delete_footprint(&storage, file_id, track).await;
+
+        let mut answers = Vec::new();
+        for listed_size in [9, 5] {
+            let (library, mut steps) = searching_library();
+            let answer = super::delete_album_file(
+                State(Some(library)),
+                State(storage.clone()),
+                State(EventHub::new()),
+                Path((album, file_id)),
+                DeleteFileParams::getting_another(&path.to_string_lossy(), listed_size),
+            )
+            .await;
+            answers.push((
+                answer.err().map(|err| err.status()),
+                steps.recv().await,
+                is_monitored(&storage, album).await,
+            ));
+        }
+
+        assert_eq!(
+            (
+                vec![
+                    (Some(StatusCode::NOT_FOUND), None, false),
+                    (Some(StatusCode::CONFLICT), None, false),
+                ],
+                true,
+                before,
+            ),
+            (
+                answers,
+                path.exists(),
+                delete_footprint(&storage, file_id, track).await,
+            ),
+        );
+    }
+
+    // Its steps end once the delete dropped the library without searching it.
+    fn searching_library() -> (Arc<dyn ArtistLibrary>, UnboundedReceiver<String>) {
+        let (steps_tx, steps) = unbounded_channel();
+        (
+            Arc::new(FakeArtistLibrary::default().report_steps(steps_tx)),
+            steps,
+        )
+    }
+
+    async fn unmonitor(storage: &Storage, album: i64) {
+        storage
+            .albums()
+            .set_monitored(album, false)
+            .await
+            .expect("unmonitor");
+    }
+
+    async fn is_monitored(storage: &Storage, album: i64) -> bool {
+        storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .monitored
+    }
+
+    // A delete that asks for no other copy needs no library configured.
+    pub(super) async fn delete_album_file(
+        storage: State<Storage>,
+        target: Path<(i64, i64)>,
+        params: AppQuery<DeleteFileParams>,
+    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
+        super::delete_album_file(State(None), storage, State(EventHub::new()), target, params).await
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -472,11 +757,7 @@ mod test {
         let status = delete_album_file(
             State(storage),
             Path((album, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            }),
+            DeleteFileParams::echoing(true, false, &path.to_string_lossy()),
         )
         .await
         .expect("delete");
@@ -506,11 +787,7 @@ mod test {
         let outcome = delete_album_file(
             State(storage),
             Path((album, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            }),
+            DeleteFileParams::echoing(true, false, &path.to_string_lossy()),
         )
         .await
         .map(|outcome| outcome.0);
@@ -536,11 +813,7 @@ mod test {
         let refused = delete_album_file(
             State(storage.clone()),
             Path((album, file_id)),
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            }),
+            DeleteFileParams::echoing(true, false, &path.to_string_lossy()),
         )
         .await
         .map(|outcome| outcome.0);
@@ -641,13 +914,7 @@ mod test {
         library_root(&storage, &dir).await;
         let (album, track) = seeded_album(&storage).await;
         let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
-        let from_disk = || {
-            AppQuery::new(DeleteFileParams {
-                path: path.to_string_lossy().into_owned(),
-                delete_from_disk: true,
-                blocklist_release: false,
-            })
-        };
+        let from_disk = || DeleteFileParams::echoing(true, false, &path.to_string_lossy());
         cider_test_support::fail_inserts(&storage, "track_history").await;
         delete_album_file(State(storage.clone()), Path((album, file_id)), from_disk())
             .await
@@ -698,8 +965,7 @@ mod blocklist_grain_test {
     use cider_storage::{GrabTarget, GrabbedBy, NewGrab, NewTrack, Storage};
     use cider_test_support::file_grab_link::FileTable;
 
-    use super::delete_album_file;
-    use super::test::{seeded_album, seeded_file};
+    use super::test::{delete_album_file, seeded_album, seeded_file};
     use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
 
     const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
@@ -735,11 +1001,7 @@ mod blocklist_grain_test {
     }
 
     fn blocklisting(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
-        AppQuery::new(DeleteFileParams {
-            path: listed.to_string_lossy().into_owned(),
-            delete_from_disk: false,
-            blocklist_release: true,
-        })
+        DeleteFileParams::echoing(false, true, &listed.to_string_lossy())
     }
 
     #[tokio::test]
