@@ -21,7 +21,7 @@ import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 
-const ART_BOX = { poster: "h-12 w-8", cover: "size-8" } as const;
+const ART_BOX = { poster: "h-[48px] w-[32px]", cover: "size-[32px]" } as const;
 
 interface Art {
   readonly src: string | null | undefined;

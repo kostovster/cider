@@ -164,7 +164,7 @@ function RequestRow({ request, nowMs }: { request: RequestView; nowMs: number })
       <Poster
         posterUrl={request.poster_url}
         kind={kindOf(request)}
-        className="w-12 self-start lg:w-10 lg:self-center"
+        className="w-[48px] self-start lg:w-[40px] lg:self-center"
       />
       <div className="grid min-w-0 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-center lg:gap-x-3">
         <div className="min-w-0">

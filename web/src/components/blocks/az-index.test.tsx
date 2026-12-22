@@ -17,7 +17,7 @@ describe("AzIndex", () => {
 
     const strip = screen.getByRole("navigation", { name: "Jump to letter" });
     expect(strip).toHaveAttribute("data-visual-exempt");
-    expect(strip).toHaveClass("w-5");
+    expect(strip).toHaveClass("w-[20px]");
     const letters = within(strip).getAllByRole("button");
     expect(letters).toHaveLength(27);
     expect(letters[0]).toHaveAccessibleName("Numbers and symbols");

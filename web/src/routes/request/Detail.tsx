@@ -58,7 +58,7 @@ function TitleBack() {
 function DetailSkeleton() {
   return (
     <div className="mx-auto flex w-full max-w-286 gap-6" aria-busy="true">
-      <Skeleton className="aspect-[2/3] w-24 shrink-0 self-start rounded-md lg:w-50" />
+      <Skeleton className="aspect-[2/3] w-[96px] shrink-0 self-start rounded-md lg:w-[200px]" />
       <div className="flex flex-1 flex-col gap-3">
         <Skeleton className="h-8 w-2/3" />
         <Skeleton className="h-24 w-full" />
@@ -136,7 +136,7 @@ function TitlePage({
           aside ? "lg:grid-cols-[200px_minmax(0,1fr)_360px]" : "lg:grid-cols-[200px_minmax(0,1fr)]",
         )}
       >
-        <Poster posterUrl={posterUrl} kind={kind} className="w-24 lg:row-span-2 lg:w-50" />
+        <Poster posterUrl={posterUrl} kind={kind} className="w-[96px] lg:row-span-2 lg:w-[200px]" />
         <div className="min-w-0">
           <PageTitle className="text-section break-words lg:text-page-title">{title}</PageTitle>
           <TitleFacts facts={facts} more={more} genres={genres} />

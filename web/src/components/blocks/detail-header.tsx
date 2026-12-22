@@ -54,11 +54,11 @@ const STATE_GAP: Readonly<Record<Spacing, string>> = {
 const DETAIL_SIZE: Readonly<Record<Spacing, string>> = { music: "", video: "lg:text-body" };
 const SECTION_GAP: Readonly<Record<Spacing, string>> = { music: "lg:mb-4", video: "lg:mb-3" };
 
-// A poster is 88×132 below `lg` and 120×180 from it; a cover or image is square.
+// In px, so the art keeps its size when the text grows; a cover or image is square.
 const ART_SHAPE = {
-  poster: "h-33 w-22 rounded-md lg:h-45 lg:w-30",
-  cover: "size-22 rounded-md lg:size-30",
-  round: "size-22 rounded-full lg:size-30",
+  poster: "h-[132px] w-[88px] rounded-md lg:h-[180px] lg:w-[120px]",
+  cover: "size-[88px] rounded-md lg:size-[120px]",
+  round: "size-[88px] rounded-full lg:size-[120px]",
 } as const;
 
 /** A rebuilt detail page's header: the way back, the art and title, what holds for the title, its actions. */
@@ -122,7 +122,7 @@ export function DetailHeader({
       </div>
       {phone ? (
         <>
-          <div className="mt-4 flex items-center gap-2">{phoneActions}</div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">{phoneActions}</div>
           {noteLine}
         </>
       ) : null}
