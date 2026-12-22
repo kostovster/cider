@@ -395,7 +395,10 @@ export function PlexCard({ onSavingChange, guardId = "plex.plex-server" }: PlexC
             <div className={SETTINGS_CARD}>
               <div>
                 <KvRow label="Status">
-                  <StatusChip status={connectionChip(plex.connection.check, "server")} />
+                  <StatusChip
+                    status={connectionChip(plex.connection.check, "server")}
+                    className="h-auto min-h-6 whitespace-normal"
+                  />
                 </KvRow>
                 {checkAsksForHome(plex.connection.check) ? null : (
                   <CheckReason

@@ -67,7 +67,7 @@ export function SecretField({
         {hasSecret ? <StatusChip status={SECRET_SET} /> : null}
         {labelAction ? <span className="ml-auto flex">{labelAction}</span> : null}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={ref}
           id={inputId}
@@ -78,7 +78,7 @@ export function SecretField({
           onChange={(event) => onChange(event.target.value)}
           placeholder={hasSecret ? "Leave blank to keep current" : label}
           aria-describedby={hasSecret ? hintId : undefined}
-          className={showRevealed ? "font-mono" : undefined}
+          className={cn("flex-1 basis-32", showRevealed && "font-mono")}
         />
         <Button
           type="button"

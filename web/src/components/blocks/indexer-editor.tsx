@@ -137,7 +137,7 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
   };
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {stored === undefined ? (
         <FormField
           control={form.control}

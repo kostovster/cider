@@ -1,7 +1,9 @@
+import { PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
 import { useAllowHomeNetwork } from "@/hooks/useAllowHomeNetwork";
 import { hostOf } from "@/lib/private-address";
+import { cn } from "@/lib/utils";
 
 /**
  * Asks to let cider reach the home network, where the local-network switch alone keeps it from
@@ -24,7 +26,7 @@ export function HomeNetworkAsk({ url, onAllowed }: { url: string; onAllowed: () 
         <Button
           type="button"
           variant="outline"
-          className="h-11 w-full text-body-m lg:h-8 lg:w-auto lg:shrink-0 lg:text-body"
+          className={cn(PHONE_WIDE_ACTION, "lg:h-8 lg:min-h-0 lg:w-auto lg:text-body")}
           disabled={allow.isPending}
           onClick={() => allow.mutate(undefined, { onSuccess: onAllowed })}
         >

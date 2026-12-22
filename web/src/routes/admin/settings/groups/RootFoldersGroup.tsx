@@ -671,13 +671,13 @@ export function AddRootFolderDialog({
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="root-path">Path</Label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   id="root-path"
                   value={path}
                   onChange={(e) => handlePath(e.target.value)}
                   placeholder={EXAMPLE_PATHS[mediaType]}
-                  className="font-mono"
+                  className="flex-1 basis-32 font-mono"
                 />
                 {folders.length > 0 ? (
                   <Button

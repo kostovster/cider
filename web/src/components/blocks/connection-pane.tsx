@@ -4,7 +4,7 @@ import { Plug } from "lucide-react";
 import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
 import { SecretField } from "@/components/blocks/secret-field";
 import { StatusChip } from "@/components/primitives/status-chip";
-import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
+import { DESKTOP_ROW_ACTION, PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -160,7 +160,7 @@ export function ConnectionPaneFoot({
     <Button
       type="button"
       variant="outline"
-      className={layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 w-full text-body-m"}
+      className={layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_WIDE_ACTION}
       disabled={testing || saving}
       onClick={onTest}
     >
@@ -179,13 +179,14 @@ export function ConnectionPaneFoot({
   );
   // A failure's reason needs the pane's width, which the buttons share with a pass.
   const reasoned = !testing && !asks && verdict?.ok === false && verdict.detail !== undefined;
-  const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 text-body-m";
+  // Side by side at equal widths, under each other where enlarged text leaves no room.
+  const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 flex-1 text-body-m";
   const addAnyway =
     onAddAnyway === null ? null : (
       <Button
         type="button"
         variant="outline"
-        className={cn(button, layout === "phone" && "w-full")}
+        className={layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_WIDE_ACTION}
         disabled={saving}
         // onAddAnyway never rejects: a refused save shows above the buttons.
         onClick={() => void onAddAnyway()}
@@ -194,9 +195,7 @@ export function ConnectionPaneFoot({
       </Button>
     );
   const buttons = (
-    <div
-      className={cn("flex shrink-0 items-center gap-2", layout === "phone" && "grid grid-cols-2")}
-    >
+    <div className={cn("flex shrink-0 items-center gap-2", layout === "phone" && "flex-wrap")}>
       <Button
         type="button"
         variant="outline"
