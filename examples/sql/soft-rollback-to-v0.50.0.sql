@@ -12,9 +12,14 @@
 --    Each -- NNNN line below heads the steps that undo migration NNNN. When the
 --    newest one is below 135, delete every step above its line and keep BEGIN.
 --    When it is above 135, this file does not cover it.
+--    To stop at a newer release than v0.50.0, delete as well every step from the
+--    line of the newest migration that release knows down to COMMIT, which stays,
+--    and start that release below: v0.70.0 knows 0131, so for it
+--      sed '/^-- 0131$/,/^COMMIT;$/{/^COMMIT;$/!d;}'
+--    leaves the steps of 0135 to 0132.
 -- 4. Run it, all or nothing:
 --      sqlite3 -bail data/cider.db < examples/sql/soft-rollback-to-v0.50.0.sql
--- 5. Start the v0.50.0 image.
+-- 5. Start the v0.50.0 image, or the release you stopped at.
 PRAGMA foreign_keys=OFF;
 BEGIN;
 -- 0135
