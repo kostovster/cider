@@ -102,7 +102,8 @@ pub mod webhooks_settings;
 
 pub use activity::{
     ACTIVITY_PAGE_MAX, ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
-    ActivityPage, ActivityRecord, ActivityRepo,
+    ActivityPage, ActivityRecord, ActivityRepo, Arrivals, ArrivedEpisodes, ArrivedMovie,
+    ArrivedSeries,
 };
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,

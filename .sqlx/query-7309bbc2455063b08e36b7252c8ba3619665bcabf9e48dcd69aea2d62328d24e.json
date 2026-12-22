@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(DISTINCT t.album_id) AS \"albums!: u32\"\n                 FROM track_history th\n                 JOIN tracks t ON t.id = th.track_id\n                WHERE th.kind = ?1 AND th.created_at >= ?2\n                  AND EXISTS (SELECT 1 FROM track_files f\n                               WHERE f.track_id = t.id AND f.grab_id IS NOT NULL)",
+  "describe": {
+    "columns": [
+      {
+        "name": "albums!: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7309bbc2455063b08e36b7252c8ba3619665bcabf9e48dcd69aea2d62328d24e"
+}
