@@ -37,7 +37,7 @@ pub use repo::{
     BlocklistSnapshot, BrowseSettings, BrowseSettingsRepo, BrowseSettingsUpdate, CalendarEpisode,
     CleanupRunRecord, CleanupRunRepo, CleanupSettings, CleanupSettingsRepo, CleanupSettingsUpdate,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, CutoffRepo, CutoffSweep,
-    DecideOutcome, DialEdit, DownloadHoldRepo, DownloadSettings, DownloadSettingsRepo,
+    DecideOutcome, DownloadHoldRepo, DownloadSettings, DownloadSettingsRepo,
     DownloadSettingsUpdate, DueDiscography, EditionRewrite, EditionTrack, EntryGrab,
     EpisodeCopyChange, EpisodeFailure, EpisodeFileRepo, EpisodeGrabCoverage, EpisodeHistoryRepo,
     EpisodeRefile, EpisodeRelocation, EpisodeRemoval, EpisodeRepo, EpisodeUnlink, EpisodeUpdate,
@@ -82,7 +82,8 @@ pub use repo::{
     IndexerRecord, IndexerRepo, IndexerUpdate, JellyfinSettings, JellyfinSettingsRepo,
     JellyfinSettingsUpdate, MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate,
     NewDownloadClient, NewIndexer, NewSubscriber, PathMappingPair, PlexSettings, PlexSettingsRepo,
-    PlexSettingsUpdate, SubscriberRecord, SubscriberRepo, SubscriberUpdate, UnreadRun,
+    PlexSettingsUpdate, SlskdAddresses, SlskdHalf, SlskdRepo, SubscriberRecord, SubscriberRepo,
+    SubscriberUpdate, UnreadRun,
 };
 
 pub use where_builder::{MovieFilter, SeriesFilter};

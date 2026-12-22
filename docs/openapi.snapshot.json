@@ -2838,6 +2838,13 @@
             },
             "type": "array"
           },
+          "downloads_dir": {
+            "description": "Where an slskd puts finished downloads, for a `soulseek` indexer alone:\nit is added as a download client too. Required unless a download client\nhas the same address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "description": "Whether the search loop includes this indexer.",
             "type": "boolean"
@@ -3210,6 +3217,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "indexer_id": {
+            "description": "The indexer at the same slskd, which a new address or key of this\nclient reaches too; `null` for any other client.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "kind": {
             "description": "Backend discriminant (`qbittorrent`, `soulseek`, `sabnzbd` or `nzbget`).",
             "type": "string"
@@ -3270,7 +3285,8 @@
           "path_mappings",
           "enabled",
           "created_at",
-          "unread_since"
+          "unread_since",
+          "indexer_id"
         ],
         "type": "object"
       },
@@ -4346,6 +4362,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "download_client_id": {
+            "description": "The download client at the same slskd, which a new address or key of\nthis indexer reaches too; `None` for any other indexer.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "enabled": {
             "description": "Whether the search loop includes this indexer.",
             "type": "boolean"
@@ -4452,7 +4476,8 @@
           "imported_count",
           "avg_search_ms",
           "last_search_at",
-          "sit_out"
+          "sit_out",
+          "download_client_id"
         ],
         "type": "object"
       },
@@ -13912,6 +13937,7 @@
         ]
       },
       "post": {
+        "description": "A `soulseek` one is created with the indexer of the same slskd, unless one\nhas its address already.",
         "operationId": "create_download_client",
         "requestBody": {
           "content": {
@@ -13933,6 +13959,9 @@
               }
             },
             "description": "Created download client"
+          },
+          "409": {
+            "description": "A soulseek download client has that address already; nothing was created"
           }
         },
         "security": [
@@ -13948,7 +13977,7 @@
     },
     "/api/download-clients/test": {
       "post": {
-        "description": "Probes a whole new client, or unsaved changes applied over a stored one.\nThe settings pass the same checks a save runs, and nothing is persisted:\nnot the settings, not the probe's health, and nothing on the client.",
+        "description": "Probes a whole new client, or unsaved changes applied over a stored one; a\nnew slskd as the source it is added as too. The settings pass the same\nchecks a save runs, and nothing is persisted: not the settings, not the\nprobe's health, and nothing on the client.",
         "operationId": "test_unsaved_download_client",
         "requestBody": {
           "content": {
@@ -13976,6 +14005,9 @@
           },
           "404": {
             "description": "No such download client (`existing` mode)"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was dialled"
           }
         },
         "security": [
@@ -14026,6 +14058,7 @@
         ]
       },
       "patch": {
+        "description": "A `soulseek` one's new address and key reach the indexer of the same slskd\ntoo.",
         "operationId": "update_download_client",
         "parameters": [
           {
@@ -14062,6 +14095,9 @@
           },
           "404": {
             "description": "No such download client"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was changed"
           }
         },
         "security": [
@@ -14500,6 +14536,7 @@
         ]
       },
       "post": {
+        "description": "A `soulseek` one is created with the download client of the same slskd,\nunless one has its address already.",
         "operationId": "create_indexer",
         "requestBody": {
           "content": {
@@ -14521,6 +14558,9 @@
               }
             },
             "description": "Created indexer"
+          },
+          "409": {
+            "description": "A soulseek indexer has that address already; nothing was created"
           }
         },
         "security": [
@@ -14536,7 +14576,7 @@
     },
     "/api/indexers/test": {
       "post": {
-        "description": "Probes a whole new indexer, or unsaved changes applied over a stored one.\nThe settings pass the same checks a save runs, and nothing is persisted:\nnot the settings, and not the probe's health.",
+        "description": "Probes a whole new indexer, or unsaved changes applied over a stored one; a\nnew slskd as the download client it is added as too. The settings pass the\nsame checks a save runs, and nothing is persisted: not the settings, and not\nthe probe's health.",
         "operationId": "test_unsaved_indexer",
         "requestBody": {
           "content": {
@@ -14564,6 +14604,9 @@
           },
           "404": {
             "description": "No such indexer (`existing` mode)"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was dialled"
           }
         },
         "security": [
@@ -14611,6 +14654,7 @@
         ]
       },
       "patch": {
+        "description": "A `soulseek` one's new address and key reach the download client of the\nsame slskd too.",
         "operationId": "update_indexer",
         "parameters": [
           {
@@ -14647,6 +14691,9 @@
           },
           "404": {
             "description": "No such indexer"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was changed"
           }
         },
         "security": [

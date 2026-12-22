@@ -527,10 +527,15 @@ describe("IndexersGroup", () => {
 
     await user.type(within(dialog).getByLabelText("Address"), "http://127.0.0.1:5030");
     await user.type(within(dialog).getByLabelText("API key"), "slskd-key");
+    await user.type(within(dialog).getByLabelText("Downloads directory"), "/downloads");
     await user.click(within(dialog).getByRole("button", { name: "Add indexer" }));
 
     await waitFor(() => expect(created).not.toBeNull());
-    expect(created).toMatchObject({ name: "slskd", kind: "soulseek" });
+    expect(created).toMatchObject({
+      name: "slskd",
+      kind: "soulseek",
+      downloads_dir: "/downloads",
+    });
     expect((created as unknown as IndexerCreatedBody).auth).toEqual({
       kind: "api_key",
       key: "slskd-key",
@@ -1160,6 +1165,7 @@ describe("IndexersGroup as R5-02 draws it", () => {
   const mockup = makeSettingsMockup(now);
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now });
+    server.use(http.get("/api/download-clients", () => HttpResponse.json([])));
   });
 
   it("lists every indexer, slskd last, the benched one with its reason and since when", async () => {
@@ -1241,6 +1247,7 @@ describe("IndexersGroup deleting the indexer its pane holds", () => {
     stubWidth(390);
     const user = userEvent.setup();
     const backend = serveIndexers([INDEXER, { ...INDEXER, id: 2, name: "Other" }]);
+    server.use(http.get("/api/download-clients", () => HttpResponse.json([])));
 
     renderWithProviders(
       <>

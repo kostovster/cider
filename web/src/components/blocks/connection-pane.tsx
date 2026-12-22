@@ -42,7 +42,7 @@ export function PaneSecret({
   fieldRef: Ref<HTMLInputElement>;
 }) {
   const [replacing, setReplacing] = useState(false);
-  if (hasSecret && !replacing && value === "" && error === undefined) {
+  if (hasSecret && !replacing && value === "") {
     return (
       <div className="flex flex-col gap-1.5">
         <span className="text-body font-medium">{label}</span>
@@ -71,8 +71,23 @@ export function PaneSecret({
         value={value}
         onChange={onChange}
       />
-      {error ? <p className="text-small text-destructive">{error}</p> : null}
+      {/* A stored secret is never missing: such an error is left from an address since typed back. */}
+      {error && !hasSecret ? <p className="text-small text-destructive">{error}</p> : null}
     </div>
+  );
+}
+
+/**
+ * What an slskd's address and key are for, above where they are typed: a new one is added as a
+ * source and a download client at once, and an edit of one that is both changes both.
+ */
+export function SlskdNote({ isNew }: { isNew: boolean }) {
+  return (
+    <p className="text-small text-muted-foreground lg:col-span-2">
+      {isNew
+        ? "Sets slskd up as a source and as a download client."
+        : "This slskd is a source and a download client. A new address or key changes both."}
+    </p>
   );
 }
 

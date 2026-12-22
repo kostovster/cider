@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import {
   DOWNLOAD_CLIENT_FORMS,
   DOWNLOAD_CLIENT_KIND_VALUES,
+  leavesStoredAddress,
+  secretAgain,
   toDownloadClientKind,
   type DownloadClientKind,
   type DownloadClientAuthKind,
@@ -15,6 +17,7 @@ import {
   ConnectionEditorDialog,
   ConnectionPaneFoot,
   PaneSecret,
+  SlskdNote,
   StoredKind,
 } from "@/components/blocks/connection-pane";
 import { submitWord } from "@/components/blocks/connection-editor";
@@ -153,7 +156,12 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
   const authKind = form.watch("auth_kind");
   const storedAuthKind = form.watch("stored_auth_kind");
   const kindForm = DOWNLOAD_CLIENT_FORMS[kind];
-  const hasSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
+  const asksSlskd = kind === "soulseek" && stored === undefined;
+  const storesSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
+  const moved = leavesStoredAddress({
+    url: form.watch("url"),
+    stored_url: form.watch("stored_url"),
+  });
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -204,12 +212,18 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
         <StoredKind label={kindForm.label} />
       )}
       <TextField control={form.control} name="name" label="Name" />
+      {asksSlskd || stored?.indexer_id != null ? <SlskdNote isNew={asksSlskd} /> : null}
       <TextField
         control={form.control}
         name="url"
         label="Address"
         placeholder={kindForm.urlPlaceholder}
         className="font-mono"
+        description={
+          storesSecret && moved
+            ? secretAgain(authKind === "api_key" ? "API key" : "password")
+            : undefined
+        }
       />
       {kindForm.auth.length > 1 ? (
         <FormField
@@ -255,7 +269,7 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
               fieldRef={field.ref}
               name="password"
               label={authKind === "api_key" ? "API key" : "Password"}
-              hasSecret={hasSecret}
+              hasSecret={storesSecret && !moved}
               value={field.value}
               onChange={field.onChange}
               error={fieldState.error?.message}

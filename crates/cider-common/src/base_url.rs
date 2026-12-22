@@ -47,6 +47,24 @@ impl BaseUrl {
         url
     }
 
+    /// Whether both lead to one service, however each is written: the path's
+    /// trailing slashes, the host's case and a written default port aside. Two
+    /// names of one machine are two addresses.
+    pub fn is_same_address(&self, other: &Self) -> bool {
+        let parts = |base: &Self| {
+            let url = &base.0;
+            (
+                url.scheme().to_owned(),
+                url.host_str()
+                    .map(|host| host.trim_end_matches('.').to_owned()),
+                url.port_or_known_default(),
+                url.path().trim_end_matches('/').to_owned(),
+                url.query().map(str::to_owned),
+            )
+        };
+        parts(self) == parts(other)
+    }
+
     /// The base URL as written.
     pub const fn as_url(&self) -> &Url {
         &self.0
@@ -157,6 +175,33 @@ mod test {
                 && source == Some(url::ParseError::RelativeUrlWithoutBase.to_string()),
             "a malformed string is a Parse error whose source is the ParseError: {refused:?}"
         );
+    }
+
+    #[test]
+    fn one_address_is_told_however_it_is_written() -> Result<(), BaseUrlError> {
+        for (a, b, same) in [
+            ("http://h:5030", "http://h:5030", true),
+            ("http://h:5030", "http://h:5030/", true),
+            ("http://h/slskd", "http://h/slskd//", true),
+            ("http://SLSKD.lan:5030", "HTTP://slskd.LAN:5030/", true),
+            ("http://slskd.lan.:5030", "http://slskd.lan:5030", true),
+            ("http://h", "http://h:80/", true),
+            ("https://h:443/", "https://h", true),
+            ("http://h:5030", "http://h:5031", false),
+            ("http://h", "https://h", false),
+            ("http://h:443", "https://h:443", false),
+            ("http://h/a", "http://h/b", false),
+            ("http://h/a", "http://h/A", false),
+            ("http://localhost:5030", "http://127.0.0.1:5030", false),
+        ] {
+            let (left, right) = (BaseUrl::parse(a)?, BaseUrl::parse(b)?);
+            assert_eq!(
+                (same, same),
+                (left.is_same_address(&right), right.is_same_address(&left)),
+                "{a} and {b}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

@@ -73,6 +73,7 @@ function serveLists({
       name: `${prefix}-${index + 1}`,
       kind: "torznab",
       url,
+      download_client_id: null,
     }));
   server.use(
     http.get("/api/indexers", () => {
@@ -99,6 +100,22 @@ function serveLists({
     }),
   );
   return reads;
+}
+
+// Nothing but one slskd, its source and its client as the lists serve them.
+function serveSlskds({
+  source,
+  client,
+}: {
+  source: { url: string; download_client_id: number | null };
+  client: { url: string };
+}): void {
+  serveLists();
+  const row = { id: 1, name: "slskd", kind: "soulseek" };
+  server.use(
+    http.get("/api/indexers", () => HttpResponse.json([{ ...row, ...source }])),
+    http.get("/api/download-clients", () => HttpResponse.json([{ ...row, ...client }])),
+  );
 }
 
 function renderGroup() {
@@ -201,6 +218,7 @@ describe("LocalNetworkGroup", () => {
             name: "Internet Archive",
             kind: "internet_archive",
             url: "https://archive.example",
+            download_client_id: null,
           },
         ]),
       ),
@@ -234,18 +252,49 @@ describe("LocalNetworkGroup", () => {
     expect(within(section).getByText("Turned off, these stop working.")).toBeInTheDocument();
   });
 
+  it("lists an slskd that is a source and a download client once, by both roles", async () => {
+    serveSettings({ allow_private: true });
+    serveSlskds({
+      source: { url: "http://127.0.0.1:5030", download_client_id: 1 },
+      client: { url: "http://127.0.0.1:5030" },
+    });
+    const user = userEvent.setup();
+    renderGroup();
+
+    const section = await screen.findByRole("region", { name: "Connections that use it 1" });
+    const row = within(section).getByRole("listitem");
+    expect(row).toHaveTextContent("slskd Source and download client · 127.0.0.1:5030This machine");
+    expect(row.querySelector("svg")).toHaveClass("lucide-radio-tower");
+    await user.click(await loaded(true));
+    expect(await confirmDialog("Block local-network addresses?")).toHaveTextContent(
+      "At least 1 of your connections uses local-network addresses and will stop working: slskd.",
+    );
+  });
+
   it("tells a source from a download client of the same name by its role and icon", async () => {
     serveSettings({ allow_private: true });
     server.use(
       http.get("/api/indexers", () =>
         HttpResponse.json([
-          { id: 1, name: "slskd", kind: "soulseek", url: "http://127.0.0.1:5030" },
-          { id: 2, name: "Prowlarr", kind: "torznab", url: "http://10.0.0.2:9696" },
+          {
+            id: 1,
+            name: "slskd",
+            kind: "soulseek",
+            url: "http://127.0.0.1:5030",
+            download_client_id: null,
+          },
+          {
+            id: 2,
+            name: "Prowlarr",
+            kind: "torznab",
+            url: "http://10.0.0.2:9696",
+            download_client_id: null,
+          },
         ]),
       ),
       http.get("/api/download-clients", () =>
         HttpResponse.json([
-          { id: 1, name: "slskd", kind: "soulseek", url: "http://127.0.0.1:5030" },
+          { id: 1, name: "slskd", kind: "soulseek", url: "http://127.0.0.1:5031" },
         ]),
       ),
       http.get("/api/plex-settings", () => HttpResponse.json({ url: null, has_token: false })),
@@ -259,9 +308,9 @@ describe("LocalNetworkGroup", () => {
     expect(rows.map((row) => row.textContent)).toEqual([
       "slskd Source · 127.0.0.1:5030This machine",
       "Prowlarr Source · 10.0.0.2:9696Your network",
-      "slskd Download client · 127.0.0.1:5030This machine",
+      "slskd Download client · 127.0.0.1:5031This machine",
     ]);
-    expect(within(rows[2] as HTMLElement).getByText("127.0.0.1:5030")).toHaveClass("font-mono");
+    expect(within(rows[2] as HTMLElement).getByText("127.0.0.1:5031")).toHaveClass("font-mono");
     expect(within(rows[2] as HTMLElement).getByText(/Download client/)).not.toHaveClass(
       "font-mono",
     );

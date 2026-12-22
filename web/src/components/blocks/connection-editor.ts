@@ -9,7 +9,12 @@ import {
 import { useForm, type DefaultValues, type FieldValues, type Resolver } from "react-hook-form";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
-import { errorMessage, isLocalNetworkRefusal, type ProbeResult as ProbeAnswer } from "@/lib/api";
+import {
+  api,
+  errorMessage,
+  isLocalNetworkRefusal,
+  type ProbeResult as ProbeAnswer,
+} from "@/lib/api";
 import { asksForHome, refusedAtHome, runProbe, type ProbeResult } from "@/lib/normalizeProbe";
 import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
@@ -203,8 +208,24 @@ interface ConnectionEditorOptions<V extends FieldValues, T extends Stored, N> ex
   probeNew: (values: V) => Promise<ProbeAnswer>;
   probeStored: (stored: T) => Promise<ProbeAnswer>;
   probeChanged: (values: V, stored: T) => Promise<ProbeAnswer>;
-  /** Whether nothing but a Test of the stored record gives it its first health. */
-  healthByTestOnly: boolean;
+  /** The Tests that give a new record its first health, and what was added with it. */
+  firstTests: (created: T) => readonly FirstTest[];
+}
+
+interface FirstTest {
+  readonly run: () => Promise<ProbeAnswer>;
+  // Whether cider finds that health by itself within seconds.
+  readonly readsItself: boolean;
+}
+
+/** A new indexer's first Test, without which it reads Unknown until a re-probe minutes away. */
+export function indexerFirstTest(id: number): FirstTest {
+  return { run: () => api.testIndexer(id), readsItself: false };
+}
+
+/** A new download client's first Test, which the queue poll makes needless within seconds. */
+export function downloadClientFirstTest(id: number): FirstTest {
+  return { run: () => api.testDownloadClient(id), readsItself: true };
 }
 
 export interface ConnectionEditor<V extends FieldValues, T extends Stored, N> extends PaneEditor<
@@ -251,7 +272,7 @@ function answered(result: ProbeResult | undefined): boolean {
 export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   options: ConnectionEditorOptions<V, T, N>,
 ): ConnectionEditor<V, T, N> {
-  const connectionsChanged = useConnectionsChanged(options.listKey);
+  const connectionsChanged = useConnectionsChanged();
   // The run in flight, so a probe the editor has since closed on cannot hold
   // "Testing…" up in the next one.
   const [testingRun, setTestingRun] = useState<TestRun | null>(null);
@@ -263,26 +284,28 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   };
 
   // runProbe and connectionsChanged never reject: a failure shows on the listed row.
-  const testCreated = async (created: T) => {
-    await runProbe(() => options.probeStored(created));
+  const testCreated = async (tests: readonly FirstTest[]) => {
+    await Promise.all(tests.map((test) => runProbe(test.run)));
     void connectionsChanged();
   };
   // Whether the values being added passed their Test, as the add that began it found.
   const passed = useRef(false);
   const create = async (values: V) => {
-    const created = await options.create(values);
-    if (!passed.current) {
-      void testCreated(created);
-    } else if (options.healthByTestOnly) {
-      await testCreated(created);
+    const tests = options.firstTests(await options.create(values));
+    if (passed.current) {
+      await testCreated(tests.filter((test) => !test.readsItself));
     } else {
-      void connectionsChanged();
+      void testCreated(tests);
     }
   };
 
   const pane = usePaneEditor<V, T, N>({
     ...options,
     create,
+    update: async (values, stored) => {
+      await options.update(values, stored);
+      void connectionsChanged();
+    },
     showsRefusal: (err) => {
       if (!isLocalNetworkRefusal(err)) {
         return false;
