@@ -144,6 +144,13 @@ export function artistChip(
   );
 }
 
+/** The chip of an artist's own page: how many of its releases are on disk, whole or in part. */
+export function shelfChip(held: number): ChipStatus {
+  return held === 0
+    ? chip("off", "Nothing in your library yet")
+    : chip("available", `${formatCount(held)} in your library`);
+}
+
 type AlbumStatus = Pick<
   AlbumListItemView,
   "state" | "monitored" | "have_track_count" | "track_count" | "released_at"
