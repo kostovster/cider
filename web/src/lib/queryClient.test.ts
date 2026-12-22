@@ -54,6 +54,19 @@ describe("createAppQueryClient", () => {
     unsubscribe();
   });
 
+  it("keeps a read nothing shows for 30 minutes, for a page gone back to", async () => {
+    vi.useFakeTimers();
+    const client = createAppQueryClient();
+    const { unsubscribe } = observe(client, ["movies"]);
+    await vi.advanceTimersByTimeAsync(0);
+    unsubscribe();
+
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(client.getQueryData(["movies"])).toBe("data");
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(client.getQueryData(["movies"])).toBeUndefined();
+  });
+
   it("retries a failed query once before surfacing the error", async () => {
     vi.useFakeTimers();
     const queryFn = vi.fn(() => Promise.reject(new ApiError(500, "internal", "boom")));
