@@ -53,7 +53,7 @@ function pickOf(row: UpcomingRow): Pick | null {
     }
     case "movie": {
       const { movie } = row.item;
-      return movie.state === "missing"
+      return movie.state === "missing" && movie.only_in_cinemas_since === null
         ? {
             rowTitle: rowTitle(row),
             target: { kind: "movie", id: movie.id },

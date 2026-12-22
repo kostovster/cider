@@ -1,11 +1,17 @@
 import type { CalendarItem, CalendarItemView, LibraryState } from "@/lib/api";
 import { dayKey, isSameDay, startOfDay } from "@/lib/calendarDates";
-import { formatClockOf, formatCount, formatCountOf, formatDayMonth } from "@/lib/format";
+import {
+  formatClockOf,
+  formatCount,
+  formatCountOf,
+  formatDayMonth,
+  lowerFirst,
+} from "@/lib/format";
 import { RELEASE_LINE } from "@/lib/movieMeta";
 import { releaseTypeSingularLabel } from "@/lib/musicMeta";
 import { seasonName } from "@/lib/seasons";
 import { episodeCode } from "@/lib/seriesMeta";
-import { AWAITED_RELEASE } from "@/lib/status";
+import { AWAITED_RELEASE, inCinemasSince, libraryChip, type ChipStatus } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { unreachable } from "@/lib/utils";
 
@@ -131,11 +137,7 @@ export function rowLink(row: UpcomingRow): string {
 
 const STATE_ORDER: readonly LibraryState[] = ["downloading", "missing", "upcoming", "available"];
 
-/**
- * The served state the row shows; a drop's is the first of its episodes' states in the
- * order downloading, missing, upcoming, available.
- */
-export function rowState(row: UpcomingRow): LibraryState {
+function rowState(row: UpcomingRow): LibraryState {
   switch (row.kind) {
     case "episode":
       return row.item.episode.state;
@@ -150,6 +152,20 @@ export function rowState(row: UpcomingRow): LibraryState {
     default:
       return unreachable(row, `unknown row: ${String(row)}`);
   }
+}
+
+function onlyInCinemas(row: UpcomingRow): boolean {
+  return row.kind === "movie" && row.item.movie.only_in_cinemas_since !== null;
+}
+
+/**
+ * The row's state, or `null` where it says no more than that the release is coming: an
+ * upcoming one, or a movie out in cinemas alone. A drop's is the first of its episodes'
+ * states in the order downloading, missing, upcoming, available.
+ */
+export function rowChip(row: UpcomingRow): ChipStatus | null {
+  const state = rowState(row);
+  return state === "upcoming" || onlyInCinemas(row) ? null : libraryChip(state);
 }
 
 /** The row's title: the series, the movie, or the artist and the album. */
@@ -213,7 +229,19 @@ function searchPhrase(item: CalendarItem<"movie">, now: Date): string {
 }
 
 function searchedWhileMissing(item: CalendarItem<"movie">): boolean {
-  return item.movie.state === "missing" && item.search?.kind === "open";
+  return (
+    item.movie.state === "missing" &&
+    item.movie.only_in_cinemas_since === null &&
+    item.search?.kind === "open"
+  );
+}
+
+function releasePhrase({ movie, release }: CalendarItem<"movie">, now: Date): string {
+  if (movie.only_in_cinemas_since === null) {
+    return RELEASE_LINE[release];
+  }
+  const since = inCinemasSince(movie.only_in_cinemas_since, now.getTime());
+  return release === "cinema" ? since : `${RELEASE_LINE[release]} · ${lowerFirst(since)}`;
 }
 
 function episodeLine(
@@ -247,8 +275,8 @@ export function rowLine(
     case "movie":
       // A missing movie's search phrase is its reason, which `rowReason` gives.
       return searchedWhileMissing(row.item)
-        ? RELEASE_LINE[row.item.release]
-        : `${RELEASE_LINE[row.item.release]} · ${searchPhrase(row.item, now)}`;
+        ? releasePhrase(row.item, now)
+        : `${releasePhrase(row.item, now)} · ${searchPhrase(row.item, now)}`;
     case "album": {
       const { release_type, track_count, monitored } = row.item;
       return [releaseTypeSingularLabel(release_type)]
@@ -270,7 +298,8 @@ function airedWhen(airedAt: string, now: Date): string {
 
 /**
  * Why a missing row is still missing: an aired episode's air day and when cider last
- * searched for it (`short`: the air day alone), or a missing movie's search phrase.
+ * searched for it (`short`: the air day alone), or a missing movie's search phrase;
+ * `null` for a movie out in cinemas alone, whose line says it.
  */
 export function rowReason(
   row: UpcomingRow,
@@ -297,13 +326,16 @@ export function rowReason(
 
 /**
  * A phone row's line under its title, and what follows its state word: a missing row's
- * short reason, else a drop's network; the line leaves the network out when the state
- * line carries either.
+ * short reason, else a drop's network. The line keeps the network of a row that shows no
+ * state, and leaves it out when the state line carries either.
  */
 export function phoneLines(
   row: UpcomingRow,
   now: Date = new Date(),
 ): { readonly line: string; readonly afterState: string | null } {
+  if (rowChip(row) === null) {
+    return { line: rowLine(row, { now }), afterState: null };
+  }
   const reason = rowReason(row, { now, short: true });
   const network = row.kind === "drop" ? row.episodes[0].series.network : null;
   const afterState = reason ?? (network || null);

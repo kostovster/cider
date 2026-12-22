@@ -732,10 +732,13 @@ export function makeUpcomingMockup(now: Date): UpcomingMockup {
     });
   return {
     past: [
-      movie(21, "Wild Horse Nine", -5, {
-        release: "cinema",
-        search: { kind: "open" },
-      }),
+      movie(
+        21,
+        "Wild Horse Nine",
+        -5,
+        { release: "cinema", search: { kind: "open" } },
+        { state: "missing", only_in_cinemas_since: at(-5) },
+      ),
       episode(tulsaKing, {
         season: 4,
         number: 4,
@@ -806,7 +809,11 @@ export function makeUpcomingMockup(now: Date): UpcomingMockup {
         "Wildwood",
         27,
         { release: "digital", search: { kind: "open" } },
-        { state: "missing", last_search_at: localDay(now, { days: 0, hours: 6, minutes: 30 }) },
+        {
+          state: "missing",
+          only_in_cinemas_since: at(-12),
+          last_search_at: localDay(now, { days: 0, hours: 6, minutes: 30 }),
+        },
       ),
     ],
     after: [

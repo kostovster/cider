@@ -5,8 +5,10 @@ import { http, HttpResponse } from "msw";
 
 import {
   apiError,
+  makeCalendarMovie,
   makeHomeMockup,
   makeHomeView,
+  makeMovie,
   makeReleaseSearch,
   makeUpcomingMockup,
 } from "@/test/fixtures";
@@ -60,9 +62,6 @@ describe("Home's list", () => {
     expect(within(region).getByText("aired today · last searched 08:04")).toHaveClass(
       "text-status-missing",
     );
-    expect(
-      within(region).getByText("cider already searches for it, last searched today"),
-    ).toHaveClass("text-status-missing");
     const fold = screen.getByRole("button", { name: /Last 7 days/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).toHaveTextContent("3 episodes arrived · 1 movie reached cinemas");
@@ -102,6 +101,36 @@ describe("Home's list", () => {
     expect(screen.getByRole("button", { name: /Last 7 days/ })).toHaveTextContent(
       "1 movie reached cinemas",
     );
+  });
+
+  it("writes no Upcoming, an opened drop included, and keeps a row's other states", async () => {
+    stubDesktop();
+    serveHome();
+    const user = userEvent.setup();
+    renderHome();
+
+    const region = await nextWeeks();
+    const [drop] = await within(region).findAllByRole("button", { name: /8 episodes/ });
+    if (!drop) throw new Error("a drop expander");
+    await user.click(drop);
+
+    expect(within(region).queryByText("Upcoming")).toBeNull();
+    expect(within(region).getAllByText("Missing")).toHaveLength(1);
+    expect(within(region).getAllByText("Available")).toHaveLength(1);
+  });
+
+  it("says since when a movie is in cinemas, with no state and no Find releases", async () => {
+    stubDesktop();
+    serveHome();
+    renderHome();
+
+    const wildwood = await within(await nextWeeks()).findByRole("link", { name: /^Wildwood/ });
+    expect(wildwood).toHaveTextContent(
+      "Digital release · in cinemas since 30 Oct · cider already searches for it, last searched today",
+    );
+    const row = wildwood.closest("li");
+    expect(row && within(row).queryByText("Missing")).toBeNull();
+    expect(row && within(row).queryByRole("button")).toBeNull();
   });
 
   it("opens a drop's episodes from its row", async () => {
@@ -180,7 +209,20 @@ describe("Home's list", () => {
 
   it("finds releases for a missing movie from its row", async () => {
     stubDesktop();
-    serveHome();
+    serveHome({
+      calendar: {
+        past: [],
+        next: [
+          makeCalendarMovie({
+            movie: makeMovie({ id: 25, title: "Wildwood", state: "missing" }),
+            release: "physical",
+            date: homeToday.toISOString(),
+            search: { kind: "open" },
+          }),
+        ],
+        after: [],
+      },
+    });
     const searched: string[] = [];
     server.use(
       http.post("/api/movies/:id/search", ({ params }) => {
