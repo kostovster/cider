@@ -4,8 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api, errorMessage, type DownloadsView, type QueueItemView } from "@/lib/api";
-import { formatCount } from "@/lib/format";
+import { gotNothingText } from "@/lib/attention";
+import { dotJoin, formatCount } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
+import { inListOrder, NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgress";
 import { cn } from "@/lib/utils";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useLayout, type Layout } from "@/hooks/useLayout";
@@ -26,29 +28,15 @@ import { useQueueContext } from "@/routes/admin/queueSocket";
 const HISTORY_PARAM = "history";
 const SKELETON_ROWS = 3;
 
-const LISTED: ReadonlySet<QueueItemView["state"]["kind"]> = new Set([
-  "downloading",
-  "queued",
-  "paused",
-  "relocating",
-  "errored",
-]);
-const IN_FLIGHT: ReadonlySet<QueueItemView["state"]["kind"]> = new Set([
-  "downloading",
-  "queued",
-  "paused",
-]);
-
 function historyFilter(raw: string | null): HistoryFilter {
   return raw === "imported" || raw === "failed" ? raw : "all";
 }
 
-function summary({ inFlight, stuck }: { inFlight: number; stuck: number }): string {
-  const parts = [
-    inFlight > 0 ? `${formatCount(inFlight)} downloading` : "",
-    stuck > 0 ? `${formatCount(stuck)} stuck` : "",
-  ].filter((part) => part !== "");
-  return parts.length > 0 ? parts.join(" · ") : "Nothing is downloading";
+function summary(active: readonly QueueItemView[], stuck: number): string {
+  return (
+    dotJoin([...queueParts(active), stuck > 0 ? `${formatCount(stuck)} stuck` : null]) ||
+    NOTHING_DOWNLOADING
+  );
 }
 
 function Section({
@@ -161,7 +149,7 @@ function DownloadingBody({
     return <SkeletonCard />;
   }
   if (active.length + stuck.length === 0) {
-    return downloads.isError ? null : <EmptyLine layout={layout}>Nothing downloading</EmptyLine>;
+    return downloads.isError ? null : <EmptyLine layout={layout}>{NOTHING_DOWNLOADING}</EmptyLine>;
   }
   return (
     <DownloadList active={active} stuck={stuck} queue={queue} layout={layout} onRemove={onRemove} />
@@ -206,13 +194,7 @@ function Downloading({
   );
 }
 
-function History({
-  totals,
-  layout,
-}: {
-  totals: DownloadsView["last_30_days"] | undefined;
-  layout: Layout;
-}) {
+function History({ gotNothing, layout }: { gotNothing: number; layout: Layout }) {
   const [params, setParams] = useSearchParams();
   const filter = historyFilter(params.get(HISTORY_PARAM));
   const handleFilterChange = (next: HistoryFilter) => {
@@ -224,9 +206,7 @@ function History({
     }
     setParams(merged, { replace: true, preventScrollReset: true });
   };
-  const end = totals
-    ? `Last 30 days: ${formatCount(totals.imported)} imported · ${formatCount(totals.failed)} failed`
-    : undefined;
+  const end = gotNothing > 0 ? `Last 30 days: ${gotNothingText(gotNothing)}` : undefined;
   return (
     <Section id="history" title="History" end={end} layout={layout}>
       <div className={layout === "desktop" ? "mb-3" : "mb-2"}>
@@ -279,14 +259,10 @@ export function Downloads() {
   const { remove, dialog } = useRemoveDownload();
 
   const stuckIds = new Set(downloads.data?.stuck.map((grab) => grab.queue_id) ?? []);
-  const active =
-    items?.filter((item) => LISTED.has(item.state.kind) && !stuckIds.has(item.id)) ?? null;
+  const active = items && inListOrder(items.filter((item) => !stuckIds.has(item.id)));
   const description =
     active !== null && downloads.isSuccess
-      ? summary({
-          inFlight: active.filter((item) => IN_FLIGHT.has(item.state.kind)).length,
-          stuck: downloads.data.stuck.length,
-        })
+      ? summary(active, downloads.data.stuck.length)
       : undefined;
 
   return (
@@ -303,7 +279,7 @@ export function Downloads() {
         layout={layout}
         onRemove={(target) => void remove(target)}
       />
-      <History totals={downloads.data?.last_30_days} layout={layout} />
+      <History gotNothing={downloads.data?.titles_got_nothing ?? 0} layout={layout} />
       {dialog}
     </ContentContainer>
   );

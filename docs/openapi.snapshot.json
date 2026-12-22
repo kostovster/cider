@@ -1234,6 +1234,153 @@
         ],
         "type": "object"
       },
+      "ArrivedEpisodesView": {
+        "description": "Which of a series' episodes arrived.",
+        "oneOf": [
+          {
+            "description": "One.",
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "one"
+                ],
+                "type": "string"
+              },
+              "number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "season_number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "season_number",
+              "number",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Two or more.",
+            "properties": {
+              "count": {
+                "format": "int32",
+                "minimum": 2,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "several"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ArrivedMovieView": {
+        "description": "A movie that arrived.",
+        "properties": {
+          "arrived_at": {
+            "description": "When it last arrived, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "arrived_at"
+        ],
+        "type": "object"
+      },
+      "ArrivedSeriesView": {
+        "description": "A series with an episode that arrived.",
+        "properties": {
+          "episodes": {
+            "$ref": "#/components/schemas/ArrivedEpisodesView"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "episodes"
+        ],
+        "type": "object"
+      },
+      "ArrivedView": {
+        "description": "The movies, episodes and albums that arrived in the last 7 days, each once.\nA file the library scan adopted, a better copy of a held title and a file\ndeleted since are no arrivals.",
+        "properties": {
+          "albums": {
+            "description": "How many albums got a track.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "movies": {
+            "description": "Newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedMovieView"
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "The series with an episode that arrived, newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedSeriesView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "movies",
+          "series",
+          "albums"
+        ],
+        "type": "object"
+      },
       "ArtistCandidateView": {
         "description": "Read view of an artist metadata search candidate (MusicBrainz).",
         "properties": {
@@ -1521,17 +1668,6 @@
             },
             "type": "array"
           },
-          "grabs_failed": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/GrabsFailedView",
-                "description": "Album grabs that failed in the last 30 days."
-              }
-            ]
-          },
           "grabs_stuck": {
             "oneOf": [
               {
@@ -1596,6 +1732,17 @@
               "$ref": "#/components/schemas/SittingOutSourceView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TitlesGotNothingView",
+                "description": "Titles whose downloads failed in the last 30 days and that got nothing on\nthat day or since."
+              }
+            ]
           }
         },
         "required": [
@@ -1605,7 +1752,7 @@
           "review_pending",
           "scan_waiting",
           "grabs_stuck",
-          "grabs_failed",
+          "titles_got_nothing",
           "hardlinks_unavailable",
           "movies_missing",
           "albums_missing"
@@ -2934,6 +3081,17 @@
         ],
         "type": "object"
       },
+      "DayOutcomeView": {
+        "description": "How a day ended for a title.",
+        "enum": [
+          "imported",
+          "upgraded",
+          "looking",
+          "got_nothing",
+          "arrived_later"
+        ],
+        "type": "string"
+      },
       "DeclineRequestBody": {
         "description": "Body of `POST /api/admin/requests/{id}/decline`.",
         "properties": {
@@ -3146,21 +3304,23 @@
       "DownloadsView": {
         "description": "The Downloads screen's server half.",
         "properties": {
-          "last_30_days": {
-            "$ref": "#/components/schemas/GrabTotalsView",
-            "description": "Grabs made for a library title that ended in the last 30 days."
-          },
           "stuck": {
             "description": "Open grabs whose bytes have not moved for over three days, oldest first.",
             "items": {
               "$ref": "#/components/schemas/StuckGrabView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "description": "How many titles got nothing: their downloads failed in the last 30 days and\nnothing of them arrived on that day or since.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "stuck",
-          "last_30_days"
+          "titles_got_nothing"
         ],
         "type": "object"
       },
@@ -3870,50 +4030,6 @@
         ],
         "type": "object"
       },
-      "GrabTotalsView": {
-        "description": "Imported and failed grab totals.",
-        "properties": {
-          "failed": {
-            "description": "Failed.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "imported": {
-            "description": "Imported.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "imported",
-          "failed"
-        ],
-        "type": "object"
-      },
-      "GrabsFailedView": {
-        "description": "Album grabs that ended in the last 30 days.",
-        "properties": {
-          "albums_failed": {
-            "description": "Failed.",
-            "format": "int32",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "albums_imported": {
-            "description": "Imported.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "albums_failed",
-          "albums_imported"
-        ],
-        "type": "object"
-      },
       "GrabsStuckView": {
         "description": "Stuck grabs.",
         "properties": {
@@ -3995,7 +4111,7 @@
         "type": "string"
       },
       "HistoryLineView": {
-        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one UTC day.",
+        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one of the server's local days.",
         "properties": {
           "album_id": {
             "format": "int64",
@@ -4047,6 +4163,10 @@
       "HomeView": {
         "description": "Everything Home shows.",
         "properties": {
+          "arrived": {
+            "$ref": "#/components/schemas/ArrivedView",
+            "description": "What cider's downloads brought in during the last 7 days."
+          },
           "attention": {
             "$ref": "#/components/schemas/AttentionView",
             "description": "The conditions that need the operator."
@@ -4062,6 +4182,7 @@
         },
         "required": [
           "attention",
+          "arrived",
           "library",
           "settings_health"
         ],
@@ -10035,6 +10156,149 @@
         ],
         "type": "object"
       },
+      "TitleDayView": {
+        "description": "One library title on one of the server's local days.",
+        "properties": {
+          "artist": {
+            "description": "The album's artist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copies": {
+            "description": "The copies that failed: all of the day's when nothing arrived, else those\nbefore the last arrival.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "count": {
+            "description": "How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "day": {
+            "description": "The day, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "episodeId": {
+            "description": "The episode, when the day was about exactly one.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeNumber": {
+            "description": "The episode number, for one episode.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeTitle": {
+            "description": "The episode's title, for one episode that has a non-empty one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "The row's unique position; also the cursor that pages past it.",
+            "type": "string"
+          },
+          "mediaType": {
+            "$ref": "#/components/schemas/ActivityMediaView",
+            "description": "The library of the title."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DayOutcomeView",
+            "description": "How the day ended."
+          },
+          "reasons": {
+            "description": "Why they failed, newest first; empty on a day something arrived.",
+            "items": {
+              "$ref": "#/components/schemas/TriedReasonView"
+            },
+            "type": "array"
+          },
+          "seasonNumber": {
+            "description": "The season, for one episode or several of one season.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "titleId": {
+            "description": "The movie, series or album id.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "day",
+          "mediaType",
+          "titleId",
+          "title",
+          "artist",
+          "episodeId",
+          "seasonNumber",
+          "episodeNumber",
+          "episodeTitle",
+          "outcome",
+          "count",
+          "copies",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "TitleDaysPage": {
+        "description": "One newest-first page of the activity timeline by title and day.",
+        "properties": {
+          "items": {
+            "description": "Up to `limit` rows, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/TitleDayView"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back as `cursor` for the next, older page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "TitlesGotNothingView": {
+        "description": "Titles that got nothing.",
+        "properties": {
+          "count": {
+            "description": "How many.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "TrackFileAggregateView": {
         "description": "Read view of the files backing an album — one roll-up, not per-file rows.",
         "properties": {
@@ -10233,6 +10497,26 @@
           "title",
           "has_file",
           "state"
+        ],
+        "type": "object"
+      },
+      "TriedReasonView": {
+        "description": "Copies of a title that failed for one reason.",
+        "properties": {
+          "copies": {
+            "description": "How many copies.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "The reason (download-client text, sanitised on write).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "copies"
         ],
         "type": "object"
       },
@@ -11197,6 +11481,68 @@
           }
         ],
         "summary": "`GET /api/activity` — one newest-first page of the activity timeline.",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/days": {
+      "get": {
+        "operationId": "listActivityDays",
+        "parameters": [
+          {
+            "description": "A previous page's nextCursor; returns older rows",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, clamped to 1..=50 (default 25)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDaysPage"
+                }
+              }
+            },
+            "description": "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed"
+          },
+          "400": {
+            "description": "A malformed cursor, or a show the read does not serve"
+          },
+          "401": {
+            "description": "The request is unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/activity/days` — what arrived or failed, one row per title and day.",
         "tags": [
           "activity"
         ]
@@ -13853,7 +14199,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/downloads`: the stuck grabs and the last 30 days' grab totals.",
+        "summary": "`GET /api/downloads`: the stuck grabs and how many titles got nothing.",
         "tags": [
           "home"
         ]

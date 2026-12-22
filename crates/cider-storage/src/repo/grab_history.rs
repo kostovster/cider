@@ -307,52 +307,6 @@ macro_rules! grab_row {
     };
 }
 
-/// Imported and failed grab counts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GrabOutcomes {
-    /// Grabs that ended imported.
-    pub imported: u32,
-    /// Grabs that ended failed.
-    pub failed: u32,
-}
-
-/// [`GrabOutcomes`] by the library the grabs were made for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GrabOutcomesByTarget {
-    /// Movie grabs.
-    pub movie: GrabOutcomes,
-    /// Series grabs.
-    pub series: GrabOutcomes,
-    /// Album grabs.
-    pub album: GrabOutcomes,
-}
-
-impl GrabOutcomesByTarget {
-    /// The grabs made for a library title.
-    #[must_use]
-    pub fn typed(&self) -> GrabTotals {
-        GrabTotals::of(&[self.movie, self.series, self.album])
-    }
-}
-
-/// Imported and failed grab counts summed over several libraries.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GrabTotals {
-    /// Grabs that ended imported.
-    pub imported: u64,
-    /// Grabs that ended failed.
-    pub failed: u64,
-}
-
-impl GrabTotals {
-    fn of(outcomes: &[GrabOutcomes]) -> Self {
-        outcomes.iter().fold(Self::default(), |sum, outcome| Self {
-            imported: sum.imported + u64::from(outcome.imported),
-            failed: sum.failed + u64::from(outcome.failed),
-        })
-    }
-}
-
 /// An open grab whose download has not moved for a while.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StuckGrab {
@@ -902,41 +856,6 @@ impl<'a> GrabHistoryRepo<'a> {
                     .map_err(StorageError::decode)
             })
             .collect()
-    }
-
-    /// How the grabs made for a library title that ended at or after `since`
-    /// (Unix seconds) ended, by that library.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure or on a count past
-    /// `u32`.
-    pub async fn outcomes_since(&self, since: i64) -> Result<GrabOutcomesByTarget, StorageError> {
-        let row = sqlx::query!(
-            r#"SELECT COUNT(movie_id) FILTER (WHERE status = ?2) AS "movie_imported!: i64",
-                      COUNT(movie_id) FILTER (WHERE status = ?3) AS "movie_failed!: i64",
-                      COUNT(series_id) FILTER (WHERE status = ?2) AS "series_imported!: i64",
-                      COUNT(series_id) FILTER (WHERE status = ?3) AS "series_failed!: i64",
-                      COUNT(album_id) FILTER (WHERE status = ?2) AS "album_imported!: i64",
-                      COUNT(album_id) FILTER (WHERE status = ?3) AS "album_failed!: i64"
-               FROM grab_history
-               WHERE finished_at >= ?1 AND status IN (?2, ?3)"#,
-            since,
-            GrabStatus::Imported.as_str(),
-            GrabStatus::Failed.as_str(),
-        )
-        .fetch_one(self.pool.read())
-        .await?;
-        let outcomes = |imported: i64, failed: i64| -> Result<GrabOutcomes, StorageError> {
-            Ok(GrabOutcomes {
-                imported: u32::try_from(imported).map_err(StorageError::decode)?,
-                failed: u32::try_from(failed).map_err(StorageError::decode)?,
-            })
-        };
-        Ok(GrabOutcomesByTarget {
-            movie: outcomes(row.movie_imported, row.movie_failed)?,
-            series: outcomes(row.series_imported, row.series_failed)?,
-            album: outcomes(row.album_imported, row.album_failed)?,
-        })
     }
 
     /// The open grabs whose download has moved no bytes since before `before`
@@ -2634,69 +2553,6 @@ mod test {
             Some(400),
             finished_at(&storage, id).await,
             "a failed grab imported by hand ends again at the hand import",
-        );
-    }
-
-    #[tokio::test]
-    async fn outcomes_since_counts_the_grabs_that_ended_from_then_on_by_target() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        seed_title(
-            &storage,
-            GrabTarget {
-                kind: GrabTargetKind::Album,
-                id: 9,
-            },
-        )
-        .await;
-        seed_title(
-            &storage,
-            GrabTarget {
-                kind: GrabTargetKind::Movie,
-                id: 7,
-            },
-        )
-        .await;
-        let repo = storage.grab_history();
-        let album = Some(GrabTarget {
-            kind: GrabTargetKind::Album,
-            id: 9,
-        });
-        let movie = Some(GrabTarget {
-            kind: GrabTargetKind::Movie,
-            id: 7,
-        });
-        for (handle, target, status, at) in [
-            ("h-album-early", album, GrabStatus::Failed, 500),
-            ("h-album-late", album, GrabStatus::Failed, 1_000),
-            ("h-album-imported", album, GrabStatus::Imported, 1_500),
-            ("h-movie", movie, GrabStatus::Imported, 1_500),
-            ("h-raw", None, GrabStatus::Failed, 1_200),
-        ] {
-            let mut grab = sample(&format!("rid-{handle}"));
-            grab.external_id = Some(handle.to_owned());
-            grab.media_target = target;
-            let id = repo.insert(&grab).await.expect("insert").id;
-            repo.mark_status(id, status, at).await.expect("end");
-        }
-        insert_open_on(&storage, "h-open").await;
-
-        let outcomes = repo.outcomes_since(1_000).await.expect("outcomes");
-
-        assert_eq!(
-            super::GrabOutcomesByTarget {
-                movie: super::GrabOutcomes {
-                    imported: 1,
-                    failed: 0,
-                },
-                series: super::GrabOutcomes::default(),
-                album: super::GrabOutcomes {
-                    imported: 1,
-                    failed: 1,
-                },
-            },
-            outcomes,
-            "only grabs made for a title that ended at or after the window's start count, by \
-             target and by how they ended; an open or untargeted grab never does",
         );
     }
 

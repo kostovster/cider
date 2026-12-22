@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useNavigate } from "react-router";
 import { http, HttpResponse, type JsonBodyType } from "msw";
 
 import { App } from "@/App";
@@ -13,6 +14,7 @@ import {
   makeMovieBrowseDetail,
   makeMovieCard,
   makeRequestView,
+  makeTitleDay,
   makeWildwoodMockup,
 } from "@/test/fixtures";
 import { homeToday, renderHome, serveHome } from "@/test/home";
@@ -26,11 +28,21 @@ function serve(bodies: Readonly<Record<string, JsonBodyType>>): void {
   );
 }
 
+function BrowserBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      Browser back
+    </button>
+  );
+}
+
 function open(path: string) {
   renderWithProviders(
     <>
       <App />
       <Location />
+      <BrowserBack />
     </>,
     [path],
   );
@@ -119,25 +131,82 @@ describe("going back in the admin", () => {
     );
   });
 
-  it("returns from Downloads to Home with its last 7 days open", async () => {
+  it("returns from Downloads to Home with the rest of its 4 weeks open", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: homeToday });
     serve({
       "/api/downloads": makeDownloadsMockup(homeToday),
-      "/api/activity": { items: [], nextCursor: null },
+      "/api/activity/days": { items: [], nextCursor: null },
     });
     renderHome();
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: /^Last 7 days/ }));
+    await user.click(await screen.findByRole("button", { name: /^Show the rest of the 4 weeks/ }));
     await user.click(await screen.findByRole("link", { name: /Nothing downloading/ }));
     await heading("Downloads");
     await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Home" }));
 
     await heading("Home");
-    expect(screen.getByRole("button", { name: /^Last 7 days/ })).toHaveAttribute(
-      "aria-expanded",
-      "true",
+    expect(screen.getByRole("button", { name: /^Show the 4 weeks after/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Show the rest of the 4 weeks/ })).toBeNull();
+  });
+
+  it("returns from Downloads to Home with the arrived posters where they were scrolled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: homeToday });
+    serve({
+      "/api/downloads": makeDownloadsMockup(homeToday),
+      "/api/activity/days": { items: [], nextCursor: null },
+    });
+    renderHome();
+    const user = userEvent.setup();
+    const posters = () => screen.findByRole("list", { name: "Arrived this week" });
+    fireEvent.scroll(await posters(), { target: { scrollLeft: 140 } });
+
+    await user.click(await screen.findByRole("link", { name: /^Arrived this week/ }));
+    await heading("Downloads");
+    await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Home" }));
+
+    expect((await posters()).scrollLeft).toBe(140);
+
+    await user.click(await screen.findByRole("link", { name: /^Arrived this week/ }));
+    await heading("Downloads");
+    const [tab] = screen.getAllByRole("link", { name: "Home", current: "page" });
+    await user.click(tab ?? document.body);
+
+    expect((await posters()).scrollLeft).toBe(0);
+  });
+
+  it("returns from a movie to Downloads with the older days it had loaded", async () => {
+    const { movie, acquisition } = makeWildwoodMockup(new Date());
+    serve({
+      "/api/downloads": makeDownloadsMockup(new Date()),
+      [`/api/movies/${movie.id}`]: movie,
+      [`/api/movies/${movie.id}/acquisition`]: acquisition,
+      [`/api/movies/${movie.id}/history`]: [],
+      "/api/quality-profiles": [],
+      "/api/root-folders": [],
+      "/api/webhooks-settings": {},
+    });
+    server.use(
+      http.get("/api/activity/days", ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.get("cursor") === null
+            ? { items: [makeTitleDay({ key: "2.1.2", title: "Furiosa" })], nextCursor: "2.1.2" }
+            : {
+                items: [makeTitleDay({ key: "1.1.1", titleId: movie.id, title: movie.title })],
+                nextCursor: null,
+              },
+        ),
+      ),
     );
+    const user = open("/admin/downloads?history=imported");
+
+    await user.click(await screen.findByRole("button", { name: "Older" }));
+    await user.click(await screen.findByRole("link", { name: movie.title }));
+    await heading(movie.title);
+    await user.click(screen.getByRole("button", { name: "Browser back" }));
+
+    expect(address()).toBe("/admin/downloads?history=imported");
+    expect(screen.getByRole("link", { name: movie.title })).toBeVisible();
   });
 });
 

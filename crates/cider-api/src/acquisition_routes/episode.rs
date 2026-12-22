@@ -178,6 +178,39 @@ pub(crate) async fn seeking_better_copies(
     episodes: &[EpisodeWithFile],
     now: Timestamp,
 ) -> Result<HashSet<i64>, CiderError> {
+    Ok(held_facts(storage, series_id, episodes, now)
+        .await?
+        .into_iter()
+        .filter(|(_id, facts)| facts.upgrading(now))
+        .map(|(id, _facts)| id)
+        .collect())
+}
+
+/// Whether the automatic search seeks a better copy of any of `episodes`, all
+/// of series `series_id`, also while a grab of one is open or its failures hold
+/// the search back.
+///
+/// # Errors
+/// As [`seeking_better_copies`].
+pub(crate) async fn wants_better_copy(
+    storage: &Storage,
+    series_id: i64,
+    episodes: &[EpisodeWithFile],
+    now: Timestamp,
+) -> Result<bool, CiderError> {
+    Ok(held_facts(storage, series_id, episodes, now)
+        .await?
+        .iter()
+        .any(|(_id, facts)| facts.seeks_better_copy()))
+}
+
+// Each monitored episode of `episodes` holding a file, with its facts.
+async fn held_facts(
+    storage: &Storage,
+    series_id: i64,
+    episodes: &[EpisodeWithFile],
+    now: Timestamp,
+) -> Result<Vec<(i64, AcquisitionFacts)>, CiderError> {
     let held_rows: Vec<&EpisodeWithFile> = episodes
         .iter()
         .filter(|row| row.episode.monitored && row.has_file)
@@ -185,7 +218,7 @@ pub(crate) async fn seeking_better_copies(
     let held_ids: Vec<i64> = held_rows.iter().map(|row| row.episode.id).collect();
     let held = storage.episode_files().held_by_episodes(&held_ids).await?;
     if held.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(Vec::new());
     }
     let series = storage
         .series()
@@ -202,7 +235,7 @@ pub(crate) async fn seeking_better_copies(
     let stamps = storage.episodes().last_searched(series_id).await?;
     let cadence = shared::cadence(storage).await?;
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
-    let mut seeking = HashSet::new();
+    let mut held_episodes = Vec::with_capacity(held_rows.len());
     for row in held_rows {
         let id = row.episode.id;
         let facts = episode_facts(
@@ -221,11 +254,9 @@ pub(crate) async fn seeking_better_copies(
             cadence,
             now,
         );
-        if facts.upgrading(now) {
-            seeking.insert(id);
-        }
+        held_episodes.push((id, facts));
     }
-    Ok(seeking)
+    Ok(held_episodes)
 }
 
 // What the read knows of one episode beside its row and its series.

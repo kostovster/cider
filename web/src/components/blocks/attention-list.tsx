@@ -24,9 +24,9 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   review_pending: FolderSearch,
   grabs_stuck: Clock,
   hardlinks_unavailable: Link2,
-  grabs_failed: CircleX,
   movies_missing: Film,
   albums_missing: Disc3,
+  titles_got_nothing: CircleX,
 };
 
 /** A scan's 4 px progress bar, `progress` from 0 to 1, named by `label`. */
