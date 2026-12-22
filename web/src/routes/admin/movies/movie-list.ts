@@ -16,7 +16,7 @@ export const MOVIE_LENSES: readonly [Lens<MovieView, MovieLens>, ...Lens<MovieVi
     { value: "missing", label: "Missing", keeps: isMissing },
     { value: "downloading", label: "Downloading", keeps: (movie) => movie.state === "downloading" },
     { value: "monitored", label: "Monitored", keeps: (movie) => movie.monitored },
-    { value: "unmonitored", label: "Unmonitored", keeps: (movie) => !movie.monitored },
+    { value: "unmonitored", label: "Not monitored", keeps: (movie) => !movie.monitored },
   ];
 
 export function movieMatches(movie: MovieView, needle: string): boolean {

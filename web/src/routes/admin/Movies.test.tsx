@@ -63,7 +63,7 @@ describe("Movies list", () => {
       "Missing 12",
       "Downloading 0",
       "Monitored 22",
-      "Unmonitored 1",
+      "Not monitored 1",
     ]);
     expect(loads).toEqual([""]);
   });
@@ -214,7 +214,7 @@ describe("Movies list", () => {
     renderMovies();
     await screen.findByText("Wild Horse Nine");
 
-    await userEvent.click(screen.getByRole("radio", { name: /^Unmonitored/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /^Not monitored/ }));
 
     expect(screen.getByTestId("where")).toHaveTextContent("?lens=unmonitored REPLACE");
     expect(screen.getByText("Ali G: Who Iz I?")).toBeInTheDocument();
