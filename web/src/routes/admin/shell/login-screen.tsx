@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 
+const BAD_REQUEST = 400;
 const FORBIDDEN = 403;
 const ADMIN_EXISTS = "admin_exists";
 const UNCONFIRMED_MESSAGE = "We couldn't confirm your session after sign-in.";
@@ -15,6 +16,7 @@ function bootstrapRefusal(error: ApiError): string {
   if (error.code === ADMIN_EXISTS) return "An admin account already exists. Sign in instead.";
   if (error.status === FORBIDDEN)
     return "Could not create the admin account. Check the setup token.";
+  if (error.status === BAD_REQUEST) return "Enter a username and a password.";
   return error.message;
 }
 
@@ -69,12 +71,6 @@ function AdminSignIn({
 
   return (
     <SignInScreen heading={firstRun ? "Create your admin account" : "Sign in to cider"}>
-      {firstRun ? (
-        <p className="-mt-3 mb-6 text-body text-muted-foreground">
-          First run: set the admin credentials, then paste the one-time setup token from the ciderd
-          startup log.
-        </p>
-      ) : null}
       <SignInForm
         setup={firstRun}
         submit={

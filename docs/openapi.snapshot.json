@@ -12900,6 +12900,9 @@
           "201": {
             "description": "First admin created; session + CSRF cookies set"
           },
+          "400": {
+            "description": "The username or the password is empty"
+          },
           "403": {
             "description": "Bootstrap refused. When an admin already exists the JSON body carries the discriminator `code: \"admin_exists\"`; a missing or wrong one-time token returns the generic `code: \"forbidden\"` body with no discriminator."
           },

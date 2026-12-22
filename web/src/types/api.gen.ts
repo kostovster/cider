@@ -9947,6 +9947,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The username or the password is empty */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Bootstrap refused. When an admin already exists the JSON body carries the discriminator `code: "admin_exists"`; a missing or wrong one-time token returns the generic `code: "forbidden"` body with no discriminator. */
             403: {
                 headers: {

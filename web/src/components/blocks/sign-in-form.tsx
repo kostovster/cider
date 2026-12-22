@@ -4,6 +4,7 @@ import { CircleAlert, Clock, ServerCrash, WifiOff, type LucideIcon } from "lucid
 import { useForm, type Control, type UseFormReturn } from "react-hook-form";
 import { z } from "zod";
 
+import { SetupTokenHelp } from "@/components/blocks/setup-token-help";
 import { BrandMark } from "@/components/shell/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel } from "@/components/ui/form";
@@ -258,6 +259,7 @@ function SignInFields({ control, setup }: { control: Control<SignInValues>; setu
                   {...input}
                 />
               </FormControl>
+              {field.name === "token" ? <SetupTokenHelp /> : null}
             </FormItem>
           )}
         />

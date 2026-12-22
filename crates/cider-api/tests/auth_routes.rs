@@ -701,6 +701,39 @@ async fn bootstrap_rejects_a_wrong_token_even_while_open() {
 }
 
 #[tokio::test]
+async fn bootstrap_creates_no_admin_without_a_name_or_a_password() {
+    let h = harness().await;
+    for (username, password) in [("", "pw"), ("  ", "pw"), ("op", "")] {
+        let (status, body) = h
+            .send(
+                "POST",
+                "/api/bootstrap",
+                &[],
+                Some(json!({
+                    "username": username,
+                    "password": password,
+                    "token": h.bootstrap_token.clone(),
+                })),
+            )
+            .await;
+        assert_eq!(
+            (StatusCode::BAD_REQUEST, json!("bad_request")),
+            (status, body["code"].clone()),
+            "username {username:?}, password {password:?}",
+        );
+    }
+    assert!(
+        !h.storage
+            .users()
+            .credentialed_admin_exists()
+            .await
+            .expect("read the users"),
+        "the first run stays open",
+    );
+    h.storage.close().await;
+}
+
+#[tokio::test]
 async fn bootstrap_when_admin_exists_carries_the_admin_exists_discriminator() {
     let h = harness().await;
     h.seed_user("admin", "pw", Role::Admin).await;
