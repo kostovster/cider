@@ -39,7 +39,6 @@ export type ReleaseSearchView = Schemas["ReleaseSearchView"];
 export type IndexerFailureView = Schemas["IndexerFailureView"];
 export type SkippedSourceView = Schemas["SkippedSourceView"];
 export type SourceCauseView = Schemas["SourceCauseView"];
-type GrabBody = Schemas["GrabBody"];
 type GrabAck = Schemas["GrabAck"];
 export type QueueItemView = Schemas["QueueItemView"];
 export type QueueStateView = Schemas["QueueStateView"];
@@ -422,12 +421,6 @@ function fileDeleteQuery(
   return { path, delete_from_disk: fromDisk, blocklist_release: blocklist };
 }
 
-export interface SearchParams {
-  query: string;
-  category?: string;
-  indexers?: string;
-}
-
 export type ReviewPage = Schemas["ReviewPage"];
 export type ReviewItemView = Schemas["ReviewItemView"];
 export type ReviewDecisionRequest = Schemas["ReviewDecisionRequest"];
@@ -491,13 +484,6 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<TitleDaysPage> {
     return get<TitleDaysPage>("/api/activity/days", signal, params);
-  },
-
-  search(params: SearchParams, signal?: AbortSignal): Promise<ReleaseSearchView> {
-    return get<ReleaseSearchView>("/api/search", signal, { ...params });
-  },
-  grab(body: GrabBody): Promise<GrabAck> {
-    return post<GrabAck>("/api/grab", body);
   },
 
   pauseQueueItem(id: string): Promise<void> {

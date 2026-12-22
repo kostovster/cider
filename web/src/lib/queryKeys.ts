@@ -6,12 +6,6 @@ import type {
   SeriesListFilters,
 } from "@/lib/api";
 
-interface ReleaseQuery {
-  text: string;
-  category?: string;
-  indexers?: readonly string[];
-}
-
 /** A connection Settings › Media servers probes. */
 export type ConnectionTarget = "plex" | "jellyfin" | "tmdb" | "musicbrainz";
 
@@ -110,8 +104,6 @@ export const queryKeys = {
       ["release-picker", "episode", seriesId, episodeId] as const,
     album: (artistId: number, albumId: number) =>
       ["release-picker", "album", artistId, albumId] as const,
-    query: ({ text, category, indexers }: ReleaseQuery) =>
-      ["release-picker", "query", text, category ?? "", (indexers ?? []).join(",")] as const,
   },
 
   adminRequests: (status: string | undefined) => ["admin-requests", status ?? ""] as const,
