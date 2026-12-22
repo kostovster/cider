@@ -5,13 +5,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use cider_api::music_routes::port::{
     AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ManualImportDownload,
 };
 use cider_api::music_routes::test_fake::FakeArtistLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{EventHub, RouterDeps, build_router};
+use cider_api::{EventHub, RouterDeps, ServerEvent, build_router};
 use cider_common::rfc3339;
 use cider_core::{
     Album, AlbumCredit, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult,
@@ -1428,40 +1429,143 @@ async fn a_failed_search_after_an_artist_add_does_not_fail_the_add() {
     h.close().await;
 }
 
+fn music_frame(action: &str, artist_id: i64) -> Value {
+    json!({
+        "type": "library.update",
+        "payload": {"media_type": "music", "action": action, "id": artist_id},
+    })
+}
+
+async fn next_frame(frames: &mut tokio::sync::broadcast::Receiver<ServerEvent>) -> Value {
+    let event = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+        .await
+        .expect("a frame is sent")
+        .expect("the hub is open");
+    serde_json::to_value(event).expect("frame json")
+}
+
+fn artist_add() -> Value {
+    json!({
+        "mb_id": "83d91898-7763-47d7-b03b-b92132375c47",
+        "root_folder_id": 3,
+        "quality_profile_id": 2,
+        "metadata_profile_id": 1
+    })
+}
+
+// The frames each music add sends, the `changed` ones once its tracklists are
+// filled and once its search ended.
 #[tokio::test]
-async fn an_artist_add_tells_open_lists_of_the_artist() {
-    let library = Arc::new(FakeArtistLibrary::default().seed_add_result(artist(4)));
+async fn a_music_add_tells_open_pages_once_filled_and_once_searched() {
+    type Add = (
+        &'static str,
+        FakeArtistLibrary,
+        &'static str,
+        Value,
+        &'static [&'static str],
+    );
+    let animals = album(31, 7, ReleaseType::Album, true);
+    let holding = |addition: AlbumAddition| {
+        FakeArtistLibrary::default()
+            .seed_artist(artist(7))
+            .seed_album_addition(addition)
+    };
+    let adds: [Add; 3] = [
+        (
+            "an artist",
+            FakeArtistLibrary::default().seed_add_result(artist(7)),
+            "/api/artists",
+            artist_add(),
+            &["added", "changed", "changed"],
+        ),
+        (
+            "an album",
+            holding(AlbumAddition::Added(animals.clone())),
+            "/api/artists/7/albums",
+            album_add(),
+            &["added", "changed", "changed"],
+        ),
+        (
+            "an album the artist holds",
+            holding(AlbumAddition::Monitored(animals)),
+            "/api/artists/7/albums",
+            album_add(),
+            &["changed", "changed"],
+        ),
+    ];
+    let mut told = Vec::new();
+    let mut expected = Vec::new();
+    for (add, library, uri, body, actions) in adds {
+        let h = harness(Arc::new(library)).await;
+        let mut frames = h.hub.subscribe();
+
+        let (status, _body) = h.send("POST", uri, Some(body)).await;
+        assert!(status.is_success(), "{add} is answered, got {status}");
+        let mut sent = Vec::new();
+        for _ in actions {
+            sent.push(next_frame(&mut frames).await);
+        }
+        told.push((add, sent));
+        expected.push((
+            add,
+            actions
+                .iter()
+                .map(|action| music_frame(action, 7))
+                .collect::<Vec<_>>(),
+        ));
+        h.close().await;
+    }
+
+    assert_eq!(
+        expected, told,
+        "each add names its artist once the tracklists are filled and again once searched; \
+         only a new row is announced as added",
+    );
+}
+
+#[tokio::test]
+async fn a_music_adds_first_changed_frame_waits_for_the_tracklists_and_its_second_for_the_search() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let library = Arc::new(
+        FakeArtistLibrary::default()
+            .seed_add_result(artist(4))
+            .fail_missing_search_of(4)
+            .gate_missing_searches(Arc::clone(&gate))
+            .report_steps(steps_tx),
+    );
     let h = harness(library).await;
     let mut frames = h.hub.subscribe();
 
-    let (status, _body) = h
-        .send(
-            "POST",
-            "/api/artists",
-            Some(json!({
-                "mb_id": "83d91898-7763-47d7-b03b-b92132375c47",
-                "root_folder_id": 3,
-                "quality_profile_id": 2,
-                "metadata_profile_id": 1
-            })),
-        )
-        .await;
+    let (status, _body) = h.send("POST", "/api/artists", Some(artist_add())).await;
+    let before_search = vec![next_frame(&mut frames).await, next_frame(&mut frames).await];
+    let while_searching = (steps_until(&mut steps, "search 4").await, frames.is_empty());
+    gate.add_permits(1);
+    let after_search = next_frame(&mut frames).await;
 
-    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
-        .map(|event| serde_json::to_value(event).expect("frame json"))
-        .collect();
     assert_eq!(
         (
             StatusCode::CREATED,
-            vec![json!({
-                "type": "library.update",
-                "payload": {"media_type": "music", "action": "added", "id": 4},
-            })],
+            vec![music_frame("added", 4), music_frame("changed", 4)],
+            (vec!["fill 4".to_owned(), "search 4".to_owned()], true),
+            music_frame("changed", 4),
         ),
-        (status, sent),
-        "an added artist is named in one added frame",
+        (status, before_search, while_searching, after_search),
+        "the page learns of the tracklists before the search ends, and of the search's end \
+         though it failed",
     );
     h.close().await;
+}
+
+async fn steps_until(
+    steps: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    last: &str,
+) -> Vec<String> {
+    let mut seen = Vec::new();
+    while seen.last().is_none_or(|step| step != last) {
+        seen.push(steps.recv().await.expect("a step"));
+    }
+    seen
 }
 
 #[tokio::test]
@@ -1637,9 +1741,7 @@ async fn adding_an_album_to_a_held_artist_answers_201_tells_open_lists_of_the_ar
         .send("POST", "/api/artists/7/albums", Some(album_add()))
         .await;
 
-    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
-        .map(|event| serde_json::to_value(event).expect("frame json"))
-        .collect();
+    let announced = next_frame(&mut frames).await;
     let searched = vec![
         steps.recv().await.expect("a step"),
         steps.recv().await.expect("a step"),
@@ -1648,10 +1750,7 @@ async fn adding_an_album_to_a_held_artist_answers_201_tells_open_lists_of_the_ar
         (
             StatusCode::CREATED,
             (Some(31), Some(true)),
-            vec![json!({
-                "type": "library.update",
-                "payload": {"media_type": "music", "action": "added", "id": 7},
-            })],
+            music_frame("added", 7),
             vec!["fill 7".to_owned(), "album 31".to_owned()],
             Vec::<String>::new(),
             vec![(7, OK_COMPUTER.to_owned())],
@@ -1659,19 +1758,19 @@ async fn adding_an_album_to_a_held_artist_answers_201_tells_open_lists_of_the_ar
         (
             status,
             (body["id"].as_i64(), body["monitored"].as_bool()),
-            sent,
+            announced,
             searched,
             steps_sent(&mut steps).await,
             library.albums_added_to_artists(),
         ),
-        "the album is answered, the artist named in one added frame, and only that album \
+        "the album is answered, the artist named in an added frame first, and only that album \
          searched once its artist's tracklists are filled",
     );
     h.close().await;
 }
 
 #[tokio::test]
-async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_nothing() {
+async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_no_added_frame() {
     let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
     let library = Arc::new(held_artist_library(
         AlbumAddition::Monitored(album(31, 7, ReleaseType::Album, true)),
@@ -1692,16 +1791,16 @@ async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_noth
         (
             StatusCode::OK,
             Some(true),
-            0,
+            music_frame("changed", 7),
             vec!["fill 7".to_owned(), "album 31".to_owned()],
         ),
         (
             status,
             body["monitored"].as_bool(),
-            std::iter::from_fn(|| frames.try_recv().ok()).count(),
+            next_frame(&mut frames).await,
             searched,
         ),
-        "a held album is answered monitored with no frame, and still searched",
+        "a held album is answered monitored, its artist never named as added, and searched",
     );
     h.close().await;
 }

@@ -577,21 +577,52 @@ pub async fn add_artist(
 ) -> Result<(StatusCode, Json<ArtistView>), CiderError> {
     let library = require(library)?;
     let request = body.into_inner().into_domain()?;
-    let now = time::now_whole_second();
-    let artist = library.add(&request, now).await.map_err(map_import_error)?;
+    let artist = library
+        .add(&request, time::now_whole_second())
+        .await
+        .map_err(map_import_error)?;
     hub.publish_library(LibraryChange::new(
         MediaType::Music,
         LibraryAction::Added,
         artist.id,
     ));
-    let id = artist.id;
-    // An artist is added with its albums but no tracklists, so a search before
-    // they are filled would find nothing to search for.
-    search_missing::start_after_add(MediaType::Music, id, async move {
-        library.fill_tracklists(id, now).await?;
-        library.search_missing(id, time::now_whole_second()).await
-    });
+    start_fill_and_search(library, hub, artist.id, MissingOf::Artist);
     Ok((StatusCode::CREATED, Json(ArtistView::from(artist))))
+}
+
+#[derive(Clone, Copy)]
+enum MissingOf {
+    Artist,
+    Album(i64),
+}
+
+// An album is added without its tracklist, so a search before the fill would find nothing to
+// search for. An open page polls nothing: it learns of the tracklists and of the search's end,
+// a failed one's too, from the frames.
+fn start_fill_and_search(
+    library: Arc<dyn ArtistLibrary>,
+    hub: EventHub,
+    artist_id: i64,
+    searched: MissingOf,
+) {
+    let id = match searched {
+        MissingOf::Artist => artist_id,
+        MissingOf::Album(album_id) => album_id,
+    };
+    search_missing::start_after_add(MediaType::Music, id, async move {
+        library
+            .fill_tracklists(artist_id, time::now_whole_second())
+            .await?;
+        let changed = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
+        hub.publish_library(changed.clone());
+        let now = time::now_whole_second();
+        let summary = match searched {
+            MissingOf::Artist => library.search_missing(artist_id, now).await,
+            MissingOf::Album(album_id) => library.search_album_missing(album_id, now).await,
+        };
+        hub.publish_library(changed);
+        summary
+    });
 }
 
 /// `POST /api/artists/{id}/albums` — add one album to an artist the library
@@ -643,19 +674,8 @@ pub async fn add_to_artist(
         }
         AlbumAddition::Monitored(album) => (StatusCode::OK, album),
     };
-    search_after_album_add(library, id, album.id);
+    start_fill_and_search(library, hub, id, MissingOf::Album(album.id));
     Ok((status, Json(AlbumView::from(album))))
-}
-
-// Only the album is searched, never the artist's other missing albums.
-fn search_after_album_add(library: Arc<dyn ArtistLibrary>, artist_id: i64, album_id: i64) {
-    let now = time::now_whole_second();
-    search_missing::start_after_add(MediaType::Music, album_id, async move {
-        library.fill_tracklists(artist_id, now).await?;
-        library
-            .search_album_missing(album_id, time::now_whole_second())
-            .await
-    });
 }
 
 /// `PATCH /api/artists/{id}` — partial update of an artist's editable placement.
