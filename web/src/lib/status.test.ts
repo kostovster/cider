@@ -33,6 +33,7 @@ import {
   requestLine,
   rootFolderChip,
   scanChip,
+  skippedFolders,
   seriesChip,
   sitOutChip,
   stoppedWatchingText,
@@ -431,20 +432,47 @@ describe("scanChip", () => {
     expect(() => scanChip({ state: "stalled", roots: [] })).toThrow("unknown scan state: stalled");
   });
 
-  it("reads a completed scan that did not find a folder as that, in red", () => {
-    const gone: ScanRootView = {
-      path: "/movies",
-      media_type: "movies",
-      walk: { phase: "not_found" },
-      done: 0,
-      total: 0,
-    };
-    expect(
-      ["completed", "running"].map((state) => word(scanChip({ state, roots: [gone] }))),
-    ).toEqual([
-      { tone: "failed", word: "Folder not found" },
-      { tone: "downloading", word: "Running" },
-    ]);
+  const skipped = (phase: "not_found" | "no_access", path: string): ScanRootView => ({
+    path,
+    media_type: "movies",
+    walk: { phase },
+    done: 0,
+    total: 0,
+  });
+
+  it.each([
+    [
+      [skipped("not_found", "/movies")],
+      "Folder not found",
+      "/movies was not found, so it was not scanned.",
+    ],
+    [
+      [skipped("no_access", "/movies")],
+      "No access",
+      "cider has no access to /movies, so it was not scanned.",
+    ],
+    [
+      [skipped("no_access", "/movies"), skipped("no_access", "/tv")],
+      "No access",
+      "cider has no access to /movies and /tv, so they were not scanned.",
+    ],
+    [
+      [skipped("no_access", "/movies"), skipped("not_found", "/tv")],
+      "Folder not found",
+      "/tv was not found, so it was not scanned. cider has no access to /movies, so it was not scanned.",
+    ],
+  ])("reads a completed scan that passed over %j as %s, in red", (roots, chip, sentence) => {
+    const ended = { state: "completed", roots };
+    expect({ chip: word(scanChip(ended)), sentence: skippedFolders(ended) }).toEqual({
+      chip: { tone: "failed", word: chip },
+      sentence,
+    });
+  });
+
+  it("keeps a running scan's own chip while it passes a folder over", () => {
+    const running = { state: "running", roots: [skipped("not_found", "/movies")] };
+    expect(word(scanChip(running))).toEqual({ tone: "downloading", word: "Running" });
+    expect(skippedFolders(running)).toBeNull();
   });
 });
 

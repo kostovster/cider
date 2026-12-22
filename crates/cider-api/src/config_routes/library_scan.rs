@@ -86,11 +86,11 @@ pub struct ScanStatusView {
     pub deferred: i64,
     /// What the run is waiting on: the provider that went silent, or every
     /// missing setting plus whether the other root folders are still being
-    /// scanned, have finished, or are waiting too. `None` when it is not
-    /// waiting.
+    /// scanned, have nothing left to scan, or are waiting too. `None` when it is
+    /// not waiting.
     pub waiting_on: Option<String>,
-    /// Each root folder's progress this run, in root-folder order; empty until
-    /// a scan runs in this process.
+    /// Each root folder's progress this run, in root-folder order. Of a run that
+    /// ended before cider last started, only the folders it passed over.
     pub roots: Vec<ScanRootView>,
 }
 

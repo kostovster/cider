@@ -7568,11 +7568,26 @@
             "type": "object"
           },
           {
-            "description": "The walk went past it: it was not there, or cider could not list it.",
+            "description": "The walk passed it over: it was not there.",
             "properties": {
               "phase": {
                 "enum": [
                   "not_found"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The walk passed it over: cider may not list it.",
+            "properties": {
+              "phase": {
+                "enum": [
+                  "no_access"
                 ],
                 "type": "string"
               }
@@ -7661,7 +7676,7 @@
             "type": "integer"
           },
           "roots": {
-            "description": "Each root folder's progress this run, in root-folder order; empty until\na scan runs in this process.",
+            "description": "Each root folder's progress this run, in root-folder order. Of a run that\nended before cider last started, only the folders it passed over.",
             "items": {
               "$ref": "#/components/schemas/ScanRootView"
             },
@@ -7693,7 +7708,7 @@
             ]
           },
           "waiting_on": {
-            "description": "What the run is waiting on: the provider that went silent, or every\nmissing setting plus whether the other root folders are still being\nscanned, have finished, or are waiting too. `None` when it is not\nwaiting.",
+            "description": "What the run is waiting on: the provider that went silent, or every\nmissing setting plus whether the other root folders are still being\nscanned, have nothing left to scan, or are waiting too. `None` when it is\nnot waiting.",
             "type": [
               "string",
               "null"

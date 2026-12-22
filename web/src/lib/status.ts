@@ -13,6 +13,7 @@ import type {
   MovieView,
   RootFolderStateView,
   RootFolderView,
+  ScanRootView,
   ScanStatusView,
   SearchResultView,
   SeriesView,
@@ -419,28 +420,49 @@ function isServedScanState(state: string): state is keyof typeof SCAN_STATE {
 
 type ScanEnd = Pick<ScanStatusView, "state" | "roots">;
 
-/** The sentence naming the folders a completed library scan did not find; `null` when it found each. */
-export function foldersNotFound({ state, roots }: ScanEnd): string | null {
-  const paths = roots.filter((root) => root.walk.phase === "not_found").map((root) => root.path);
-  if (state !== "completed" || paths.length === 0) {
-    return null;
-  }
-  const rest =
-    paths.length === 1
-      ? "was not found, so it was not scanned."
-      : "were not found, so they were not scanned.";
-  return `${formatList(paths)} ${rest}`;
+const SKIPPED = [
+  {
+    phase: "not_found",
+    word: "Folder not found",
+    why: (paths) => `${formatList(paths)} ${paths.length === 1 ? "was" : "were"} not found`,
+  },
+  {
+    phase: "no_access",
+    word: "No access",
+    why: (paths) => `cider has no access to ${formatList(paths)}`,
+  },
+] as const satisfies readonly {
+  phase: ScanRootView["walk"]["phase"];
+  word: string;
+  why: (paths: string[]) => string;
+}[];
+
+function skippedByCause({ state, roots }: ScanEnd) {
+  return SKIPPED.map((cause) => ({
+    cause,
+    paths: roots.filter((root) => root.walk.phase === cause.phase).map((root) => root.path),
+  })).filter(({ paths }) => state === "completed" && paths.length > 0);
 }
 
-/** The chip of a library scan: its served lifecycle state, or that it did not find a folder. */
+/** Why a completed library scan passed folders over, naming each; `null` when it scanned them all. */
+export function skippedFolders(scan: ScanEnd): string | null {
+  const sentences = skippedByCause(scan).map(
+    ({ cause, paths }) =>
+      `${cause.why(paths)}, so ${paths.length === 1 ? "it was" : "they were"} not scanned.`,
+  );
+  return sentences.length === 0 ? null : sentences.join(" ");
+}
+
+/** The chip of a library scan: its served lifecycle state, or why it passed a folder over. */
 export function scanChip(scan: ScanEnd): ChipStatus {
   const { state } = scan;
   if (!isServedScanState(state)) {
     throw new Error(`unknown scan state: ${state}`);
   }
-  return foldersNotFound(scan) === null
+  const [skipped] = skippedByCause(scan);
+  return skipped === undefined
     ? chip(SCAN_STATE[state].tone, SCAN_STATE[state].word)
-    : chip("failed", "Folder not found");
+    : chip("failed", skipped.cause.word);
 }
 
 type RequestProgress =

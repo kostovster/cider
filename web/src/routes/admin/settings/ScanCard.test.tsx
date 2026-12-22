@@ -100,28 +100,34 @@ describe("ScanCard from lg", () => {
     expect(within(group()).queryByText("Completed")).toBeNull();
   });
 
-  it("marks a folder the running scan did not find, with no bar and no count", async () => {
-    const running = makeLibraryScanRunning(NOW);
-    serve({
-      scan: {
-        ...running,
-        roots: [
-          {
-            path: "/mnt/media/movies",
-            media_type: "movies",
-            walk: { phase: "not_found" },
-            done: 0,
-            total: 0,
-          },
-        ],
-      },
-    });
-    renderWithProviders(<ScanCard />);
+  it.each([
+    ["not_found", "Not found, skipped"],
+    ["no_access", "No access, skipped"],
+  ] as const)(
+    "marks a folder the running scan passed over as %s, with no bar and no count",
+    async (phase, word) => {
+      const running = makeLibraryScanRunning(NOW);
+      serve({
+        scan: {
+          ...running,
+          roots: [
+            {
+              path: "/mnt/media/movies",
+              media_type: "movies",
+              walk: { phase },
+              done: 0,
+              total: 0,
+            },
+          ],
+        },
+      });
+      renderWithProviders(<ScanCard />);
 
-    expect(await screen.findByText("Not found, skipped")).toBeInTheDocument();
-    expect(within(group()).queryByRole("progressbar")).toBeNull();
-    expect(within(group()).queryByText("0 of 0")).toBeNull();
-  });
+      expect(await screen.findByText(word)).toBeInTheDocument();
+      expect(within(group()).queryByRole("progressbar")).toBeNull();
+      expect(within(group()).queryByText("0 of 0")).toBeNull();
+    },
+  );
 
   it("names the first folders that wait for review and leads to them through the one primary", async () => {
     serve();

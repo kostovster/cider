@@ -25,7 +25,7 @@ import {
   formatUnixWeekdayDay,
 } from "@/lib/format";
 import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
-import { foldersNotFound, scanChip } from "@/lib/status";
+import { scanChip, skippedFolders } from "@/lib/status";
 import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const LIBRARY_PATH = settingsSection("library").path;
@@ -77,7 +77,7 @@ function LastScanRow({ view }: { view: ScanStatusView }) {
   const reason =
     view.state === "failed"
       ? `The scan failed: ${view.error ?? "no reason given"}`
-      : foldersNotFound(view);
+      : skippedFolders(view);
   return (
     <SettingsRow
       leading={<RowTile icon={FolderSearch} />}

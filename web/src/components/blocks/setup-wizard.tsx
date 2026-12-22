@@ -25,7 +25,7 @@ import { api } from "@/lib/api";
 import type { SetupStatusView } from "@/lib/api";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { foldersNotFound } from "@/lib/status";
+import { skippedFolders } from "@/lib/status";
 import { useUiStore } from "@/store";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -112,10 +112,10 @@ function SetupWizard({ status }: { status: SetupStatusView }) {
 
   // The scan step's done-ness is not on the frozen SetupStatusView wire contract;
   // it is derived here from the scan-status query (shared with the embedded
-  // ScanPanel), so a completed scan that found every folder marks the step done and lets
+  // ScanPanel), so a completed scan that passed no folder over marks the step done and lets
   // Finish emphasize.
   const { data: scan } = useQuery(queries.scanStatus());
-  const scanCompleted = scan?.state === "completed" && foldersNotFound(scan) === null;
+  const scanCompleted = scan?.state === "completed" && skippedFolders(scan) === null;
 
   // The Add Title modal is owned by the admin shell, not this surface, so watch
   // the store slice: when it closes, re-read status so a title added through it
