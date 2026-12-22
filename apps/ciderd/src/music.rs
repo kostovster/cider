@@ -5411,13 +5411,37 @@ mod test {
 
     #[tokio::test]
     async fn a_manual_import_waits_seconds_for_a_client_that_never_answers() {
-        use wiremock::{Mock, MockServer, ResponseTemplate};
+        use std::time::Duration;
+
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+        use crate::search_budget::test::{freeze_clock, step_once_asked};
+
+        // Past the 5 s a prompt read gives a client.
+        const PAST_THE_LIMIT: Duration = Duration::from_secs(6);
+        const CLIENTS_OWN_LIMIT: Duration = Duration::from_secs(10);
         let (storage, album_id, _tracks, provider, _dirs) = seed_populated_album().await;
         let edition = instrumental_edition(&[(1, "Pigs on the Wing 1 (Instrumental)")]);
+        let (asked, mut asks) = tokio::sync::mpsc::unbounded_channel();
+        // Asked only once the queue was read, so no limit runs on this client
+        // any more when the clock moves.
+        let queue_was_read = asked.clone();
+        let save_dir = edition.0.path().display().to_string();
         let answering = qbit_listing(edition.0.path(), &edition.1).await;
+        Mock::given(wiremock::matchers::path("/api/v2/app/defaultSavePath"))
+            .respond_with(move |_request: &Request| {
+                queue_was_read.send(()).ok();
+                ResponseTemplate::new(200).set_body_string(save_dir.clone())
+            })
+            .with_priority(1)
+            .mount(&answering)
+            .await;
         let hanging = MockServer::start().await;
         Mock::given(wiremock::matchers::any())
-            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_hours(1)))
+            .respond_with(move |_request: &Request| {
+                asked.send(()).ok();
+                ResponseTemplate::new(200).set_delay(Duration::from_hours(1))
+            })
             .mount(&hanging)
             .await;
         let hash = Some(cider_test_support::mocks::QBIT_INFO_HASH);
@@ -5427,12 +5451,18 @@ mod test {
         let on_answering = grab_on(&storage, answers, album_id, hash, 100).await;
         let collaborators = loopback_collaborators(&storage, provider);
 
-        let (listed, refused) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            tokio::join!(
-                super::manual_import::downloads(&collaborators, album_id),
-                super::manual_import::files(&collaborators, album_id, on_hanging),
-            )
-        })
+        let _frozen = freeze_clock();
+        let (listed, refused) = step_once_asked(
+            tokio::time::timeout(CLIENTS_OWN_LIMIT, async {
+                tokio::join!(
+                    super::manual_import::downloads(&collaborators, album_id),
+                    super::manual_import::files(&collaborators, album_id, on_hanging),
+                )
+            }),
+            &mut asks,
+            3,
+            PAST_THE_LIMIT,
+        )
         .await
         .expect("both answer within seconds");
 
