@@ -178,27 +178,24 @@ function Waiting({
   nameOf,
   layout,
 }: ListProps & { pending: UseQueryResult<AdminRequestView[]> }) {
+  if (pending.isSuccess && pending.data.length === 0) {
+    return null;
+  }
   return (
-    <Section title="Waiting for approval" count={pending.data?.length || null} layout={layout}>
+    <Section title="Waiting for approval" count={count(pending)} layout={layout}>
       <QueryBand query={pending} {...band("the requests waiting for approval")}>
-        {(requests) =>
-          requests.length === 0 ? (
-            <p className={cn(CARD_SURFACE, "px-4 py-3 text-body text-muted-foreground")}>
-              Nothing is waiting for approval.
-            </p>
-          ) : (
-            <ul className={CARD_SURFACE}>
-              {newestFirst(requests).map((request) => (
-                <WaitingRow
-                  key={request.id}
-                  request={request}
-                  requester={nameOf(request.requester_id)}
-                  layout={layout}
-                />
-              ))}
-            </ul>
-          )
-        }
+        {(requests) => (
+          <ul className={CARD_SURFACE}>
+            {newestFirst(requests).map((request) => (
+              <WaitingRow
+                key={request.id}
+                request={request}
+                requester={nameOf(request.requester_id)}
+                layout={layout}
+              />
+            ))}
+          </ul>
+        )}
       </QueryBand>
     </Section>
   );
@@ -214,7 +211,7 @@ function Approved({
     return null;
   }
   return (
-    <Section title="Approved" count={count(approved)} layout={layout}>
+    <Section title="On the way" count={count(approved)} layout={layout}>
       <QueryBand query={approved} {...band("the approved requests")}>
         {(requests) => (
           <ul className={CARD_SURFACE}>
@@ -339,13 +336,19 @@ function Declined({
   );
 }
 
-function waitingLine(pending: UseQueryResult<AdminRequestView[]>): string | undefined {
+function titleLine(
+  pending: UseQueryResult<AdminRequestView[]>,
+  approved: UseQueryResult<AdminRequestView[]>,
+): string | undefined {
   if (!pending.data) {
     return undefined;
   }
-  return pending.data.length === 0
-    ? "Nothing waiting for you"
-    : `${formatCount(pending.data.length)} waiting for you`;
+  if (pending.data.length > 0) {
+    return `${formatCount(pending.data.length)} waiting for you`;
+  }
+  return approved.data && approved.data.length > 0
+    ? `${formatCount(approved.data.length)} on the way`
+    : "Nothing waiting for you";
 }
 
 export function Requests() {
@@ -361,7 +364,7 @@ export function Requests() {
 
   return (
     <ContentContainer>
-      <PageHeader title="Requests" description={waitingLine(pending)} />
+      <PageHeader title="Requests" description={titleLine(pending, approved)} />
       <Waiting pending={pending} nameOf={nameOf} layout={layout} />
       <Approved approved={approved} nameOf={nameOf} layout={layout} nowMs={nowMs} />
       <Completed completed={completed} nameOf={nameOf} layout={layout} nowMs={nowMs} />
