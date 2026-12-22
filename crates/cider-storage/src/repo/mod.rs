@@ -201,8 +201,8 @@ pub use search_outcome::{
 };
 pub use season::{NewSeason, SeasonRepo};
 pub use series::{
-    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, SeriesMetadataPatch,
-    SeriesRepo, SeriesUpdate, UpsertChildrenCounts,
+    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, RefreshedSeries,
+    SeriesMetadataPatch, SeriesRepo, SeriesUpdate,
 };
 pub use session::{NewSession, SessionRecord, SessionRepo};
 pub use setup_settings::{SetupSettings, SetupSettingsRepo};

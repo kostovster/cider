@@ -211,16 +211,21 @@ impl From<&cider_core::SeriesDetail> for SeriesMetadataPatch {
     }
 }
 
-/// How many rows a [`SeriesRepo::upsert_children`] run created.
-///
-/// Existing-row in-place updates are not
-/// counted here — the counts are strictly the *new* rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UpsertChildrenCounts {
-    /// Seasons inserted this run (absent `(series_id, number)` rows).
+/// What [`SeriesRepo::refresh`] left of a series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshedSeries {
+    /// The stored series.
+    pub series: Series,
+    /// Seasons it did not list before.
     pub new_seasons: u32,
-    /// Episodes inserted this run (absent `(season_id, number)` rows).
+    /// Episodes it did not list before.
     pub new_episodes: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Inserted {
+    seasons: u32,
+    episodes: u32,
 }
 
 /// A season together with the episodes that belong to it — the per-season
@@ -405,8 +410,9 @@ impl<'a> SeriesRepo<'a> {
     /// says.
     ///
     /// # Errors
-    /// [`StorageError::AlreadyExists`], [`StorageError::MalformedData`] or
-    /// [`StorageError::Query`], as [`Self::create_with_children`].
+    /// [`StorageError::AlreadyExists`] on a duplicate `tvdb_id`, season number or
+    /// episode number, [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on any other query failure.
     pub async fn create_with_new_seasons(
         &self,
         series: &NewSeries,
@@ -627,11 +633,14 @@ impl<'a> SeriesRepo<'a> {
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
     pub async fn monitors_new_seasons(&self, id: i64) -> Result<Option<bool>, StorageError> {
-        sqlx::query_scalar("SELECT monitors_new_seasons FROM series WHERE id = ?1")
-            .bind(id)
-            .fetch_optional(self.pool.read())
-            .await
-            .map_err(StorageError::from)
+        sqlx::query_scalar!(
+            r#"SELECT monitors_new_seasons AS "monitors_new_seasons!: bool"
+               FROM series WHERE id = ?1"#,
+            id,
+        )
+        .fetch_optional(self.pool.read())
+        .await
+        .map_err(StorageError::from)
     }
 
     /// Set whether the seasons series `id` gains later arrive monitored, and with
@@ -689,57 +698,57 @@ impl<'a> SeriesRepo<'a> {
         Ok(turned_on)
     }
 
-    /// Overwrite a series' metadata-derived columns from `patch` and stamp
-    /// `metadata_refreshed_at = now`, returning the stored row, or `None` if no
-    /// row has `id`.
+    /// Take over what the provider says of series `id` at `now`, in one
+    /// transaction: its metadata from `patch`, and its seasons and episodes from
+    /// `children`, whose `monitored` flags are ignored. A stored row keeps its id
+    /// and `monitored`, and none is deleted. `None` if no row has `id`.
     ///
-    /// The operator-owned placement (`monitored`, `quality_profile_id`,
-    /// `root_folder_id`, `path`) and the identity (`tvdb_id`, `tmdb_id`,
-    /// `added_at`) are never touched — only the metadata columns move. `status`
-    /// and `network` ARE metadata-derived and do move.
+    /// A new episode takes its season's flag, and a new regular season is
+    /// monitored when the series follows its new seasons and had not ended. A
+    /// series back from ended that follows them monitors each season yet to start.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn update_metadata(
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn refresh(
         &self,
         id: i64,
         patch: &SeriesMetadataPatch,
+        children: &[NewSeasonWithEpisodes],
         now: Timestamp,
-    ) -> Result<Option<Series>, StorageError> {
-        let imdb = patch.imdb_id.as_ref().map(|id| id.as_str().to_owned());
-        let year = u16_to_i64_opt(patch.year);
-        let status = status_to_str(patch.status);
-        let poster_url = url_to_string_opt(patch.poster_url.as_ref());
-        let backdrop_url = url_to_string_opt(patch.backdrop_url.as_ref());
-        let refreshed_at = datetime_to_unix(now);
-        let original_language = patch.original_language.as_ref().map(LanguageCode::as_str);
-        let row = super::with_sql!(sqlx::query_as {
-            SeriesRow,
-            r#"UPDATE series
-                   SET imdb_id = ?2, title = ?3, original_title = ?4, year = ?5,
-                       status = ?6, overview = ?7, network = ?8, poster_url = ?9,
-                       backdrop_url = ?10, metadata_refreshed_at = ?11,
-                       original_language = COALESCE(?12, original_language)
-                 WHERE id = ?1
-               RETURNING
-                   "# + series_row!(),
+    ) -> Result<Option<RefreshedSeries>, StorageError> {
+        let ended = status_to_str(SeriesStatus::Ended);
+        let mut tx = self.pool.begin_immediate().await?;
+        let Some(before) = sqlx::query!(
+            r#"SELECT status = ?2 AS "ended!: bool",
+                      monitors_new_seasons AS "monitors_new_seasons!: bool"
+               FROM series WHERE id = ?1"#,
             id,
-            imdb,
-            patch.title,
-            patch.original_title,
-            year,
-            status,
-            patch.overview,
-            patch.network,
-            poster_url,
-            backdrop_url,
-            refreshed_at,
-            original_language,
-        })
-        .fetch_optional(self.pool.write())
+            ended,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(None);
+        };
+        overwrite_metadata(&mut tx, id, patch, now).await?;
+        let inserted = upsert_children(
+            &mut tx,
+            id,
+            children,
+            before.monitors_new_seasons && !before.ended,
+        )
         .await?;
-        row.map(Self::decode_row).transpose()
+        let goes_on = before.ended && !matches!(patch.status, SeriesStatus::Ended);
+        if goes_on && before.monitors_new_seasons {
+            season::set_yet_to_start_monitored(&mut tx, id, true, now).await?;
+        }
+        tx.commit().await?;
+        Ok(self.by_id(id).await?.map(|series| RefreshedSeries {
+            series,
+            new_seasons: inserted.seasons,
+            new_episodes: inserted.episodes,
+        }))
     }
 
     /// Stamp a series' `metadata_refreshed_at` with `now` without touching any
@@ -820,132 +829,6 @@ impl<'a> SeriesRepo<'a> {
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
-    }
-
-    /// Reconcile a series' fetched seasons and episodes with the stored ones in
-    /// one transaction: absent rows are inserted, present ones keep their id and
-    /// `monitored`, none is deleted. Returns the counts of the inserted rows.
-    ///
-    /// The input's `monitored` flags are ignored: a new season is monitored when
-    /// the series monitors its new seasons, the specials never, and a new episode
-    /// takes its season's flag.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure (e.g. an unknown `series_id`).
-    pub async fn upsert_children(
-        &self,
-        series_id: i64,
-        children: &[NewSeasonWithEpisodes],
-    ) -> Result<UpsertChildrenCounts, StorageError> {
-        let mut tx = self.pool.begin_immediate().await?;
-        let monitors_new_seasons: bool =
-            sqlx::query_scalar("SELECT monitors_new_seasons FROM series WHERE id = ?1")
-                .bind(series_id)
-                .fetch_one(&mut *tx)
-                .await?;
-
-        // The stored tree read once, inside the same transaction: seasons keyed by
-        // number → (surrogate id, monitored flag), and the present (season_id,
-        // number) episode pairs. Absent rows are inserted with ON CONFLICT DO
-        // NOTHING (so a concurrent tick can never abort the run), present episodes
-        // are updated in place, and nothing is ever deleted.
-        let mut seasons: HashMap<u16, (i64, bool)> = HashMap::new();
-        for (id, number, monitored) in sqlx::query_as::<_, (i64, i64, bool)>(
-            "SELECT id, number, monitored FROM seasons WHERE series_id = ?1",
-        )
-        .bind(series_id)
-        .fetch_all(&mut *tx)
-        .await?
-        {
-            let number = i64_to_u16(number, "season number")?;
-            seasons.insert(number, (id, monitored));
-        }
-        let mut present: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
-        for pair in sqlx::query_as::<_, (i64, i64)>(
-            "SELECT season_id, number FROM episodes WHERE series_id = ?1",
-        )
-        .bind(series_id)
-        .fetch_all(&mut *tx)
-        .await?
-        {
-            present.insert(pair);
-        }
-
-        let mut counts = UpsertChildrenCounts {
-            new_seasons: 0,
-            new_episodes: 0,
-        };
-
-        for group in children {
-            // Resolve the season: an existing season keeps its stored id +
-            // monitored flag; a new regular one follows the series' switch.
-            let (season_id, season_monitored) =
-                if let Some(&resolved) = seasons.get(&group.season.number) {
-                    resolved
-                } else {
-                    let resolved = insert_season_absent(
-                        &mut tx,
-                        series_id,
-                        group.season.number,
-                        monitors_new_seasons && group.season.number != SPECIALS_SEASON_NUMBER,
-                    )
-                    .await?;
-                    if resolved.inserted {
-                        counts.new_seasons += 1;
-                    }
-                    let pair = (resolved.id, resolved.monitored);
-                    seasons.insert(group.season.number, pair);
-                    pair
-                };
-
-            for episode in &group.episodes {
-                let number = u16_to_i64(episode.number);
-                let absolute_number = u16_to_i64_opt(episode.absolute_number);
-                let aired_at = episode.aired_at.map(datetime_to_unix);
-                if present.contains(&(season_id, number)) {
-                    // An episode already in the library: refresh its provider
-                    // fields in place. The surrogate id (and any episode_file
-                    // links) survive; the monitored flag is never touched.
-                    sqlx::query(
-                        "UPDATE episodes SET title = ?3, aired_at = ?4, absolute_number = ?5 \
-                         WHERE season_id = ?1 AND number = ?2",
-                    )
-                    .bind(season_id)
-                    .bind(number)
-                    .bind(&episode.title)
-                    .bind(aired_at)
-                    .bind(absolute_number)
-                    .execute(&mut *tx)
-                    .await?;
-                } else {
-                    // A new episode inherits its parent season's monitored flag. A
-                    // duplicate within `children` conflicts on the second insert and
-                    // is absorbed (ON CONFLICT DO NOTHING) rather than aborting.
-                    let inserted: Option<(i64,)> = sqlx::query_as(
-                        "INSERT INTO episodes \
-                             (series_id, season_id, number, absolute_number, title, aired_at, monitored) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-                         ON CONFLICT (season_id, number) DO NOTHING RETURNING id",
-                    )
-                    .bind(series_id)
-                    .bind(season_id)
-                    .bind(number)
-                    .bind(absolute_number)
-                    .bind(&episode.title)
-                    .bind(aired_at)
-                    .bind(season_monitored)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                    if inserted.is_some() {
-                        counts.new_episodes += 1;
-                    }
-                    present.insert((season_id, number));
-                }
-            }
-        }
-
-        tx.commit().await?;
-        Ok(counts)
     }
 
     /// Stamp a series' `last_search_at` with `searched_at`. A no-op when no row
@@ -1220,7 +1103,145 @@ async fn replace_aliases_tx(
     Ok(())
 }
 
-// Whether a row has `id`.
+async fn overwrite_metadata(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    patch: &SeriesMetadataPatch,
+    now: Timestamp,
+) -> Result<(), StorageError> {
+    let imdb = patch.imdb_id.as_ref().map(|id| id.as_str().to_owned());
+    let year = u16_to_i64_opt(patch.year);
+    let status = status_to_str(patch.status);
+    let poster_url = url_to_string_opt(patch.poster_url.as_ref());
+    let backdrop_url = url_to_string_opt(patch.backdrop_url.as_ref());
+    let refreshed_at = datetime_to_unix(now);
+    let original_language = patch.original_language.as_ref().map(LanguageCode::as_str);
+    sqlx::query!(
+        "UPDATE series
+            SET imdb_id = ?2, title = ?3, original_title = ?4, year = ?5,
+                status = ?6, overview = ?7, network = ?8, poster_url = ?9,
+                backdrop_url = ?10, metadata_refreshed_at = ?11,
+                original_language = COALESCE(?12, original_language)
+          WHERE id = ?1",
+        id,
+        imdb,
+        patch.title,
+        patch.original_title,
+        year,
+        status,
+        patch.overview,
+        patch.network,
+        poster_url,
+        backdrop_url,
+        refreshed_at,
+        original_language,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn upsert_children(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    series_id: i64,
+    children: &[NewSeasonWithEpisodes],
+    new_seasons_monitored: bool,
+) -> Result<Inserted, StorageError> {
+    // The stored tree read once, inside the same transaction: seasons keyed by
+    // number → (surrogate id, monitored flag), and the present (season_id,
+    // number) episode pairs. Absent rows are inserted with ON CONFLICT DO
+    // NOTHING (so a concurrent tick can never abort the run), present episodes
+    // are updated in place, and nothing is ever deleted.
+    let mut seasons: HashMap<u16, (i64, bool)> = HashMap::new();
+    for (id, number, monitored) in sqlx::query_as::<_, (i64, i64, bool)>(
+        "SELECT id, number, monitored FROM seasons WHERE series_id = ?1",
+    )
+    .bind(series_id)
+    .fetch_all(&mut **tx)
+    .await?
+    {
+        let number = i64_to_u16(number, "season number")?;
+        seasons.insert(number, (id, monitored));
+    }
+    let mut present: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+    for pair in sqlx::query_as::<_, (i64, i64)>(
+        "SELECT season_id, number FROM episodes WHERE series_id = ?1",
+    )
+    .bind(series_id)
+    .fetch_all(&mut **tx)
+    .await?
+    {
+        present.insert(pair);
+    }
+
+    let mut counts = Inserted::default();
+    for group in children {
+        let (season_id, season_monitored) =
+            if let Some(&resolved) = seasons.get(&group.season.number) {
+                resolved
+            } else {
+                let resolved = insert_season_absent(
+                    tx,
+                    series_id,
+                    group.season.number,
+                    new_seasons_monitored && group.season.number != SPECIALS_SEASON_NUMBER,
+                )
+                .await?;
+                if resolved.inserted {
+                    counts.seasons += 1;
+                }
+                let pair = (resolved.id, resolved.monitored);
+                seasons.insert(group.season.number, pair);
+                pair
+            };
+
+        for episode in &group.episodes {
+            let number = u16_to_i64(episode.number);
+            let absolute_number = u16_to_i64_opt(episode.absolute_number);
+            let aired_at = episode.aired_at.map(datetime_to_unix);
+            if present.contains(&(season_id, number)) {
+                // An episode already in the library: refresh its provider
+                // fields in place. The surrogate id (and any episode_file
+                // links) survive; the monitored flag is never touched.
+                sqlx::query(
+                    "UPDATE episodes SET title = ?3, aired_at = ?4, absolute_number = ?5 \
+                     WHERE season_id = ?1 AND number = ?2",
+                )
+                .bind(season_id)
+                .bind(number)
+                .bind(&episode.title)
+                .bind(aired_at)
+                .bind(absolute_number)
+                .execute(&mut **tx)
+                .await?;
+            } else {
+                // A duplicate within `children` conflicts on the second insert and
+                // is absorbed (ON CONFLICT DO NOTHING) rather than aborting.
+                let inserted: Option<(i64,)> = sqlx::query_as(
+                    "INSERT INTO episodes \
+                         (series_id, season_id, number, absolute_number, title, aired_at, monitored) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                     ON CONFLICT (season_id, number) DO NOTHING RETURNING id",
+                )
+                .bind(series_id)
+                .bind(season_id)
+                .bind(number)
+                .bind(absolute_number)
+                .bind(&episode.title)
+                .bind(aired_at)
+                .bind(season_monitored)
+                .fetch_optional(&mut **tx)
+                .await?;
+                if inserted.is_some() {
+                    counts.episodes += 1;
+                }
+                present.insert((season_id, number));
+            }
+        }
+    }
+    Ok(counts)
+}
+
 async fn set_new_seasons_switch_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     id: i64,
@@ -1332,8 +1353,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles,
-        SeriesMetadataPatch, SeriesUpdate, StorageError, UpsertChildrenCounts, library_tx,
-        series_by_id_tx,
+        SeriesMetadataPatch, SeriesUpdate, StorageError, library_tx, series_by_id_tx,
     };
     use crate::pool::contention::run_against_a_held_write_lock;
     use crate::repo::episode::NewEpisode;
@@ -1350,6 +1370,40 @@ mod test {
         SeriesStatus, TmdbId, TvdbId,
     };
     use std::collections::BTreeSet;
+
+    async fn relist(
+        storage: &Storage,
+        series_id: i64,
+        children: &[NewSeasonWithEpisodes],
+    ) -> (u32, u32) {
+        let repo = storage.series();
+        let stored = repo.by_id(series_id).await.expect("by_id").expect("series");
+        let refreshed = repo
+            .refresh(
+                series_id,
+                &test_util::metadata_of(&stored),
+                children,
+                at(2_000),
+            )
+            .await
+            .expect("refresh")
+            .expect("series");
+        (refreshed.new_seasons, refreshed.new_episodes)
+    }
+
+    async fn rewrite(
+        storage: &Storage,
+        series_id: i64,
+        patch: &SeriesMetadataPatch,
+        secs: i64,
+    ) -> Option<Series> {
+        storage
+            .series()
+            .refresh(series_id, patch, &[], at(secs))
+            .await
+            .expect("refresh")
+            .map(|refreshed| refreshed.series)
+    }
 
     // Every series needs both to satisfy its foreign keys.
     async fn fixtures(storage: &Storage) -> (i64, i64) {
@@ -1869,14 +1923,8 @@ mod test {
         let writes = (
             one(repo.update(leaf, &placement).await.expect("update")),
             one(repo.update(bare, &placement).await.expect("update")),
-            one(repo
-                .update_metadata(leaf, &patch, at(3_000))
-                .await
-                .expect("update_metadata")),
-            one(repo
-                .update_metadata(bare, &patch, at(3_000))
-                .await
-                .expect("update_metadata")),
+            one(rewrite(&storage, leaf, &patch, 3_000).await),
+            one(rewrite(&storage, bare, &patch, 3_000).await),
         );
 
         assert_eq!(
@@ -2075,7 +2123,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn upsert_children_waits_out_a_concurrent_writer() {
+    async fn a_refresh_waits_out_a_concurrent_writer() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = storage
@@ -2087,20 +2135,18 @@ mod test {
             .await
             .expect("create");
 
-        let counts = run_against_a_held_write_lock(
+        let refreshed = run_against_a_held_write_lock(
             storage.pool(),
-            storage
-                .series()
-                .upsert_children(series.id, &[season_group(1, true, 2)]),
+            storage.series().refresh(
+                series.id,
+                &test_util::metadata_of(&series),
+                &[season_group(1, true, 2)],
+                at(2_000),
+            ),
         )
-        .await;
-        assert_eq!(
-            UpsertChildrenCounts {
-                new_seasons: 0,
-                new_episodes: 1,
-            },
-            counts,
-        );
+        .await
+        .expect("series");
+        assert_eq!((0, 1), (refreshed.new_seasons, refreshed.new_episodes));
     }
 
     #[tokio::test]
@@ -2669,7 +2715,7 @@ mod test {
 
         // Only `original_language` is compared; every other column is pinned by
         // `create_round_trips_every_field_by_id` and
-        // `update_metadata_refreshes_status_network_art_and_preserves_placement`.
+        // `a_refresh_overwrites_the_metadata_and_preserves_the_placement`.
         assert_eq!(
             (Some(code("ko")), Some(code("ko"))),
             (
@@ -2693,7 +2739,7 @@ mod test {
 
         // Only `original_language` is compared; every other column is pinned by
         // `create_round_trips_every_field_by_id` and
-        // `update_metadata_refreshes_status_network_art_and_preserves_placement`.
+        // `a_refresh_overwrites_the_metadata_and_preserves_the_placement`.
         assert_eq!(
             (Some(code("ko")), Some(code("ko"))),
             (
@@ -2723,7 +2769,7 @@ mod test {
 
         // Only `original_language` is compared; every other column is pinned by
         // `create_round_trips_every_field_by_id` and
-        // `update_metadata_refreshes_status_network_art_and_preserves_placement`.
+        // `a_refresh_overwrites_the_metadata_and_preserves_the_placement`.
         assert_eq!(
             vec![(id, Some(code("it")))],
             listed
@@ -2735,7 +2781,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn update_metadata_writes_a_supplied_original_language() {
+    async fn a_refresh_writes_a_supplied_original_language() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let series = series_in(&storage, Some("it")).await;
         let id = storage
@@ -2749,16 +2795,13 @@ mod test {
             ..refreshed_series_patch()
         };
 
-        let updated = storage
-            .series()
-            .update_metadata(id, &patch, at(9_000))
+        let updated = rewrite(&storage, id, &patch, 9_000)
             .await
-            .expect("refresh the series metadata")
             .expect("the refreshed series exists");
 
         // Only `original_language` is compared; every other column is pinned by
         // `create_round_trips_every_field_by_id` and
-        // `update_metadata_refreshes_status_network_art_and_preserves_placement`.
+        // `a_refresh_overwrites_the_metadata_and_preserves_the_placement`.
         assert_eq!(
             (Some(code("en")), Some(code("en"))),
             (
@@ -2770,7 +2813,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn update_metadata_keeps_the_stored_language_when_the_provider_has_none() {
+    async fn a_refresh_keeps_the_stored_language_when_the_provider_has_none() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let series = series_in(&storage, Some("en")).await;
         let id = storage
@@ -2784,16 +2827,13 @@ mod test {
             ..refreshed_series_patch()
         };
 
-        let updated = storage
-            .series()
-            .update_metadata(id, &patch, at(9_000))
+        let updated = rewrite(&storage, id, &patch, 9_000)
             .await
-            .expect("refresh the series metadata")
             .expect("the refreshed series exists");
 
         // Only `original_language` is compared; every other column is pinned by
         // `create_round_trips_every_field_by_id` and
-        // `update_metadata_refreshes_status_network_art_and_preserves_placement`.
+        // `a_refresh_overwrites_the_metadata_and_preserves_the_placement`.
         assert_eq!(
             (Some(code("en")), Some(code("en"))),
             (
@@ -2930,12 +2970,8 @@ mod test {
         add_season(&storage, unmonitored.id, 1, false).await;
         // `stale` refreshed long before the cutoff, `fresh` after it. The patch
         // keeps status continuing so only recency separates them.
-        repo.update_metadata(stale.id, &refreshed_series_patch(), at(1_000))
-            .await
-            .expect("stamp stale");
-        repo.update_metadata(fresh.id, &refreshed_series_patch(), at(9_000))
-            .await
-            .expect("stamp fresh");
+        rewrite(&storage, stale.id, &refreshed_series_patch(), 1_000).await;
+        rewrite(&storage, fresh.id, &refreshed_series_patch(), 9_000).await;
 
         let due = repo
             .list_episode_sync_candidates(at(5_000), 10)
@@ -3028,13 +3064,13 @@ mod test {
         );
     }
 
-    // `update_metadata` overwrites exactly the metadata columns (status and
+    // A refresh overwrites exactly the metadata columns (status and
     // network included) and preserves the operator-owned placement + identity.
     // The whole-value assertion proves both halves — every metadata field equals
     // the patch, every other field (tvdb_id / tmdb_id / monitored / placement /
     // path / added_at) equals the created series via the `..created` remainder.
     #[tokio::test]
-    async fn update_metadata_refreshes_status_network_art_and_preserves_placement() {
+    async fn a_refresh_overwrites_the_metadata_and_preserves_the_placement() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let repo = storage.series();
@@ -3043,10 +3079,8 @@ mod test {
             .await
             .expect("create");
         let patch = refreshed_series_patch();
-        let updated = repo
-            .update_metadata(created.id, &patch, at(9_000))
+        let updated = rewrite(&storage, created.id, &patch, 9_000)
             .await
-            .expect("update_metadata")
             .expect("some");
         let expected = Series {
             imdb_id: patch.imdb_id.clone(),
@@ -3067,7 +3101,7 @@ mod test {
     // from the art-backfill candidate set — the patch keeps poster NULL, so only
     // the stamp can drop it.
     #[tokio::test]
-    async fn update_metadata_stamp_removes_the_backfill_candidate() {
+    async fn a_refresh_s_stamp_removes_the_backfill_candidate() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let repo = storage.series();
@@ -3085,9 +3119,8 @@ mod test {
 
         let mut patch = refreshed_series_patch();
         patch.poster_url = None;
-        repo.update_metadata(created.id, &patch, at(9_000))
+        rewrite(&storage, created.id, &patch, 9_000)
             .await
-            .expect("update_metadata")
             .expect("some");
 
         assert!(
@@ -3104,7 +3137,7 @@ mod test {
     // A second run over an already-present season/episode tree inserts
     // nothing and reports zero counts (idempotent) — no duplicate rows.
     #[tokio::test]
-    async fn upsert_children_second_overlapping_run_is_a_noop_with_zero_counts() {
+    async fn a_second_overlapping_refresh_inserts_nothing() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = storage
@@ -3116,18 +3149,9 @@ mod test {
             .await
             .expect("create");
 
-        let counts = storage
-            .series()
-            .upsert_children(series.id, &[season_group(1, true, 2)])
-            .await
-            .expect("upsert_children");
-
         assert_eq!(
-            UpsertChildrenCounts {
-                new_seasons: 0,
-                new_episodes: 0,
-            },
-            counts,
+            (0, 0),
+            relist(&storage, series.id, &[season_group(1, true, 2)]).await,
         );
         assert_eq!(
             1,
@@ -3169,7 +3193,6 @@ mod test {
         group
     }
 
-    // Each season's (number, monitored, its episodes' monitored), by number.
     async fn season_flags(storage: &Storage, series_id: i64) -> Vec<(u16, bool, Vec<bool>)> {
         let episodes = storage
             .episodes()
@@ -3219,19 +3242,14 @@ mod test {
             repo.set_new_seasons_monitored(series.id, switch, at(2_000))
                 .await
                 .expect("set the switch");
-            let counts = repo
-                .upsert_children(
+            assert_eq!(
+                (1, 2),
+                relist(
+                    &storage,
                     series.id,
                     &[season_group(1, !switch, 2), season_group(2, !switch, 1)],
                 )
-                .await
-                .expect("upsert_children");
-            assert_eq!(
-                UpsertChildrenCounts {
-                    new_seasons: 1,
-                    new_episodes: 2,
-                },
-                counts,
+                .await,
             );
             flags.push(season_flags(&storage, series.id).await);
         }
@@ -3256,12 +3274,12 @@ mod test {
             .create_with_new_seasons(&continuing(1, "Show", root, profile), &[])
             .await
             .expect("create");
-        repo.upsert_children(
+        relist(
+            &storage,
             series.id,
             &[season_group(0, true, 1), season_group(1, false, 1)],
         )
-        .await
-        .expect("upsert_children");
+        .await;
 
         assert_eq!(
             vec![(0, false, vec![false]), (1, true, vec![true])],
@@ -3541,7 +3559,7 @@ mod test {
     // absolute_number updated IN PLACE. Its surrogate id never changes, so its
     // episode_file_episodes link survives.
     #[tokio::test]
-    async fn upsert_children_updates_an_existing_episode_in_place_keeping_id_and_file_link() {
+    async fn a_refresh_updates_an_existing_episode_in_place_keeping_id_and_file_link() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = storage
@@ -3594,17 +3612,9 @@ mod test {
                 monitored: false,
             }],
         };
-        let counts = storage
-            .series()
-            .upsert_children(series.id, &[renamed])
-            .await
-            .expect("upsert_children");
         assert_eq!(
-            UpsertChildrenCounts {
-                new_seasons: 0,
-                new_episodes: 0,
-            },
-            counts,
+            (0, 0),
+            relist(&storage, series.id, &[renamed]).await,
             "an existing episode is updated in place, not inserted",
         );
 
@@ -3636,7 +3646,7 @@ mod test {
     // neither the input rows' monitored nor the series' switch, off here, may flip
     // the stored season / episode flags.
     #[tokio::test]
-    async fn upsert_children_never_touches_existing_monitored_flags() {
+    async fn a_refresh_never_touches_existing_monitored_flags() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = storage
@@ -3656,11 +3666,7 @@ mod test {
             .next()
             .expect("one episode");
 
-        storage
-            .series()
-            .upsert_children(series.id, &[season_group(1, false, 1)])
-            .await
-            .expect("upsert_children");
+        relist(&storage, series.id, &[season_group(1, false, 1)]).await;
 
         let season = storage
             .seasons()
@@ -3686,10 +3692,8 @@ mod test {
         );
     }
 
-    // upsert_children only ever inserts / updates; a season or episode
-    // absent from the input is left in place, never deleted.
     #[tokio::test]
-    async fn upsert_children_never_deletes_rows_absent_from_the_input() {
+    async fn a_refresh_never_deletes_rows_absent_from_the_input() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = storage
@@ -3702,11 +3706,7 @@ mod test {
             .expect("create");
 
         // Reconcile against ONLY season 1's first episode.
-        storage
-            .series()
-            .upsert_children(series.id, &[season_group(1, true, 1)])
-            .await
-            .expect("upsert_children");
+        relist(&storage, series.id, &[season_group(1, true, 1)]).await;
 
         assert_eq!(
             2,
@@ -3734,7 +3734,7 @@ mod test {
     // a malformed provider payload that lists the same (season, episode) twice is
     // absorbed by ON CONFLICT DO NOTHING rather than aborting the run.
     #[tokio::test]
-    async fn upsert_children_absorbs_a_duplicate_input_episode_without_aborting() {
+    async fn a_refresh_absorbs_a_duplicate_input_episode_without_aborting() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = storage
@@ -3747,17 +3747,9 @@ mod test {
         let dup = dupey.episodes[0].clone();
         dupey.episodes.push(dup);
 
-        let counts = storage
-            .series()
-            .upsert_children(series.id, &[dupey])
-            .await
-            .expect("a duplicate-containing input must not abort");
         assert_eq!(
-            UpsertChildrenCounts {
-                new_seasons: 1,
-                new_episodes: 1,
-            },
-            counts,
+            (1, 1),
+            relist(&storage, series.id, &[dupey]).await,
             "the duplicate collapses to one inserted episode",
         );
         assert_eq!(
@@ -3959,9 +3951,8 @@ mod test {
             .await
             .expect("update")
             .map(|series| series.aliases),
-            repo.update_metadata(myths.id, &refreshed_series_patch(), at(9_000))
+            rewrite(&storage, myths.id, &refreshed_series_patch(), 9_000)
                 .await
-                .expect("update_metadata")
                 .map(|series| series.aliases),
             repo.set_series_monitored(myths.id, true)
                 .await

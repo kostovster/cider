@@ -1,10 +1,8 @@
 //! Which movies, episodes, seasons and albums are at their quality profile's
 //! cutoff.
 //!
-//! One rule, [`QualityProfile::best_meets_cutoff`], answers the import loops,
-//! the operator's sweep over the library and the title pages; this repo reads
-//! the files it is applied to. Reads only: the flips are
-//! [`ActivityEventRepo`]'s.
+//! The rule is [`QualityProfile::best_meets_cutoff`]; this repo reads the files
+//! it is applied to, and writes nothing.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -420,7 +418,6 @@ mod test {
         .await
     }
 
-    // A movie holding a copy at its cutoff of 1080p, unmonitored by cider.
     async fn finished_movie(storage: &Storage, placement: Placement) -> i64 {
         let movie_id = storage
             .movies()
@@ -511,7 +508,10 @@ mod test {
 
         hold_only(&storage, "movie_files", QualityTier::WebDl720p).await;
 
-        assert!(!reached(&storage, ActivitySubject::Movie(movie_id)).await);
+        assert!(
+            !reached(&storage, ActivitySubject::Movie(movie_id)).await,
+            "a 720p copy is below the cutoff of 1080p, whatever was held before",
+        );
         storage.close().await;
     }
 
@@ -541,7 +541,10 @@ mod test {
             .await
             .expect("raise the cutoff");
 
-        assert!(!reached(&storage, ActivitySubject::Movie(movie_id)).await);
+        assert!(
+            !reached(&storage, ActivitySubject::Movie(movie_id)).await,
+            "the held 1080p copy is judged by the cutoff of 2160p that holds now",
+        );
         storage.close().await;
     }
 

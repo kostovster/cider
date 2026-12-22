@@ -579,10 +579,17 @@ mod test {
         .await;
 
         after_episode_import(&storage, series_id, &episodes, at(IMPORTED_AT)).await;
+        let series = storage
+            .series()
+            .by_id(series_id)
+            .await
+            .expect("by_id")
+            .expect("series");
         storage
             .series()
-            .upsert_children(
+            .refresh(
                 series_id,
+                &test_util::metadata_of(&series),
                 &[NewSeasonWithEpisodes {
                     season: NewSeason {
                         series_id,
@@ -599,6 +606,7 @@ mod test {
                         monitored: true,
                     }],
                 }],
+                at(500),
             )
             .await
             .expect("a refresh adds the next episode");

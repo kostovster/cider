@@ -2150,7 +2150,7 @@ mod test {
                 .await
                 .expect("season")
                 .id;
-            if number > 2 || number == 0 {
+            if number == 0 || 2 < number {
                 repo.create(&undated(season_id, 1))
                     .await
                     .expect("an undated episode");
