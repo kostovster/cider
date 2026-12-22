@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, ShieldX } from "lucide-react";
 import { toast } from "sonner";
@@ -37,7 +36,6 @@ export function UserKeysList({ id, user, revokedFocus }: UserKeysListProps) {
   const desktop = useLayout() === "desktop";
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
-  const revokeButtons = useRef(new Map<number, HTMLButtonElement>());
   const keys = useQuery({
     queryKey: queryKeys.userKeys(user.id),
     queryFn: ({ signal }) => api.listUserKeys(user.id, signal),
@@ -63,8 +61,7 @@ export function UserKeysList({ id, user, revokedFocus }: UserKeysListProps) {
         },
         // A 404 means the key is already gone, so its row leaves with the refetch
         // below and focus needs the same surviving target as a revoke.
-        returnFocus: (revoked) =>
-          revoked || gone ? revokedFocus(keysRemain) : revokeButtons.current.get(key.id),
+        returnFocus: (revoked) => (revoked || gone ? revokedFocus(keysRemain) : null),
       });
     } catch (err) {
       // Only a revoke whose dialog another confirm replaced fails out here, so
@@ -108,13 +105,6 @@ export function UserKeysList({ id, user, revokedFocus }: UserKeysListProps) {
                 detail={`${key.prefix}… · ${lastUsed(key)}`}
                 actions={
                   <Button
-                    ref={(element: HTMLButtonElement | null) => {
-                      if (element) {
-                        revokeButtons.current.set(key.id, element);
-                      } else {
-                        revokeButtons.current.delete(key.id);
-                      }
-                    }}
                     variant={desktop ? "outline" : "ghost"}
                     className={desktop ? DESKTOP_ROW_ACTION : REVOKE_PHONE}
                     aria-label={`Revoke ${key.name}`}

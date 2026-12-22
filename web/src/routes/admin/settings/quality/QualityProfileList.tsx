@@ -14,7 +14,6 @@ import { LAST_RESORT_AUDIO_TIER, audioQualityLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { CANT_EDIT } from "@/lib/status";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
-import { useReturnFocus } from "@/components/primitives/guarded-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { useLayout } from "@/hooks/useLayout";
@@ -97,7 +96,6 @@ function ProfileRow({
 }) {
   const layout = useLayout();
   const [editing, setEditing] = useState(false);
-  const editFocus = useReturnFocus<HTMLButtonElement>();
   const deletion = useDeleteProfile({
     profile,
     description: "The profile is removed. Titles already using it must be reassigned.",
@@ -119,7 +117,6 @@ function ProfileRow({
   const menu = profile.seeded ? null : (
     <ProfileMenu
       label={`More for ${profile.name}, ${library}`}
-      menuRef={deletion.menuRef}
       // Fire-and-forget is safe: remove catches every failure and shows it.
       onDelete={() => void deletion.remove()}
     />
@@ -147,7 +144,6 @@ function ProfileRow({
                 {usage(profile)}
               </span>
               <Button
-                ref={editFocus.ref}
                 variant="outline"
                 className={DESKTOP_ROW_ACTION}
                 disabled={values === null}
@@ -166,12 +162,10 @@ function ProfileRow({
           editing={{ id: profile.id, values }}
           profiles={profiles}
           onClose={() => setEditing(false)}
-          {...(layout === "desktop"
-            ? { onCloseAutoFocus: editFocus.onCloseAutoFocus }
-            : profile.seeded
-              ? {}
-              : // Fire-and-forget is safe: remove catches every failure and shows it.
-                { onDelete: () => void deletion.remove() })}
+          {...(layout === "desktop" || profile.seeded
+            ? {}
+            : // Fire-and-forget is safe: remove catches every failure and shows it.
+              { onDelete: () => void deletion.remove() })}
         />
       ) : null}
       {deletion.dialog}

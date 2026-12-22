@@ -1,17 +1,10 @@
 import type {
   DayShow,
-  AlbumListFilters,
   ArtistListFilters,
   CalendarRange,
   MovieListFilters,
   SeriesListFilters,
 } from "@/lib/api";
-
-interface ReleaseQuery {
-  text: string;
-  category?: string;
-  indexers?: readonly string[];
-}
 
 /** A connection Settings › Media servers probes. */
 export type ConnectionTarget = "plex" | "jellyfin" | "tmdb" | "musicbrainz";
@@ -54,10 +47,11 @@ export const queryKeys = {
   scanReviewItem: (id: number) => ["scan-review", id, "row"] as const,
   scanReviewFiles: (id: number) => ["scan-review", id, "files"] as const,
 
-  paletteLibraryMovies: (query: string) => ["palette", "library", "movies", query] as const,
-  paletteLibrarySeries: (query: string) => ["palette", "library", "series", query] as const,
-  paletteLibraryArtists: (query: string) => ["palette", "library", "artists", query] as const,
-  paletteLibraryAlbums: (query: string) => ["palette", "library", "albums", query] as const,
+  /** Every provider lookup of one kind of title. */
+  lookups: (kind: "movie" | "series" | "artist" | "album") => [`${kind}-lookup`] as const,
+
+  librarySearchAll: () => ["library-search"] as const,
+  librarySearch: (query: string) => ["library-search", query] as const,
 
   moviesAll: () => ["movies"] as const,
   movies: (filters: MovieListFilters) => ["movies", filters] as const,
@@ -89,7 +83,6 @@ export const queryKeys = {
   albumLookup: (query: string) => ["album-lookup", query] as const,
 
   albumsAll: () => ["albums"] as const,
-  albums: (filters: AlbumListFilters) => ["albums", filters] as const,
   /** The latest progress of the search of every missing album. */
   missingSearch: () => ["missing-search"] as const,
   album: (id: number) => ["albums", id] as const,
@@ -114,8 +107,6 @@ export const queryKeys = {
       ["release-picker", "episode", seriesId, episodeId] as const,
     album: (artistId: number, albumId: number) =>
       ["release-picker", "album", artistId, albumId] as const,
-    query: ({ text, category, indexers }: ReleaseQuery) =>
-      ["release-picker", "query", text, category ?? "", (indexers ?? []).join(",")] as const,
   },
 
   adminRequests: (status: string | undefined) => ["admin-requests", status ?? ""] as const,

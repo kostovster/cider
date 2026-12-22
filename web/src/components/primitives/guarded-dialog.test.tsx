@@ -6,7 +6,7 @@ import { Link } from "react-router";
 
 import { renderWithProviders } from "@/test/render";
 import { Location } from "@/test/where";
-import { useGuardedClose, useReturnFocus } from "@/components/primitives/guarded-dialog";
+import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -170,41 +170,5 @@ describe("useGuardedClose", () => {
 
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/elsewhere"));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-});
-
-describe("useReturnFocus", () => {
-  function MenuOpenedEditor() {
-    const [open, setOpen] = useState(false);
-    const returnFocus = useReturnFocus<HTMLButtonElement>();
-    return (
-      <>
-        <button type="button" ref={returnFocus.ref}>
-          Actions
-        </button>
-        {open ? null : (
-          <button type="button" onClick={() => setOpen(true)}>
-            Edit
-          </button>
-        )}
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent onCloseAutoFocus={returnFocus.onCloseAutoFocus}>
-            <DialogTitle>Edit user</DialogTitle>
-            <DialogDescription>Change the username.</DialogDescription>
-          </DialogContent>
-        </Dialog>
-      </>
-    );
-  }
-
-  it("returns focus to the stable element once the opener has unmounted", async () => {
-    const user = userEvent.setup();
-    render(<MenuOpenedEditor />);
-
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    await screen.findByRole("dialog", { name: "Edit user" });
-    await user.keyboard("{Escape}");
-
-    await waitFor(() => expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus());
   });
 });
