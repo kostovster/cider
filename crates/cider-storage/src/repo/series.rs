@@ -404,15 +404,13 @@ impl<'a> SeriesRepo<'a> {
         self.create_tree(series, seasons, false).await
     }
 
-    /// Insert a series together with its seasons and episodes in one
-    /// transaction, its new seasons monitored: those it gains later and each of
-    /// `seasons` yet to start at its `added_at`, whatever that season's own flag
-    /// says.
+    /// Insert a series with its seasons and episodes in one transaction, its new
+    /// seasons monitored: those it gains later and each of `seasons` yet to start
+    /// at its `added_at`, whatever that season's own flag says.
     ///
     /// # Errors
-    /// [`StorageError::AlreadyExists`] on a duplicate `tvdb_id`, season number or
-    /// episode number, [`StorageError::MalformedData`] on a decode failure, or
-    /// [`StorageError::Query`] on any other query failure.
+    /// [`StorageError::AlreadyExists`] on a duplicate `tvdb_id`, season or episode
+    /// number, else [`StorageError::MalformedData`] or [`StorageError::Query`].
     pub async fn create_with_new_seasons(
         &self,
         series: &NewSeries,
