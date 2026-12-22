@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -15,6 +15,7 @@ import {
   DownloadClientPane,
 } from "@/components/blocks/download-client-editor";
 import { useDownloadClientEditor } from "@/components/blocks/download-client-editor-state";
+import { servePassingTests } from "@/test/connections";
 import { DirtyProbe } from "@/test/dirty-probe";
 import { apiError } from "@/test/fixtures";
 
@@ -112,8 +113,14 @@ function shownFields(): string[] {
   return shown;
 }
 
+async function typeName(user: UserEvent, name: string): Promise<void> {
+  const field = within(editor()).getByLabelText("Name");
+  await user.clear(field);
+  await user.type(field, name);
+}
+
 async function fillNameAndUrl(user: UserEvent): Promise<void> {
-  await user.type(within(editor()).getByLabelText("Name"), "qbit");
+  await typeName(user, "qbit");
   await user.type(within(editor()).getByLabelText("Address"), "http://127.0.0.1:8080");
 }
 
@@ -133,6 +140,8 @@ function captureBody(
   );
   return captured;
 }
+
+beforeEach(() => servePassingTests("download-clients"));
 
 describe("the download-client pane", () => {
   it("labels a new client's kind select Type, and has no Enabled switch", () => {
@@ -324,7 +333,7 @@ describe("the download-client pane", () => {
     expect(screen.getByText("Unsaved: none")).toBeInTheDocument();
   });
 
-  it("leaves a closed pane clean after a save, and reopens it blank and unsubmitted", async () => {
+  it("leaves a closed pane clean after a save, and reopens it as new and unsubmitted", async () => {
     const user = userEvent.setup();
     const created = captureBody("post", "/api/download-clients");
     renderWithProviders(<Harness />);
@@ -336,7 +345,8 @@ describe("the download-client pane", () => {
     expect(screen.getByText("Unsaved: none")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Open editor" }));
-    expect(within(editor()).getByLabelText("Name")).toHaveValue("");
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("qBittorrent");
+    expect(within(editor()).getByLabelText("Address")).toHaveValue("");
     await user.type(within(editor()).getByLabelText("Address"), "h");
 
     expect(within(editor()).queryByText("Must be a valid URL")).toBeNull();
@@ -382,14 +392,14 @@ describe("the download-client pane", () => {
     expect(
       within(editor()).getByText("Copy its API key from Config → General in SABnzbd."),
     ).toBeInTheDocument();
-    await user.type(within(editor()).getByLabelText("Name"), "sab");
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("SABnzbd");
     await user.type(within(editor()).getByLabelText("Address"), "http://127.0.0.1:8080");
     await user.type(within(editor()).getByLabelText("API key"), "sab-key");
     await user.click(within(editor()).getByRole("button", { name: "Add client" }));
 
     await waitFor(() => expect(created.body).not.toBeNull());
     expect(created.body).toEqual({
-      name: "sab",
+      name: "SABnzbd",
       kind: "sabnzbd",
       url: "http://127.0.0.1:8080",
       auth_kind: "api_key",
@@ -415,7 +425,7 @@ describe("the download-client pane", () => {
       "Password",
       "Path mappings",
     ]);
-    await user.type(within(editor()).getByLabelText("Name"), "nzbget");
+    await typeName(user, "nzbget");
     await user.type(within(editor()).getByLabelText("Address"), "http://127.0.0.1:6789");
     await user.type(within(editor()).getByLabelText("Username"), "nzbget");
     await user.type(within(editor()).getByLabelText("Password"), "tegbzn6789");
@@ -504,6 +514,20 @@ describe("the download-client pane", () => {
 
     expect(within(editor()).getByLabelText("Username")).toHaveValue("");
     expect(within(editor()).getByLabelText("Password")).toHaveValue("");
+  });
+
+  it("a new client's name follows its type until the operator types one", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Harness />);
+    const name = within(editor()).getByLabelText("Name");
+    expect(name).toHaveValue("qBittorrent");
+
+    await chooseKind(user, "Soulseek (slskd)");
+    expect(name).toHaveValue("slskd");
+
+    await typeName(user, "attic");
+    await chooseKind(user, "NZBGet");
+    expect(name).toHaveValue("attic");
   });
 
   it("editing a stored SABnzbd client reads its type and keeps its key Saved", () => {
@@ -622,6 +646,71 @@ function holdStoredTest(): { release: () => void } {
     },
   };
 }
+
+describe("a new client is tested before it is added", () => {
+  function served(answer: () => Response): string[] {
+    const calls: string[] = [];
+    server.use(
+      http.post("/api/download-clients/test", () => {
+        calls.push("test");
+        return answer();
+      }),
+      http.post("/api/download-clients", async ({ request }) => {
+        calls.push("add");
+        const body = (await request.json()) as Partial<DownloadClientView>;
+        return HttpResponse.json({ ...CLIENT, id: 7, ...body }, { status: 201 });
+      }),
+      http.post("/api/download-clients/7/test", () => {
+        calls.push("test 7");
+        return answer();
+      }),
+    );
+    return calls;
+  }
+
+  it("a passing one is added, its health left to the queue poll", async () => {
+    const user = userEvent.setup();
+    const calls = served(() => HttpResponse.json({ status: "healthy" }));
+    renderWithProviders(<Harness />);
+
+    await fillNameAndUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Add client" }));
+
+    await closed();
+    expect(calls).toEqual(["test", "add"]);
+  });
+
+  it("a failed one stays open until it is added anyway, and is then tested once", async () => {
+    const user = userEvent.setup();
+    const detail = "No answer from 127.0.0.1:8080. Is qBittorrent running there?";
+    const calls = served(() => HttpResponse.json({ status: "unhealthy", detail }));
+    renderWithProviders(<Harness />);
+
+    await fillNameAndUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Add client" }));
+
+    expect(await within(editor()).findByText(detail)).toBeInTheDocument();
+    expect(calls).toEqual(["test"]);
+
+    await user.click(within(editor()).getByRole("button", { name: "Add anyway" }));
+
+    await closed();
+    await waitFor(() => expect(calls).toEqual(["test", "add", "test 7"]));
+  });
+
+  it("an edit after a failed Test takes Add anyway back", async () => {
+    const user = userEvent.setup();
+    served(() => HttpResponse.json({ status: "unhealthy" }));
+    renderWithProviders(<Harness />);
+
+    await fillNameAndUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Add client" }));
+    await within(editor()).findByRole("button", { name: "Add anyway" });
+    await user.type(within(editor()).getByLabelText("Address"), "0");
+
+    expect(within(editor()).queryByRole("button", { name: "Add anyway" })).toBeNull();
+  });
+});
 
 describe("the download-client pane's Test", () => {
   it("probes a new client's unsaved values, typed password included, and saves nothing", async () => {
@@ -747,7 +836,6 @@ describe("the download-client pane's Test", () => {
     const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
     renderWithProviders(<Harness />);
 
-    await user.type(within(editor()).getByLabelText("Name"), "qbit");
     await user.click(within(editor()).getByRole("button", { name: "Test" }));
 
     expect(await within(editor()).findByText("Must be a valid URL")).toBeInTheDocument();

@@ -80,6 +80,8 @@ interface ConnectionPaneFootProps {
   /** The address as typed, which the home network's question names. */
   readonly url: string;
   readonly testing: boolean;
+  /** Whether the Test running is an add's, which its own button says. */
+  readonly adding: boolean;
   readonly saving: boolean;
   readonly verdict: ProbeResult | null;
   /** A refused save's message, above the buttons. */
@@ -89,6 +91,8 @@ interface ConnectionPaneFootProps {
   /** Said after a passing verdict: "back in searches" for a source that sat out. */
   readonly passedNote?: string | undefined;
   readonly submitLabel: string;
+  /** Adds a new connection whose Test failed; `null` while there is no such verdict. */
+  readonly onAddAnyway: (() => Promise<void>) | null;
   readonly onTest: () => void;
   /** Runs once the operator allowed the home network that refused the address. */
   readonly onAllowed: () => void;
@@ -97,13 +101,14 @@ interface ConnectionPaneFootProps {
 
 function Verdict({
   testing,
+  adding,
   verdict,
   passed,
   passedNote,
-}: Pick<ConnectionPaneFootProps, "testing" | "verdict" | "passed" | "passedNote">) {
+}: Pick<ConnectionPaneFootProps, "testing" | "adding" | "verdict" | "passed" | "passedNote">) {
   if (testing) {
     return (
-      <span role="status" className="text-small text-muted-foreground">
+      <span role="status" className={cn("text-small text-muted-foreground", adding && "sr-only")}>
         Testing…
       </span>
     );
@@ -130,17 +135,20 @@ function Verdict({
 /**
  * An editor pane's foot: Test and its verdict, then Cancel and Save, which save
  * the connection on its own; a refused save's message sits above them, and so
- * does the question to allow the home network, in the verdict's place.
+ * does the question to allow the home network, in the verdict's place. After a
+ * failed Test of a new connection Add anyway stands beside them.
  */
 export function ConnectionPaneFoot({
   url,
   testing,
+  adding,
   saving,
   verdict,
   error,
   passed,
   passedNote,
   submitLabel,
+  onAddAnyway,
   onTest,
   onAllowed,
   onCancel,
@@ -162,14 +170,30 @@ export function ConnectionPaneFoot({
   const verdictLine = (
     <Verdict
       testing={testing}
+      adding={adding}
       verdict={asks ? null : verdict}
       passed={passed}
       passedNote={passedNote}
     />
   );
   const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 text-body-m";
+  const addAnyway =
+    onAddAnyway === null ? null : (
+      <Button
+        type="button"
+        variant="outline"
+        className={cn(button, layout === "phone" && "w-full")}
+        disabled={saving}
+        // onAddAnyway never rejects: a refused save shows above the buttons.
+        onClick={() => void onAddAnyway()}
+      >
+        Add anyway
+      </Button>
+    );
   const buttons = (
-    <div className={cn("flex items-center gap-2", layout === "phone" && "grid grid-cols-2")}>
+    <div
+      className={cn("flex shrink-0 items-center gap-2", layout === "phone" && "grid grid-cols-2")}
+    >
       <Button
         type="button"
         variant="outline"
@@ -179,7 +203,8 @@ export function ConnectionPaneFoot({
       >
         Cancel
       </Button>
-      <Button type="submit" className={button} disabled={saving}>
+      {layout === "desktop" ? addAnyway : null}
+      <Button type="submit" className={button} disabled={saving || adding}>
         {submitLabel}
       </Button>
     </div>
@@ -205,6 +230,7 @@ export function ConnectionPaneFoot({
           {test}
           {verdictLine}
           {buttons}
+          {addAnyway}
         </>
       )}
     </div>

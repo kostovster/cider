@@ -84,6 +84,8 @@ export function useIndexerEditor({
     probeStored: (stored) => api.testIndexer(stored.id),
     probeChanged: (values, stored) =>
       api.probeIndexer({ mode: "existing", id: stored.id, changes: updateBody(values, stored) }),
+    // Else a new indexer reads Unknown until the next re-probe, minutes away.
+    healthByTestOnly: true,
     listKey: queryKeys.indexers(),
     saveFailed: () => "Failed to save indexer.",
     listed,

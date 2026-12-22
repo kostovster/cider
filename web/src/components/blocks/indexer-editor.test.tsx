@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -12,6 +12,7 @@ import { renderWithProviders } from "@/test/render";
 import { NO_INDEXER_USE } from "@/test/fixtures";
 import { IndexerEditor, IndexerPane } from "@/components/blocks/indexer-editor";
 import { useIndexerEditor } from "@/components/blocks/indexer-editor-state";
+import { servePassingTests } from "@/test/connections";
 import { DirtyProbe } from "@/test/dirty-probe";
 import { allowedRow, GUARD_SENTENCE, serveHomeSwitch, type HomeSwitch } from "@/test/home-network";
 
@@ -75,6 +76,16 @@ async function fillNameAndUrl(user: UserEvent): Promise<void> {
   await user.type(within(editor()).getByLabelText("Address"), "https://tracker.example");
 }
 
+async function fillNew(user: UserEvent, type: string): Promise<void> {
+  await chooseType(user, type);
+  await fillNameAndUrl(user);
+  await user.type(within(editor()).getByLabelText("API key"), "k3y");
+}
+
+function add(user: UserEvent): Promise<void> {
+  return user.click(within(editor()).getByRole("button", { name: "Add indexer" }));
+}
+
 function captureBody(
   method: "post" | "patch",
   path: string,
@@ -92,6 +103,8 @@ function captureBody(
   return captured;
 }
 
+beforeEach(() => servePassingTests("indexers"));
+
 describe("the indexer pane", () => {
   it("creates a new indexer enabled, with no Enabled switch to turn it off", async () => {
     const user = userEvent.setup();
@@ -99,9 +112,8 @@ describe("the indexer pane", () => {
     await renderOpen(user);
 
     expect(within(editor()).queryByRole("switch")).toBeNull();
-    await chooseType(user, "Torrent (Torznab)");
-    await fillNameAndUrl(user);
-    await user.click(within(editor()).getByRole("button", { name: "Add indexer" }));
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
 
     await waitFor(() => expect(created.body).not.toBeNull());
     expect(created.body).toMatchObject({ name: "tracker", enabled: true });
@@ -190,9 +202,8 @@ describe("the indexer pane", () => {
     const created = captureBody("post", "/api/indexers");
     await renderOpen(user);
 
-    await chooseType(user, "Torrent (Torznab)");
-    await fillNameAndUrl(user);
-    await user.click(within(editor()).getByRole("button", { name: "Add indexer" }));
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
 
     await waitFor(() => expect(created.body).not.toBeNull());
     await closed();
@@ -247,10 +258,7 @@ describe("the indexer pane", () => {
 
     await chooseType(user, "Usenet (Newznab)");
     await fillNameAndUrl(user);
-    await user.click(within(editor()).getByRole("combobox", { name: "Sign-in" }));
-    await user.click(await screen.findByRole("option", { name: "API key" }));
-    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
-    await user.click(within(editor()).getByRole("button", { name: "Add indexer" }));
+    await add(user);
 
     expect(await within(editor()).findByText("Required")).toBeInTheDocument();
     expect(within(editor()).getByLabelText("API key")).toHaveFocus();
@@ -399,16 +407,14 @@ describe("the indexer pane's type", () => {
     await renderOpen(user);
 
     await chooseType(user, "Torrent (Torznab)");
-    await user.click(within(editor()).getByRole("checkbox", { name: "Music" }));
-    await user.click(within(editor()).getByRole("checkbox", { name: "TV" }));
-    await chooseType(user, "Usenet (Newznab)");
-    await fillNameAndUrl(user);
-    await user.click(within(editor()).getByRole("button", { name: "Add indexer" }));
+    await user.click(within(editor()).getByRole("checkbox", { name: "Movies" }));
+    await fillNew(user, "Usenet (Newznab)");
+    await add(user);
 
     await waitFor(() => expect(created.body).not.toBeNull());
     expect(created.body).toMatchObject({
       kind: "newznab",
-      categories: ["3010", "3040", "5040", "5045", "5070"],
+      categories: ["5040", "5045", "5070", "3010", "3040"],
     });
   });
 
@@ -417,13 +423,209 @@ describe("the indexer pane's type", () => {
     const created = captureBody("post", "/api/indexers");
     await renderOpen(user);
 
-    await chooseType(user, "Torrent (Torznab)");
-    await user.click(within(editor()).getByRole("checkbox", { name: "Music" }));
-    await fillNameAndUrl(user);
-    await user.click(within(editor()).getByRole("button", { name: "Add indexer" }));
+    await fillNew(user, "Torrent (Torznab)");
+    await user.click(within(editor()).getByRole("checkbox", { name: "Movies" }));
+    await user.click(within(editor()).getByRole("checkbox", { name: "TV" }));
+    await add(user);
 
     await waitFor(() => expect(created.body).not.toBeNull());
     expect(created.body).toMatchObject({ kind: "torznab", categories: ["3010", "3040"] });
+  });
+
+  it("a public site asks for nothing but what it is searched for", async () => {
+    const user = userEvent.setup();
+    const created = captureBody("post", "/api/indexers");
+    await renderOpen(user);
+
+    await chooseType(user, "The Pirate Bay");
+    for (const label of ["Name", "Address", "Sign-in", "API key"]) {
+      expect(within(editor()).queryByLabelText(label)).toBeNull();
+    }
+    await add(user);
+
+    await waitFor(() => expect(created.body).not.toBeNull());
+    expect(created.body).toEqual({
+      name: "The Pirate Bay",
+      kind: "the_pirate_bay",
+      url: "https://apibay.org/",
+      priority: 1,
+      enabled: true,
+      categories: ["2010", "2040", "2045", "2050", "5040", "5045", "5070", "3010", "3040"],
+      auth: { kind: "none" },
+    });
+  });
+
+  it("RuTracker comes with its name and address and asks for the sign-in", async () => {
+    const user = userEvent.setup();
+    await renderOpen(user);
+
+    await chooseType(user, "RuTracker");
+
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("RuTracker");
+    expect(within(editor()).getByLabelText("Address")).toHaveValue("https://rutracker.org/");
+    expect(within(editor()).getByRole("combobox", { name: "Sign-in" })).toHaveTextContent(
+      "Username and password",
+    );
+  });
+
+  it("a typed name and address outlive another type, an untouched default does not", async () => {
+    const user = userEvent.setup();
+    await renderOpen(user);
+
+    await chooseType(user, "RuTracker");
+    await chooseType(user, "Torrent (Torznab)");
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("");
+    expect(within(editor()).getByLabelText("Address")).toHaveValue("");
+
+    await fillNameAndUrl(user);
+    await chooseType(user, "Usenet (Newznab)");
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("tracker");
+    expect(within(editor()).getByLabelText("Address")).toHaveValue("https://tracker.example");
+  });
+
+  it("asks for at least one tick in the group's own words", async () => {
+    const user = userEvent.setup();
+    const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
+    await renderOpen(user);
+
+    await chooseType(user, "The Pirate Bay");
+    for (const media of ["Movies", "TV", "Music"]) {
+      await user.click(within(editor()).getByRole("checkbox", { name: media }));
+    }
+    await add(user);
+
+    expect(await within(editor()).findByText("Tick at least one.")).toBeInTheDocument();
+    expect(
+      within(editor()).getByRole("group", { name: "Searched for" }),
+    ).toHaveAccessibleDescription("Tick at least one.");
+    expect(within(editor()).getByRole("checkbox", { name: "Movies" })).toHaveFocus();
+    expect(probed.body).toBeNull();
+  });
+});
+
+describe("a new indexer is tested before it is added", () => {
+  function served(answer: () => Response): string[] {
+    const calls: string[] = [];
+    server.use(
+      http.post("/api/indexers/test", () => {
+        calls.push("test");
+        return answer();
+      }),
+      http.post("/api/indexers", async ({ request }) => {
+        calls.push("add");
+        const body = (await request.json()) as Partial<IndexerView>;
+        return HttpResponse.json({ ...INDEXER, id: 7, ...body }, { status: 201 });
+      }),
+      http.post("/api/indexers/7/test", () => {
+        calls.push("test 7");
+        return answer();
+      }),
+    );
+    return calls;
+  }
+
+  it("tests, adds, then gives the stored one its health", async () => {
+    const user = userEvent.setup();
+    const calls = served(() => HttpResponse.json({ status: "healthy" }));
+    await renderOpen(user);
+
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
+
+    await closed();
+    expect(calls).toEqual(["test", "add", "test 7"]);
+  });
+
+  it("does not test again what its Test already passed", async () => {
+    const user = userEvent.setup();
+    const calls = served(() => HttpResponse.json({ status: "healthy" }));
+    await renderOpen(user);
+
+    await fillNew(user, "Torrent (Torznab)");
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    await within(editor()).findByText("Answered");
+    await add(user);
+
+    await closed();
+    expect(calls).toEqual(["test", "add", "test 7"]);
+  });
+
+  it("a failure adds nothing until the operator adds it anyway, and tests it once stored", async () => {
+    const user = userEvent.setup();
+    const calls = served(() =>
+      HttpResponse.json({ status: "unhealthy", detail: "HTTP 401 from the indexer" }),
+    );
+    await renderOpen(user);
+
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
+
+    expect(await within(editor()).findByText("HTTP 401 from the indexer")).toBeInTheDocument();
+    expect(calls).toEqual(["test"]);
+
+    await user.click(within(editor()).getByRole("button", { name: "Add anyway" }));
+
+    await closed();
+    await waitFor(() => expect(calls).toEqual(["test", "add", "test 7"]));
+  });
+
+  it("a source its site slows down did answer, so it is added", async () => {
+    const user = userEvent.setup();
+    const calls = served(() => HttpResponse.json({ status: "rate_limited" }));
+    await renderOpen(user);
+
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
+
+    await closed();
+    expect(calls).toEqual(["test", "add", "test 7"]);
+  });
+
+  it("closing while the Test runs adds nothing", async () => {
+    const user = userEvent.setup();
+    const calls = served(() => HttpResponse.json({ status: "healthy" }));
+    const probe = holdProbe("/api/indexers/test");
+    await renderOpen(user);
+
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
+    expect(await within(editor()).findByRole("button", { name: "Testing…" })).toBeDisabled();
+    await user.click(within(editor()).getByRole("button", { name: "Cancel" }));
+    probe.release();
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+
+    await closed();
+    expect(calls).toEqual([]);
+  });
+
+  it("offers Add anyway only for a new one", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("/api/indexers/1/test", () => HttpResponse.json({ status: "unhealthy" })),
+      http.get("/api/indexers", () => HttpResponse.json([INDEXER])),
+    );
+    await renderOpen(user, INDEXER);
+
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+
+    expect(await within(editor()).findByText("Connection failed.")).toBeInTheDocument();
+    expect(within(editor()).queryByRole("button", { name: "Add anyway" })).toBeNull();
+  });
+
+  it("the home network's button tests again and adds", async () => {
+    const user = userEvent.setup();
+    const home = serveHomeSwitch();
+    const calls = served(() => home.answer(() => HttpResponse.json({ status: "healthy" })));
+    await renderOpen(user);
+
+    await fillNew(user, "Torrent (Torznab)");
+    await add(user);
+    const allow = await within(editor()).findByRole("button", { name: "Allow home network" });
+    expect(within(editor()).queryByRole("button", { name: "Add anyway" })).toBeNull();
+    await user.click(allow);
+
+    await closed();
+    expect(calls).toEqual(["test", "test", "add", "test 7"]);
   });
 });
 
@@ -433,8 +635,7 @@ describe("the indexer pane's Test", () => {
     const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
     await renderOpen(user);
 
-    await chooseType(user, "Usenet (Newznab)");
-    await fillNameAndUrl(user);
+    await fillNew(user, "Usenet (Newznab)");
     await user.click(within(editor()).getByRole("button", { name: "Test" }));
 
     expect(await within(editor()).findByText("Answered")).toBeInTheDocument();
@@ -446,8 +647,8 @@ describe("the indexer pane's Test", () => {
         url: "https://tracker.example",
         priority: 1,
         enabled: true,
-        categories: [],
-        auth: { kind: "none" },
+        categories: ["2010", "2040", "2045", "2050", "5040", "5045", "5070", "3010", "3040"],
+        auth: { kind: "api_key", key: "k3y" },
       },
     });
     expect(screen.getByText("Unsaved: sources.indexers")).toBeInTheDocument();
@@ -562,8 +763,7 @@ describe("the indexer pane's Test", () => {
     captureProbe(() => HttpResponse.json({ status: "healthy" }));
     await renderOpen(user);
 
-    await chooseType(user, "Torrent (Torznab)");
-    await fillNameAndUrl(user);
+    await fillNew(user, "Torrent (Torznab)");
     await user.click(within(editor()).getByRole("button", { name: "Test" }));
     expect(await within(editor()).findByText("Answered")).toBeInTheDocument();
 
@@ -577,8 +777,7 @@ describe("the indexer pane's Test", () => {
     const probe = holdProbe("/api/indexers/test");
     await renderOpen(user);
 
-    await chooseType(user, "Torrent (Torznab)");
-    await fillNameAndUrl(user);
+    await fillNew(user, "Torrent (Torznab)");
     await user.click(within(editor()).getByRole("button", { name: "Test" }));
     expect(await within(editor()).findByText("Testing…")).toBeInTheDocument();
     await user.type(within(editor()).getByLabelText("Address"), "/api");

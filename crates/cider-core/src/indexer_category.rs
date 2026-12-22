@@ -244,7 +244,7 @@ mod test {
     }
 
     // The picker's codes must land on modelled variants, never `Other`, because an `Other` code degrades silently rather than erroring: TPB matches nothing and the Internet Archive drops its `mediatype:` clause.
-    // Contract for `MEDIA_CATEGORIES` in `web/src/components/blocks/indexer-editor.tsx`. The coupling is manual: nothing here fails if that table drifts.
+    // Contract for `MEDIA_CATEGORIES` in `web/src/components/blocks/connection-editor-schema.ts`. The coupling is manual: nothing here fails if that table drifts.
     #[test]
     fn picker_media_codes_map_to_modelled_variants() {
         // Mirrors MEDIA_CATEGORIES verbatim.

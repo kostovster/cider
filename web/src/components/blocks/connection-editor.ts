@@ -11,6 +11,7 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { errorMessage, isLocalNetworkRefusal, type ProbeResult as ProbeAnswer } from "@/lib/api";
 import { asksForHome, refusedAtHome, runProbe, type ProbeResult } from "@/lib/normalizeProbe";
+import { queryKeys } from "@/lib/queryKeys";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 
@@ -41,6 +42,8 @@ interface PaneEditorOptions<V extends FieldValues, T extends Stored, N> {
   onClosed?: () => void;
   /** Runs whenever the editor switches to another target or closes. */
   onSwitch?: () => void;
+  /** Runs when the operator asks to close or to open another, before any discard prompt. */
+  onCloseAsked?: () => void;
   /** Whether the caller shows this refused save itself, so `error` stays empty. */
   showsRefusal?: (error: unknown) => boolean;
 }
@@ -157,9 +160,16 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
     if (saving) {
       return;
     }
+    options.onCloseAsked?.();
     pending.current = null;
     guard.requestClose();
   };
+  const dismissing =
+    <E extends Event>(dismiss: (event: E) => void) =>
+    (event: E) => {
+      options.onCloseAsked?.();
+      dismiss(event);
+    };
 
   return {
     form,
@@ -168,6 +178,7 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
       if (saving) {
         return;
       }
+      options.onCloseAsked?.();
       pending.current = next;
       guard.requestClose();
     },
@@ -177,17 +188,25 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
     error,
     handleSave,
     discardDialog: guard.discardDialog,
-    dialogContentProps: saving ? {} : guard.contentProps,
+    dialogContentProps: saving
+      ? {}
+      : {
+          onEscapeKeyDown: dismissing(guard.contentProps.onEscapeKeyDown),
+          onInteractOutside: dismissing(guard.contentProps.onInteractOutside),
+        },
   };
 }
 
 interface ConnectionEditorOptions<V extends FieldValues, T extends Stored, N> extends Omit<
   PaneEditorOptions<V, T, N>,
-  "onSwitch"
+  "onSwitch" | "onCloseAsked" | "showsRefusal" | "create"
 > {
+  create: (values: V) => Promise<T>;
   probeNew: (values: V) => Promise<ProbeAnswer>;
   probeStored: (stored: T) => Promise<ProbeAnswer>;
   probeChanged: (values: V, stored: T) => Promise<ProbeAnswer>;
+  /** Whether nothing but a Test of the stored record gives it its first health. */
+  healthByTestOnly: boolean;
 }
 
 export interface ConnectionEditor<V extends FieldValues, T extends Stored, N> extends PaneEditor<
@@ -196,24 +215,42 @@ export interface ConnectionEditor<V extends FieldValues, T extends Stored, N> ex
   N
 > {
   readonly testing: boolean;
+  /** Whether the Test running is the one a new connection takes before it is added. */
+  readonly adding: boolean;
   /** What the last Test, or a save refused for the home network, says of the values as they stand. */
   readonly verdict: ProbeResult | null;
   readonly handleTest: () => Promise<void>;
   /** Runs what the home network's refusal stopped, the Test or the save, once it is allowed. */
   readonly handleAllowed: () => Promise<void>;
+  /** Adds a new connection whose Test failed; `null` while there is no such verdict. */
+  readonly handleAddAnyway: (() => Promise<void>) | null;
 }
+
+type Asked = "test" | "save";
 
 interface Verdict {
   readonly result: ProbeResult;
-  readonly asked: "test" | "save";
+  readonly asked: Asked;
+}
+
+interface TestRun {
+  readonly id: number;
+  readonly asked: Asked;
+}
+
+// A source its site slows down did answer.
+function answered(result: ProbeResult | undefined): boolean {
+  return result !== undefined && (result.ok || result.cause === "slowed");
 }
 
 /**
  * The indexer and download-client editors: a pane editor with Test. Test
  * probes exactly what Save would send (a stored connection with no edits as
  * saved, which records its health); a verdict speaks for the values it tested,
- * so an edit, a switch or a newer Test drops it. A save refused because the
- * address is on the home network reads as a verdict too.
+ * so an edit, a switch or a newer Test drops it. A new connection is tested
+ * before it is added, unless its verdict already passed: a failure adds nothing
+ * until the operator adds it anyway. A save refused because the address is on
+ * the home network reads as a verdict too.
  */
 export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   options: ConnectionEditorOptions<V, T, N>,
@@ -221,11 +258,35 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   const queryClient = useQueryClient();
   // The run in flight, so a probe the editor has since closed on cannot hold
   // "Testing…" up in the next one.
-  const [testingRun, setTestingRun] = useState<number | null>(null);
+  const [testingRun, setTestingRun] = useState<TestRun | null>(null);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const probeRun = useRef(0);
+  const dropRun = () => {
+    probeRun.current += 1;
+    setTestingRun(null);
+  };
+
+  // runProbe and invalidateQueries never reject: a failure shows on the listed row.
+  const testCreated = async (created: T) => {
+    await runProbe(() => options.probeStored(created));
+    for (const queryKey of [options.listKey, queryKeys.setupStatus(), queryKeys.home()]) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
+  // Whether the values being added passed their Test, as the add that began it found.
+  const passed = useRef(false);
+  const create = async (values: V) => {
+    const created = await options.create(values);
+    if (!passed.current) {
+      void testCreated(created);
+    } else if (options.healthByTestOnly) {
+      await testCreated(created);
+    }
+  };
+
   const pane = usePaneEditor<V, T, N>({
     ...options,
+    create,
     showsRefusal: (err) => {
       if (!isLocalNetworkRefusal(err)) {
         return false;
@@ -234,10 +295,11 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
       return true;
     },
     onSwitch: () => {
-      probeRun.current += 1;
-      setTestingRun(null);
+      dropRun();
       setVerdict(null);
     },
+    // Else its answer would add the connection while the prompt is open.
+    onCloseAsked: dropRun,
   });
   const { form } = pane;
 
@@ -254,7 +316,9 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   );
 
   const stored = pane.target?.stored;
-  const handleTest = async () => {
+  // What the values as they stand were found to be; none for invalid values, or
+  // ones the operator changed or closed on meanwhile.
+  const probe = async (asked: Asked): Promise<ProbeResult | undefined> => {
     // Validated the way Save validates: a failed Test focuses the first invalid
     // field and re-checks it as the user types.
     const checked: { values?: V } = {};
@@ -263,12 +327,12 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     })();
     const { values } = checked;
     if (values === undefined) {
-      return;
+      return undefined;
     }
     const asStored = stored !== undefined && !form.formState.isDirty;
     probeRun.current += 1;
-    const run = probeRun.current;
-    setTestingRun(run);
+    const id = probeRun.current;
+    setTestingRun({ id, asked });
     setVerdict(null);
     const result = await runProbe(() =>
       stored === undefined
@@ -277,31 +341,67 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
           ? options.probeStored(stored)
           : options.probeChanged(values, stored),
     );
-    if (run === probeRun.current) {
-      setVerdict({ result, asked: "test" });
+    const stands = id === probeRun.current;
+    if (stands) {
+      setVerdict({ result, asked });
     }
-    setTestingRun((current) => (current === run ? null : current));
+    setTestingRun((current) => (current?.id === id ? null : current));
     if (asStored) {
       // invalidateQueries never rejects; a failed refetch shows in the list's own error state.
       void queryClient.invalidateQueries({ queryKey: options.listKey });
     }
+    return stands ? result : undefined;
   };
 
-  const handleSave = (event?: SubmitEvent<HTMLFormElement>) => {
+  const save = (event?: SubmitEvent<HTMLFormElement>) => {
     if (asksForHome(verdict?.result)) {
       setVerdict(null);
     }
     return pane.handleSave(event);
   };
+  const add = async (event?: SubmitEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    passed.current = answered(verdict?.result) || answered(await probe("save"));
+    if (passed.current) {
+      await pane.handleSave();
+    }
+  };
+  const addAnyway = () => {
+    passed.current = false;
+    return pane.handleSave();
+  };
+
+  const handleTest = async () => {
+    await probe("test");
+  };
+  const handleSave = stored === undefined ? add : save;
+  const failed = verdict !== null && !answered(verdict.result) && !asksForHome(verdict.result);
 
   return {
     ...pane,
     testing: testingRun !== null,
+    adding: testingRun?.asked === "save",
     verdict: verdict?.result ?? null,
     handleTest,
     handleSave,
     handleAllowed: () => (verdict?.asked === "save" ? handleSave() : handleTest()),
+    handleAddAnyway: stored === undefined && failed ? addAnyway : null,
   };
+}
+
+/** What an editor's submit button reads: `add` for a new connection, and what an add is doing. */
+export function submitWord(
+  editor: {
+    readonly target: { readonly stored?: unknown } | null;
+    readonly adding: boolean;
+    readonly saving: boolean;
+  },
+  add: string,
+): string {
+  if (editor.target?.stored !== undefined) {
+    return "Save";
+  }
+  return editor.adding ? "Testing…" : editor.saving ? "Adding…" : add;
 }
 
 /**
