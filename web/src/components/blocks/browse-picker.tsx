@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -38,9 +39,12 @@ export interface BrowsePickerProps {
 export function BrowsePicker({ open, onOpenChange, ...picker }: BrowsePickerProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0" aria-describedby={undefined}>
+      <DialogContent className="gap-0">
         <DialogHeader>
           <DialogTitle>Choose a folder</DialogTitle>
+          <DialogDescription className="sr-only">
+            Open a folder on the server, then use it.
+          </DialogDescription>
         </DialogHeader>
         <Picker {...picker} onClose={() => onOpenChange(false)} />
       </DialogContent>

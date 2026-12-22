@@ -43,6 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -632,16 +633,16 @@ export function AddRootFolderDialog({
       {/* An add in flight holds the dialog open: a discard would not stop the request. */}
       <Dialog
         open={open}
+            <DialogDescription className="sr-only">
+              Choose what the folder holds and where it is on the server.
+            </DialogDescription>
         onOpenChange={(next) => {
           if (!create.isPending) {
             guard.onOpenChange(next);
           }
         }}
       >
-        <DialogContent
-          aria-describedby={undefined}
-          {...(create.isPending ? {} : guard.contentProps)}
-        >
+        <DialogContent {...(create.isPending ? {} : guard.contentProps)}>
           <DialogHeader>
             <DialogTitle>Add root folder</DialogTitle>
           </DialogHeader>

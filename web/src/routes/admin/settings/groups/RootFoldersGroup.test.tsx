@@ -535,7 +535,13 @@ describe("AddRootFolderDialog", () => {
 
   // Opens the dialog, types a path and presses Add; the server answers `refusal`.
   async function addRefused(refusal: () => Response) {
+    expect(addDialog).toHaveAccessibleDescription(
+      "Choose what the folder holds and where it is on the server.",
+    );
     const user = userEvent.setup();
+    expect(
+      await screen.findByRole("dialog", { name: "Choose a folder" }),
+    ).toHaveAccessibleDescription("Open a folder on the server, then use it.");
     serveRoots([]);
     server.use(http.post("/api/root-folders", refusal));
     renderWithProviders(<RootFoldersGroup />);
