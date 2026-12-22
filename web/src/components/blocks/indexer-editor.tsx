@@ -286,6 +286,7 @@ export function IndexerPane({
       <form onSubmit={(event) => void editor.handleSave(event)} className="flex flex-col gap-4">
         <IndexerFields editor={editor} />
         <ConnectionPaneFoot
+          url={editor.form.watch("url")}
           testing={editor.testing}
           saving={editor.saving}
           verdict={editor.verdict}
@@ -295,6 +296,7 @@ export function IndexerPane({
           submitLabel={stored === undefined ? "Add indexer" : "Save"}
           // handleTest never rejects: a failed probe is the verdict it shows.
           onTest={() => void editor.handleTest()}
+          onAllowed={() => void editor.handleAllowed()}
           onCancel={editor.requestClose}
         />
       </form>

@@ -13,6 +13,7 @@ import { NO_INDEXER_USE } from "@/test/fixtures";
 import { IndexerEditor, IndexerPane } from "@/components/blocks/indexer-editor";
 import { useIndexerEditor } from "@/components/blocks/indexer-editor-state";
 import { DirtyProbe } from "@/test/dirty-probe";
+import { allowedRow, GUARD_SENTENCE, serveHomeSwitch, type HomeSwitch } from "@/test/home-network";
 
 const INDEXER: IndexerView = {
   ...NO_INDEXER_USE,
@@ -613,5 +614,104 @@ describe("the indexer pane's Test", () => {
 
     expect(await screen.findByText("Listed: healthy")).toBeInTheDocument();
     expect(within(editor()).queryByText("Answered")).toBeNull();
+  });
+});
+
+describe("an address on the home network", () => {
+  const HOME_URL = "http://192.168.1.20:9696";
+
+  function served(home: HomeSwitch) {
+    const calls = { probes: 0, saves: 0 };
+    server.use(
+      http.post("/api/indexers/test", () => {
+        calls.probes += 1;
+        return home.answer(() => HttpResponse.json({ status: "healthy" }));
+      }),
+      http.patch("/api/indexers/1", async ({ request }) => {
+        calls.saves += 1;
+        const body = (await request.json()) as Partial<IndexerView>;
+        return home.answer(() => HttpResponse.json({ ...INDEXER, ...body }));
+      }),
+    );
+    return calls;
+  }
+
+  async function typeHomeUrl(user: UserEvent): Promise<void> {
+    const url = within(editor()).getByLabelText("Address");
+    await user.clear(url);
+    await user.type(url, HOME_URL);
+  }
+
+  const question = () =>
+    within(editor()).findByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        element.textContent === "192.168.1.20 is on your home network. cider may not reach it yet.",
+    );
+
+  it("asks once, in no server sentence, and its button allows it and tests again", async () => {
+    const user = userEvent.setup();
+    const home = serveHomeSwitch();
+    const calls = served(home);
+    await renderOpen(user, INDEXER);
+    await typeHomeUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+
+    expect(await question()).toBeInTheDocument();
+    expect(within(editor()).queryByText(GUARD_SENTENCE)).toBeNull();
+    expect(within(editor()).queryByText("Connection failed.")).toBeNull();
+    expect(home.puts).toEqual([]);
+
+    await user.click(within(editor()).getByRole("button", { name: "Allow home network" }));
+
+    expect(await within(editor()).findByText("Answered")).toBeInTheDocument();
+    expect(home.puts).toEqual([allowedRow()]);
+    expect(calls.probes).toBe(2);
+    expect(calls.saves).toBe(0);
+  });
+
+  it("a refused save asks too, and its button saves", async () => {
+    const user = userEvent.setup();
+    const calls = served(serveHomeSwitch());
+    await renderOpen(user, INDEXER);
+    await typeHomeUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Save" }));
+
+    expect(await question()).toBeInTheDocument();
+    expect(within(editor()).queryByText(GUARD_SENTENCE)).toBeNull();
+
+    await user.click(within(editor()).getByRole("button", { name: "Allow home network" }));
+
+    await closed();
+    expect(calls).toEqual({ probes: 0, saves: 2 });
+  });
+
+  it("says when the switch could not be written, the button ready again", async () => {
+    const user = userEvent.setup();
+    const home = serveHomeSwitch({ failPuts: 1 });
+    served(home);
+    await renderOpen(user, INDEXER);
+    await typeHomeUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    await user.click(await within(editor()).findByRole("button", { name: "Allow home network" }));
+
+    expect(await within(editor()).findByRole("alert")).toHaveTextContent(
+      "Couldn't allow your home network.",
+    );
+    await user.click(within(editor()).getByRole("button", { name: "Allow home network" }));
+    expect(await within(editor()).findByText("Answered")).toBeInTheDocument();
+  });
+
+  it("an edited address drops the question", async () => {
+    const user = userEvent.setup();
+    served(serveHomeSwitch());
+    await renderOpen(user, INDEXER);
+    await typeHomeUrl(user);
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    await question();
+
+    await user.type(within(editor()).getByLabelText("Address"), "/api");
+
+    expect(within(editor()).queryByRole("button", { name: "Allow home network" })).toBeNull();
   });
 });

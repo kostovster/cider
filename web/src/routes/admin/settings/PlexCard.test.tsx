@@ -15,6 +15,7 @@ import { renderWithProviders } from "@/test/render";
 import { renderRestartingCard } from "@/test/restarting-card";
 import { PlexCard, type PlexCardProps } from "@/routes/admin/settings/PlexCard";
 import { apiError } from "@/test/fixtures";
+import { GUARD_SENTENCE, serveHomeSwitch } from "@/test/home-network";
 
 const UNSET: PlexSettingsView = { has_token: false, url: null, updated_at: null };
 const REFUSED = "Plex did not accept this token. Sign in to Plex and copy a fresh token.";
@@ -517,6 +518,35 @@ describe("PlexCard", () => {
         /^plex\.plex-server$/,
       ),
     );
+  });
+
+  it("a Test refused for the home network asks for it, and tests again once it is allowed", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve({ settings: UNSET });
+    const home = serveHomeSwitch();
+    server.use(
+      http.post("/api/plex-settings/test", () =>
+        home.answer(() => HttpResponse.json({ status: "healthy" })),
+      ),
+    );
+    renderCard();
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Server" }),
+      "http://192.168.1.20:32400",
+    );
+    await user.click(screen.getByRole("button", { name: "Test" }));
+
+    expect(await screen.findByText(/is on your home network\./)).toHaveTextContent(
+      "192.168.1.20 is on your home network. cider may not reach it yet.",
+    );
+    expect(screen.queryByText(GUARD_SENTENCE)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Allow home network" }));
+
+    expect(await within(await status()).findByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow home network" })).toBeNull();
   });
 
   it("says a failed load failed, and Retry loads the form", async () => {

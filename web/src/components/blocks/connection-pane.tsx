@@ -1,6 +1,7 @@
 import { useId, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Plug } from "lucide-react";
 
+import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
 import { SecretField } from "@/components/blocks/secret-field";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
@@ -14,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useLayout } from "@/hooks/useLayout";
-import type { ProbeResult } from "@/lib/normalizeProbe";
+import { asksForHome, type ProbeResult } from "@/lib/normalizeProbe";
 import { factChip, probeChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { SavedPill } from "@/routes/admin/settings/connection-rows";
@@ -76,6 +77,8 @@ export function PaneSecret({
 }
 
 interface ConnectionPaneFootProps {
+  /** The address as typed, which the home network's question names. */
+  readonly url: string;
   readonly testing: boolean;
   readonly saving: boolean;
   readonly verdict: ProbeResult | null;
@@ -87,6 +90,8 @@ interface ConnectionPaneFootProps {
   readonly passedNote?: string | undefined;
   readonly submitLabel: string;
   readonly onTest: () => void;
+  /** Runs once the operator allowed the home network that refused the address. */
+  readonly onAllowed: () => void;
   readonly onCancel: () => void;
 }
 
@@ -124,9 +129,11 @@ function Verdict({
 
 /**
  * An editor pane's foot: Test and its verdict, then Cancel and Save, which save
- * the connection on its own; a refused save's message sits above them.
+ * the connection on its own; a refused save's message sits above them, and so
+ * does the question to allow the home network, in the verdict's place.
  */
 export function ConnectionPaneFoot({
+  url,
   testing,
   saving,
   verdict,
@@ -135,9 +142,11 @@ export function ConnectionPaneFoot({
   passedNote,
   submitLabel,
   onTest,
+  onAllowed,
   onCancel,
 }: ConnectionPaneFootProps) {
   const layout = useLayout();
+  const asks = asksForHome(verdict);
   const test = (
     <Button
       type="button"
@@ -151,7 +160,12 @@ export function ConnectionPaneFoot({
     </Button>
   );
   const verdictLine = (
-    <Verdict testing={testing} verdict={verdict} passed={passed} passedNote={passedNote} />
+    <Verdict
+      testing={testing}
+      verdict={asks ? null : verdict}
+      passed={passed}
+      passedNote={passedNote}
+    />
   );
   const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 text-body-m";
   const buttons = (
@@ -177,6 +191,7 @@ export function ConnectionPaneFoot({
           {error}
         </p>
       ) : null}
+      {asks ? <HomeNetworkAsk url={url} onAllowed={onAllowed} /> : null}
       {layout === "desktop" ? (
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3">

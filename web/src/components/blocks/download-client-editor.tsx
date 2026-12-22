@@ -290,6 +290,7 @@ export function DownloadClientPane({ editor }: { editor: DownloadClientEditorSta
       <form onSubmit={(event) => void editor.handleSave(event)} className="flex flex-col gap-4">
         <DownloadClientFields editor={editor} />
         <ConnectionPaneFoot
+          url={editor.form.watch("url")}
           testing={editor.testing}
           saving={editor.saving}
           verdict={editor.verdict}
@@ -298,6 +299,7 @@ export function DownloadClientPane({ editor }: { editor: DownloadClientEditorSta
           submitLabel={editor.target?.stored === undefined ? "Add client" : "Save"}
           // handleTest never rejects: a failed probe is the verdict it shows.
           onTest={() => void editor.handleTest()}
+          onAllowed={() => void editor.handleAllowed()}
           onCancel={editor.requestClose}
         />
       </form>

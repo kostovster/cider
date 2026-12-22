@@ -14,6 +14,7 @@ import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { EditPaneRow, RowSection } from "@/components/blocks/edit-pane";
 import { useEditPane } from "@/components/blocks/edit-pane-state";
+import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
 import { ClearableSecretField } from "@/components/blocks/secret-field";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD } from "@/components/blocks/settings-row";
@@ -23,10 +24,13 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { runProbe } from "@/lib/normalizeProbe";
 import {
-  checkReason,
+  checkAsksForHome,
+  rowReason,
+  saveOrAsk,
   serverHost,
+  standingError,
   useConnectionCheck,
-  type Probed,
+  type ServerProbed,
 } from "@/routes/admin/settings/connection-check";
 import { RestartSaveBar, SettingsLoad } from "@/routes/admin/settings/restart-form";
 import { useRestartSettingsForm } from "@/routes/admin/settings/useRestartSettingsForm";
@@ -51,8 +55,8 @@ function buildBody(values: FormValues): UpdateJellyfinSettingsRequest {
   return body;
 }
 
-async function checkJellyfin(body: UpdateJellyfinSettingsRequest): Promise<Probed> {
-  return { result: await runProbe(() => api.testJellyfinSettings(body)) };
+async function checkJellyfin(body: UpdateJellyfinSettingsRequest): Promise<ServerProbed> {
+  return { result: await runProbe(() => api.testJellyfinSettings(body)), url: body.url ?? "" };
 }
 
 export interface JellyfinCardProps {
@@ -113,7 +117,12 @@ export function JellyfinRow({
       query: settingsQuery,
       toValues,
       fetchFresh: () => api.getJellyfinSettings(),
-      save: (values) => api.updateJellyfinSettings(buildBody(values)),
+      save: (values) =>
+        saveOrAsk(
+          () => api.updateJellyfinSettings(buildBody(values)),
+          // test never rejects: it only shows the verdict it is given.
+          (result) => void connection.test(() => Promise.resolve({ result, url: values.url })),
+        ),
       invalidate: [queryKeys.jellyfinSettings()],
       onSaved: () => {
         connection.reset();
@@ -127,6 +136,10 @@ export function JellyfinRow({
   const handleDiscard = () => {
     jellyfinForm.discard();
     connection.reset();
+  };
+  const handleTest = () => {
+    // test never rejects: a failed probe is the verdict it shows.
+    void connection.test(() => checkJellyfin(buildBody(form.getValues())));
   };
 
   const host = saved === null ? null : serverHost(saved.url);
@@ -151,7 +164,7 @@ export function JellyfinRow({
                   facts: <span className="font-mono">{host.withPort}</span>,
                   phoneFacts: host.name,
                 })}
-            reason={checkReason(connection.check)}
+            reason={rowReason(connection.check, pane)}
             editLabel={saved === null ? "Connect" : "Edit"}
             pane={pane}
             isDirty={jellyfinForm.isDirty}
@@ -173,16 +186,22 @@ export function JellyfinRow({
                 variant="outline"
                 className={`${DESKTOP_ROW_ACTION} max-lg:h-11`}
                 disabled={connection.testing}
-                // test never rejects: a failed probe is the verdict it shows.
-                onClick={() =>
-                  void connection.test(() => checkJellyfin(buildBody(form.getValues())))
-                }
+                onClick={handleTest}
               >
                 {connection.testing ? "Testing…" : "Test"}
               </Button>
               <StatusChip status={chip} variant="line" className="text-small" />
             </div>
-            <RestartSaveBar form={jellyfinForm} onDiscard={handleDiscard} />
+            {connection.latest && checkAsksForHome(connection.check) ? (
+              <HomeNetworkAsk url={connection.latest.url} onAllowed={handleTest} />
+            ) : null}
+            <RestartSaveBar
+              form={{
+                ...jellyfinForm,
+                saveError: standingError(jellyfinForm.saveError, connection.check),
+              }}
+              onDiscard={handleDiscard}
+            />
           </EditPaneRow>
         </form>
       )}

@@ -9,8 +9,8 @@ import {
 import { useForm, type DefaultValues, type FieldValues, type Resolver } from "react-hook-form";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
-import { errorMessage, type ProbeResult as ProbeAnswer } from "@/lib/api";
-import { runProbe, type ProbeResult } from "@/lib/normalizeProbe";
+import { errorMessage, isLocalNetworkRefusal, type ProbeResult as ProbeAnswer } from "@/lib/api";
+import { asksForHome, refusedAtHome, runProbe, type ProbeResult } from "@/lib/normalizeProbe";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 
@@ -41,6 +41,8 @@ interface PaneEditorOptions<V extends FieldValues, T extends Stored, N> {
   onClosed?: () => void;
   /** Runs whenever the editor switches to another target or closes. */
   onSwitch?: () => void;
+  /** Whether the caller shows this refused save itself, so `error` stays empty. */
+  showsRefusal?: (error: unknown) => boolean;
 }
 
 export interface PaneEditor<V extends FieldValues, T extends Stored, N> {
@@ -54,7 +56,7 @@ export interface PaneEditor<V extends FieldValues, T extends Stored, N> {
   readonly saving: boolean;
   /** A refused save's message. */
   readonly error: string | null;
-  readonly handleSave: (event: SubmitEvent<HTMLFormElement>) => Promise<void>;
+  readonly handleSave: (event?: SubmitEvent<HTMLFormElement>) => Promise<void>;
   /** The discard prompt; render it beside the editor. */
   readonly discardDialog: ReactNode;
   /** For a dialog's content: the guard's dismissal props, none while a save is in flight. */
@@ -128,12 +130,14 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
       await (stored === undefined ? options.create(values) : options.update(values, stored));
       return true;
     } catch (err) {
-      setError(errorMessage(err, options.saveFailed(stored)));
+      if (!options.showsRefusal?.(err)) {
+        setError(errorMessage(err, options.saveFailed(stored)));
+      }
       return false;
     }
   };
 
-  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleSave = async (event?: SubmitEvent<HTMLFormElement>) => {
     const outcome = { saved: false };
     await form.handleSubmit(async (values) => {
       outcome.saved = await save(values);
@@ -192,16 +196,24 @@ export interface ConnectionEditor<V extends FieldValues, T extends Stored, N> ex
   N
 > {
   readonly testing: boolean;
-  /** The last Test's verdict for the values as they stand. */
+  /** What the last Test, or a save refused for the home network, says of the values as they stand. */
   readonly verdict: ProbeResult | null;
   readonly handleTest: () => Promise<void>;
+  /** Runs what the home network's refusal stopped, the Test or the save, once it is allowed. */
+  readonly handleAllowed: () => Promise<void>;
+}
+
+interface Verdict {
+  readonly result: ProbeResult;
+  readonly asked: "test" | "save";
 }
 
 /**
  * The indexer and download-client editors: a pane editor with Test. Test
  * probes exactly what Save would send (a stored connection with no edits as
  * saved, which records its health); a verdict speaks for the values it tested,
- * so an edit, a switch or a newer Test drops it.
+ * so an edit, a switch or a newer Test drops it. A save refused because the
+ * address is on the home network reads as a verdict too.
  */
 export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   options: ConnectionEditorOptions<V, T, N>,
@@ -210,10 +222,17 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   // The run in flight, so a probe the editor has since closed on cannot hold
   // "Testing…" up in the next one.
   const [testingRun, setTestingRun] = useState<number | null>(null);
-  const [verdict, setVerdict] = useState<ProbeResult | null>(null);
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
   const probeRun = useRef(0);
   const pane = usePaneEditor<V, T, N>({
     ...options,
+    showsRefusal: (err) => {
+      if (!isLocalNetworkRefusal(err)) {
+        return false;
+      }
+      setVerdict({ result: refusedAtHome(err), asked: "save" });
+      return true;
+    },
     onSwitch: () => {
       probeRun.current += 1;
       setTestingRun(null);
@@ -259,7 +278,7 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
           : options.probeChanged(values, stored),
     );
     if (run === probeRun.current) {
-      setVerdict(result);
+      setVerdict({ result, asked: "test" });
     }
     setTestingRun((current) => (current === run ? null : current));
     if (asStored) {
@@ -268,7 +287,21 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     }
   };
 
-  return { ...pane, testing: testingRun !== null, verdict, handleTest };
+  const handleSave = (event?: SubmitEvent<HTMLFormElement>) => {
+    if (asksForHome(verdict?.result)) {
+      setVerdict(null);
+    }
+    return pane.handleSave(event);
+  };
+
+  return {
+    ...pane,
+    testing: testingRun !== null,
+    verdict: verdict?.result ?? null,
+    handleTest,
+    handleSave,
+    handleAllowed: () => (verdict?.asked === "save" ? handleSave() : handleTest()),
+  };
 }
 
 /**

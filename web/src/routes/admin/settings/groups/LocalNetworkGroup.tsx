@@ -9,6 +9,7 @@ import { isSoulseek } from "@/lib/connections";
 import { counted, formatList } from "@/lib/format";
 import { localNetworkConnections, type LocalConnection } from "@/lib/private-address";
 import { cn, unreachable } from "@/lib/utils";
+import { writeAllowPrivate } from "@/hooks/useAllowHomeNetwork";
 import { useAutosaveSwitch, type AutosaveSwitchState } from "@/hooks/useAutosaveSwitch";
 import { useLayout } from "@/hooks/useLayout";
 import { QueryBand, type BandQuery } from "@/components/blocks/query-band";
@@ -295,8 +296,7 @@ function useLocalNetworkSwitch(connections: readonly LocalConnection[] | undefin
     persist: {
       kind: "whole-row",
       fetchFresh: () => api.getWebhooksSettings(),
-      write: ({ updated_at: _updatedAt, ...fresh }, next) =>
-        api.updateWebhooksSettings({ ...fresh, allow_private: next }),
+      write: writeAllowPrivate,
     },
     confirm: {
       enable: ALLOW_CONFIRM,
