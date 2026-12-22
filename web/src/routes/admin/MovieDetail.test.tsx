@@ -504,7 +504,7 @@ describe("MovieDetail sections", () => {
     const flux = WILDWOOD.acquisition.blocklisted[0]?.release_title ?? "";
     const unblock = await screen.findByRole("button", { name: `Unblock ${flux}` });
     const row = htmlElement(unblock.closest("li"));
-    expect(row).toHaveTextContent("Failed twice, stalled both times · The Pirate Bay");
+    expect(row).toHaveTextContent("Stopped moving · The Pirate Bay");
     expect(screen.getByRole("link", { name: "Open blocklist" })).toHaveAttribute(
       "href",
       "/admin/settings/blocklist",
@@ -544,6 +544,38 @@ describe("MovieDetail sections", () => {
     expect(await within(row).findByRole("alert")).toHaveTextContent("Not on the blocklist.");
   });
 
+  it("counts what is blocked in one row for a movie that has its file, and lists none", async () => {
+    stubDesktop();
+    serveMovie({
+      movie: { ...WILDWOOD.movie, title: "Dune: Part Two", last_imported_at: NOW.toISOString() },
+      acquisition: { ...WILDWOOD.acquisition, blocklisted_total: 6 },
+    });
+    renderMovie();
+
+    await loaded("Dune: Part Two");
+    const row = await screen.findByRole("link", { name: "6 releases blocked" });
+    expect(row).toHaveAttribute("href", "/admin/settings/blocklist?q=Dune%3A+Part+Two");
+    expect(screen.queryByRole("heading", { name: /^Blocklisted/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Unblock/ })).toBeNull();
+  });
+
+  it.each([
+    [1, "1 release blocked"],
+    [0, null],
+  ])("reads %i blocked releases of a held movie as %s", async (total, words) => {
+    const reads = serveMovie({
+      movie: { ...WILDWOOD.movie, last_imported_at: NOW.toISOString() },
+      acquisition: { ...WILDWOOD.acquisition, blocklisted: [], blocklisted_total: total },
+    });
+    renderMovie();
+
+    await screen.findByRole("button", { name: "4 earlier events" });
+    await waitFor(() => expect(reads.acquisition).toBe(1));
+    await waitFor(() =>
+      expect(screen.queryByText(/releases? blocked$/)?.textContent ?? null).toBe(words),
+    );
+  });
+
   it("lists the newest four history events, then opens the earlier ones", async () => {
     stubDesktop();
     serveMovie();
@@ -554,9 +586,9 @@ describe("MovieDetail sections", () => {
     const list = htmlElement(button.parentElement);
     const rows = within(list).getAllByRole("listitem");
     expect(rows.map((row) => row.firstElementChild?.nextElementSibling?.textContent)).toEqual([
-      "FailedStalled: no progress for 6 hours",
+      "FailedStopped moving",
       "GrabbedWildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX",
-      "FailedStalled: no progress for 6 hours",
+      "FailedStopped moving",
       "GrabbedWildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX",
     ]);
     await userEvent.click(button);

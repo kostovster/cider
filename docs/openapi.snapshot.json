@@ -516,12 +516,12 @@
             "type": "string"
           },
           "metadata_profile_id": {
-            "description": "Metadata profile whose allowed release types drive which albums start\nmonitored.",
+            "description": "Metadata profile whose allowed release types drive which albums start\nmonitored while no release group is picked.",
             "format": "int64",
             "type": "integer"
           },
           "monitored": {
-            "description": "Whether the artist starts monitored. Defaults to `true`. Top-level\nmonitored is DERIVED from the albums (an artist is monitored iff any album\nis), so `false` here means monitor no album (children-all-unmonitored);\n`true` lets the metadata profile's `allowed_release_types` decide per album.",
+            "description": "Whether the artist starts monitored. Defaults to `true`. Top-level\nmonitored is DERIVED from the albums (an artist is monitored iff any album\nis), so `false` here means monitor no album (children-all-unmonitored);\n`true` monitors the picked release group alone or, with none picked, lets\nthe metadata profile's `allowed_release_types` decide per album.",
             "type": "boolean"
           },
           "quality_profile_id": {
@@ -530,7 +530,7 @@
             "type": "integer"
           },
           "release_group_mb_id": {
-            "description": "MusicBrainz release group (release-group MBID) the operator picked\namong the artist's releases: it is monitored whatever the metadata\nprofile allows, unless `monitored` is `false`. MusicBrainz must credit\nthe artist with it (else `422`, nothing added).",
+            "description": "MusicBrainz release group (release-group MBID) the operator picked\namong the artist's releases: the only one monitored, whatever the\nmetadata profile allows, unless `monitored` is `false`. MusicBrainz must\ncredit the artist with it (else `422`), and another artist's album must\nnot hold it (else `409`); either way nothing is added.",
             "type": [
               "string",
               "null"
@@ -1354,6 +1354,12 @@
             },
             "type": "array"
           },
+          "studio_albums_lacking": {
+            "description": "Studio albums (type `Album`) the artist's discography lists that are not\nmonitored and lack a track list or a wanted track's file: what\n`POST /api/artists/{id}/studio-albums` would monitor.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "track_total": {
             "description": "Every album's `track_count`, summed.",
             "format": "int32",
@@ -1368,7 +1374,8 @@
           "history",
           "track_total",
           "complete_album_count",
-          "new_release_types"
+          "new_release_types",
+          "studio_albums_lacking"
         ],
         "type": "object"
       },
@@ -1507,6 +1514,13 @@
               }
             ]
           },
+          "clients_not_answering": {
+            "description": "Enabled download clients that do not answer, by client id: cider could\nnot read their queue for a minute, or a Test got no answer.",
+            "items": {
+              "$ref": "#/components/schemas/SilentClientView"
+            },
+            "type": "array"
+          },
           "grabs_failed": {
             "oneOf": [
               {
@@ -1585,6 +1599,7 @@
           }
         },
         "required": [
+          "clients_not_answering",
           "root_folders_unusable",
           "source_sitting_out",
           "review_pending",
@@ -1874,6 +1889,13 @@
             "description": "Stable content-derived release identifier — the blocklist key.",
             "type": "string"
           },
+          "target_artist": {
+            "description": "The artist of the album the target names; `null` for any other target.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "target_id": {
             "description": "Library row id of that target, or `None` when there is no target.",
             "format": "int64",
@@ -1907,6 +1929,7 @@
         "required": [
           "id",
           "release_id",
+          "target_artist",
           "reason",
           "blocklisted_at",
           "kind"
@@ -3012,7 +3035,7 @@
               },
               {
                 "$ref": "#/components/schemas/Health",
-                "description": "Last observed health, or `None` if never probed."
+                "description": "Its health, or `None` before cider first read it."
               }
             ]
           },
@@ -3026,14 +3049,14 @@
             "type": "string"
           },
           "last_error": {
-            "description": "Last error observed during a probe, or `None`.",
+            "description": "Why it is unhealthy, or `None`.",
             "type": [
               "string",
               "null"
             ]
           },
           "last_health_check_at": {
-            "description": "Last health-probe time, Unix seconds, or `None` if never probed.",
+            "description": "When its health last changed or was last tested, Unix seconds, or `None`\nbefore the first.",
             "format": "int64",
             "type": [
               "integer",
@@ -3050,6 +3073,14 @@
               "$ref": "#/components/schemas/PathMappingView"
             },
             "type": "array"
+          },
+          "unread_since": {
+            "description": "Since when cider cannot read its queue, Unix seconds; `null` while it\ncan.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "url": {
             "description": "Base URL of the client's Web API.",
@@ -3072,7 +3103,8 @@
           "has_password",
           "path_mappings",
           "enabled",
-          "created_at"
+          "created_at",
+          "unread_since"
         ],
         "type": "object"
       },
@@ -3597,6 +3629,22 @@
           "file_count",
           "size_bytes",
           "formats"
+        ],
+        "type": "object"
+      },
+      "GetStudioAlbumsRequest": {
+        "additionalProperties": false,
+        "description": "Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the\nartist lacks.",
+        "properties": {
+          "albums": {
+            "description": "How many albums the caller expects to get, as the artist's\n`studio_albums_lacking` names them. With any other number to get, nothing\nis monitored (`409`).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "albums"
         ],
         "type": "object"
       },
@@ -9652,7 +9700,7 @@
             ]
           },
           "has_download_client": {
-            "description": "At least one download client is enabled and last probed healthy.",
+            "description": "At least one download client is enabled and answering.",
             "type": "boolean"
           },
           "has_indexer": {
@@ -9678,6 +9726,31 @@
           "has_indexer",
           "has_metadata_provider",
           "has_titles"
+        ],
+        "type": "object"
+      },
+      "SilentClientView": {
+        "description": "An enabled download client that does not answer.",
+        "properties": {
+          "client_id": {
+            "description": "The client.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "since": {
+            "description": "When the first unanswered read of its queue was made, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "client_id",
+          "name",
+          "since"
         ],
         "type": "object"
       },
@@ -9856,6 +9929,21 @@
           "queue_id",
           "grabbed_at",
           "last_progress_at"
+        ],
+        "type": "object"
+      },
+      "StudioAlbumsView": {
+        "description": "Result of getting an artist's studio albums.",
+        "properties": {
+          "albums": {
+            "description": "Albums the request monitored.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "albums"
         ],
         "type": "object"
       },
@@ -12042,7 +12130,7 @@
             "description": "Invalid id or placement"
           },
           "409": {
-            "description": "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"
+            "description": "Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added"
           },
           "422": {
             "description": "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"
@@ -12062,7 +12150,7 @@
             "api_key": []
           }
         ],
-        "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nalbums' tracklists and search it for missing on a task of its own, which the\nanswer does not wait for.",
+        "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nmonitored albums' tracklists and search it for missing on a task of its own,\nwhich the answer does not wait for.",
         "tags": [
           "artists"
         ]
@@ -12746,6 +12834,67 @@
           }
         ],
         "summary": "`POST /api/artists/{id}/search-missing` — auto-grab the artist's wanted albums.",
+        "tags": [
+          "artists"
+        ]
+      }
+    },
+    "/api/artists/{id}/studio-albums": {
+      "post": {
+        "description": "The request names how many it expects to get; with any other number to get\nnothing is monitored or started. Otherwise they are monitored in one write,\nwhatever the artist's metadata profile allows, and counted in the answer;\nthen their tracklists are filled and the artist searched for missing on a\ntask of its own, which the answer does not wait for. With none to get nothing\nis started.",
+        "operationId": "get_studio_albums",
+        "parameters": [
+          {
+            "description": "Artist id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetStudioAlbumsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioAlbumsView"
+                }
+              }
+            },
+            "description": "How many albums were monitored"
+          },
+          "400": {
+            "description": "No number of albums or an unknown field"
+          },
+          "404": {
+            "description": "No such artist"
+          },
+          "409": {
+            "description": "The artist has another number of studio albums to get than the request names; nothing changed"
+          },
+          "503": {
+            "description": "Music library disabled"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`POST /api/artists/{id}/studio-albums` — get every studio album (type\n`Album`) the artist's discography lists that is not monitored and lacks a\ntrack list or a wanted track's file.",
         "tags": [
           "artists"
         ]

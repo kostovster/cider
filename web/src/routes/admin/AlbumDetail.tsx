@@ -8,9 +8,11 @@ import {
   Ellipsis,
   Eye,
   EyeOff,
+  FolderInput,
   RefreshCw,
   Search,
   Trash2,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -19,9 +21,10 @@ import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumStateChip, BEST_QUALITY, isMissing } from "@/lib/status";
+import { albumStateChip, BEST_QUALITY, notMonitored } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
+import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
@@ -29,6 +32,7 @@ import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
+  FindReleasesButton,
   HEADER_ACTION,
   HEADER_ICON,
   HeaderButton,
@@ -53,6 +57,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { AlbumHistory } from "@/routes/admin/album/album-history";
+import { albumMainAction, type AlbumMainAction } from "@/routes/admin/album/main-action";
 import { Tracks } from "@/routes/admin/album/tracks";
 
 /** The album page (`/admin/albums/:id`): its header, tracklist with files, folder and history. */
@@ -85,7 +90,12 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
   const handleFindReleases = () =>
     setPicker({ kind: "album", artistId: detail.artist_id, albumId: album.id });
   const actions = useAlbumActions(detail);
-  const row = { actions, monitored: album.monitored, onFindReleases: handleFindReleases };
+  const row = {
+    actions,
+    main: albumMainAction(detail),
+    monitored: album.monitored,
+    onFindReleases: handleFindReleases,
+  };
   return (
     <ContentContainer>
       <DetailHeader
@@ -110,7 +120,11 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
       <SectionHeading title="Tracks" count={detail.tracks.length} />
       <TracksBand detail={detail} onFindReleases={handleFindReleases} />
       <SectionHeading title="History" />
-      <AlbumHistory lines={detail.history} acquisition={acquisition.data} />
+      <AlbumHistory
+        lines={detail.history}
+        acquisition={acquisition.data}
+        onFindReleases={handleFindReleases}
+      />
       {actions.dialogs}
       <AlbumPicker detail={detail} target={picker} onClose={() => setPicker(null)} />
     </ContentContainer>
@@ -150,6 +164,7 @@ function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
   const album = detail.album;
   const phone = useLayout() === "phone";
   const year = releaseYear(album.released_at);
+  const unwatched = album.best_quality_reached ? null : notMonitored(album);
   return (
     <>
       {releaseTypeSingularLabel(album.release_type)}
@@ -161,7 +176,7 @@ function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
       >
         {detail.artist_name}
       </Link>
-      {phone ? null : ` · ${album.monitored ? "Monitored" : "Not monitored"}`}
+      {unwatched === null ? null : ` · ${unwatched}`}
     </>
   );
 }
@@ -231,9 +246,9 @@ function useDeleteAlbum(detail: AlbumDetailView) {
 interface MenuProps {
   className: string;
   monitored: boolean;
-  // Below `lg` only, where the row draws no Monitored button.
+  // Below `lg` only, and only for what the row does not draw.
+  onFindReleases?: () => void;
   onMonitor?: () => void;
-  onFindReleases: () => void;
   onRefresh: () => void;
   refreshing: boolean;
   onDelete: () => void;
@@ -242,8 +257,8 @@ interface MenuProps {
 function AlbumMenu({
   className,
   monitored,
-  onMonitor,
   onFindReleases,
+  onMonitor,
   onRefresh,
   refreshing,
   onDelete,
@@ -256,16 +271,18 @@ function AlbumMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {onFindReleases === undefined ? null : (
+          <DropdownMenuItem onSelect={onFindReleases}>
+            <FindReleasesIcon />
+            {FIND_RELEASES}
+          </DropdownMenuItem>
+        )}
         {onMonitor === undefined ? null : (
           <DropdownMenuItem onSelect={onMonitor}>
             {monitored ? <EyeOff /> : <Eye />}
             {monitored ? "Stop monitoring" : "Monitor"}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={onFindReleases}>
-          <FindReleasesIcon />
-          {FIND_RELEASES}
-        </DropdownMenuItem>
         <DropdownMenuItem disabled={refreshing} onSelect={onRefresh}>
           <RefreshCw />
           Refresh & scan
@@ -284,6 +301,7 @@ function useAlbumMutations(detail: AlbumDetailView) {
   const queryClient = useQueryClient();
   const reread = () => void invalidateLibrary(queryClient, "music");
   const search = useSearchMissing({ kind: "album", id: album.id, title: album.title });
+  const getAlbum = useGetAlbum(detail.artist_id);
   const monitor = useMutation({
     mutationFn: () => api.setAlbumMonitored(detail.artist_id, album.id, !album.monitored),
     onSuccess: reread,
@@ -295,7 +313,7 @@ function useAlbumMutations(detail: AlbumDetailView) {
       reread();
     },
   });
-  return { search, monitor, refresh };
+  return { search, getAlbum, monitor, refresh };
 }
 
 function useManualImport(albumId: number) {
@@ -317,7 +335,6 @@ function useAlbumActions(detail: AlbumDetailView) {
   const manualImport = useManualImport(detail.album.id);
   return {
     ...mutations,
-    missing: isMissing(detail.album),
     handleDelete,
     manualImport,
     dialogs: (
@@ -333,49 +350,68 @@ type AlbumActions = ReturnType<typeof useAlbumActions>;
 
 interface ActionRowProps {
   actions: AlbumActions;
+  main: AlbumMainAction | null;
   monitored: boolean;
   onFindReleases: () => void;
 }
 
-function menuProps({ actions, monitored, onFindReleases }: ActionRowProps) {
-  return {
-    monitored,
-    onFindReleases,
-    onRefresh: () => actions.refresh.mutate(),
-    refreshing: actions.refresh.isPending,
-    onDelete: () => void actions.handleDelete(),
+const MAIN_BUTTON = {
+  get: { icon: Download, label: "Get album" },
+  get_missing: { icon: Download, label: "Get missing tracks" },
+  search: { icon: Search, label: "Search missing" },
+} as const satisfies Record<AlbumMainAction["kind"], { icon: LucideIcon; label: string }>;
+
+function MainButton({
+  phone,
+  main,
+  actions: { search, getAlbum },
+}: Pick<ActionRowProps, "actions"> & { phone: boolean; main: AlbumMainAction }) {
+  const handleAct = () => {
+    if (main.kind === "search") {
+      search.mutate();
+    } else {
+      getAlbum.mutate(main.releaseGroup);
+    }
   };
+  return (
+    <PrimaryAction
+      phone={phone}
+      {...MAIN_BUTTON[main.kind]}
+      busy={search.isPending || getAlbum.isPending}
+      onAct={handleAct}
+    />
+  );
 }
 
-// Below `lg` the menu carries Monitored, as drawn.
-function AlbumActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }) {
-  const { missing, search, monitor, manualImport } = props.actions;
-  const { monitored } = props;
+function AlbumActionRow({
+  phone,
+  actions,
+  main,
+  monitored,
+  onFindReleases,
+}: ActionRowProps & { phone: boolean }) {
+  const { monitor, refresh, manualImport, handleDelete } = actions;
+  // Get album monitors the album itself, so nothing else offers to beside it.
+  const offersMonitor = main?.kind !== "get";
+  const handleMonitor = () => monitor.mutate();
   return (
     <>
-      {missing ? (
-        <PrimaryAction
-          phone={phone}
-          icon={Search}
-          label="Search missing"
-          busy={search.isPending}
-          onAct={() => search.mutate()}
-        />
-      ) : null}
+      {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
+      <FindReleasesButton phone={phone} leads={main === null} onFind={onFindReleases} />
       <HeaderButton
         {...(phone ? {} : { ref: manualImport.ref })}
         phone={phone}
-        icon={Download}
+        icon={FolderInput}
         label="Manual import"
         onClick={manualImport.handleOpen}
       />
-      {phone ? null : (
+      {phone || !offersMonitor ? null : (
         <Button
           variant="outline"
           className={HEADER_ACTION}
           aria-pressed={monitored}
           disabled={monitor.isPending}
-          onClick={() => monitor.mutate()}
+          onClick={handleMonitor}
         >
           {monitored ? <Check /> : <Eye />}
           {monitored ? "Monitored" : "Monitor"}
@@ -383,19 +419,24 @@ function AlbumActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }
       )}
       <AlbumMenu
         className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
-        {...menuProps(props)}
-        {...(phone ? { onMonitor: () => monitor.mutate() } : {})}
+        monitored={monitored}
+        {...(phone && main !== null ? { onFindReleases } : {})}
+        {...(phone && offersMonitor ? { onMonitor: handleMonitor } : {})}
+        onRefresh={() => refresh.mutate()}
+        refreshing={refresh.isPending}
+        onDelete={() => void handleDelete()}
       />
     </>
   );
 }
 
 function AlbumAlerts({ actions }: { actions: AlbumActions }) {
-  const { search, monitor, refresh } = actions;
+  const { search, getAlbum, monitor, refresh } = actions;
   return (
     <ActionAlerts
       alerts={[
         { mutation: search, fallback: SEARCH_FAILED },
+        { mutation: getAlbum, fallback: "Couldn't get the album." },
         { mutation: monitor, fallback: "Couldn't change whether it is monitored." },
         { mutation: refresh, fallback: "The rescan failed." },
       ]}

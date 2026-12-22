@@ -12,7 +12,7 @@ use cider_core::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
     ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, MbId, TrackMetadata,
 };
-use cider_metadata::{MetadataError, MusicMetadataProviderCore, TrackListings};
+use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings};
 
 use crate::fake_script::{BeforeCall, FakeFailure, Script};
 
@@ -43,6 +43,8 @@ pub struct FakeMusicMetadataProvider {
     tracks: HashMap<String, Vec<TrackMetadata>>,
     release_group_hits: Option<Vec<AlbumMetadataSearchResult>>,
     release_group_lookups: HashMap<String, AlbumMetadata>,
+    // By artist MBID.
+    left_out: HashMap<String, Vec<AlbumMetadata>>,
     recording_lengths: HashMap<String, Option<i64>>,
     listings: HashMap<String, Vec<TrackMetadata>>,
     listed_lengths: HashMap<String, Vec<i64>>,
@@ -94,6 +96,17 @@ impl FakeMusicMetadataProvider {
     pub fn with_release_group(mut self, mb_id: &MbId, album: AlbumMetadata) -> Self {
         self.release_group_lookups
             .insert(mb_id.as_str().to_owned(), album);
+        self
+    }
+
+    /// Seed `album` as a release group that credits `artist_mbid` and that the
+    /// artist's release-group list leaves out.
+    #[must_use]
+    pub fn with_left_out_release_group(mut self, artist_mbid: &MbId, album: AlbumMetadata) -> Self {
+        self.left_out
+            .entry(artist_mbid.as_str().to_owned())
+            .or_default()
+            .push(album);
         self
     }
 
@@ -156,18 +169,31 @@ impl FakeMusicMetadataProvider {
         self.tracks.get(mb_id.as_str()).cloned().unwrap_or_default()
     }
 
-    fn looked_up(&self, mb_id: &MbId) -> Result<AlbumMetadata, MetadataError> {
-        self.release_group_lookups
+    fn looked_up(&self, mb_id: &MbId) -> Result<ReleaseGroupLookup, MetadataError> {
+        let album = self
+            .release_group_lookups
             .get(mb_id.as_str())
             .or_else(|| {
                 self.release_groups
                     .values()
+                    .chain(self.left_out.values())
                     .flatten()
                     .find(|album| album.mb_id == *mb_id)
             })
             .cloned()
-            .ok_or(MetadataError::NotFound)
+            .ok_or(MetadataError::NotFound)?;
+        let listed_for = self
+            .release_groups
+            .iter()
+            .filter(|(_, albums)| holds(albums, &album.mb_id))
+            .filter_map(|(artist, _)| MbId::try_from(artist.clone()).ok())
+            .collect();
+        Ok(ReleaseGroupLookup { album, listed_for })
     }
+}
+
+fn holds(albums: &[AlbumMetadata], mb_id: &MbId) -> bool {
+    albums.iter().any(|album| album.mb_id == *mb_id)
 }
 
 #[async_trait]
@@ -258,17 +284,19 @@ impl MusicMetadataProviderCore for FakeMusicMetadataProvider {
         &self,
         artist: &MbId,
         release_group: &MbId,
-    ) -> Result<Option<AlbumMetadata>, MetadataError> {
+    ) -> Result<Option<ReleaseGroupLookup>, MetadataError> {
         self.script.enter(MusicCall::CreditedReleaseGroup).await?;
-        self.looked_up(release_group).map(|album| {
-            self.release_groups
-                .get(artist.as_str())
-                .is_some_and(|listed| listed.iter().any(|held| held.mb_id == album.mb_id))
-                .then_some(album)
+        self.looked_up(release_group).map(|lookup| {
+            let credited = lookup.is_listed_for(artist)
+                || self
+                    .left_out
+                    .get(artist.as_str())
+                    .is_some_and(|albums| holds(albums, &lookup.album.mb_id));
+            credited.then_some(lookup)
         })
     }
 
-    async fn release_group(&self, mb_id: &MbId) -> Result<AlbumMetadata, MetadataError> {
+    async fn release_group(&self, mb_id: &MbId) -> Result<ReleaseGroupLookup, MetadataError> {
         self.script.enter(MusicCall::ReleaseGroup).await?;
         self.looked_up(mb_id)
     }
@@ -344,7 +372,9 @@ mod test {
     use cider_core::{
         AlbumMetadata, ArtistMetadata, EditionSummary, Editions, MbId, ReleaseType, TrackMetadata,
     };
-    use cider_metadata::{MetadataError, MusicMetadataProviderCore, TrackListings};
+    use cider_metadata::{
+        MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings,
+    };
 
     use super::{FakeMusicMetadataProvider, MusicCall};
     use crate::fake_script::FakeFailure;
@@ -478,19 +508,56 @@ mod test {
 
     #[tokio::test]
     async fn a_release_group_resolves_by_its_own_mbid() {
-        let album = provider()
+        let lookup = provider()
             .release_group(&mbid(RG_MBID))
             .await
             .expect("release group");
         assert_eq!(
-            AlbumMetadata {
-                mb_id: mbid(RG_MBID),
-                title: "OK Computer".to_owned(),
-                release_type: ReleaseType::Album,
-                year: Some(1997),
+            ReleaseGroupLookup {
+                album: AlbumMetadata {
+                    mb_id: mbid(RG_MBID),
+                    title: "OK Computer".to_owned(),
+                    release_type: ReleaseType::Album,
+                    year: Some(1997),
+                },
+                listed_for: vec![mbid(ARTIST_MBID)],
             },
-            album,
-            "the seeded release group resolves by its own id, whichever artist holds it",
+            lookup,
+            "the seeded release group resolves by its own id, listed for the artist holding it",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_left_out_release_group_is_credited_and_listed_for_no_artist() {
+        let bootleg = AlbumMetadata {
+            mb_id: mbid(OTHER_ARTIST_MBID),
+            title: "Live in Praha".to_owned(),
+            release_type: ReleaseType::Live,
+            year: Some(2009),
+        };
+        let provider = provider().with_left_out_release_group(&mbid(ARTIST_MBID), bootleg.clone());
+        let expected = ReleaseGroupLookup {
+            album: bootleg.clone(),
+            listed_for: Vec::new(),
+        };
+
+        let credited = provider
+            .credited_release_group(&mbid(ARTIST_MBID), &bootleg.mb_id)
+            .await
+            .expect("lookup");
+        let by_id = provider
+            .release_group(&bootleg.mb_id)
+            .await
+            .expect("lookup");
+        let listed = provider
+            .artist_release_groups(&mbid(ARTIST_MBID))
+            .await
+            .expect("release groups");
+
+        assert_eq!(
+            (Some(expected.clone()), expected, false),
+            (credited, by_id, listed.contains(&bootleg)),
+            "both lookups answer the group, and the artist's list does not hold it",
         );
     }
 
@@ -563,7 +630,7 @@ mod test {
                     .await
                     .expect("search")
                     .is_empty(),
-                provider.release_group(&merged).await.expect("lookup"),
+                provider.release_group(&merged).await.expect("lookup").album,
             ),
             "the seeded hits and lookup answer"
         );

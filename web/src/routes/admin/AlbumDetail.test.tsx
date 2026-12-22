@@ -23,8 +23,9 @@ import {
   makeReleaseSearch,
   makeReleaseView,
   makeSearchMissingView as tally,
+  makeTrackView,
 } from "@/test/fixtures";
-import { cellTexts, renderMusicInShell, stubDesktop } from "@/test/music";
+import { cellTexts, renderMusicInShell, stubDesktop, stubWidth } from "@/test/music";
 import { Where } from "@/test/where";
 import { AlbumDetail } from "@/routes/admin/AlbumDetail";
 
@@ -76,7 +77,7 @@ async function loaded() {
 }
 
 describe("AlbumDetail header", () => {
-  it("names the album, its type, year, artist and monitoring", async () => {
+  it("names the album, its type, year and artist, and says nothing of being monitored", async () => {
     stubDesktop();
     serveAlbum();
     renderAlbum();
@@ -87,7 +88,21 @@ describe("AlbumDetail header", () => {
       "/admin/artists/1",
       "/admin/artists/1",
     ]);
-    expect(screen.getByRole("banner")).toHaveTextContent("Single · 2012 · The 2 Bears · Monitored");
+    expect(screen.getByText(/^Single · 2012/)).toHaveTextContent(/^Single · 2012 · The 2 Bears$/);
+  });
+
+  it.each([
+    ["desktop", stubDesktop],
+    ["phone", () => undefined],
+  ])("says Not monitored after the artist on the %s", async (_layout, stubLayout) => {
+    stubLayout();
+    serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, monitored: false } } });
+    renderAlbum();
+
+    await loaded();
+    expect(screen.getByText(/^Single · 2012/)).toHaveTextContent(
+      /^Single · 2012 · The 2 Bears · Not monitored$/,
+    );
   });
 
   it.each([
@@ -195,6 +210,7 @@ describe("AlbumDetail header", () => {
     const banner = screen.getByRole("banner");
     expect(await within(banner).findByText("Best quality reached")).toBeInTheDocument();
     expect(within(banner).getByText("Complete")).toBeInTheDocument();
+    expect(banner).not.toHaveTextContent("Not monitored");
   });
 
   it("reads an unmonitored album's served state, with nothing about searching", async () => {
@@ -228,6 +244,27 @@ describe("AlbumDetail header", () => {
   });
 });
 
+const TWO_DISCS: AlbumDetailView = {
+  ...MOCKUP.detail,
+  tracks: (
+    [
+      [1, 1, "Airbag", 316_000],
+      [1, 2, "Lucky", null],
+      [2, 1, "Polyethylene", 316_000],
+    ] as const
+  ).map(([disc_number, number, title, duration_ms], i) =>
+    makeTrackView({
+      id: 700 + i,
+      disc_number,
+      number,
+      title,
+      duration_ms,
+      has_file: false,
+      state: "missing",
+    }),
+  ),
+};
+
 describe("AlbumDetail tracks", () => {
   it("lists every track with its file state, time, format and size from lg", async () => {
     stubDesktop();
@@ -243,7 +280,7 @@ describe("AlbumDetail tracks", () => {
         .map((cell) => cell.textContent),
     ).toEqual(["#", "Title", "File", "Time", "Format", "Size", "Actions"]);
     expect(rows.map((row) => cellTexts(row))).toEqual([
-      ["1", "Take a Look Around", "Missing", "5:16", "None", "None", ""],
+      ["1", "Take a Look Around", "Missing", "5:16", "", "", ""],
       [
         "2",
         "Take a Look Around (The 2 Bears vs. House of House remix)",
@@ -276,6 +313,53 @@ describe("AlbumDetail tracks", () => {
     expect(screen.getByText("/music/The 2 Bears/Take a Look Around (Remixes) (2012)")).toHaveClass(
       "font-mono",
     );
+  });
+
+  it("numbers a multi-disc album per disc, under a row of its own from lg", async () => {
+    stubDesktop();
+    serveAlbum({ detail: TWO_DISCS });
+    renderAlbum();
+
+    await loaded();
+    const [, ...rows] = within(await screen.findByRole("table")).getAllByRole("row");
+    expect(rows.map((row) => cellTexts(row).slice(0, 2))).toEqual([
+      ["Disc 1"],
+      ["1", "Airbag"],
+      ["2", "Lucky"],
+      ["Disc 2"],
+      ["1", "Polyethylene"],
+    ]);
+  });
+
+  it("numbers a multi-disc album per disc, each disc a list of its own on the phone", async () => {
+    serveAlbum({ detail: TWO_DISCS });
+    renderAlbum();
+
+    await loaded();
+    const discs = [
+      await screen.findByRole("list", { name: "Disc 1" }),
+      screen.getByRole("list", { name: "Disc 2" }),
+    ];
+    expect(
+      discs.map((disc) =>
+        within(disc)
+          .getAllByRole("listitem")
+          .map((row) => row.textContent),
+      ),
+    ).toEqual([["1AirbagMissing · 5:16", "2LuckyMissing"], ["1PolyethyleneMissing · 5:16"]]);
+    expect(
+      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
+    ).toEqual(["Disc 1", "Disc 2"]);
+  });
+
+  it("leaves the time, format and size of a track without them empty", async () => {
+    stubDesktop();
+    serveAlbum({ detail: TWO_DISCS });
+    renderAlbum();
+
+    await loaded();
+    const row = within(await screen.findByRole("table")).getByRole("row", { name: /Lucky/ });
+    expect(cellTexts(row)).toEqual(["2", "Lucky", "Missing", "", "", "", ""]);
   });
 
   it("searches the album's releases from the missing track's row", async () => {
@@ -321,8 +405,7 @@ describe("AlbumDetail tracks", () => {
     renderAlbum();
 
     await loaded();
-    await user.click(screen.getByRole("button", { name: "More album actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Find releases" }));
+    await user.click(screen.getByRole("button", { name: "Find releases" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
@@ -440,6 +523,85 @@ describe("AlbumDetail history", () => {
   });
 });
 
+describe("AlbumDetail last search", () => {
+  it.each([
+    ["desktop", 1440],
+    ["phone", 390],
+  ])("opens the releases a search found and took none of, on the %s", async (_layout, width) => {
+    stubWidth(width);
+    const user = userEvent.setup();
+    serveAlbum({
+      acquisition: {
+        ...MOCKUP.acquisition,
+        last_outcome: {
+          since: MOCKUP.acquisition.last_search_at ?? "",
+          season_pack: false,
+          result: { reason: "all_refused", candidates: 429 },
+        },
+      },
+    });
+    server.use(
+      http.post(`/api/artists/1/albums/${ALBUM.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([makeReleaseView()])),
+      ),
+      http.get("/api/artists/1", () =>
+        HttpResponse.json({ ...MOCKUP.detail, artist: { quality_profile_id: 1 } }),
+      ),
+      http.get("/api/quality-profiles", () => HttpResponse.json([])),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(
+      await screen.findByRole("button", { name: /^Searched · 429 releases, none accepted/ }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
+    await within(dialog).findByText("1 release");
+  });
+
+  it("leaves a search that found nothing as text", async () => {
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    await screen.findByText("Searched · nothing found");
+    expect(screen.queryByRole("button", { name: /^Searched/ })).toBeNull();
+  });
+});
+
+const RELEASE_GROUP = "b1392450-e666-3926-a536-22c65f834433";
+
+const UNWATCHED: AlbumDetailView = {
+  ...MOCKUP.detail,
+  album: {
+    ...ALBUM,
+    mb_id: RELEASE_GROUP,
+    monitored: false,
+    state: "upcoming",
+    track_count: 0,
+    have_track_count: 0,
+  },
+  tracks: [],
+  history: [],
+};
+
+function rowNames(): (string | null)[] {
+  const row = screen.getByRole("button", { name: "More album actions" }).parentElement;
+  return within(row ?? document.body)
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+}
+
+async function menuLines(user: ReturnType<typeof userEvent.setup>): Promise<(string | null)[]> {
+  await user.click(screen.getByRole("button", { name: "More album actions" }));
+  return within(await screen.findByRole("menu"))
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent);
+}
+
 describe("AlbumDetail actions", () => {
   it("runs Search missing for the album and confirms it in a toast", async () => {
     stubDesktop();
@@ -458,19 +620,121 @@ describe("AlbumDetail actions", () => {
     expect(await screen.findByText(`Downloading “${TITLE}”`)).toBeInTheDocument();
   });
 
-  it.each([
-    ["complete", { state: "available", have_track_count: ALBUM.track_count }],
-    ["downloading", { state: "downloading" }],
-    ["not monitored", { monitored: false }],
-    ["not out yet", { state: "upcoming", have_track_count: 0 }],
-  ] as const)("draws no Search missing on an album %s", async (_, fields) => {
-    serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, ...fields } } });
+  it("gets an album not watched, naming it, and re-reads it", async () => {
+    const user = userEvent.setup();
+    const reads = serveAlbum({ detail: UNWATCHED });
+    const sent: unknown[] = [];
+    server.use(
+      http.post("/api/artists/1/albums", async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json({ ...UNWATCHED.album, monitored: true });
+      }),
+    );
     renderAlbum();
 
     await loaded();
-    expect(screen.queryByRole("button", { name: "Search missing" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Manual import" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "More album actions" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Get album" }));
+
+    expect(await screen.findByText(`Added “${TITLE}”, searching now`)).toBeInTheDocument();
+    expect(sent).toEqual([{ release_group_mb_id: RELEASE_GROUP }]);
+    await waitFor(() => expect(reads.album).toBe(2));
+  });
+
+  it("asks for the missing tracks of an album partly held", async () => {
+    const user = userEvent.setup();
+    const album = { ...ALBUM, mb_id: RELEASE_GROUP, monitored: false };
+    serveAlbum({ detail: { ...MOCKUP.detail, album } });
+    server.use(
+      http.post("/api/artists/1/albums", () => HttpResponse.json({ ...album, monitored: true })),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Get missing tracks" }));
+
+    expect(await screen.findByText(`Added “${TITLE}”, searching now`)).toBeInTheDocument();
+  });
+
+  it("shows a failed Get album under the header", async () => {
+    const user = userEvent.setup();
+    serveAlbum({ detail: UNWATCHED });
+    server.use(http.post("/api/artists/1/albums", () => HttpResponse.error()));
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Get album" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't get the album.");
+  });
+
+  const COMPLETE: AlbumDetailView = {
+    ...MOCKUP.detail,
+    album: { ...ALBUM, state: "available", have_track_count: ALBUM.track_count },
+  };
+  const PARTLY_HELD: AlbumDetailView = {
+    ...MOCKUP.detail,
+    album: { ...ALBUM, mb_id: RELEASE_GROUP, monitored: false },
+  };
+  // The served shape of an album whose every track is off the standard edition.
+  const ALL_OPTIONAL: AlbumDetailView = {
+    ...MOCKUP.detail,
+    album: {
+      ...ALBUM,
+      mb_id: RELEASE_GROUP,
+      monitored: false,
+      state: "available",
+      track_count: 6,
+      have_track_count: 2,
+    },
+  };
+  const ALWAYS = ["Refresh & scan", "Delete album"];
+
+  it.each([
+    [
+      "watched and missing",
+      MOCKUP.detail,
+      ["Search missing", "Find releases", "Manual import", "Monitored"],
+    ],
+    ["not watched", UNWATCHED, ["Get album", "Find releases", "Manual import"]],
+    [
+      "held in part",
+      PARTLY_HELD,
+      ["Get missing tracks", "Find releases", "Manual import", "Monitor"],
+    ],
+    ["complete", COMPLETE, ["Find releases", "Manual import", "Monitored"]],
+    ["of optional tracks alone", ALL_OPTIONAL, ["Find releases", "Manual import", "Monitor"]],
+  ])("draws the desktop row and menu of an album %s", async (_, detail, buttons) => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum({ detail });
+    renderAlbum();
+
+    await loaded();
+    expect(rowNames()).toEqual([...buttons, "More album actions"]);
+    expect(await menuLines(user)).toEqual(ALWAYS);
+  });
+
+  it.each([
+    [
+      "watched and missing",
+      MOCKUP.detail,
+      "Search missing",
+      ["Find releases", "Stop monitoring", ...ALWAYS],
+    ],
+    ["not watched", UNWATCHED, "Get album", ["Find releases", ...ALWAYS]],
+    ["held in part", PARTLY_HELD, "Get missing tracks", ["Find releases", "Monitor", ...ALWAYS]],
+    ["complete", COMPLETE, "Find releases", ["Stop monitoring", ...ALWAYS]],
+    ["of optional tracks alone", ALL_OPTIONAL, "Find releases", ["Monitor", ...ALWAYS]],
+  ])("draws the phone row and menu of an album %s", async (_, detail, worded, menu) => {
+    const user = userEvent.setup();
+    serveAlbum({ detail });
+    renderAlbum();
+
+    await loaded();
+    expect(rowNames()).toEqual([worded, "Manual import", "More album actions"]);
+    expect(screen.getByRole("button", { name: worded })).toHaveClass("h-11", "flex-1");
+    expect(screen.getByRole("button", { name: "Manual import" })).toHaveClass("size-11");
+    expect(await menuLines(user)).toEqual(menu);
   });
 
   it("shows a failed search under the header, not in a toast", async () => {
@@ -580,17 +844,6 @@ describe("AlbumDetail actions", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete album" }));
 
     expect(await screen.findByText("Artist page")).toBeInTheDocument();
-  });
-
-  it("holds Monitored in the menu on the phone, beside Search missing and Manual import", async () => {
-    const user = userEvent.setup();
-    serveAlbum();
-    renderAlbum();
-
-    await loaded();
-    expect(screen.getByRole("button", { name: "Manual import" })).toHaveClass("size-11");
-    await user.click(screen.getByRole("button", { name: "More album actions" }));
-    expect(await screen.findByRole("menuitem", { name: "Stop monitoring" })).toBeInTheDocument();
   });
 });
 

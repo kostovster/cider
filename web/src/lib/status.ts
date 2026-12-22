@@ -7,6 +7,7 @@ import type {
   AdminRequestView,
   AlbumListItemView,
   ArtistView,
+  DownloadClientView,
   EpisodeView,
   HardlinkStateView,
   LibraryState,
@@ -407,8 +408,8 @@ function isServedHealth(health: string): health is keyof typeof HEALTH {
 }
 
 /**
- * The chip of an indexer's or download client's served health; `null` (never probed)
- * reads Unknown, and an unrecognised string keeps its own word on the missing tone.
+ * The chip of a connection's served health; `null` (never probed) reads Unknown, and
+ * an unrecognised string keeps its own word on the missing tone.
  */
 export function healthChip(health: string | null | undefined): ChipStatus {
   if (!health) {
@@ -432,6 +433,8 @@ export type ConnectionCheck =
   | { readonly state: "checking" }
   | { readonly state: "probed"; readonly result: NormalizedProbe };
 
+const CHECKING: ChipStatus = chip("off", "Checking");
+
 const CONNECTION_WORDS = {
   server: { unset: "Not connected", ok: "Connected", failed: "Can't connect" },
   source: { unset: "Not set up", ok: "Healthy", failed: "Failing" },
@@ -450,7 +453,7 @@ export function connectionChip(
     case "unset":
       return chip(kind === "server" ? "off" : "missing", words.unset);
     case "checking":
-      return chip("off", "Checking");
+      return CHECKING;
     case "probed":
       return check.result.ok ? chip("available", words.ok) : chip("failed", words.failed);
     default:
@@ -465,6 +468,22 @@ export function factChip(tone: "available" | "missing" | "failed", word: string)
 
 /** A resource the operator switched off. */
 export const DISABLED: ChipStatus = chip("off", "Disabled");
+
+/** A download client whose queue cider cannot read. */
+export const NOT_ANSWERING: ChipStatus = chip("failed", "Not answering");
+
+/** The chip of a download client: whether cider reads its queue, else its health. */
+export function clientChip(
+  client: Pick<DownloadClientView, "enabled" | "health" | "unread_since">,
+): ChipStatus {
+  if (!client.enabled) {
+    return DISABLED;
+  }
+  if (client.unread_since !== null) {
+    return NOT_ANSWERING;
+  }
+  return client.health ? healthChip(client.health) : CHECKING;
+}
 
 const SIT_OUT = {
   rate_limited: { tone: "missing", word: "Slowed down" },

@@ -24,7 +24,7 @@ pub mod where_builder;
 
 pub use config::{DB_FILE_NAME, StorageConfig};
 pub use error::StorageError;
-pub use grab_gate::{GrabClaim, GrabRegistration, SettledGrabs};
+pub use grab_gate::{GrabClaim, GrabMark, GrabRegistration, SettledGrabs};
 pub use migrate::{MIGRATOR, run as run_migrations};
 pub use pool::Pool;
 pub use redact::ClientReportedError;
@@ -65,9 +65,9 @@ pub use repo::{
     SessionRepo, SetAsideFile, SettledEpisodeCopy, SettledMovieCopy, SettledUnit, SetupSettings,
     SetupSettingsRepo, SitOut, SitOutChange, SitOutDetail, SitOutNote, SitOutRepo,
     SoulseekExpectationRepo, SourceCause, SourceNames, SourceTrack, StoredSearchOutcome, StuckGrab,
-    TRACK_DELETED_REASON, TargetSearchOutcome, TrackFileRepo, TrackHistoryRepo, TrackRepo,
-    TrackUpdate, TrackedMovie, UserDeletion, UserProfile, UserRecord, UserRepo, UserUpdate,
-    UserUpdateOutcome, WatchAccount, WebhooksSettings, WebhooksSettingsRepo,
+    StudioMonitoring, TRACK_DELETED_REASON, TargetSearchOutcome, TrackFileRepo, TrackHistoryRepo,
+    TrackRepo, TrackUpdate, TrackedMovie, UserDeletion, UserProfile, UserRecord, UserRepo,
+    UserUpdate, UserUpdateOutcome, WatchAccount, WebhooksSettings, WebhooksSettingsRepo,
     WebhooksSettingsUpdate,
 };
 pub use storage::Storage;
@@ -79,12 +79,11 @@ pub use repo::{CalendarToken, CalendarTokenRepo, CalendarTokenView};
 
 #[cfg(feature = "crypto")]
 pub use repo::{
-    DownloadClientHealth, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
-    FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, JellyfinSettings,
-    JellyfinSettingsRepo, JellyfinSettingsUpdate, MetadataSettings, MetadataSettingsRepo,
-    MetadataSettingsUpdate, NewDownloadClient, NewIndexer, NewSubscriber, PathMappingPair,
-    PlexSettings, PlexSettingsRepo, PlexSettingsUpdate, SubscriberRecord, SubscriberRepo,
-    SubscriberUpdate,
+    ClientVerdict, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate, FormLoginUpdate,
+    IndexerRecord, IndexerRepo, IndexerUpdate, JellyfinSettings, JellyfinSettingsRepo,
+    JellyfinSettingsUpdate, MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate,
+    NewDownloadClient, NewIndexer, NewSubscriber, PathMappingPair, PlexSettings, PlexSettingsRepo,
+    PlexSettingsUpdate, SubscriberRecord, SubscriberRepo, SubscriberUpdate, UnreadRun,
 };
 
 pub use where_builder::{MovieFilter, SeriesFilter};

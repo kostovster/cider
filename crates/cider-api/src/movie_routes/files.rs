@@ -621,6 +621,7 @@ mod test {
                     id: movie_id,
                 }),
                 target_title: Some("The Odyssey".to_owned()),
+                target_artist: None,
                 reason: "deleted by operator".to_owned(),
                 indexer: Some("rutracker".to_owned()),
                 blocklisted_at: listed[0].blocklisted_at,

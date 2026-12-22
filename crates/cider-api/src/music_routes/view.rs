@@ -443,6 +443,10 @@ pub struct ArtistDetailView {
     /// The release types cider monitors when the artist puts out something new;
     /// empty when it brings nothing new.
     pub new_release_types: Vec<String>,
+    /// Studio albums (type `Album`) the artist's discography lists that are not
+    /// monitored and lack a track list or a wanted track's file: what
+    /// `POST /api/artists/{id}/studio-albums` would monitor.
+    pub studio_albums_lacking: u64,
 }
 
 impl ArtistDetailView {
@@ -462,6 +466,7 @@ impl ArtistDetailView {
             albums,
             history,
             album_facets,
+            studio_albums_lacking,
         } = detail;
         let country = artist.country.clone();
         let genres = artist.genres.clone();
@@ -516,6 +521,7 @@ impl ArtistDetailView {
                 .into_iter()
                 .map(release_type_str)
                 .collect(),
+            studio_albums_lacking,
         }
     }
 }
@@ -738,6 +744,13 @@ impl AlbumDetailView {
             history: history.into_iter().map(HistoryLineView::from).collect(),
         }
     }
+}
+
+/// Result of getting an artist's studio albums.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct StudioAlbumsView {
+    /// Albums the request monitored.
+    pub albums: u64,
 }
 
 /// Result of an album rescan: the reconcile counts.
@@ -1125,6 +1138,7 @@ mod test {
             ],
             history: vec![],
             album_facets,
+            studio_albums_lacking: 0,
         };
         let view = ArtistDetailView::assemble(
             detail,

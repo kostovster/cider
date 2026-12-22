@@ -278,7 +278,7 @@ export interface MoviePageMockup {
 
 const FLUX = "Wildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX";
 const ETHEL = "Wildwood 2026 1080p WEB h264-ETHEL";
-const STALLED = "Stalled: no progress for 6 hours";
+const STALLED = "stalled: no download progress within the stall TTL";
 
 // R2-02 desktop at `now`: Wildwood, searched today at 10:12 with both releases it found blocklisted, next search 14:12, eight history events.
 export function makeWildwoodMockup(now: Date): MoviePageMockup {
@@ -311,7 +311,7 @@ export function makeWildwoodMockup(now: Date): MoviePageMockup {
     id,
     release_id: `rid-${id}`,
     release_title: release,
-    reason: "failed twice, stalled both times",
+    reason: STALLED,
     indexer: "The Pirate Bay",
     blocklisted_at: Math.floor(Date.parse(dayFrom(now, -10)) / 1000) - id,
   });
@@ -497,6 +497,7 @@ export function makeArtistDetail(overrides: Partial<ArtistDetailView> = {}): Art
     track_total: 0,
     complete_album_count: 0,
     new_release_types: ["Album"],
+    studio_albums_lacking: 0,
     ...overrides,
   };
 }
@@ -1310,6 +1311,7 @@ const TERABYTE = 1_000_000_000_000;
 export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   return {
     attention: {
+      clients_not_answering: [],
       root_folders_unusable: [],
       source_sitting_out: [],
       review_pending: null,
@@ -1333,8 +1335,9 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   };
 }
 
-// Every condition but the scan and a lost root folder at once: four Needs you rows and three Library lines.
+// Every condition but a silent client, the scan and a lost root folder at once: four Needs you rows and three Library lines.
 export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
+  clients_not_answering: [],
   root_folders_unusable: [],
   source_sitting_out: [
     {

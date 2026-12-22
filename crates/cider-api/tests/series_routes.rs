@@ -2197,8 +2197,8 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
             .expect("grabbed row");
     }
     if !downloading.is_empty() {
-        h.hub
-            .publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
+        h.hub.publish_queue(
+            QueueSnapshot::Complete(vec![QueueItemView {
                 id: "live".to_owned(),
                 client_id: 1,
                 name: "Breaking.Bad.S01-S02".to_owned(),
@@ -2218,7 +2218,9 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
                 artist_id: None,
                 title: None,
                 artist: None,
-            }]));
+            }]),
+            h.storage.grab_mark(),
+        );
     }
 
     let (_, list) = h.send("GET", "/api/series", None).await;

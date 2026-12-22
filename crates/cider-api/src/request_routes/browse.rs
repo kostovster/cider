@@ -1651,11 +1651,10 @@ mod test {
             .mark_imported_by_client_handle(1, "h", 3)
             .await
             .expect("close the grab");
-        hub.publish_queue(QueueSnapshot::Complete(vec![queue_item(
-            "h",
-            QueueStateView::Relocating,
-            movie_id,
-        )]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![queue_item("h", QueueStateView::Relocating, movie_id)]),
+            storage.grab_mark(),
+        );
 
         let (status, text) = browse_get(&app, &session, "/api/request/browse/movies/550").await;
         let body: serde_json::Value = serde_json::from_str(&text).expect("json body");

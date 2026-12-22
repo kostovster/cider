@@ -14,7 +14,7 @@ use cider_common::crypto::Encryptor;
 
 use crate::config::DB_FILE_NAME;
 use crate::error::StorageError;
-use crate::grab_gate::{GrabClaim, GrabClaims, GrabGate, GrabRegistration, SettledGrabs};
+use crate::grab_gate::{GrabClaim, GrabClaims, GrabGate, GrabMark, GrabRegistration, SettledGrabs};
 use crate::pool::{self, Pool};
 #[cfg(feature = "auth")]
 use crate::repo::CalendarTokenRepo;
@@ -252,6 +252,20 @@ impl Storage {
     #[must_use]
     pub fn try_settled_grabs(&self) -> Option<SettledGrabs<'_>> {
         self.grab_gate.settled()
+    }
+
+    /// For a queue read about to be kept for later readers: `None` while a grab
+    /// is registering, whose download the read may miss. Holds only across
+    /// clones of this handle.
+    #[must_use]
+    pub fn grab_mark(&self) -> Option<GrabMark> {
+        self.grab_gate.mark()
+    }
+
+    /// Whether no grab started registering since `mark`.
+    #[must_use]
+    pub fn no_grab_since(&self, mark: GrabMark) -> bool {
+        self.grab_gate.none_since(mark)
     }
 
     /// Download-blocklist repository — releases the reconciler must not grab
@@ -685,24 +699,30 @@ mod test {
 
     #[tokio::test]
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
-        const RECIPE: &str = include_str!("../../../examples/sql/soft-rollback-to-v0.50.0.sql");
         let TestStorage { storage, dir } = storage().await;
-        let embedded = newest_migration(&storage).await;
-        for statement in RECIPE
-            .lines()
-            .skip_while(|line| *line != format!("-- {embedded:04}"))
-            .skip(1)
-            .take_while(|line| !line.starts_with("--"))
-        {
+        let shipped = migrations_applied(&storage).await;
+        for statement in [
+            "DROP INDEX idx_grab_history_picked_episode",
+            "ALTER TABLE grab_history DROP COLUMN picked_episode_id",
+            "ALTER TABLE grab_history DROP COLUMN picked_by_hand",
+            "DELETE FROM _sqlx_migrations WHERE version = 132",
+            "ALTER TABLE cleanup_settings DROP COLUMN watch_quorum_rule",
+            "DELETE FROM _sqlx_migrations WHERE version = 131",
+            "DELETE FROM _sqlx_migrations WHERE version = 130",
+            "DROP TABLE soulseek_match_folders",
+            "DELETE FROM _sqlx_migrations WHERE version = 129",
+            "ALTER TABLE albums DROP COLUMN left_out_of_discography",
+            "DELETE FROM _sqlx_migrations WHERE version = 128",
+        ] {
             sqlx::query(statement)
                 .execute(storage.pool().write())
                 .await
-                .expect("take the newest migration back");
+                .expect("take five migrations back");
         }
         assert_eq!(
-            embedded - 1,
-            newest_migration(&storage).await,
-            "the original lacks the newest migration",
+            shipped - 5,
+            migrations_applied(&storage).await,
+            "five are pending",
         );
         storage.close().await;
         let before = files_in(dir.path());
@@ -711,10 +731,10 @@ mod test {
         let copy = Storage::open_copy(&dir.path().join("cider.db"), folder.path())
             .await
             .expect("the copy opens");
-        let newest = newest_migration(&copy).await;
+        let applied = migrations_applied(&copy).await;
         copy.close().await;
 
-        assert_eq!(embedded, newest, "the copy is migrated");
+        assert_eq!(shipped, applied, "the copy is migrated");
         assert!(
             before == files_in(dir.path()),
             "no file beside the original is changed, added or gone: {:?}",
@@ -771,13 +791,6 @@ mod test {
         );
     }
 
-    async fn newest_migration(storage: &Storage) -> i64 {
-        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(storage.pool().read())
-            .await
-            .expect("the newest migration applied")
-    }
-
     async fn usernames(storage: &Storage) -> Vec<String> {
         storage
             .users()
@@ -787,6 +800,13 @@ mod test {
             .into_iter()
             .map(|user| user.username)
             .collect()
+    }
+
+    async fn migrations_applied(storage: &Storage) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
+            .fetch_one(storage.pool().read())
+            .await
+            .expect("the applied migrations")
     }
 
     fn files_in(folder: &Path) -> BTreeMap<OsString, Vec<u8>> {

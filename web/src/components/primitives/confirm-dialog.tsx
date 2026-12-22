@@ -28,6 +28,11 @@ export interface ConfirmOptions {
    */
   icon?: LucideIcon;
   confirmLabel?: string;
+  /**
+   * The confirm button's colour: red by default, for what deletes or stops
+   * something; `primary` blue for what gets something.
+   */
+  tone?: "primary";
   cancelLabel?: string;
   /** The rebuilt screens' layout: 44 px buttons below `lg`, the title clear of the close button. */
   drawn?: boolean;
@@ -53,11 +58,13 @@ export interface ConfirmOptions {
   extraCheckboxDetail?: React.ReactNode;
   /**
    * Runs on confirm, given the checkbox choices, with the dialog open and the
-   * confirm button pending. It resolving closes the dialog and resolves `confirm()`; it rejecting keeps the
-   * dialog open with the error's message (an `ApiError`'s verbatim, otherwise a
-   * generic one), confirm disabled and Cancel as Close, which takes focus.
+   * confirm button pending. It resolving closes the dialog and resolves
+   * `confirm()`; it resolving to other options keeps the dialog open to ask
+   * those in turn, Cancel taking focus; it rejecting keeps the dialog open with
+   * the error's message (an `ApiError`'s verbatim, otherwise a generic one),
+   * confirm disabled and Cancel as Close, which takes focus.
    */
-  action?: (choices: ConfirmResult) => Promise<void>;
+  action?: (choices: ConfirmResult) => Promise<ConfirmOptions | void>;
   /**
    * The element to focus once the dialog closes, for a confirm opened from a
    * menu whose item has unmounted by then. `confirmed` is false after a cancel
@@ -67,12 +74,15 @@ export interface ConfirmOptions {
 }
 
 /**
- * A confirm whose options need an async lookup. The dialog opens on `title`
- * with Confirm disabled while `load` runs; Cancel works throughout. A failed
- * load closes the dialog and rejects `confirm()` with the load's error.
+ * A confirm whose options need an async lookup. The dialog opens on `title`, in
+ * the loader's own `tone` and `drawn` layout, with Confirm disabled while `load`
+ * runs; Cancel works throughout. A failed load closes the dialog and rejects
+ * `confirm()` with the load's error; `returnFocus` applies to both ends.
  */
-export interface ConfirmLoader {
-  title: React.ReactNode;
+export interface ConfirmLoader extends Pick<
+  ConfirmOptions,
+  "title" | "tone" | "drawn" | "returnFocus"
+> {
   load: () => Promise<ConfirmOptions>;
 }
 
@@ -100,7 +110,7 @@ interface PendingConfirm {
 }
 
 type Phase =
-  | { kind: "loading"; title: React.ReactNode }
+  | { kind: "loading"; options: ConfirmLoader }
   | { kind: "ready"; options: ConfirmOptions }
   | { kind: "running"; options: ConfirmOptions }
   | { kind: "failed"; options: ConfirmOptions; message: string };
@@ -144,7 +154,7 @@ export function useConfirmDialog(): UseConfirmDialog {
           ready(request);
           return;
         }
-        setPhase({ kind: "loading", title: request.title });
+        setPhase({ kind: "loading", options: request });
         // A loader that throws before returning its promise fails like one that rejects.
         Promise.resolve()
           .then(() => request.load())
@@ -156,7 +166,7 @@ export function useConfirmDialog(): UseConfirmDialog {
             },
             (error: unknown) => {
               if (pendingRef.current === pending) {
-                close();
+                close(request.returnFocus?.(false));
                 reject(error);
               }
             },
@@ -170,7 +180,7 @@ export function useConfirmDialog(): UseConfirmDialog {
     if (!current || phase === null || phase.kind === "running") {
       return;
     }
-    close(phase.kind === "loading" ? null : phase.options.returnFocus?.(false));
+    close(phase.options.returnFocus?.(false));
     current.reject(new ConfirmCancelledError());
   };
 
@@ -183,8 +193,9 @@ export function useConfirmDialog(): UseConfirmDialog {
     const result = { checkbox, extraCheckbox };
     if (options.action) {
       setPhase({ kind: "running", options });
+      let next: ConfirmOptions | undefined;
       try {
-        await options.action(result);
+        next = (await options.action(result)) ?? undefined;
       } catch (error) {
         if (pendingRef.current !== current) {
           current.reject(error);
@@ -201,6 +212,17 @@ export function useConfirmDialog(): UseConfirmDialog {
         cancelButtonRef.current?.focus();
         return;
       }
+      if (next !== undefined) {
+        const question = next;
+        if (pendingRef.current !== current) {
+          current.reject(new ConfirmCancelledError());
+          return;
+        }
+        // Off the confirm button, whose repeated key press would answer a question not yet read.
+        flushSync(() => ready(question));
+        cancelButtonRef.current?.focus();
+        return;
+      }
     }
     if (pendingRef.current === current) {
       close(options.returnFocus?.(true));
@@ -214,6 +236,7 @@ export function useConfirmDialog(): UseConfirmDialog {
   const failure = phase?.kind === "failed" ? phase.message : null;
   const Icon = options?.icon;
   const ConfirmIcon = options?.confirmIcon;
+  const drawn = phase?.options.drawn === true;
   const shape = options?.deleteShape;
   const sheet = shape !== undefined && layout === "phone";
   const heading = (
@@ -229,7 +252,7 @@ export function useConfirmDialog(): UseConfirmDialog {
               : "text-base"
         }
       >
-        {phase?.kind === "loading" ? phase.title : options?.title}
+        {phase?.options.title}
       </DialogTitle>
       {loading ? (
         <DialogDescription className="flex items-center gap-2 text-small">
@@ -287,7 +310,7 @@ export function useConfirmDialog(): UseConfirmDialog {
           ? "h-11 w-full text-body-m"
           : shape
             ? DESKTOP_ROW_ACTION
-            : cn("px-3.5 text-small shadow-none", options?.drawn && "max-lg:h-11"),
+            : cn("px-3.5 text-small shadow-none", drawn && "max-lg:h-11"),
         "text-foreground",
       )}
       disabled={running}
@@ -299,12 +322,14 @@ export function useConfirmDialog(): UseConfirmDialog {
   const confirmButton = (
     <Button
       className={cn(
-        "rounded-md bg-destructive font-semibold text-background hover:bg-destructive/90 aria-disabled:pointer-events-none aria-disabled:opacity-50",
+        "rounded-md font-semibold aria-disabled:pointer-events-none aria-disabled:opacity-50",
+        phase?.options.tone === undefined &&
+          "bg-destructive text-background hover:bg-destructive/90",
         sheet
           ? "h-11 w-full text-body-m"
           : shape
             ? cn(DESKTOP_ROW_ACTION, "border border-transparent")
-            : cn("px-3.5 py-2 text-small", options?.drawn && "max-lg:h-11"),
+            : cn("px-3.5 py-2 text-small", drawn && "max-lg:h-11"),
       )}
       disabled={loading || failure !== null}
       // Pending rather than disabled while the action runs: disabling the
@@ -386,7 +411,7 @@ export function useConfirmDialog(): UseConfirmDialog {
             })
           : plainLayout({
               icon: Icon,
-              drawn: options?.drawn === true,
+              drawn,
               heading,
               body: (
                 <>

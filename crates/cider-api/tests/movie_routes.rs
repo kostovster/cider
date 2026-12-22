@@ -449,8 +449,8 @@ async fn a_missing_movie_says_since_when_it_is_only_in_cinemas_and_a_held_or_dow
         })
         .await
         .expect("grab");
-    h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
+    h.hub.publish_queue(
+        QueueSnapshot::Complete(vec![QueueItemView {
             id: "abc".to_owned(),
             client_id: 1,
             name: "Fight.Club.1080p".to_owned(),
@@ -470,7 +470,9 @@ async fn a_missing_movie_says_since_when_it_is_only_in_cinemas_and_a_held_or_dow
             artist_id: None,
             title: None,
             artist: None,
-        }]));
+        }]),
+        h.storage.grab_mark(),
+    );
 
     let (_, list) = h.send("GET", "/api/movies", None).await;
     let (_, detail) = h.send("GET", "/api/movies/1", None).await;

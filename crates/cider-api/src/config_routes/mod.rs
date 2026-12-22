@@ -29,8 +29,7 @@ pub mod webhooks_settings;
 use axum::Json;
 use axum::http::StatusCode;
 use cider_core::Health;
-use cider_search::{IndexerProbe, ProbeOutcome};
-use cider_storage::DownloadClientHealth;
+use cider_search::{ClientProbe, IndexerProbe, ProbeOutcome};
 #[cfg(test)]
 use futures_util::FutureExt as _;
 
@@ -79,12 +78,11 @@ fn render_indexer_probe(probe: &IndexerProbe) -> Json<ProbeResult> {
     }
 }
 
-fn download_client_probe_health(outcome: &ProbeOutcome, checked_at: i64) -> DownloadClientHealth {
-    DownloadClientHealth {
-        checked_at,
-        health: outcome.health(),
-        last_error: outcome.health_detail(),
-    }
+fn render_client_probe(probe: &ClientProbe) -> Json<ProbeResult> {
+    Json(ProbeResult {
+        status: probe.health().into(),
+        detail: probe.reason().map(str::to_owned),
+    })
 }
 
 // A request stores a permit, so the wait resolves on its first poll; with none

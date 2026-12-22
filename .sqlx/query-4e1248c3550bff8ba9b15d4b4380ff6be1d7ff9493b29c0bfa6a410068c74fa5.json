@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE download_clients\n                   SET name = ?2, url = ?3, auth_kind = ?4, username = ?5,\n                       password_enc = ?6, path_mappings = ?7,\n                       enabled = ?8, downloads_dir = ?9\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   name,\n                   kind,\n                   url,\n                   auth_kind,\n                   username AS \"username?: String\",\n                   password_enc AS \"password_enc?: Vec<u8>\",\n                   path_mappings AS \"path_mappings!: String\",\n                   enabled AS \"enabled!: bool\",\n                   created_at AS \"created_at!: i64\",\n                   downloads_dir AS \"downloads_dir?: String\",\n                   last_health_check_at AS \"last_health_check_at?: i64\",\n                   health AS \"health?: String\",\n                   last_error AS \"last_error?: String\"",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   name,\n                   kind,\n                   url,\n                   auth_kind,\n                   username AS \"username?: String\",\n                   password_enc AS \"password_enc?: Vec<u8>\",\n                   path_mappings AS \"path_mappings!: String\",\n                   enabled AS \"enabled!: bool\",\n                   created_at AS \"created_at!: i64\",\n                   downloads_dir AS \"downloads_dir?: String\",\n                   last_health_check_at AS \"last_health_check_at?: i64\",\n                   health AS \"health?: String\",\n                   last_error AS \"last_error?: String\",\n                   unread_since AS \"unread_since?: i64\"\n               FROM download_clients ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -156,10 +156,21 @@
             "name": "last_error"
           }
         }
+      },
+      {
+        "name": "unread_since?: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "unread_since"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 9
+      "Right": 0
     },
     "nullable": [
       false,
@@ -175,8 +186,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "b9110d5de271e920b75fd2008492a1555a8a3d628e796a246a694de55c8a4f04"
+  "hash": "4e1248c3550bff8ba9b15d4b4380ff6be1d7ff9493b29c0bfa6a410068c74fa5"
 }
