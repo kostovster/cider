@@ -552,8 +552,8 @@ pub(crate) async fn album_views(
 }
 
 /// `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-/// albums' tracklists and search it for missing on a task of its own, which the
-/// answer does not wait for.
+/// monitored albums' tracklists and search it for missing on a task of its own,
+/// which the answer does not wait for.
 #[utoipa::path(
     post,
     path = "/api/artists",
@@ -562,7 +562,7 @@ pub(crate) async fn album_views(
     responses(
         (status = 201, description = "Added artist", body = ArtistView),
         (status = 400, description = "Invalid id or placement"),
-        (status = 409, description = "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"),
+        (status = 409, description = "Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added"),
         (status = 422, description = "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"),
         (status = 429, description = "Metadata provider rate limited; retry later"),
         (status = 502, description = "Metadata provider failure"),

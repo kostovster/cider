@@ -516,12 +516,12 @@
             "type": "string"
           },
           "metadata_profile_id": {
-            "description": "Metadata profile whose allowed release types drive which albums start\nmonitored.",
+            "description": "Metadata profile whose allowed release types drive which albums start\nmonitored while no release group is picked.",
             "format": "int64",
             "type": "integer"
           },
           "monitored": {
-            "description": "Whether the artist starts monitored. Defaults to `true`. Top-level\nmonitored is DERIVED from the albums (an artist is monitored iff any album\nis), so `false` here means monitor no album (children-all-unmonitored);\n`true` lets the metadata profile's `allowed_release_types` decide per album.",
+            "description": "Whether the artist starts monitored. Defaults to `true`. Top-level\nmonitored is DERIVED from the albums (an artist is monitored iff any album\nis), so `false` here means monitor no album (children-all-unmonitored);\n`true` monitors the picked release group alone or, with none picked, lets\nthe metadata profile's `allowed_release_types` decide per album.",
             "type": "boolean"
           },
           "quality_profile_id": {
@@ -530,7 +530,7 @@
             "type": "integer"
           },
           "release_group_mb_id": {
-            "description": "MusicBrainz release group (release-group MBID) the operator picked\namong the artist's releases: it is monitored whatever the metadata\nprofile allows, unless `monitored` is `false`. MusicBrainz must credit\nthe artist with it (else `422`, nothing added).",
+            "description": "MusicBrainz release group (release-group MBID) the operator picked\namong the artist's releases: the only one monitored, whatever the\nmetadata profile allows, unless `monitored` is `false`. MusicBrainz must\ncredit the artist with it (else `422`), and another artist's album must\nnot hold it (else `409`); either way nothing is added.",
             "type": [
               "string",
               "null"
@@ -11982,7 +11982,7 @@
             "description": "Invalid id or placement"
           },
           "409": {
-            "description": "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"
+            "description": "Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added"
           },
           "422": {
             "description": "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"
@@ -12002,7 +12002,7 @@
             "api_key": []
           }
         ],
-        "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nalbums' tracklists and search it for missing on a task of its own, which the\nanswer does not wait for.",
+        "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nmonitored albums' tracklists and search it for missing on a task of its own,\nwhich the answer does not wait for.",
         "tags": [
           "artists"
         ]

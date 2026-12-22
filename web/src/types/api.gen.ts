@@ -335,8 +335,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-         *     albums' tracklists and search it for missing on a task of its own, which the
-         *     answer does not wait for.
+         *     monitored albums' tracklists and search it for missing on a task of its own,
+         *     which the answer does not wait for.
          */
         post: operations["add_artist"];
         delete?: never;
@@ -3133,14 +3133,15 @@ export interface components {
             /**
              * Format: int64
              * @description Metadata profile whose allowed release types drive which albums start
-             *     monitored.
+             *     monitored while no release group is picked.
              */
             metadata_profile_id: number;
             /**
              * @description Whether the artist starts monitored. Defaults to `true`. Top-level
              *     monitored is DERIVED from the albums (an artist is monitored iff any album
              *     is), so `false` here means monitor no album (children-all-unmonitored);
-             *     `true` lets the metadata profile's `allowed_release_types` decide per album.
+             *     `true` monitors the picked release group alone or, with none picked, lets
+             *     the metadata profile's `allowed_release_types` decide per album.
              */
             monitored?: boolean;
             /**
@@ -3150,9 +3151,10 @@ export interface components {
             quality_profile_id: number;
             /**
              * @description MusicBrainz release group (release-group MBID) the operator picked
-             *     among the artist's releases: it is monitored whatever the metadata
-             *     profile allows, unless `monitored` is `false`. MusicBrainz must credit
-             *     the artist with it (else `422`, nothing added).
+             *     among the artist's releases: the only one monitored, whatever the
+             *     metadata profile allows, unless `monitored` is `false`. MusicBrainz must
+             *     credit the artist with it (else `422`), and another artist's album must
+             *     not hold it (else `409`); either way nothing is added.
              */
             release_group_mb_id?: string | null;
             /**
@@ -9149,7 +9151,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Artist already tracked; add one of its albums with POST /api/artists/{id}/albums */
+            /** @description Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added */
             409: {
                 headers: {
                     [name: string]: unknown;
