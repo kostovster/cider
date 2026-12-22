@@ -5,7 +5,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { readyAnswering } from "@/test/server";
 
 // The palette chunk fails to load, as an old chunk name does once a deploy has replaced it.
-vi.mock("@/components/blocks/command-palette", () => {
+vi.mock("@/components/blocks/command-palette/palette", () => {
   throw new Error("Failed to fetch dynamically imported module");
 });
 

@@ -34,25 +34,35 @@ document.addEventListener("click", record, true);
  * A dialog's `onCloseAutoFocus`: unless the caller's own prevents it or something else has
  * the focus by then, it goes, without scrolling, to the control of this page used last that
  * is still on it, which is what opened the dialog; for an item of a menu, the button that
- * opened the menu.
+ * opened the menu. On a page opened from the dialog, and one where nothing was used yet, it
+ * goes to the page's title.
  */
 export function returningFocus(own?: (event: Event) => void): (event: Event) => void {
   return (event) => {
     own?.(event);
     const lost = document.activeElement === null || document.activeElement === document.body;
-    if (!event.defaultPrevented && lost && focusLastUsed()) {
+    if (!event.defaultPrevented && lost && [...usedHere(), pageTitle()].some(takesFocus)) {
       event.preventDefault();
     }
   };
 }
 
-function focusLastUsed(): boolean {
+function usedHere(): HTMLElement[] {
   const here = window.location.pathname;
+  if (uses.at(-1)?.path !== here) {
+    return [];
+  }
   return uses
-    .filter((use) => use.path === here && use.control.isConnected)
-    .reverse()
-    .some(({ control }) => {
-      control.focus({ preventScroll: true });
-      return document.activeElement === control;
-    });
+    .filter(({ control, path }) => path === here && control.isConnected)
+    .map(({ control }) => control)
+    .reverse();
+}
+
+function pageTitle(): HTMLElement | null {
+  return document.querySelector("h1");
+}
+
+function takesFocus(element: HTMLElement | null): boolean {
+  element?.focus({ preventScroll: true });
+  return element !== null && document.activeElement === element;
 }

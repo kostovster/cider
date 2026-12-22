@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode, type Ref } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { Ellipsis, type LucideIcon } from "lucide-react";
 
 import { useFocusOnClose } from "@/components/blocks/connection-editor";
@@ -59,7 +59,6 @@ interface ConnectionRowProps {
   readonly testPending: boolean;
   /** The menu's actions after Test: Disable or Enable, Delete. */
   readonly actions: readonly ResourceRowAction[];
-  readonly menuTriggerRef?: Ref<HTMLButtonElement>;
   /** Whether the row's Edit pane is open. */
   readonly open: boolean;
   /** Opens the row's Edit pane, or closes it while it is open. */
@@ -89,7 +88,6 @@ export function ConnectionRow({
   onTest,
   testPending,
   actions,
-  menuTriggerRef,
   open,
   onEdit,
   pane,
@@ -159,11 +157,7 @@ export function ConnectionRow({
                 {open ? "Close" : "Edit"}
               </Button>
               {open ? null : (
-                <ResourceRowMenu
-                  actions={[testItem, ...actions]}
-                  menuLabel={menuLabel}
-                  menuTriggerRef={menuTriggerRef}
-                />
+                <ResourceRowMenu actions={[testItem, ...actions]} menuLabel={menuLabel} />
               )}
             </>
           }
@@ -184,7 +178,6 @@ export function ConnectionRow({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
-                  ref={menuTriggerRef}
                   variant="ghost"
                   size="icon"
                   aria-label={menuLabel}
@@ -234,12 +227,7 @@ export function ConnectionRow({
         {...(open
           ? {
               actions: (
-                <ResourceRowMenu
-                  actions={actions}
-                  menuLabel={menuLabel}
-                  menuTriggerRef={menuTriggerRef}
-                  className="size-11"
-                />
+                <ResourceRowMenu actions={actions} menuLabel={menuLabel} className="size-11" />
               ),
             }
           : {})}

@@ -8,8 +8,6 @@
  * reports clean, so an editor that stays mounted while closed does not keep
  * the guard up.
  */
-import { useRef } from "react";
-
 import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import {
   useOptionalDirtyRegistration,
@@ -78,24 +76,5 @@ export function useGuardedClose({ isDirty, onClose, guardId, guardLabel }: Guard
       onInteractOutside: interceptWhileDirty,
     },
     discardDialog: dialog,
-  };
-}
-
-/** Return focus to a stable element after a dialog opened from a menu item (the item unmounts). */
-export function useReturnFocus<T extends HTMLElement>(): {
-  ref: React.RefObject<T | null>;
-  onCloseAutoFocus: (e: Event) => void;
-} {
-  const ref = useRef<T | null>(null);
-  return {
-    ref,
-    onCloseAutoFocus: (e) => {
-      const target = ref.current;
-      if (!target) {
-        return;
-      }
-      e.preventDefault();
-      target.focus();
-    },
   };
 }

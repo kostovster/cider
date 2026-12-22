@@ -79,14 +79,9 @@ function saveErrorText(error: Error | null): string | null {
 export interface ManualImportDialogProps {
   albumId: number;
   onClose: () => void;
-  onCloseAutoFocus?: (e: Event) => void;
 }
 
-export function ManualImportDialog({
-  albumId,
-  onClose,
-  onCloseAutoFocus,
-}: ManualImportDialogProps) {
+export function ManualImportDialog({ albumId, onClose }: ManualImportDialogProps) {
   const layout = useLayout();
   const content = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<number | null>(null);
@@ -113,7 +108,6 @@ export function ManualImportDialog({
             e.preventDefault();
             content.current?.focus();
           }}
-          onCloseAutoFocus={onCloseAutoFocus}
         >
           {picked === null ? (
             <DownloadStep

@@ -163,7 +163,6 @@ function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          ref={studioAlbums.menuRef}
           variant="outline"
           size="icon"
           className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
