@@ -315,8 +315,9 @@ mod test {
         let id = job.client_row(&storage, "SABnzbd").await;
         seed_open_grab(&storage, id).await;
         let finished = stored_client(&storage, id).await;
+        let clients: [&dyn DownloadClient; 2] = [&running, finished.as_ref()];
         let mut answers = Vec::new();
-        for client in [&running as &dyn DownloadClient, finished.as_ref()] {
+        for client in clients {
             let handle = DownloadHandle {
                 client_id: client.id(),
                 external_id: JOB.to_owned(),

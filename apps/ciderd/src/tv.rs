@@ -267,39 +267,9 @@ async fn import_completed_with_client(
                     .extend(imported_series_tvdbs(&collaborators.storage, &landed_series).await);
                 changed.extend(landed_series);
             }
-            // A series grab's download holding no video file never will: the
-            // release is at fault. An untargeted one may be another loop's.
-            Err(ImportError::NoMediaFile { save_path }) => {
-                if let Some(claimed) = claimed.as_deref() {
-                    retire_unusable(
-                        &collaborators.storage,
-                        &claimed.record,
-                        UnusableContent::NoVideoFile,
-                        &external_id,
-                        now,
-                    )
-                    .await;
-                } else {
-                    tracing::debug!(
-                        external_id = %external_id,
-                        save_path = %save_path,
-                        "tv import loop skipped a download with no video file",
-                    );
-                }
-            }
-            Err(err @ (ImportError::GrabEnded { .. } | ImportError::SeriesNotFound { .. })) => {
-                tracing::debug!(
-                    external_id = %external_id,
-                    error = %err,
-                    "tv import loop skipped a completed download nothing waits for any more",
-                );
-            }
             Err(err) => {
-                tracing::warn!(
-                    external_id = %external_id,
-                    error = %err,
-                    "tv import loop could not import a completed download",
-                );
+                let storage = &collaborators.storage;
+                handle_failed_import(storage, claimed.as_deref(), &external_id, err, now).await;
             }
         }
     }
@@ -314,6 +284,44 @@ async fn import_completed_with_client(
         .await;
     }
     Ok(changed)
+}
+
+async fn handle_failed_import(
+    storage: &Storage,
+    claimed: Option<&ClaimedSeriesGrab>,
+    external_id: &str,
+    err: ImportError,
+    now: Timestamp,
+) {
+    match (err, claimed) {
+        // A series grab's download holding no video file never will: the
+        // release is at fault. An untargeted one may be another loop's.
+        (ImportError::NoMediaFile { .. }, Some(claimed)) => {
+            let content = UnusableContent::NoVideoFile;
+            retire_unusable(storage, &claimed.record, content, external_id, now).await;
+        }
+        (ImportError::NoMediaFile { save_path }, None) => {
+            tracing::debug!(
+                external_id = %external_id,
+                save_path = %save_path,
+                "tv import loop skipped a download with no video file",
+            );
+        }
+        (err @ (ImportError::GrabEnded { .. } | ImportError::SeriesNotFound { .. }), _) => {
+            tracing::debug!(
+                external_id = %external_id,
+                error = %err,
+                "tv import loop skipped a completed download nothing waits for any more",
+            );
+        }
+        (err, _) => {
+            tracing::warn!(
+                external_id = %external_id,
+                error = %err,
+                "tv import loop could not import a completed download",
+            );
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
