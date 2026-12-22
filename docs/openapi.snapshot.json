@@ -17314,10 +17314,10 @@
             "description": "No active request session"
           },
           "403": {
-            "description": "Not the caller's request, or CSRF check failed"
+            "description": "CSRF check failed"
           },
           "404": {
-            "description": "No such request"
+            "description": "The caller has no such request"
           },
           "409": {
             "description": "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed"

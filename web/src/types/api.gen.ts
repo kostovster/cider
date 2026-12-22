@@ -13496,14 +13496,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not the caller's request, or CSRF check failed */
+            /** @description CSRF check failed */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description No such request */
+            /** @description The caller has no such request */
             404: {
                 headers: {
                     [name: string]: unknown;

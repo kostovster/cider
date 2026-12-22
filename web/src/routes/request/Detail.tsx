@@ -244,6 +244,7 @@ function useAsk<Body>(create: UseMutationResult<RequestView, unknown, Body>, onA
       }
     }
   };
+  // Fire-and-forget is safe: ask reports every failure but a refusal, which the page shows.
   return { failure, pending: create.isPending, ask: (body: Body) => void ask(body) };
 }
 

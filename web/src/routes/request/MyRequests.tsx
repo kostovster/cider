@@ -60,6 +60,7 @@ function CancelButton({ request, onFailure }: RowActionProps) {
     <Button
       variant="outline"
       className={ROW_BUTTON}
+      // Fire-and-forget is safe: handleCancel reports every failure.
       onClick={() => void handleCancel()}
       disabled={cancel.isPending}
     >
@@ -87,6 +88,7 @@ function AskAgainButton({ request, onFailure }: RowActionProps) {
     <Button
       variant="outline"
       className={ROW_BUTTON}
+      // Fire-and-forget is safe: handleAskAgain reports every failure but a refusal, which the row shows.
       onClick={() => void handleAskAgain()}
       disabled={ask.isPending}
     >

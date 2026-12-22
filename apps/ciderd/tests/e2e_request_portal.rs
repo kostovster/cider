@@ -1,8 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-// `pub`: this binary uses only part of the module, and a private module's unused items fail the build as dead code.
+// `pub`: this binary uses only part of them, and a private module's unused items fail the build as dead code.
 pub mod boot_inputs;
-// `pub`: as above.
 pub mod daemon;
 
 use std::collections::BTreeSet;
@@ -14,7 +13,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use reqwest::header::{COOKIE, SET_COOKIE};
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use cider_common::auth::password::hash_password;
@@ -184,13 +183,24 @@ async fn downloading_qbittorrent() -> MockServer {
         .respond_with(ResponseTemplate::new(200).set_body_string("2.11.2"))
         .mount(&server)
         .await;
-    for (route, listed_after) in [
-        ("/api/v2/torrents/add", true),
-        (TORRENTS_DELETE_PATH, false),
+    let hashes = format!("hashes={QBIT_INFO_HASH}");
+    for (route, fields, listed_after) in [
+        (
+            "/api/v2/torrents/add",
+            ["name=\"urls\"", QBIT_INFO_HASH],
+            true,
+        ),
+        (
+            TORRENTS_DELETE_PATH,
+            [hashes.as_str(), "deleteFiles=true"],
+            false,
+        ),
     ] {
         let listed = Arc::clone(&listed);
         Mock::given(method("POST"))
             .and(path(route))
+            .and(body_string_contains(fields[0]))
+            .and(body_string_contains(fields[1]))
             .respond_with(move |_request: &Request| {
                 listed.store(listed_after, Ordering::SeqCst);
                 ResponseTemplate::new(200).set_body_string("Ok.")

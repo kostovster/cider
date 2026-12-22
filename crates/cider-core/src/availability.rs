@@ -47,7 +47,7 @@ impl ReleaseDates {
     #[must_use]
     pub fn next_after(self, now: Timestamp) -> Option<ReleaseDate> {
         self.days()
-            .filter(|day| day.at > now)
+            .filter(|day| now < day.at)
             .min_by_key(|day| day.at)
     }
 

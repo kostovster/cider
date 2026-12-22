@@ -77,6 +77,7 @@ export function PosterFrame({
   downloadProgress: number | null | undefined;
   to: string;
 }) {
+  const kindAndYear = year == null ? KIND_LABEL[kind] : `${KIND_LABEL[kind]} · ${year}`;
   return (
     <Link
       to={to}
@@ -94,9 +95,7 @@ export function PosterFrame({
       <span className="mt-2 block truncate text-small font-medium lg:text-body" title={title}>
         {title}
       </span>
-      <span className="mt-0.5 block text-caption text-muted-foreground">
-        {[KIND_LABEL[kind], ...(year == null ? [] : [String(year)])].join(" · ")}
-      </span>
+      <span className="mt-0.5 block text-caption text-muted-foreground">{kindAndYear}</span>
       {status ? (
         <>
           <StatusChip

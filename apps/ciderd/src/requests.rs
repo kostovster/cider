@@ -701,6 +701,7 @@ mod tests {
         TvdbId,
     };
     use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
+    use cider_import::AdoptionLock;
     use cider_requests::{
         Approver, ImportedTarget, LibraryError, RequestError, RequestLibrary, TitleHold,
     };
@@ -889,7 +890,7 @@ mod tests {
         storage.close().await;
     }
 
-    async fn adoptions_are_taken(adoptions: &cider_import::AdoptionLock) -> bool {
+    async fn adoptions_are_taken(adoptions: &AdoptionLock) -> bool {
         tokio::time::timeout(Duration::ZERO, adoptions.turn())
             .await
             .is_err()
