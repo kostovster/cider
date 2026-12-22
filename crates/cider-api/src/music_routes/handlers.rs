@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile, MonitoredChild,
+    Album, Artist, GrabTargetKind, LibraryState, MbId, MediaType, MetadataProfile, MonitoredChild,
     ReleaseType,
 };
 use cider_search::ReleaseSearchView;
@@ -20,6 +20,7 @@ use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
 use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
@@ -242,6 +243,7 @@ pub(crate) async fn artist_views(
 )]
 pub async fn lookup_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<ArtistLookupParams>,
 ) -> Result<Json<Vec<ArtistCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -249,10 +251,18 @@ pub async fn lookup_artists(
         .lookup(&params.query)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<&MbId> = candidates
+        .iter()
+        .map(|candidate| &candidate.mb_id)
+        .collect();
+    let held = library_ref::artists(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(ArtistCandidateView::from)
+            .map(|candidate| {
+                let library = held.get(&candidate.mb_id).copied();
+                ArtistCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }
@@ -274,6 +284,7 @@ pub async fn lookup_artists(
 )]
 pub async fn lookup_albums(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<AlbumLookupParams>,
 ) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -281,10 +292,12 @@ pub async fn lookup_albums(
         .lookup_albums(&params.query)
         .await
         .map_err(map_import_error)?;
+    let standings = library_ref::albums(&storage, &candidates).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(AlbumCandidateView::from)
+            .zip(standings)
+            .map(|(candidate, standing)| AlbumCandidateView::new(candidate, standing))
             .collect(),
     ))
 }

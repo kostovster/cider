@@ -85,7 +85,7 @@ describe("AddTitleModalHost", () => {
     act(() => {
       useUiStore.getState().openAddPick({
         kind: "series",
-        candidate: { title: "Odyssey 5", tmdb_id: 4_589, year: 2002 },
+        candidate: { title: "Odyssey 5", tmdb_id: 4_589, year: 2002, library: null },
       });
     });
 

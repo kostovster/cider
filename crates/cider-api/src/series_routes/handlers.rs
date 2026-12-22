@@ -14,7 +14,8 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    GrabTargetKind, LibraryState, MediaType, MonitoredChild, SeasonAirDates, episode_state, rollup,
+    GrabTargetKind, LibraryState, MediaType, MonitoredChild, SeasonAirDates, TmdbId, episode_state,
+    rollup,
 };
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
@@ -26,6 +27,7 @@ use crate::calendar_routes::view::CalendarItemView;
 use crate::config_routes::time::{self, parse_rfc3339};
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{
     LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
 };
@@ -206,6 +208,7 @@ pub(crate) async fn series_views(
 )]
 pub async fn lookup_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<SeriesLookupParams>,
 ) -> Result<Json<Vec<SeriesCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -214,10 +217,18 @@ pub async fn lookup_series(
         .lookup(&params.query, params.year)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<TmdbId> = candidates
+        .iter()
+        .filter_map(|candidate| candidate.tmdb_id)
+        .collect();
+    let held = library_ref::series(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(SeriesCandidateView::from)
+            .map(|candidate| {
+                let library = candidate.tmdb_id.and_then(|id| held.get(&id).copied());
+                SeriesCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }

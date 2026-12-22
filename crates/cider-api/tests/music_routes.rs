@@ -256,6 +256,195 @@ async fn album_lookup_returns_candidates_with_artist_credit_and_cover_art() {
 }
 
 #[tokio::test]
+async fn a_lookup_names_the_artist_the_library_has() {
+    let candidates = [mb_id(), mbid(OTHER_ARTIST_MB)]
+        .map(|mb_id| ArtistMetadataSearchResult {
+            mb_id,
+            name: "Pink Floyd".to_owned(),
+            sort_name: None,
+            disambiguation: None,
+            country: None,
+        })
+        .to_vec();
+    let h = harness(Arc::new(
+        FakeArtistLibrary::default().seed_candidates(candidates),
+    ))
+    .await;
+    let artist_id = seed_two_album_library(&h.storage).await;
+
+    let (_, body) = h.send("GET", "/api/artists/lookup?query=floyd", None).await;
+
+    assert_eq!(
+        (json!({ "id": artist_id, "held": true }), Value::Null),
+        (body[0]["library"].clone(), body[1]["library"].clone()),
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn an_album_only_listed_is_not_named() {
+    let released = |mb: &str| AlbumMetadataSearchResult {
+        mb_id: mbid(mb),
+        title: "Animals".to_owned(),
+        release_type: ReleaseType::Album,
+        year: None,
+        credit: None,
+    };
+    let library = FakeArtistLibrary::default().seed_album_candidates(vec![
+        released(MONITORED_MB),
+        released(LISTED_MB),
+        released(UNKNOWN_MB),
+    ]);
+    let h = harness(Arc::new(library)).await;
+    let artist_id = seed_music_artist(&h.storage).await;
+    let monitored = seed_album(&h.storage, artist_id, MONITORED_MB, true).await;
+    let listed = seed_album(&h.storage, artist_id, LISTED_MB, false).await;
+    let lookup = async || {
+        let (_, body) = h
+            .send("GET", "/api/albums/lookup?query=animals", None)
+            .await;
+        [0, 1, 2].map(|row: usize| body[row]["library"].clone())
+    };
+
+    let before = lookup().await;
+    seed_track_with_file(&h.storage, listed).await;
+
+    assert_eq!(
+        (
+            [
+                json!({ "id": monitored, "held": false }),
+                Value::Null,
+                Value::Null,
+            ],
+            [
+                json!({ "id": monitored, "held": false }),
+                json!({ "id": listed, "held": true }),
+                Value::Null,
+            ],
+        ),
+        (before, lookup().await),
+        "an unmonitored album is named once something of it is on disk",
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn an_album_candidate_names_the_librarys_artist() {
+    let credited = |mb: &str, artists: &[&str]| AlbumMetadataSearchResult {
+        mb_id: mbid(mb),
+        title: "Animals".to_owned(),
+        release_type: ReleaseType::Album,
+        year: None,
+        credit: AlbumCredit::new(
+            "Several".to_owned(),
+            artists
+                .iter()
+                .map(|artist| CreditedArtist {
+                    mb_id: mbid(artist),
+                    name: "One of them".to_owned(),
+                })
+                .collect(),
+        ),
+    };
+    let floyd = mb_id();
+    let library = FakeArtistLibrary::default().seed_album_candidates(vec![
+        credited(UNKNOWN_MB, &[UNKNOWN_ARTIST_MB, floyd.as_str()]),
+        credited(LISTED_MB, &[OTHER_ARTIST_MB, floyd.as_str()]),
+        credited(MONITORED_MB, &[UNKNOWN_ARTIST_MB]),
+    ]);
+    let h = harness(Arc::new(library)).await;
+    let floyd = seed_music_artist(&h.storage).await;
+    let placed = h
+        .storage
+        .artists()
+        .by_id(floyd)
+        .await
+        .expect("a read")
+        .expect("the artist");
+    h.storage
+        .artists()
+        .create(&cider_storage::NewArtist {
+            mb_id: Some(mbid(OTHER_ARTIST_MB)),
+            name: "Radiohead".to_owned(),
+            sort_name: "Radiohead".to_owned(),
+            country: None,
+            genres: Vec::new(),
+            metadata_profile_id: placed.metadata_profile_id,
+            quality_profile_id: placed.quality_profile_id,
+            root_folder_id: placed.root_folder_id,
+            path: None,
+            added_at: at(1),
+        })
+        .await
+        .expect("another artist");
+    seed_album(&h.storage, floyd, LISTED_MB, false).await;
+
+    let (_, body) = h
+        .send("GET", "/api/albums/lookup?query=animals", None)
+        .await;
+
+    assert_eq!(
+        [json!(floyd), json!(floyd), Value::Null],
+        [0, 1, 2].map(|row: usize| body[row]["artist_id"].clone()),
+        "a later credit counts, and the artist that has the album goes before an earlier credit",
+    );
+    h.close().await;
+}
+
+const OTHER_ARTIST_MB: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
+const UNKNOWN_ARTIST_MB: &str = "a74b1b7f-71a5-4011-9441-000000000001";
+const MONITORED_MB: &str = "b1392450-e666-3926-a536-000000000001";
+const LISTED_MB: &str = "b1392450-e666-3926-a536-000000000002";
+const UNKNOWN_MB: &str = "b1392450-e666-3926-a536-000000000003";
+
+fn mbid(id: &str) -> MbId {
+    MbId::try_from(id).expect("mbid")
+}
+
+async fn seed_album(storage: &Storage, artist_id: i64, mb: &str, monitored: bool) -> i64 {
+    storage
+        .albums()
+        .create(&NewAlbum {
+            artist_id,
+            mb_id: Some(mbid(mb)),
+            title: "Animals".to_owned(),
+            release_type: ReleaseType::Album,
+            released_at: None,
+            monitored,
+        })
+        .await
+        .expect("an album")
+        .id
+}
+
+async fn seed_track_with_file(storage: &Storage, album_id: i64) {
+    let track = storage
+        .tracks()
+        .create(&NewTrack {
+            album_id,
+            mb_id: None,
+            disc_number: 1,
+            track_number: 1,
+            title: "Dogs".to_owned(),
+            duration_ms: None,
+        })
+        .await
+        .expect("a track");
+    storage
+        .track_files()
+        .insert(&cider_storage::test_util::track_file(
+            track.id,
+            format!("/music/{}.flac", track.id),
+            1_024,
+            None,
+            None,
+            at(2),
+        ))
+        .await
+        .expect("a track file");
+}
+
+#[tokio::test]
 async fn get_artist_returns_detail_with_discography_and_history() {
     let detail = ArtistDetail {
         artist: artist(1),

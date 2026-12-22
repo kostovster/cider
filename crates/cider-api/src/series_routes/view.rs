@@ -20,6 +20,7 @@ use cider_core::{
 };
 use cider_storage::{EpisodeWithFile, NextAiring, OwnedFiles, RemovedAfterWatching};
 
+use crate::library_ref::LibraryRefView;
 use crate::library_state::LibraryStateView;
 use crate::series_routes::port::{CalendarEntry, SeasonWithCounts, SeriesDetail, SeriesRefresh};
 
@@ -622,10 +623,13 @@ pub struct SeriesCandidateView {
     pub imdb_id: Option<String>,
     /// Poster artwork URL, when present.
     pub poster_url: Option<String>,
+    /// The library's series of this TMDB id; `null` when it has none.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
 }
 
-impl From<SeriesCandidate> for SeriesCandidateView {
-    fn from(candidate: SeriesCandidate) -> Self {
+impl SeriesCandidateView {
+    pub(crate) fn new(candidate: SeriesCandidate, library: Option<LibraryRefView>) -> Self {
         Self {
             title: candidate.title,
             original_title: candidate.original_title,
@@ -634,6 +638,7 @@ impl From<SeriesCandidate> for SeriesCandidateView {
             tmdb_id: candidate.tmdb_id.map(cider_core::TmdbId::get),
             imdb_id: candidate.imdb_id.map(|id| id.as_str().to_owned()),
             poster_url: candidate.poster_url.map(|u| u.to_string()),
+            library,
         }
     }
 }

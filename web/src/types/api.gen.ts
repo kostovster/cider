@@ -3323,12 +3323,20 @@ export interface components {
          *     is shown but cannot be added.
          */
         AlbumCandidateView: {
+            /**
+             * Format: int64
+             * @description The library's artist to add the album to: the one that has the album
+             *     already, else the first credited artist the library has; `null` when it
+             *     has none.
+             */
+            artist_id: number | null;
             /** @description MusicBrainz id of the first credited artist (the add key), when present. */
             artist_mb_id?: string | null;
             /** @description Display name of the first credited artist, when present. */
             artist_name?: string | null;
             /** @description Cover Art Archive front-cover URL, derived from `mb_id`. */
             cover_art_url: string;
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description MusicBrainz release-group id. */
             mb_id: string;
             /**
@@ -3566,6 +3574,7 @@ export interface components {
             country?: string | null;
             /** @description Disambiguation comment, when present. */
             disambiguation?: string | null;
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description MusicBrainz id (the add key). */
             mb_id: string;
             /** @description Display name. */
@@ -5142,6 +5151,16 @@ export interface components {
          * @enum {string}
          */
         LibraryMediaView: "movies" | "tv" | "music";
+        /** @description The title of the library a provider's candidate stands for. */
+        LibraryRefView: {
+            /** @description Whether something of it is on disk, as its list counts it. */
+            held: boolean;
+            /**
+             * Format: int64
+             * @description Its id in the library.
+             */
+            id: number;
+        };
         /**
          * @description The unified per-title library state on the wire.
          *
@@ -5514,6 +5533,7 @@ export interface components {
         };
         /** @description Read view of a metadata search candidate. */
         MovieCandidateView: {
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description Short synopsis, when present. */
             overview?: string | null;
             /** @description Poster artwork URL, when present. */
@@ -7213,6 +7233,7 @@ export interface components {
         SeriesCandidateView: {
             /** @description IMDb identifier, when linked. */
             imdb_id?: string | null;
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description Original-language title, when it differs. */
             original_title?: string | null;
             /** @description Short synopsis, when present. */

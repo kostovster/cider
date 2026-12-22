@@ -17,6 +17,7 @@ pub mod folder;
 pub mod fs_routes;
 pub mod grab;
 mod home_routes;
+mod library_ref;
 mod library_search_routes;
 pub mod library_state;
 pub mod me_routes;

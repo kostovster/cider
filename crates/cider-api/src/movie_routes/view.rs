@@ -10,6 +10,7 @@ use cider_storage::{StoredSearchOutcome, TrackedMovie};
 
 use crate::acquisition_routes::movie::MovieSchedule;
 use crate::acquisition_routes::view::{LastSearchOutcomeView, ReleaseGateView, SearchTierView};
+use crate::library_ref::LibraryRefView;
 use crate::library_state::LibraryStateView;
 
 /// Read view of a tracked movie.
@@ -247,16 +248,20 @@ pub struct MovieCandidateView {
     pub overview: Option<String>,
     /// Poster artwork URL, when present.
     pub poster_url: Option<String>,
+    /// The library's movie of this TMDB id; `null` when it has none.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
 }
 
-impl From<MovieCandidate> for MovieCandidateView {
-    fn from(candidate: MovieCandidate) -> Self {
+impl MovieCandidateView {
+    pub(crate) fn new(candidate: MovieCandidate, library: Option<LibraryRefView>) -> Self {
         Self {
             tmdb_id: candidate.tmdb_id.get(),
             title: candidate.title,
             year: candidate.year,
             overview: candidate.overview,
             poster_url: candidate.poster_url.map(|u| u.to_string()),
+            library,
         }
     }
 }

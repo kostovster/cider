@@ -2235,14 +2235,15 @@ export function makeOdysseyCandidates(): {
   movies: MovieCandidateView[];
   series: SeriesCandidateView[];
 } {
+  const { id, tmdb_id } = makeOdysseyMovie();
   return {
     movies: [
-      { title: "2001: A Space Odyssey", tmdb_id: 62, year: 1968, poster_url: null },
-      { title: "The Odyssey", tmdb_id: 1_084_242, year: 2026, poster_url: null },
+      { title: "2001: A Space Odyssey", tmdb_id: 62, year: 1968, poster_url: null, library: null },
+      { title: "The Odyssey", tmdb_id, year: 2026, poster_url: null, library: { id, held: true } },
     ],
     series: [
-      { title: "The Odyssey", tmdb_id: 8_312, year: 1997, poster_url: null },
-      { title: "Odyssey 5", tmdb_id: 4_589, year: 2002, poster_url: null },
+      { title: "The Odyssey", tmdb_id: 8_312, year: 1997, poster_url: null, library: null },
+      { title: "Odyssey 5", tmdb_id: 4_589, year: 2002, poster_url: null, library: null },
     ],
   };
 }

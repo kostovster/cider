@@ -22,6 +22,7 @@ use crate::acquisition_routes::movie as acquisition;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{LibraryStateView, downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
 use crate::movie_routes::port::MovieLibrary;
@@ -195,6 +196,7 @@ async fn tracked_view(
 )]
 pub async fn lookup_movies(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<LookupParams>,
 ) -> Result<Json<Vec<MovieCandidateView>>, CiderError> {
     let library = require(library)?;
@@ -203,10 +205,18 @@ pub async fn lookup_movies(
         .lookup(&params.query, params.year)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<TmdbId> = candidates
+        .iter()
+        .map(|candidate| candidate.tmdb_id)
+        .collect();
+    let held = library_ref::movies(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(MovieCandidateView::from)
+            .map(|candidate| {
+                let library = held.get(&candidate.tmdb_id).copied();
+                MovieCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }
