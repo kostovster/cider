@@ -183,13 +183,15 @@ impl<'a> CleanupRunRepo<'a> {
     /// Append a run report, then prune to the newest [`Self::KEEP`] rows.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
+    /// Returns [`StorageError::Query`] on a query failure; the run is then not
+    /// recorded.
     pub async fn record(&self, run: &NewCleanupRun) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
         sqlx::query("INSERT INTO cleanup_runs (ran_at, mode, report) VALUES (?1, ?2, ?3)")
             .bind(run.ran_at)
             .bind(&run.mode)
             .bind(&run.report)
-            .execute(self.pool.write())
+            .execute(&mut *tx)
             .await?;
         sqlx::query(
             "DELETE FROM cleanup_runs
@@ -198,9 +200,9 @@ impl<'a> CleanupRunRepo<'a> {
              )",
         )
         .bind(Self::KEEP)
-        .execute(self.pool.write())
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        tx.commit().await.map_err(StorageError::from)
     }
 
     /// The newest `limit` run reports, most recent first.
@@ -417,6 +419,37 @@ mod tests {
         assert_eq!(1_005, recent[19].ran_at, "oldest kept is the 6th insert");
         let limited = runs.recent(3).await.expect("recent limited");
         assert_eq!(3, limited.len());
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_record_fails_is_not_among_the_runs() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let runs = storage.cleanup_runs();
+        let run = |ran_at| NewCleanupRun {
+            ran_at,
+            mode: "report".to_owned(),
+            report: "{}".to_owned(),
+        };
+        for ran_at in 1..=20 {
+            runs.record(&run(ran_at)).await.expect("record");
+        }
+        sqlx::query(
+            "CREATE TRIGGER refuse_prune BEFORE DELETE ON cleanup_runs
+             BEGIN SELECT RAISE(ABORT, 'prune refused'); END",
+        )
+        .execute(storage.pool().write())
+        .await
+        .expect("fail every later prune");
+
+        let recorded = runs.record(&run(21)).await;
+
+        let newest = runs.recent(1).await.expect("recent")[0].ran_at;
+        assert_eq!(
+            (true, 20),
+            (recorded.is_err(), newest),
+            "a record that fails leaves nothing behind",
+        );
         storage.close().await;
     }
 }
