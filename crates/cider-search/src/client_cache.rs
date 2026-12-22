@@ -1,17 +1,8 @@
-//! App-scoped cache of live adapter instances.
+//! App-scoped cache of live adapter instances, one per stored row id, built
+//! anew when the caller's `hash` of its configuration changes.
 //!
-//! The key is the stored row id; validity is a caller-supplied `hash` of the
-//! config fields that define the adapter's identity. A repeated `(id, hash)` returns the cached `Arc`; a
-//! changed `hash` rebuilds and replaces the entry, dropping the cache's clone of
-//! the old `Arc` so its `Drop` runs once the last in-flight caller releases it.
-//!
-//! Nothing evicts an entry for its age or its row's delete: it is replaced when
-//! the same row id is rebuilt under a new key, and a download client also goes
-//! when a Test was let in. So the keyspace is bounded by the number of distinct
-//! row ids **dialled since boot**, not by the number of currently-configured
-//! rows. Deleting a client or indexer does not drop its entry, so a
-//! delete-and-recreate cycle pins the old adapter (and its idle keep-alive
-//! connections) for the process lifetime.
+//! An entry outlives its deleted row, with its idle connections, for the life
+//! of the process.
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
