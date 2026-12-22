@@ -278,7 +278,7 @@ export interface MoviePageMockup {
 
 const FLUX = "Wildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX";
 const ETHEL = "Wildwood 2026 1080p WEB h264-ETHEL";
-const STALLED = "Stalled: no progress for 6 hours";
+const STALLED = "stalled: no download progress within the stall TTL";
 
 // R2-02 desktop at `now`: Wildwood, searched today at 10:12 with both releases it found blocklisted, next search 14:12, eight history events.
 export function makeWildwoodMockup(now: Date): MoviePageMockup {
@@ -311,7 +311,7 @@ export function makeWildwoodMockup(now: Date): MoviePageMockup {
     id,
     release_id: `rid-${id}`,
     release_title: release,
-    reason: "failed twice, stalled both times",
+    reason: STALLED,
     indexer: "The Pirate Bay",
     blocklisted_at: Math.floor(Date.parse(dayFrom(now, -10)) / 1000) - id,
   });
