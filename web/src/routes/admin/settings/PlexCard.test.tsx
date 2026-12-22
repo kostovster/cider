@@ -584,6 +584,35 @@ describe("PlexCard", () => {
     expect(screen.queryByRole("button", { name: "Allow home network" })).toBeNull();
   });
 
+  it("a save refused for the home network is saved once it is allowed", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const calls = serve({ settings: UNSET });
+    const home = serveHomeSwitch();
+    server.use(
+      http.put("/api/plex-settings", async ({ request }) => {
+        const body = (await request.json()) as Body;
+        return home.answer(() => {
+          calls.puts.push(body);
+          return HttpResponse.json(PLEX_MOCKUP);
+        });
+      }),
+    );
+    renderCard();
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Server" }),
+      "http://192.168.1.20:32400",
+    );
+    await user.click(screen.getByRole("button", { name: "Save and restart" }));
+    await user.click(await screen.findByRole("button", { name: "Allow home network" }));
+
+    expect(await screen.findByText("cider is back")).toBeInTheDocument();
+    expect(calls.puts).toHaveLength(1);
+    expect(calls.puts[0]).toMatchObject({ url: "http://192.168.1.20:32400" });
+    expect(screen.queryByRole("button", { name: "Allow home network" })).toBeNull();
+  });
+
   it("says a failed load failed, and Retry loads the form", async () => {
     const user = userEvent.setup();
     let fail = true;
