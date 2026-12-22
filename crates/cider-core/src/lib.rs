@@ -73,7 +73,7 @@ pub use library_state::{
 pub use media_type::MediaType;
 pub use metadata::{MovieCandidate, MovieDetail};
 pub use metadata_profile::{MetadataProfile, MetadataProfileKind};
-pub use movie::{Movie, MovieFile, MovieHistory, MovieHistoryKind, RootFolder};
+pub use movie::{Movie, MovieFile, MovieHistory, MovieHistoryKind, RootFolder, RootFolderKey};
 pub use music::{
     Album, AlbumEdition, Artist, EditionExtra, ReleaseType, Track, TrackFile, TrackHistory,
     TrackHistoryKind, VARIOUS_ARTISTS_MBID, release_group_cover_art_url,

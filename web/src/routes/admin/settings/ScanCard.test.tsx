@@ -67,6 +67,90 @@ describe("ScanCard from lg", () => {
     expect(within(group()).queryByText("Adopted")).toBeNull();
   });
 
+  it.each([
+    [["/mnt/media/movies"], "/mnt/media/movies was not found, so it was not scanned."],
+    [
+      ["/mnt/media/movies", "/mnt/media/tv"],
+      "/mnt/media/movies and /mnt/media/tv were not found, so they were not scanned.",
+    ],
+  ])("says in red that a finished scan did not find %j", async (paths, reason) => {
+    const found = makeLibraryScanRunning(NOW).roots[2];
+    if (found === undefined) {
+      throw new Error("the running scan has a music root");
+    }
+    serve({
+      scan: {
+        ...makeLastScan(),
+        roots: [
+          { ...found, walk: { phase: "finished" } },
+          ...paths.map((path) => ({
+            path,
+            media_type: "movies" as const,
+            walk: { phase: "not_found" as const },
+            done: 0,
+            total: 0,
+          })),
+        ],
+      },
+    });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText(reason)).toHaveClass("text-status-failed");
+    expect(within(group()).getByText("Folder not found")).toBeInTheDocument();
+    expect(within(group()).queryByText("Completed")).toBeNull();
+  });
+
+  it.each([
+    ["not_found", "Not found, skipped"],
+    ["no_access", "No access, skipped"],
+  ] as const)(
+    "marks a folder the running scan passed over as %s, with no bar and no count",
+    async (phase, word) => {
+      const running = makeLibraryScanRunning(NOW);
+      serve({
+        scan: {
+          ...running,
+          roots: [
+            {
+              path: "/mnt/media/movies",
+              media_type: "movies",
+              walk: { phase },
+              done: 0,
+              total: null,
+            },
+          ],
+        },
+      });
+      renderWithProviders(<ScanCard />);
+
+      expect(await screen.findByText(word)).toBeInTheDocument();
+      expect(within(group()).queryByRole("progressbar")).toBeNull();
+      expect(within(group()).queryByText("0 so far")).toBeNull();
+    },
+  );
+
+  it("keeps the bar and count of a folder that disappeared partway", async () => {
+    serve({
+      scan: {
+        ...makeLibraryScanRunning(NOW),
+        roots: [
+          {
+            path: "/mnt/media/movies",
+            media_type: "movies",
+            walk: { phase: "not_found" },
+            done: 120,
+            total: 340,
+          },
+        ],
+      },
+    });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText("Disappeared during the scan")).toBeInTheDocument();
+    expect(within(group()).getByText("120 of 340")).toBeInTheDocument();
+    expect(within(group()).getByRole("progressbar")).toBeInTheDocument();
+  });
+
   it("names the first folders that wait for review and leads to them through the one primary", async () => {
     serve();
     renderWithProviders(<ScanCard />);

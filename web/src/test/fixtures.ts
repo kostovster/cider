@@ -124,6 +124,7 @@ export const EMPTY_ROOT_FOLDER = {
   title_count: 0,
   size_bytes: 0,
   free_bytes: null,
+  state: "ready" as const,
   hardlink: [],
   hardlink_checked_at: null,
 };
@@ -1293,6 +1294,7 @@ const TERABYTE = 1_000_000_000_000;
 export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   return {
     attention: {
+      root_folders_unusable: [],
       source_sitting_out: [],
       review_pending: null,
       scan_waiting: null,
@@ -1315,8 +1317,9 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   };
 }
 
-// Every condition but the scan at once: four Needs you rows and three Library lines.
+// Every condition but the scan and a lost root folder at once: four Needs you rows and three Library lines.
 export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
+  root_folders_unusable: [],
   source_sitting_out: [
     {
       indexer_id: 4,

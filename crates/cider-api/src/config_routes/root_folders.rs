@@ -3,28 +3,82 @@
 //! `media_type` crosses the wire as a [`LibraryMediaView`] (`movies` / `tv` /
 //! `music`); a create body naming any other value fails its decoding (a `400`).
 
+use std::path;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
-use cider_core::RootFolder;
+use cider_core::{MediaType, RootFolder};
+use cider_storage::repo::root_folder;
 use cider_storage::{NewRootFolder, RootFolderDeletion, RootFolderStats, RootFolderUse, Storage};
 use jiff::Timestamp;
+use rustix::fs::Dev;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
+use crate::folder::{self, FolderAccess, FolderJudge};
 use crate::ws::{EventHub, HardlinkCheck, HardlinkRound, HardlinkVerdict, LibraryMediaView};
 
-// Existence / writability are deliberately not checked: the path may be a container-only mount that is legitimately absent from the host running a dev build.
 fn validate_root_folder_path(path: &str) -> Result<(), CiderError> {
-    if std::path::Path::new(path).is_absolute() {
+    if path::Path::new(path).is_absolute() {
         return Ok(());
     }
     Err(CiderError::BadRequest(format!(
         "root folder path must be absolute, got {path:?}"
     )))
+}
+
+/// What cider can do with a library folder.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RootFolderStateView {
+    /// It is a folder cider can list and write to.
+    Ready,
+    /// No folder is at the path, or an empty one where the library records files.
+    Missing,
+    /// A folder is there, but cider may not list it, enter it or write to it.
+    Refused,
+}
+
+impl From<FolderAccess> for RootFolderStateView {
+    fn from(access: FolderAccess) -> Self {
+        match access {
+            FolderAccess::Ready => Self::Ready,
+            FolderAccess::Missing => Self::Missing,
+            FolderAccess::ReadOnly | FolderAccess::Closed => Self::Refused,
+        }
+    }
+}
+
+impl RootFolderStateView {
+    fn refusal(self, path: &str) -> Option<String> {
+        match self {
+            Self::Ready => None,
+            Self::Missing => Some(format!("cider can't find the folder {path}.")),
+            Self::Refused => Some(format!(
+                "cider can't write to {path}. Run cider as the user who owns that folder."
+            )),
+        }
+    }
+}
+
+fn may_be_added(judge: &FolderJudge, path: &str, stored: &[RootFolder]) -> Result<(), CiderError> {
+    let folder = path::Path::new(path);
+    let state = RootFolderStateView::from(judge.judge(folder, false));
+    let same = folder::identity(folder).and_then(|added| {
+        stored.iter().find(|root| {
+            folder::identity(path::Path::new(&root.path))
+                .is_some_and(|known| known.same_inode(added))
+        })
+    });
+    match (state.refusal(path), same) {
+        (Some(refusal), _) => Err(CiderError::BadRequest(refusal)),
+        (None, Some(root)) => Err(already_added(root)),
+        (None, None) => Ok(()),
+    }
 }
 
 /// Read view of a configured root folder.
@@ -46,7 +100,10 @@ pub struct RootFolderView {
     pub title_count: u64,
     /// The bytes of the files recorded for those titles.
     pub size_bytes: u64,
-    /// Bytes free on its filesystem, or `None` when cider cannot read it.
+    /// What cider can do with it, read from the disk now.
+    pub state: RootFolderStateView,
+    /// Bytes free on its filesystem, or `None` when cider cannot read it or
+    /// `state` is not `ready`.
     #[schema(required = true)]
     pub free_bytes: Option<u64>,
     /// How imports from each enabled download client land in it, as last
@@ -59,12 +116,13 @@ pub struct RootFolderView {
 }
 
 impl RootFolderView {
-    fn new(
-        folder: RootFolder,
-        stats: RootFolderStats,
-        free_bytes: Option<u64>,
-        round: &HardlinkRound,
-    ) -> Self {
+    fn new(read: ReadFolder, round: &HardlinkRound) -> Self {
+        let ReadFolder {
+            folder,
+            held,
+            state,
+            store,
+        } = read;
         let accepted = folder.copies_accepted_at.is_some();
         Self {
             id: folder.id,
@@ -72,9 +130,10 @@ impl RootFolderView {
             media_type: folder.media_type.into(),
             created_at: folder.created_at.as_second(),
             copies_accepted_at: folder.copies_accepted_at.map(Timestamp::as_second),
-            title_count: stats.titles,
-            size_bytes: stats.file_bytes,
-            free_bytes,
+            title_count: held.titles,
+            size_bytes: held.file_bytes,
+            state,
+            free_bytes: store.map(|store| store.available),
             hardlink: round
                 .checks
                 .iter()
@@ -133,15 +192,23 @@ pub enum HardlinkStateView {
     Untested,
 }
 
-/// Free bytes available to an unprivileged process on the filesystem backing
-/// `path`, or `None` when the stat fails or the figure does not fit a `u64`.
-pub(crate) fn available_bytes(path: &str) -> Option<u64> {
-    match rustix::fs::statvfs(path) {
-        Ok(stat) => free_bytes(stat.f_bavail, stat.f_frsize, path),
-        Err(err) => {
-            tracing::warn!(error = %err, root = path, "statvfs on a root folder failed");
-            None
-        }
+/// The filesystem a root folder is on.
+pub(crate) struct RootStore {
+    pub(crate) device: Dev,
+    /// The bytes free on it for an unprivileged process.
+    pub(crate) available: u64,
+}
+
+impl RootStore {
+    fn of(path: &str) -> Option<Self> {
+        let read = rustix::fs::stat(path)
+            .and_then(|folder| Ok((folder.st_dev, rustix::fs::statvfs(path)?)))
+            .inspect_err(|err| {
+                tracing::warn!(error = %err, root = path, "a root folder's filesystem cannot be read");
+            });
+        let (device, filesystem) = read.ok()?;
+        free_bytes(filesystem.f_bavail, filesystem.f_frsize, path)
+            .map(|available| Self { device, available })
     }
 }
 
@@ -158,29 +225,51 @@ fn free_bytes(available_blocks: u64, fragment_size: u64, path: &str) -> Option<u
     bytes
 }
 
-async fn views(
+/// A stored root folder with what the library records in it and what the disk
+/// says of it.
+pub(crate) struct ReadFolder {
+    pub(crate) folder: RootFolder,
+    held: RootFolderStats,
+    pub(crate) state: RootFolderStateView,
+    /// `None` when `state` is not `ready` or its filesystem cannot be read.
+    pub(crate) store: Option<RootStore>,
+}
+
+impl ReadFolder {
+    fn read(judge: &FolderJudge, folder: RootFolder, held: RootFolderStats) -> Self {
+        let access = judge.judge(path::Path::new(&folder.path), 0 < held.file_bytes);
+        let state = RootFolderStateView::from(access);
+        let store = match state {
+            RootFolderStateView::Ready => RootStore::of(&folder.path),
+            RootFolderStateView::Missing | RootFolderStateView::Refused => None,
+        };
+        Self {
+            folder,
+            held,
+            state,
+            store,
+        }
+    }
+}
+
+/// Read every root folder from the library and the disk, in root-folder order.
+pub(crate) async fn read_all(
     storage: &Storage,
     hub: &EventHub,
-    folders: Vec<RootFolder>,
-) -> Result<Vec<RootFolderView>, CiderError> {
+) -> Result<Vec<ReadFolder>, CiderError> {
+    let folders = storage.root_folders().list().await?;
     let stats = storage.root_folders().stats().await?;
-    let paths: Vec<String> = folders.iter().map(|folder| folder.path.clone()).collect();
-    let free = on_blocking_pool(move || {
-        paths
-            .iter()
-            .map(|path| available_bytes(path))
-            .collect::<Vec<_>>()
+    let judge = hub.folders().clone();
+    on_blocking_pool(move || {
+        folders
+            .into_iter()
+            .map(|folder| {
+                let held = stats.get(&folder.id).copied().unwrap_or_default();
+                ReadFolder::read(&judge, folder, held)
+            })
+            .collect()
     })
-    .await?;
-    let round = hub.hardlink_round();
-    Ok(folders
-        .into_iter()
-        .zip(free)
-        .map(|(folder, free_bytes)| {
-            let held = stats.get(&folder.id).copied().unwrap_or_default();
-            RootFolderView::new(folder, held, free_bytes, &round)
-        })
-        .collect())
+    .await
 }
 
 async fn view(
@@ -189,25 +278,20 @@ async fn view(
     folder: RootFolder,
 ) -> Result<RootFolderView, CiderError> {
     let stats = storage.root_folders().stats().await?;
-    let path = folder.path.clone();
-    let free_bytes = on_blocking_pool(move || available_bytes(&path)).await?;
     let held = stats.get(&folder.id).copied().unwrap_or_default();
-    Ok(RootFolderView::new(
-        folder,
-        held,
-        free_bytes,
-        &hub.hardlink_round(),
-    ))
+    let judge = hub.folders().clone();
+    let read = on_blocking_pool(move || ReadFolder::read(&judge, folder, held)).await?;
+    Ok(RootFolderView::new(read, &hub.hardlink_round()))
 }
 
-// Free-space reads run on the blocking pool: a hung network mount must not hold
-// a runtime worker.
+// Disk reads run on the blocking pool: a hung network mount must not hold a
+// runtime worker.
 async fn on_blocking_pool<T: Send + 'static>(
     read: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, CiderError> {
     tokio::task::spawn_blocking(read).await.map_err(|err| {
-        tracing::error!(error = %err, "root folders: the free-space read did not complete");
-        CiderError::Internal("the free-space read did not complete".to_owned())
+        tracing::error!(error = %err, "root folders: a read of the disk did not complete");
+        CiderError::Internal("a read of the root folders' disk did not complete".to_owned())
     })
 }
 
@@ -232,8 +316,13 @@ pub async fn list_root_folders(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
 ) -> Result<Json<Vec<RootFolderView>>, CiderError> {
-    let folders = storage.root_folders().list().await?;
-    Ok(Json(views(&storage, &hub, folders).await?))
+    let round = hub.hardlink_round();
+    let views = read_all(&storage, &hub)
+        .await?
+        .into_iter()
+        .map(|read| RootFolderView::new(read, &round))
+        .collect();
+    Ok(Json(views))
 }
 
 /// `GET /api/root-folders/{id}` — fetch one root folder.
@@ -261,7 +350,8 @@ pub async fn get_root_folder(
     Ok(Json(view(&storage, &hub, folder).await?))
 }
 
-/// `POST /api/root-folders` — register a root folder.
+/// `POST /api/root-folders` — register a root folder cider can list and write
+/// to.
 #[utoipa::path(
     post,
     path = "/api/root-folders",
@@ -269,7 +359,8 @@ pub async fn get_root_folder(
     request_body = CreateRootFolderRequest,
     responses(
         (status = 201, description = "Created root folder", body = RootFolderView),
-        (status = 400, description = "Non-absolute path or unknown media_type")
+        (status = 400, description = "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"),
+        (status = 409, description = "The folder is already added, by this path or another that leads to it; the message names the stored one and its library")
     ),
     security(("api_key" = []))
 )]
@@ -280,13 +371,16 @@ pub async fn create_root_folder(
 ) -> Result<(StatusCode, Json<RootFolderView>), CiderError> {
     let request = body.into_inner();
     validate_root_folder_path(&request.path)?;
-    let created_at = time::now_whole_second();
+    let path = root_folder::normalise_path(&request.path);
+    let stored = storage.root_folders().list().await?;
+    let (judge, added) = (hub.folders().clone(), path.clone());
+    on_blocking_pool(move || may_be_added(&judge, &added, &stored)).await??;
     let folder = storage
         .root_folders()
         .create(&NewRootFolder {
-            path: request.path,
+            path,
             media_type: request.media_type.into(),
-            created_at,
+            created_at: time::now_whole_second(),
         })
         .await?;
     hub.request_hardlink_probe();
@@ -360,6 +454,15 @@ pub async fn delete_root_folder(
     }
 }
 
+fn already_added(stored: &RootFolder) -> CiderError {
+    let library = match stored.media_type {
+        MediaType::Movies => "Movies",
+        MediaType::Tv => "Series",
+        MediaType::Music => "Music",
+    };
+    CiderError::Conflict(format!("{} is already added for {library}.", stored.path))
+}
+
 // Names only the kinds that use the root, as the root-folder screen words it.
 fn in_use_message(path: &str, usage: RootFolderUse) -> String {
     let counted = |count: i64, one: &str, many: &str| {
@@ -391,12 +494,16 @@ fn in_use_message(path: &str, usage: RootFolderUse) -> String {
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+    use std::os::unix::fs::PermissionsExt as _;
+
     use axum::Json;
     use axum::extract::{Path, State};
     use cider_common::api::AppJson;
     use cider_common::error::CiderError;
     use cider_storage::RootFolderUse;
     use cider_storage::test_util::{TestStorage, storage};
+    use cider_test_support::as_plain_user;
+    use tempfile::TempDir;
 
     use crate::config_routes::hardlink_check_requested;
     use crate::ws::{EventHub, LibraryMediaView};
@@ -405,6 +512,78 @@ mod test {
         CreateRootFolderRequest, create_root_folder, delete_root_folder, free_bytes,
         in_use_message, validate_root_folder_path,
     };
+
+    #[tokio::test]
+    async fn a_folder_already_added_is_refused_however_its_path_leads_there() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let library = TempDir::new().expect("tempdir");
+        let movies = library.path().join("movies");
+        std::fs::create_dir(&movies).expect("mkdir");
+        std::os::unix::fs::symlink(&movies, library.path().join("films")).expect("symlink");
+        let base = library.path().to_string_lossy().into_owned();
+        let add = |path: String| {
+            create_root_folder(
+                State(storage.clone()),
+                State(EventHub::new()),
+                AppJson::new(CreateRootFolderRequest {
+                    path,
+                    media_type: LibraryMediaView::Movies,
+                }),
+            )
+        };
+        let (_status, _added) = add(format!("{base}/movies")).await.expect("the first add");
+
+        let mut answers = Vec::new();
+        for spelled in [
+            "movies",
+            "/movies",
+            "./movies",
+            "movies/.",
+            "movies/../movies",
+            "films",
+        ] {
+            answers.push(match add(format!("{base}/{spelled}")).await {
+                Err(CiderError::Conflict(message)) => message,
+                other => format!("{other:?}"),
+            });
+        }
+
+        assert_eq!(
+            (
+                vec![format!("{base}/movies is already added for Movies."); 6],
+                1
+            ),
+            (
+                answers,
+                storage.root_folders().list().await.expect("list").len(),
+            ),
+        );
+    }
+
+    #[test]
+    fn a_folder_cider_may_not_write_to_is_refused_and_stores_nothing() {
+        let (answer, stored) = as_plain_user(|| async {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let library = TempDir::new().expect("tempdir");
+            std::fs::set_permissions(library.path(), std::fs::Permissions::from_mode(0o555))
+                .expect("another user's folder");
+            let answer = create_root_folder(
+                State(storage.clone()),
+                State(EventHub::new()),
+                AppJson::new(CreateRootFolderRequest {
+                    path: library.path().to_string_lossy().into_owned(),
+                    media_type: LibraryMediaView::Movies,
+                }),
+            )
+            .await;
+            (
+                matches!(answer, Err(CiderError::BadRequest(message)) if message.contains("can't write")),
+                storage.root_folders().list().await.expect("list").len(),
+            )
+        });
+
+        assert_eq!((true, 0), (answer, stored));
+    }
 
     #[test]
     fn free_space_past_u64_reads_like_a_failed_stat() {
@@ -420,14 +599,14 @@ mod test {
 
     #[tokio::test]
     async fn each_root_folder_write_asks_for_the_hardlink_check_again() {
-        let TestStorage { storage, dir: _dir } = storage().await;
+        let TestStorage { storage, dir } = storage().await;
         let hub = EventHub::new();
 
         let (_status, Json(created)) = create_root_folder(
             State(storage.clone()),
             State(hub.clone()),
             AppJson::new(CreateRootFolderRequest {
-                path: "/data/movies".to_owned(),
+                path: dir.path().to_string_lossy().into_owned(),
                 media_type: LibraryMediaView::Movies,
             }),
         )

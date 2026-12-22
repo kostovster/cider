@@ -20,15 +20,17 @@ use cider_storage::{
     IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab, TrackedMovie,
 };
 use jiff::{SignedDuration, Timestamp};
-use rustix::fs::Dev;
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::activity_routes::ActivityMediaView;
-use crate::config_routes::root_folders;
+use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
 use crate::library_state::{self, LibraryStateView};
 use crate::music_routes::shelf;
-use crate::ws::{EventHub, HardlinkVerdict, MissingSetting, RootWalk, ScanRootView};
+use crate::ws::{
+    EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
+    ScanRootView,
+};
 
 const STUCK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 3);
 const OUTCOME_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
@@ -50,6 +52,9 @@ pub struct HomeView {
 /// One field per attention condition; `null` or empty when it does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AttentionView {
+    /// Root folders that are not there, or that cider may not list, enter or
+    /// write to, in root-folder order.
+    pub root_folders_unusable: Vec<UnusableRootFolderView>,
     /// Enabled indexers whose run of failures began six hours ago or more, while
     /// it holds, by indexer id; a source a rate limit slows down or a bot
     /// challenge parks is never listed.
@@ -67,7 +72,8 @@ pub struct AttentionView {
     #[schema(required = true)]
     pub grabs_failed: Option<GrabsFailedView>,
     /// Root folders imports copy into from at least one download client, but
-    /// those whose copies the operator accepted.
+    /// those whose copies the operator accepted and those in
+    /// `root_folders_unusable`.
     pub hardlinks_unavailable: Vec<HardlinkUnavailableView>,
     /// Monitored movies with no file and no download in flight.
     #[schema(required = true)]
@@ -75,6 +81,16 @@ pub struct AttentionView {
     /// Monitored albums missing a wanted track, with no download in flight.
     #[schema(required = true)]
     pub albums_missing: Option<AlbumsMissingView>,
+}
+
+/// A root folder cider cannot use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct UnusableRootFolderView {
+    pub root_folder_id: i64,
+    pub path: String,
+    pub media_type: LibraryMediaView,
+    /// What is wrong with it; never `ready`.
+    pub state: RootFolderStateView,
 }
 
 /// An enabled indexer that has sat out the default searches for six hours or
@@ -209,8 +225,8 @@ pub struct LibraryTotalsView {
     /// Whether cider knows a movie, series or artist, on disk or not.
     pub has_titles: bool,
     /// Free bytes, counted once per store: root folders on one device, or whose
-    /// filesystems report the same free bytes, share one; a root that cannot be
-    /// read adds nothing.
+    /// filesystems report the same free bytes, share one; a root folder whose
+    /// `state` is not `ready` adds nothing.
     pub free_bytes: u64,
 }
 
@@ -318,19 +334,21 @@ pub async fn home(
         failing_clients: failing_clients(&storage).await?,
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
+    let root_folders = root_folders::read_all(&storage, &hub).await?;
     let attention = AttentionView {
+        root_folders_unusable: root_folders_unusable(&root_folders),
         source_sitting_out: sources.listed,
         review_pending: review_pending(&storage).await?,
         scan_waiting: scan_waiting(&storage, &hub).await?,
         grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
         grabs_failed: grabs_failed(&storage, now).await?,
-        hardlinks_unavailable: hardlinks_unavailable(&storage, &hub).await?,
+        hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hub.hardlinks()),
         movies_missing: movies_missing(&movies, &downloading, now),
         albums_missing: albums_missing(&storage, &downloading, now).await?,
     };
     Ok(Json(HomeView {
         attention,
-        library: library_totals(&storage, &movies).await?,
+        library: library_totals(&storage, &movies, root_folders).await?,
         settings_health,
     }))
 }
@@ -483,7 +501,7 @@ async fn scan_waiting(
     if run.state != ScanPhase::Running {
         return Ok(None);
     }
-    let roots = hub.scan_roots();
+    let roots = hub.scan_roots(run.started_at, &storage.root_folders().list().await?);
     let waiting_for = first_seen(roots.iter().filter_map(|root| {
         if let RootWalk::Waiting {
             waiting_for: Some(setting),
@@ -535,36 +553,44 @@ async fn grabs_failed(
     )
 }
 
-async fn hardlinks_unavailable(
-    storage: &Storage,
-    hub: &EventHub,
-) -> Result<Vec<HardlinkUnavailableView>, CiderError> {
-    let accepted: HashSet<i64> = storage
-        .root_folders()
-        .list()
-        .await?
-        .into_iter()
-        .filter(|folder| folder.copies_accepted_at.is_some())
-        .map(|folder| folder.id)
-        .collect();
-    let mut roots: Vec<HardlinkUnavailableView> = Vec::new();
-    for check in hub.hardlinks().into_iter().filter(|check| {
-        check.verdict == HardlinkVerdict::Copies && !accepted.contains(&check.root_folder_id)
-    }) {
-        match roots
-            .iter_mut()
-            .find(|root| root.root_folder_id == check.root_folder_id)
-        {
-            Some(root) => root.clients.push(check.client),
-            None => roots.push(HardlinkUnavailableView {
-                root_folder_id: check.root_folder_id,
-                path: check.root,
-                clients: vec![check.client],
-            }),
-        }
-    }
-    roots.sort_by_key(|root| root.root_folder_id);
-    Ok(roots)
+fn root_folders_unusable(root_folders: &[ReadFolder]) -> Vec<UnusableRootFolderView> {
+    root_folders
+        .iter()
+        .filter(|read| read.state != RootFolderStateView::Ready)
+        .map(|read| UnusableRootFolderView {
+            root_folder_id: read.folder.id,
+            path: read.folder.path.clone(),
+            media_type: read.folder.media_type.into(),
+            state: read.state,
+        })
+        .collect()
+}
+
+fn hardlinks_unavailable(
+    root_folders: &[ReadFolder],
+    checks: &[HardlinkCheck],
+) -> Vec<HardlinkUnavailableView> {
+    root_folders
+        .iter()
+        .filter(|read| {
+            read.state == RootFolderStateView::Ready && read.folder.copies_accepted_at.is_none()
+        })
+        .filter_map(|read| {
+            let clients: Vec<String> = checks
+                .iter()
+                .filter(|check| {
+                    check.root_folder_id == read.folder.id
+                        && check.verdict == HardlinkVerdict::Copies
+                })
+                .map(|check| check.client.clone())
+                .collect();
+            (!clients.is_empty()).then(|| HardlinkUnavailableView {
+                root_folder_id: read.folder.id,
+                path: read.folder.path.clone(),
+                clients,
+            })
+        })
+        .collect()
 }
 
 fn movies_missing(
@@ -611,18 +637,16 @@ async fn albums_missing(
 async fn library_totals(
     storage: &Storage,
     movies: &[TrackedMovie],
+    root_folders: Vec<ReadFolder>,
 ) -> Result<LibraryTotalsView, CiderError> {
     let music = storage.albums().shelf_totals().await?;
     let has_titles = !movies.is_empty()
         || storage.series().count().await? != 0
         || storage.artists().count().await? != 0;
-    let roots = storage
-        .root_folders()
-        .list()
-        .await?
-        .into_iter()
-        .map(|root| root.path)
-        .collect();
+    let free_bytes = free_once_per_store(root_folders.into_iter().filter_map(|read| read.store))
+        .ok_or_else(|| {
+            CiderError::Internal("the root folders' free bytes overflow u64".to_owned())
+        })?;
     Ok(LibraryTotalsView {
         movies: movies
             .iter()
@@ -632,45 +656,8 @@ async fn library_totals(
         artists: music.artists,
         albums: music.albums,
         has_titles,
-        free_bytes: free_bytes(roots).await?,
+        free_bytes,
     })
-}
-
-// Read on the blocking pool: a hung network mount must not hold a runtime worker.
-async fn free_bytes(roots: Vec<String>) -> Result<u64, CiderError> {
-    let summed = tokio::task::spawn_blocking(move || {
-        free_once_per_store(roots.iter().filter_map(|root| {
-            rustix::fs::stat(root.as_str())
-                .inspect_err(|err| {
-                    tracing::warn!(error = %err, root = root.as_str(), "home: could not stat a root folder");
-                })
-                .ok()
-                .and_then(|stat| {
-                    root_folders::available_bytes(root).map(|available| RootStore {
-                        device: stat.st_dev,
-                        available,
-                    })
-                })
-        }))
-    })
-    .await;
-    match summed {
-        Ok(Some(free)) => Ok(free),
-        Ok(None) => Err(CiderError::Internal(
-            "the root folders' free bytes overflow u64".to_owned(),
-        )),
-        Err(err) => {
-            tracing::error!(error = %err, "home: the free-space read did not complete");
-            Err(CiderError::Internal(
-                "the free-space read did not complete".to_owned(),
-            ))
-        }
-    }
-}
-
-struct RootStore {
-    device: Dev,
-    available: u64,
 }
 
 // Datasets of one ZFS pool and subvolumes of one btrfs volume each report their

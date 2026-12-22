@@ -23,6 +23,12 @@ export const queries = {
       queryKey: queryKeys.rootFolders(),
       queryFn: ({ signal }) => api.listRootFolders(signal),
     }),
+  /** The folders in `path`; for the empty path, the folders cider sees. */
+  browse: (path: string) =>
+    queryOptions({
+      queryKey: queryKeys.browse(path),
+      queryFn: ({ signal }) => api.browseDir(path, signal),
+    }),
   indexers: () =>
     queryOptions({
       queryKey: queryKeys.indexers(),

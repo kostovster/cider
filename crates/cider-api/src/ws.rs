@@ -26,7 +26,7 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgr
 use axum::http::HeaderMap;
 use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use axum::response::{IntoResponse, Response};
-use cider_core::MediaType;
+use cider_core::{MediaType, RootFolder, RootFolderKey};
 use cider_search::{QueueItemView, QueueSnapshot};
 use cider_storage::Storage;
 use jiff::Timestamp;
@@ -37,6 +37,7 @@ use utoipa::ToSchema;
 use cider_common::error::CiderError;
 
 use crate::auth::{self, Credential, Resolved};
+use crate::folder::FolderJudge;
 use crate::search_missing::MissingSearchProgress;
 use crate::state::ApiKeyVerifier;
 
@@ -197,6 +198,10 @@ pub enum RootWalk {
     },
     /// The walk has been through every unit.
     Finished,
+    /// It was not there when the walk came to it, or came back to it.
+    NotFound,
+    /// It was there, but cider might not list or enter it.
+    NoAccess,
 }
 
 /// One root folder's scan progress.
@@ -208,9 +213,11 @@ pub struct ScanRootView {
     pub media_type: LibraryMediaView,
     /// Where its walk stands.
     pub walk: RootWalk,
-    /// Match units the walk is past.
+    /// Match units the walk is past, those it saw before the folder went away
+    /// included.
     pub done: usize,
-    /// Match units under it, or `None` before the walk first reached it.
+    /// Match units under it when the walk last read it, or `None` when it never
+    /// could.
     #[schema(required = true)]
     pub total: Option<usize>,
 }
@@ -302,6 +309,7 @@ pub struct EventHub {
     hardlinks: Arc<std::sync::Mutex<HardlinkRound>>,
     hardlink_probe: Arc<tokio::sync::Notify>,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
+    folders: FolderJudge,
 }
 
 /// Live wait state of the running scan: how long it has been waiting, and on
@@ -316,7 +324,7 @@ pub struct ScanDeferral {
     pub deferred: i64,
     /// What the run is waiting on — the provider that went silent, or every
     /// missing setting plus whether the other roots are still scanning, have
-    /// finished, or are waiting too. `None` when it is not waiting.
+    /// nothing left to scan, or are waiting too. `None` when it is not waiting.
     pub waiting_on: Option<String>,
 }
 
@@ -339,6 +347,7 @@ impl EventHub {
             hardlinks: Arc::new(std::sync::Mutex::new(HardlinkRound::default())),
             hardlink_probe: Arc::new(tokio::sync::Notify::new()),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
+            folders: FolderJudge::default(),
         }
     }
 
@@ -390,7 +399,11 @@ impl EventHub {
 
     /// Record each root folder's progress in the scan run that started at
     /// `run_started_at`, replacing what was there.
-    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootView>) {
+    pub fn set_scan_roots(
+        &self,
+        run_started_at: Option<i64>,
+        roots: Vec<(RootFolderKey, ScanRootView)>,
+    ) {
         let kept = RunRoots {
             run_started_at,
             roots,
@@ -401,30 +414,39 @@ impl EventHub {
         }
     }
 
-    /// Each root folder's scan progress, as the scan last recorded it; empty
-    /// until a scan runs in this process.
+    /// The progress the scan run that started at `run_started_at` recorded for
+    /// those of `folders` it knew, in their order; empty when the last record
+    /// belongs to another run.
     #[must_use]
-    pub fn scan_roots(&self) -> Vec<ScanRootView> {
-        self.run_roots().roots
-    }
-
-    /// The root folders' progress the scan run that started at `run_started_at`
-    /// recorded; empty when the last record belongs to another run.
-    #[must_use]
-    pub fn scan_roots_of_run(&self, run_started_at: Option<i64>) -> Vec<ScanRootView> {
-        let kept = self.run_roots();
+    pub fn scan_roots(
+        &self,
+        run_started_at: Option<i64>,
+        folders: &[RootFolder],
+    ) -> Vec<ScanRootView> {
+        let kept = match self.scan_roots.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
         if kept.run_started_at == run_started_at {
-            kept.roots
+            folders
+                .iter()
+                .filter_map(|folder| {
+                    let named = folder.key();
+                    kept.roots
+                        .iter()
+                        .find(|(key, _progress)| *key == named)
+                        .map(|(_key, progress)| progress.clone())
+                })
+                .collect()
         } else {
             Vec::new()
         }
     }
 
-    fn run_roots(&self) -> RunRoots {
-        match self.scan_roots.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+    /// The judge of the library folders every surface shares.
+    #[must_use]
+    pub const fn folders(&self) -> &FolderJudge {
+        &self.folders
     }
 
     /// Record a round of hard-link checks, run now, replacing what was there.
@@ -687,7 +709,7 @@ async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), (
 #[derive(Debug, Clone, Default)]
 struct RunRoots {
     run_started_at: Option<i64>,
-    roots: Vec<ScanRootView>,
+    roots: Vec<(RootFolderKey, ScanRootView)>,
 }
 
 #[cfg(test)]

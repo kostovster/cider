@@ -5,6 +5,7 @@ import {
   ATTENTION_ORDER,
   libraryLines,
   needsYou,
+  sectionHealth,
   settingsHealth,
   type AttentionItem,
 } from "@/lib/attention";
@@ -76,14 +77,23 @@ function source(
   };
 }
 
+const GONE_ROOT: Attention["root_folders_unusable"][number] = {
+  root_folder_id: 1,
+  path: "/library/movies",
+  media_type: "movies",
+  state: "missing",
+};
+
 const EVERY_CONDITION: Attention = {
   ...HOME_MOCKUP_ATTENTION,
+  root_folders_unusable: [GONE_ROOT],
   scan_waiting: SCAN,
 };
 
 describe("needsYou", () => {
-  it("lists the five conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
+  it("lists the six conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
     expect(rows(EVERY_CONDITION).map((item) => item.kind)).toEqual([
+      "root_folders_unusable",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -109,7 +119,14 @@ describe("needsYou", () => {
         source_sitting_out: [source("auth_refused", { name: "RuTracker" })],
         grabs_stuck: { count: 3, clients: ["slskd"], kinds: [], never_moved: false },
       }).map((item) => item.summary),
-    ).toEqual(["library scan", "RuTracker login", "5 folders", "3 stuck grabs", "1 root copying"]);
+    ).toEqual([
+      "Movies folder",
+      "library scan",
+      "RuTracker login",
+      "5 folders",
+      "3 stuck grabs",
+      "1 root copying",
+    ]);
   });
 
   it("lists nothing when no condition holds", () => {
@@ -241,6 +258,33 @@ describe("needsYou", () => {
     ]);
   });
 
+  it("gives each root folder cider cannot use a row of its own, in red", () => {
+    const folders = rows({
+      root_folders_unusable: [
+        GONE_ROOT,
+        { root_folder_id: 2, path: "/library/tv", media_type: "tv", state: "refused" },
+      ],
+    });
+    expect(
+      folders.map((item) => [item.title, item.status?.tone, line(item), item.action, item.to]),
+    ).toEqual([
+      [
+        "/library/movies",
+        "failed",
+        "Not found · Movies folder",
+        "Open",
+        "/admin/settings/library#root-folders",
+      ],
+      [
+        "/library/tv",
+        "failed",
+        "No access · Series folder",
+        "Open",
+        "/admin/settings/library#root-folders",
+      ],
+    ]);
+  });
+
   it("counts the roots imports copy into", () => {
     const item = only({
       hardlinks_unavailable: [
@@ -305,6 +349,7 @@ describe("libraryLines", () => {
 describe("ATTENTION_ORDER", () => {
   it("puts what the operator acts on before the backlog", () => {
     expect(ATTENTION_ORDER).toEqual([
+      "root_folders_unusable",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -332,5 +377,13 @@ describe("settingsHealth", () => {
 
   it("is absent while nothing is wrong", () => {
     expect(settingsHealth(makeHomeView())).toBeNull();
+  });
+
+  it("is absent while a root folder is gone, which marks the Library section alone", () => {
+    const home = homeWith({
+      root_folders_unusable: [GONE_ROOT],
+      hardlinks_unavailable: [{ root_folder_id: 1, path: "/music", clients: ["qBittorrent"] }],
+    });
+    expect([settingsHealth(home), sectionHealth(home)]).toEqual([null, { library: "failed" }]);
   });
 });

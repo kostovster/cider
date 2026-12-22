@@ -97,6 +97,7 @@ export type AddMovieRequest = Schemas["AddMovieRequest"];
 type UpdateMovieRequest = Schemas["UpdateMovieRequest"];
 export type RootFolderView = Schemas["RootFolderView"];
 export type HardlinkStateView = Schemas["HardlinkStateView"];
+export type RootFolderStateView = Schemas["RootFolderStateView"];
 export type RootFolderHardlinkView = Schemas["RootFolderHardlinkView"];
 export type CreateRootFolderRequest = Schemas["CreateRootFolderRequest"];
 export type QualityProfileView = Schemas["QualityProfileView"];

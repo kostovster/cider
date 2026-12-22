@@ -230,6 +230,27 @@ describe("libraryLines", () => {
     ).toEqual({ facts: ["3 root folders", "11.3 TB free"] });
   });
 
+  it.each([
+    [["missing", "ready", "ready"], "Movies folder not found"],
+    [["ready", "refused", "ready"], "No access to the Series folder"],
+    [["missing", "missing", "ready"], "2 root folders not found"],
+    [["missing", "refused", "ready"], "2 root folders need you"],
+  ] as const)("leads in red with the root folders cider cannot use (%j)", (states, lead) => {
+    const media = ["movies", "tv", "music"] as const;
+    const read = states.map((state, i) => ({
+      ...ROOT_FOLDER,
+      id: i + 1,
+      media_type: media[i] ?? "movies",
+      state,
+    }));
+    expect(
+      both(libraryLines({ unavailable: copying(3), roots: read, freeBytes: 11.3 * TB })),
+    ).toEqual({
+      desktop: { lead: ["failed", lead], facts: ["3 root folders", "11.3 TB free"] },
+      phone: { lead: ["failed", lead], facts: ["3 root folders"] },
+    });
+  });
+
   it("asks for a root folder when there is none", () => {
     expect(
       plain(libraryLines({ unavailable: copying(9), roots: [], freeBytes: 0 }).desktop),

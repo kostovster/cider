@@ -2163,7 +2163,10 @@ export interface paths {
         /** `GET /api/root-folders` — list every root folder. */
         get: operations["list_root_folders"];
         put?: never;
-        /** `POST /api/root-folders` — register a root folder. */
+        /**
+         * `POST /api/root-folders` — register a root folder cider can list and write
+         *     to.
+         */
         post: operations["create_root_folder"];
         delete?: never;
         options?: never;
@@ -3675,11 +3678,17 @@ export interface components {
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
              * @description Root folders imports copy into from at least one download client, but
-             *     those whose copies the operator accepted.
+             *     those whose copies the operator accepted and those in
+             *     `root_folders_unusable`.
              */
             hardlinks_unavailable: components["schemas"]["HardlinkUnavailableView"][];
             movies_missing: null | components["schemas"]["MoviesMissingView"];
             review_pending: null | components["schemas"]["ReviewPendingView"];
+            /**
+             * @description Root folders that are not there, or that cider may not list, enter or
+             *     write to, in root-folder order.
+             */
+            root_folders_unusable: components["schemas"]["UnusableRootFolderView"][];
             scan_waiting: null | components["schemas"]["ScanWaitingView"];
             /**
              * @description Enabled indexers whose run of failures began six hours ago or more, while
@@ -3868,7 +3877,10 @@ export interface components {
         };
         /** @description The browse settings as the UI reads them. */
         BrowseSettingsView: {
-            /** @description The absolute base directories the picker may traverse. */
+            /**
+             * @description The absolute base directories the picker may traverse; with none, the
+             *     top folders cider can see, without the system's and its own data folder.
+             */
             roots: string[];
             /**
              * Format: int64
@@ -5126,8 +5138,8 @@ export interface components {
             /**
              * Format: int64
              * @description Free bytes, counted once per store: root folders on one device, or whose
-             *     filesystems report the same free bytes, share one; a root that cannot be
-             *     read adds nothing.
+             *     filesystems report the same free bytes, share one; a root folder whose
+             *     `state` is not `ready` adds nothing.
              */
             free_bytes: number;
             /** @description Whether cider knows a movie, series or artist, on disk or not. */
@@ -6559,6 +6571,11 @@ export interface components {
             /** @description Whether its imports hard-link. */
             state: components["schemas"]["HardlinkStateView"];
         };
+        /**
+         * @description What cider can do with a library folder.
+         * @enum {string}
+         */
+        RootFolderStateView: "ready" | "missing" | "refused";
         /** @description Read view of a configured root folder. */
         RootFolderView: {
             /**
@@ -6574,7 +6591,8 @@ export interface components {
             created_at: number;
             /**
              * Format: int64
-             * @description Bytes free on its filesystem, or `None` when cider cannot read it.
+             * @description Bytes free on its filesystem, or `None` when cider cannot read it or
+             *     `state` is not `ready`.
              */
             free_bytes: number | null;
             /**
@@ -6602,6 +6620,8 @@ export interface components {
              * @description The bytes of the files recorded for those titles.
              */
             size_bytes: number;
+            /** @description What cider can do with it, read from the disk now. */
+            state: components["schemas"]["RootFolderStateView"];
             /**
              * Format: int64
              * @description The movies, series or artists stored in it.
@@ -6622,16 +6642,28 @@ export interface components {
         } | {
             /** @enum {string} */
             phase: "finished";
+        } | {
+            /** @enum {string} */
+            phase: "not_found";
+        } | {
+            /** @enum {string} */
+            phase: "no_access";
         };
         /** @description One root folder's scan progress. */
         ScanRootView: {
-            /** @description Match units the walk is past. */
+            /**
+             * @description Match units the walk is past, those it saw before the folder went away
+             *     included.
+             */
             done: number;
             /** @description Its library. */
             media_type: components["schemas"]["LibraryMediaView"];
             /** @description The root folder's path. */
             path: string;
-            /** @description Match units under it, or `None` before the walk first reached it. */
+            /**
+             * @description Match units under it when the walk last read it, or `None` when it never
+             *     could.
+             */
             total: number | null;
             /** @description Where its walk stands. */
             walk: components["schemas"]["RootWalk"];
@@ -6677,8 +6709,8 @@ export interface components {
              */
             no_match: number;
             /**
-             * @description Each root folder's progress this run, in root-folder order; empty until
-             *     a scan runs in this process.
+             * @description Each root folder's progress this run, in root-folder order, without those
+             *     removed since; empty until the run's first tick.
              */
             roots: components["schemas"]["ScanRootView"][];
             /**
@@ -6704,8 +6736,8 @@ export interface components {
             /**
              * @description What the run is waiting on: the provider that went silent, or every
              *     missing setting plus whether the other root folders are still being
-             *     scanned, have finished, or are waiting too. `None` when it is not
-             *     waiting.
+             *     scanned, have nothing left to scan, or are waiting too. `None` when it is
+             *     not waiting.
              */
             waiting_on?: string | null;
         };
@@ -7707,6 +7739,15 @@ export interface components {
             file: string;
             /** @description Why the file stays unrecorded, as an operator sentence. */
             reason: string;
+        };
+        /** @description A root folder cider cannot use. */
+        UnusableRootFolderView: {
+            media_type: components["schemas"]["LibraryMediaView"];
+            path: string;
+            /** Format: int64 */
+            root_folder_id: number;
+            /** @description What is wrong with it; never `ready`. */
+            state: components["schemas"]["RootFolderStateView"];
         };
         /**
          * @description Body for `PATCH /api/artists/{id}` — partial update of editable placement.
@@ -10448,7 +10489,10 @@ export interface operations {
             query?: {
                 /**
                  * @description Absolute directory to list. Absent, empty, or exactly `/` returns the
-                 *     configured browse roots themselves as the top-level entries.
+                 *     folders the picker is confined to as the top-level entries: the saved
+                 *     browse roots, or with none saved the top folders cider can see but the
+                 *     system's. cider's own data folder and all below it is left out, however
+                 *     it is reached, but not a folder inside it mounted elsewhere by itself.
                  */
                 path?: string;
             };
@@ -10474,7 +10518,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Path is outside every configured browse root */
+            /** @description Path is outside every folder the picker lists, or in cider's own data folder */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13128,8 +13172,15 @@ export interface operations {
                     "application/json": components["schemas"]["RootFolderView"];
                 };
             };
-            /** @description Non-absolute path or unknown media_type */
+            /** @description Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The folder is already added, by this path or another that leads to it; the message names the stored one and its library */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

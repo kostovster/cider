@@ -149,7 +149,7 @@ impl FileOpError {
     }
 }
 
-/// A file's inode on disk and how many names link it.
+/// A file's or folder's inode on disk and how many names link it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
     dev: u64,
@@ -176,7 +176,9 @@ impl FileIdentity {
         self.regular
     }
 
-    fn of(meta: &Metadata) -> Self {
+    /// The identity of the file or folder `meta` was read from.
+    #[must_use]
+    pub fn of(meta: &Metadata) -> Self {
         Self {
             dev: meta.dev(),
             ino: meta.ino(),

@@ -252,6 +252,37 @@ describe("SetupWizardGate — scan step", () => {
     await waitFor(() => expect(finish).toHaveClass("bg-primary"));
   });
 
+  it("is not done while the finished scan did not find a folder, and names it", async () => {
+    server.use(
+      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus(ALL_PREREQS_DONE))),
+      http.get("/api/library/scan", () =>
+        HttpResponse.json({
+          ...COMPLETED_SCAN,
+          roots: [
+            {
+              path: "/mnt/media/movies",
+              media_type: "movies",
+              walk: { phase: "not_found" },
+              done: 0,
+              total: 0,
+            },
+          ],
+        }),
+      ),
+    );
+    renderWizard();
+
+    expect(
+      await screen.findByText("/mnt/media/movies was not found, so it was not scanned."),
+    ).toBeInTheDocument();
+    const step = screen.getByText("Scan your library").closest("li") as HTMLElement;
+    expect(within(step).queryByText("Done")).toBeNull();
+    expect(screen.getByRole("button", { name: "Finish setup" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
+  });
+
   it("a finished wizard has one primary action (Finish setup)", async () => {
     server.use(
       http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus(ALL_PREREQS_DONE))),

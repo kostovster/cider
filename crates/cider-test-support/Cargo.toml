@@ -20,6 +20,8 @@ bytes = { workspace = true }
 jiff = { workspace = true }
 lofty = { workspace = true }
 reqwest = { workspace = true }
+# `as_plain_user` drops a test thread's capabilities.
+rustix = { version = "1", default-features = false, features = ["std", "thread"] }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }

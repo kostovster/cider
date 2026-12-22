@@ -13,6 +13,7 @@ pub mod config_routes;
 pub mod cookies;
 pub mod credential_probe;
 pub mod file_delete;
+pub mod folder;
 pub mod fs_routes;
 pub mod grab;
 mod home_routes;

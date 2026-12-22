@@ -203,7 +203,7 @@ export function QualityPolicyFields({
       {upgrade === null ? (
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${idPrefix}-cutoff`} className="text-body font-medium text-foreground">
-            Cutoff
+            Upgrade until
           </label>
           {cutoffSelect}
           {cutoffErrorLine}

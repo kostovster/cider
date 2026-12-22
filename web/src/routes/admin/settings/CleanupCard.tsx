@@ -985,15 +985,7 @@ function countsSummary(settings: CleanupSettingsView): string {
     : `${formatCount(settings.watch_quorum)} of ${formatList(names)} must have watched`;
 }
 
-function CleanupSummary({
-  settings,
-  runs,
-  report,
-}: {
-  settings: CleanupSettingsView;
-  runs: Runs;
-  report: RunReport;
-}) {
+function CleanupSummary({ settings }: { settings: CleanupSettingsView }) {
   const mode = cleanupMode(settings);
   return (
     <>
@@ -1014,7 +1006,6 @@ function CleanupSummary({
       <SummaryRow label="Counts">
         <span className="text-body">{countsSummary(settings)}</span>
       </SummaryRow>
-      <SummaryLastRun runs={runs} report={report} />
     </>
   );
 }
@@ -1022,7 +1013,7 @@ function CleanupSummary({
 /**
  * Settings › Library's watched-media cleanup from `lg`: its policy and last run
  * as four summary lines; Edit opens the form, its warning and Run report now in
- * place under them.
+ * place of all but the last run.
  */
 export function CleanupCard() {
   const queries = useCleanupQueries();
@@ -1048,7 +1039,6 @@ export function CleanupCard() {
         <Skeleton aria-hidden className="h-56 w-full rounded-lg" />
       ) : (
         <div className={SETTINGS_CARD}>
-          <CleanupSummary settings={settings} runs={queries.runs} report={runReport} />
           {pane.open ? (
             <div className="px-4 py-4">
               <CleanupForm
@@ -1064,7 +1054,10 @@ export function CleanupCard() {
                 }
               />
             </div>
-          ) : null}
+          ) : (
+            <CleanupSummary settings={settings} />
+          )}
+          <SummaryLastRun runs={queries.runs} report={runReport} />
         </div>
       )}
       {discardDialog}

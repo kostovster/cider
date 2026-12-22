@@ -669,6 +669,7 @@ dependencies = [
  "jiff",
  "lofty",
  "reqwest",
+ "rustix",
  "serde_json",
  "sqlx",
  "tempfile",

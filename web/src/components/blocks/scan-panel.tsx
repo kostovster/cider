@@ -24,7 +24,7 @@ import {
 } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
-import { factChip } from "@/lib/status";
+import { factChip, isSkipped, skippedFolders, skippedWord } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { settingsPlaceFor } from "@/routes/admin/settings/sections";
 
@@ -84,7 +84,10 @@ function ScanOutcome({ view }: { view: ScanStatusView }) {
   );
 }
 
-function waitingWord(walk: ScanRootView["walk"]): string {
+function walkWord({ walk, done }: ScanRootView): string {
+  if (isSkipped(walk)) {
+    return skippedWord(walk.phase, done);
+  }
   switch (walk.phase) {
     case "waiting":
       return walk.waiting_for === null
@@ -108,19 +111,25 @@ function RootProgress({ root }: { root: ScanRootView }) {
     total === null
       ? `${formatCount(done)} so far`
       : `${formatCount(done)} of ${formatCount(total)}`;
-  const word = waitingWord(walk);
+  const word = walkWord(root);
+  const skipped = isSkipped(walk);
+  const unseen = skipped && done === 0;
   return (
     <div className="flex min-h-16 items-center gap-3 py-3 pr-7 pl-4">
       <RowTile icon={MEDIA[root.media_type].icon} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-3">
           <span className="truncate font-mono text-body font-medium">{root.path}</span>
-          <span className="shrink-0 text-small text-muted-foreground">{figure}</span>
+          {unseen ? null : (
+            <span className="shrink-0 text-small text-muted-foreground">{figure}</span>
+          )}
         </div>
-        <ScanBar progress={fraction} label={`${root.path}, ${figure}`} className="max-w-none" />
+        {unseen ? null : (
+          <ScanBar progress={fraction} label={`${root.path}, ${figure}`} className="max-w-none" />
+        )}
         <p className="mt-1.5 text-small text-muted-foreground">
-          {walk.phase === "waiting" ? (
-            <StatusChip status={factChip("missing", word)} variant="line" />
+          {skipped || walk.phase === "waiting" ? (
+            <StatusChip status={factChip(skipped ? "failed" : "missing", word)} variant="line" />
           ) : walk.phase === "scanning" && total !== null && total > 0 ? (
             `${word} · ${wholePercent(fraction)}%`
           ) : (
@@ -295,6 +304,7 @@ export function ScanPanel({ startVariant = "default" }: { startVariant?: "defaul
   const running = view?.state === "running";
   const completed = view?.state === "completed";
   const failed = view?.state === "failed";
+  const skipped = view === undefined ? null : skippedFolders(view);
   const startLabel = failed ? "Try again" : completed ? "Scan again" : "Scan my library";
   const handleStartScan = () =>
     start.mutate(undefined, {
@@ -312,6 +322,7 @@ export function ScanPanel({ startVariant = "default" }: { startVariant?: "defaul
         {failed && view ? (
           <p className="text-sm text-destructive">Scan failed: {view.error ?? "unknown error"}</p>
         ) : null}
+        {skipped === null ? null : <p className="text-sm text-status-failed">{skipped}</p>}
         {status.isError ? (
           <p className="text-sm text-destructive">
             Couldn't load the scan status.{" "}

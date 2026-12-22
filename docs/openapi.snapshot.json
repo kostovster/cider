@@ -1500,7 +1500,7 @@
             ]
           },
           "hardlinks_unavailable": {
-            "description": "Root folders imports copy into from at least one download client, but\nthose whose copies the operator accepted.",
+            "description": "Root folders imports copy into from at least one download client, but\nthose whose copies the operator accepted and those in\n`root_folders_unusable`.",
             "items": {
               "$ref": "#/components/schemas/HardlinkUnavailableView"
             },
@@ -1528,6 +1528,13 @@
               }
             ]
           },
+          "root_folders_unusable": {
+            "description": "Root folders that are not there, or that cider may not list, enter or\nwrite to, in root-folder order.",
+            "items": {
+              "$ref": "#/components/schemas/UnusableRootFolderView"
+            },
+            "type": "array"
+          },
           "scan_waiting": {
             "oneOf": [
               {
@@ -1548,6 +1555,7 @@
           }
         },
         "required": [
+          "root_folders_unusable",
           "source_sitting_out",
           "review_pending",
           "scan_waiting",
@@ -1980,7 +1988,7 @@
         "description": "The browse settings as the UI reads them.",
         "properties": {
           "roots": {
-            "description": "The absolute base directories the picker may traverse.",
+            "description": "The absolute base directories the picker may traverse; with none, the\ntop folders cider can see, without the system's and its own data folder.",
             "items": {
               "type": "string"
             },
@@ -4313,7 +4321,7 @@
             "type": "integer"
           },
           "free_bytes": {
-            "description": "Free bytes, counted once per store: root folders on one device, or whose\nfilesystems report the same free bytes, share one; a root that cannot be\nread adds nothing.",
+            "description": "Free bytes, counted once per store: root folders on one device, or whose\nfilesystems report the same free bytes, share one; a root folder whose\n`state` is not `ready` adds nothing.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -7451,6 +7459,15 @@
         ],
         "type": "object"
       },
+      "RootFolderStateView": {
+        "description": "What cider can do with a library folder.",
+        "enum": [
+          "ready",
+          "missing",
+          "refused"
+        ],
+        "type": "string"
+      },
       "RootFolderView": {
         "description": "Read view of a configured root folder.",
         "properties": {
@@ -7468,7 +7485,7 @@
             "type": "integer"
           },
           "free_bytes": {
-            "description": "Bytes free on its filesystem, or `None` when cider cannot read it.",
+            "description": "Bytes free on its filesystem, or `None` when cider cannot read it or\n`state` is not `ready`.",
             "format": "int64",
             "minimum": 0,
             "type": [
@@ -7510,6 +7527,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "state": {
+            "$ref": "#/components/schemas/RootFolderStateView",
+            "description": "What cider can do with it, read from the disk now."
+          },
           "title_count": {
             "description": "The movies, series or artists stored in it.",
             "format": "int64",
@@ -7525,6 +7546,7 @@
           "copies_accepted_at",
           "title_count",
           "size_bytes",
+          "state",
           "free_bytes",
           "hardlink",
           "hardlink_checked_at"
@@ -7605,6 +7627,36 @@
               "phase"
             ],
             "type": "object"
+          },
+          {
+            "description": "It was not there when the walk came to it, or came back to it.",
+            "properties": {
+              "phase": {
+                "enum": [
+                  "not_found"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It was there, but cider might not list or enter it.",
+            "properties": {
+              "phase": {
+                "enum": [
+                  "no_access"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -7612,7 +7664,7 @@
         "description": "One root folder's scan progress.",
         "properties": {
           "done": {
-            "description": "Match units the walk is past.",
+            "description": "Match units the walk is past, those it saw before the folder went away\nincluded.",
             "minimum": 0,
             "type": "integer"
           },
@@ -7625,7 +7677,7 @@
             "type": "string"
           },
           "total": {
-            "description": "Match units under it, or `None` before the walk first reached it.",
+            "description": "Match units under it when the walk last read it, or `None` when it never\ncould.",
             "minimum": 0,
             "type": [
               "integer",
@@ -7685,7 +7737,7 @@
             "type": "integer"
           },
           "roots": {
-            "description": "Each root folder's progress this run, in root-folder order; empty until\na scan runs in this process.",
+            "description": "Each root folder's progress this run, in root-folder order, without those\nremoved since; empty until the run's first tick.",
             "items": {
               "$ref": "#/components/schemas/ScanRootView"
             },
@@ -7717,7 +7769,7 @@
             ]
           },
           "waiting_on": {
-            "description": "What the run is waiting on: the provider that went silent, or every\nmissing setting plus whether the other root folders are still being\nscanned, have finished, or are waiting too. `None` when it is not\nwaiting.",
+            "description": "What the run is waiting on: the provider that went silent, or every\nmissing setting plus whether the other root folders are still being\nscanned, have nothing left to scan, or are waiting too. `None` when it is\nnot waiting.",
             "type": [
               "string",
               "null"
@@ -9721,6 +9773,32 @@
           "file",
           "reason",
           "cause"
+        ],
+        "type": "object"
+      },
+      "UnusableRootFolderView": {
+        "description": "A root folder cider cannot use.",
+        "properties": {
+          "media_type": {
+            "$ref": "#/components/schemas/LibraryMediaView"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root_folder_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RootFolderStateView",
+            "description": "What is wrong with it; never `ready`."
+          }
+        },
+        "required": [
+          "root_folder_id",
+          "path",
+          "media_type",
+          "state"
         ],
         "type": "object"
       },
@@ -13255,7 +13333,7 @@
         "operationId": "browse",
         "parameters": [
           {
-            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nconfigured browse roots themselves as the top-level entries.",
+            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nfolders the picker is confined to as the top-level entries: the saved\nbrowse roots, or with none saved the top folders cider can see but the\nsystem's. cider's own data folder and all below it is left out, however\nit is reached, but not a folder inside it mounted elsewhere by itself.",
             "in": "query",
             "name": "path",
             "required": false,
@@ -13282,7 +13360,7 @@
             "description": "Path is a file, not a directory"
           },
           "403": {
-            "description": "Path is outside every configured browse root"
+            "description": "Path is outside every folder the picker lists, or in cider's own data folder"
           },
           "404": {
             "description": "Path inside a root does not exist"
@@ -16398,7 +16476,10 @@
             "description": "Created root folder"
           },
           "400": {
-            "description": "Non-absolute path or unknown media_type"
+            "description": "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"
+          },
+          "409": {
+            "description": "The folder is already added, by this path or another that leads to it; the message names the stored one and its library"
           }
         },
         "security": [
@@ -16406,7 +16487,7 @@
             "api_key": []
           }
         ],
-        "summary": "`POST /api/root-folders` — register a root folder.",
+        "summary": "`POST /api/root-folders` — register a root folder cider can list and write\nto.",
         "tags": [
           "root-folders"
         ]

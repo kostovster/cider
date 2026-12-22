@@ -4,6 +4,7 @@ import {
   Disc3,
   Film,
   FolderSearch,
+  FolderX,
   Link2,
   Rss,
   type LucideIcon,
@@ -15,6 +16,7 @@ import { StatusChip } from "@/components/primitives/status-chip";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<AttentionKind, LucideIcon> = {
+  root_folders_unusable: FolderX,
   scan_waiting: FolderSearch,
   source_sitting_out: Rss,
   review_pending: FolderSearch,

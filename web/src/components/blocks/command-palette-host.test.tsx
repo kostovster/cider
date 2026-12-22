@@ -50,7 +50,7 @@ describe("CommandPaletteHost on a stale chunk", () => {
 
     await openPaletteOnAFreshPage();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This page stopped working.");
     expect(reload).toHaveBeenCalledTimes(1);
   });
 

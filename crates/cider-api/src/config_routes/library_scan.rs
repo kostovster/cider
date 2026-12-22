@@ -24,9 +24,7 @@ use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::CandidateRef;
 use cider_import::RefusalReason;
-use cider_storage::repo::{
-    ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanReviewItem, ScanRun,
-};
+use cider_storage::repo::{ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanReviewItem};
 use cider_storage::{Storage, StorageError};
 use jiff::Timestamp;
 use tokio::sync::{Mutex, MutexGuard, oneshot};
@@ -86,11 +84,11 @@ pub struct ScanStatusView {
     pub deferred: i64,
     /// What the run is waiting on: the provider that went silent, or every
     /// missing setting plus whether the other root folders are still being
-    /// scanned, have finished, or are waiting too. `None` when it is not
-    /// waiting.
+    /// scanned, have nothing left to scan, or are waiting too. `None` when it is
+    /// not waiting.
     pub waiting_on: Option<String>,
-    /// Each root folder's progress this run, in root-folder order; empty until
-    /// a scan runs in this process.
+    /// Each root folder's progress this run, in root-folder order, without those
+    /// removed since; empty until the run's first tick.
     pub roots: Vec<ScanRootView>,
 }
 
@@ -860,9 +858,14 @@ enum Decision {
     Skip,
 }
 
-fn to_status_view(run: ScanRun, events: &EventHub) -> ScanStatusView {
+async fn current_status(
+    storage: &Storage,
+    events: &EventHub,
+) -> Result<ScanStatusView, CiderError> {
+    let run = storage.scan_run().get().await?;
+    let folders = storage.root_folders().list().await?;
     let deferral: ScanDeferral = events.scan_deferral();
-    ScanStatusView {
+    Ok(ScanStatusView {
         state: run.state.as_str().to_owned(),
         started_at: run.started_at,
         finished_at: run.finished_at,
@@ -874,8 +877,8 @@ fn to_status_view(run: ScanRun, events: &EventHub) -> ScanStatusView {
         updated_at: run.updated_at,
         deferred: deferral.deferred,
         waiting_on: deferral.waiting_on,
-        roots: events.scan_roots(),
-    }
+        roots: events.scan_roots(run.started_at, &folders),
+    })
 }
 
 fn guess_value(guess: &ParsedGuess) -> Value {
@@ -1055,8 +1058,7 @@ pub async fn start_scan(
             "a library scan is already running".to_owned(),
         ));
     }
-    let run = storage.scan_run().get().await?;
-    Ok(Json(to_status_view(run, &events)))
+    Ok(Json(current_status(&storage, &events).await?))
 }
 
 /// Read the current scan status + counters.
@@ -1069,8 +1071,7 @@ pub async fn scan_status(
     State(storage): State<Storage>,
     State(events): State<EventHub>,
 ) -> Result<Json<ScanStatusView>, CiderError> {
-    let run = storage.scan_run().get().await?;
-    Ok(Json(to_status_view(run, &events)))
+    Ok(Json(current_status(&storage, &events).await?))
 }
 
 /// A bounded page of the pending review queue, in enqueue order.

@@ -2,7 +2,7 @@ import type { AttentionView, HomeView, MissingSetting, SittingOutSourceView } fr
 import { CAUSE_PHRASES, atTime } from "@/lib/connections";
 import { formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
-import { factChip, hardlinkChip, sitOutChip, type ChipStatus } from "@/lib/status";
+import { factChip, hardlinkChip, rootStateChip, sitOutChip, type ChipStatus } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
 import { settingsHref } from "@/routes/admin/settings/sections";
 
@@ -39,6 +39,7 @@ export interface LibraryLine {
 
 /** Broken first, then decisions, then backlog. */
 export const ATTENTION_ORDER = [
+  "root_folders_unusable",
   "scan_waiting",
   "source_sitting_out",
   "review_pending",
@@ -51,6 +52,7 @@ export const ATTENTION_ORDER = [
 
 /** Where each condition's action leads. */
 export const ATTENTION_ROUTES = {
+  root_folders_unusable: settingsHref("library", "root-folders"),
   scan_waiting: settingsHref("plex", "metadata"),
   source_sitting_out: settingsHref("sources", "indexers"),
   review_pending: "/admin/library/review",
@@ -69,6 +71,22 @@ export const SETTING_NAMES = {
     action: "Add MusicBrainz email",
   },
 } as const satisfies Record<MissingSetting, { phrase: string; action: string }>;
+
+function rootFoldersUnusable(folders: AttentionView["root_folders_unusable"]): AttentionItem[] {
+  return folders.map((folder) => {
+    const name = `${MEDIA[folder.media_type].label} folder`;
+    return {
+      kind: "root_folders_unusable",
+      key: `root_folders_unusable:${folder.root_folder_id}`,
+      to: ATTENTION_ROUTES.root_folders_unusable,
+      title: folder.path,
+      status: rootStateChip(folder.state),
+      detail: name,
+      action: "Open",
+      summary: name,
+    };
+  });
+}
 
 function scanWaiting(scan: AttentionView["scan_waiting"]): AttentionItem[] {
   const first = scan?.waiting_for[0];
@@ -281,6 +299,7 @@ type Condition<V> =
   | { readonly place: "library"; readonly line: (value: V) => LibraryLine | null };
 
 const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> } = {
+  root_folders_unusable: { place: "needs_you", rows: rootFoldersUnusable },
   scan_waiting: { place: "needs_you", rows: scanWaiting },
   source_sitting_out: { place: "needs_you", rows: sourceSittingOut },
   review_pending: { place: "needs_you", rows: reviewPending },
@@ -302,7 +321,7 @@ function lineOf<K extends AttentionKind>(kind: K, attention: AttentionView): Lib
   return line ? [line] : [];
 }
 
-/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed source). */
+/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed root folder and source). */
 export function needsYou(home: HomeView): AttentionItem[] {
   return ATTENTION_ORDER.flatMap((kind) => rowsOf(kind, home.attention));
 }
@@ -338,9 +357,14 @@ export function sectionHealth(home: HomeView): {
   readonly library?: SectionHealth;
 } {
   const { failing_sources: sources, failing_clients: clients } = home.settings_health;
+  const { root_folders_unusable: unusable, hardlinks_unavailable: copying } = home.attention;
   return {
     ...(sources > 0 ? { sources: "failed" } : {}),
     ...(clients > 0 ? { downloading: "failed" } : {}),
-    ...(home.attention.hardlinks_unavailable.length > 0 ? { library: "missing" } : {}),
+    ...(unusable.length > 0
+      ? { library: "failed" }
+      : copying.length > 0
+        ? { library: "missing" }
+        : {}),
   };
 }

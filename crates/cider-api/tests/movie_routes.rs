@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1324,16 +1325,18 @@ async fn the_removed_path_import_route_is_not_served() {
 #[tokio::test]
 async fn root_folder_crud_round_trips() {
     let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let library = TempDir::new().expect("library dir");
+    let path = library.path().to_string_lossy();
     let (status, body) = h
         .send(
             "POST",
             "/api/root-folders",
-            Some(json!({"path": "/data/movies", "media_type": "movies"})),
+            Some(json!({"path": path, "media_type": "movies"})),
         )
         .await;
     assert_eq!(StatusCode::CREATED, status);
     let id = body["id"].as_i64().expect("id");
-    assert_eq!("/data/movies", body["path"].as_str().expect("path"));
+    assert_eq!(path, body["path"].as_str().expect("path"));
 
     let (status, body) = h.send("GET", "/api/root-folders", None).await;
     assert_eq!(StatusCode::OK, status);
@@ -1343,6 +1346,74 @@ async fn root_folder_crud_round_trips() {
         .send("DELETE", &format!("/api/root-folders/{id}"), None)
         .await;
     assert_eq!(StatusCode::NO_CONTENT, status);
+}
+
+#[tokio::test]
+async fn a_root_folder_that_is_no_folder_is_refused_and_not_stored() {
+    let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let library = TempDir::new().expect("library dir");
+    let missing = library.path().join("movies");
+    let file = library.path().join("Heat.mkv");
+    std::fs::write(&file, b"bytes").expect("write a file");
+
+    let mut refused = Vec::new();
+    for path in [&missing, &file] {
+        let typed = format!("{}/", path.display());
+        refused.push(
+            h.send(
+                "POST",
+                "/api/root-folders",
+                Some(json!({"path": typed, "media_type": "movies"})),
+            )
+            .await,
+        );
+    }
+    let (_, listed) = h.send("GET", "/api/root-folders", None).await;
+
+    let sentence = |path: &Path| {
+        (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "code": "bad_request",
+                "message": format!("cider can't find the folder {}.", path.display()),
+            }),
+        )
+    };
+    assert_eq!(
+        (vec![sentence(&missing), sentence(&file)], json!([])),
+        (refused, listed),
+        "a path where no folder is, or a file's, is refused naming the path, storing nothing",
+    );
+}
+
+#[tokio::test]
+async fn a_root_folder_already_stored_is_refused_naming_its_library() {
+    let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let library = TempDir::new().expect("library dir");
+    let path = library.path().to_string_lossy();
+    test_util::seed_root_folder(&h.storage, &path, MediaType::Tv).await;
+
+    let (status, body) = h
+        .send(
+            "POST",
+            "/api/root-folders",
+            Some(json!({"path": format!("{path}/"), "media_type": "movies"})),
+        )
+        .await;
+    let (_, listed) = h.send("GET", "/api/root-folders", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::CONFLICT,
+            json!({
+                "code": "conflict",
+                "message": format!("{path} is already added for Series."),
+            }),
+            Some(1),
+        ),
+        (status, body, listed.as_array().map(Vec::len)),
+        "a folder another library already has is refused naming that library",
+    );
 }
 
 #[tokio::test]
@@ -1379,6 +1450,7 @@ async fn each_root_folder_counts_its_titles_their_files_and_its_free_space() {
     test_util::seed_root_folder(&h.storage, missing, MediaType::Tv).await;
     movie_with_files(&h.storage, movies, 949, &[1_000, 500]).await;
     movie_with_files(&h.storage, movies, 680, &[]).await;
+    std::fs::create_dir(library.path().join("Heat (1995)")).expect("a title's folder");
 
     let (status, body) = h.send("GET", "/api/root-folders", None).await;
     let (one, single) = h
@@ -1389,8 +1461,8 @@ async fn each_root_folder_counts_its_titles_their_files_and_its_free_space() {
         (
             StatusCode::OK,
             vec![
-                (json!(path), json!(2), json!(1_500), true),
-                (json!(missing), json!(0), json!(0), false),
+                (json!(path), json!(2), json!(1_500), true, json!("ready")),
+                (json!(missing), json!(0), json!(0), false, json!("missing")),
             ],
             StatusCode::OK,
             (json!(2), json!(1_500)),
@@ -1403,8 +1475,51 @@ async fn each_root_folder_counts_its_titles_their_files_and_its_free_space() {
             (single["title_count"].clone(), single["size_bytes"].clone()),
             body[1]["free_bytes"].clone(),
         ),
-        "a root folder counts the titles stored in it and the bytes of their files, and \
-         says how much space is free where it can read it",
+        "a root folder counts the titles stored in it and the bytes of their files, says \
+         whether it is there, and how much space is free where it can read it",
+    );
+}
+
+#[tokio::test]
+async fn an_empty_root_folder_the_library_records_files_in_reads_missing() {
+    let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let (unmounted, fresh) = (
+        TempDir::new().expect("a mount point"),
+        TempDir::new().expect("a new library"),
+    );
+    let held = test_util::seed_root_folder(
+        &h.storage,
+        &unmounted.path().to_string_lossy(),
+        MediaType::Movies,
+    )
+    .await;
+    movie_with_files(&h.storage, held, 949, &[1_000]).await;
+    test_util::seed_root_folder(
+        &h.storage,
+        &fresh.path().to_string_lossy(),
+        MediaType::Movies,
+    )
+    .await;
+
+    let (_, body) = h.send("GET", "/api/root-folders", None).await;
+    let (_, one) = h
+        .send("GET", &format!("/api/root-folders/{held}"), None)
+        .await;
+
+    assert_eq!(
+        (
+            json!("missing"),
+            Value::Null,
+            json!("missing"),
+            json!("ready")
+        ),
+        (
+            body[0]["state"].clone(),
+            body[0]["free_bytes"].clone(),
+            one["state"].clone(),
+            body[1]["state"].clone(),
+        ),
+        "an unmounted disk leaves its empty mount point behind; a new library is empty too",
     );
 }
 
@@ -1644,7 +1759,7 @@ async fn movie_with_files(storage: &Storage, root: i64, tmdb: u32, sizes: &[u64]
     }
 }
 
-fn root_folder_counts(body: &Value) -> Vec<(Value, Value, Value, bool)> {
+fn root_folder_counts(body: &Value) -> Vec<(Value, Value, Value, bool, Value)> {
     body.as_array()
         .expect("root folders")
         .iter()
@@ -1654,6 +1769,7 @@ fn root_folder_counts(body: &Value) -> Vec<(Value, Value, Value, bool)> {
                 root["title_count"].clone(),
                 root["size_bytes"].clone(),
                 root["free_bytes"].as_u64().is_some_and(|free| 0 < free),
+                root["state"].clone(),
             )
         })
         .collect()
@@ -2563,15 +2679,7 @@ async fn patch_rejects_unknown_field_with_400() {
 #[tokio::test]
 async fn deleting_a_root_folder_titles_use_answers_409_naming_the_count() {
     let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
-    let (status, root) = h
-        .send(
-            "POST",
-            "/api/root-folders",
-            Some(json!({"path": "/data/movies", "media_type": "movies"})),
-        )
-        .await;
-    assert_eq!(StatusCode::CREATED, status, "{root}");
-    let root_id = root["id"].as_i64().expect("root id");
+    let root_id = test_util::seed_root_folder(&h.storage, "/data/movies", MediaType::Movies).await;
     let profile_id = h
         .storage
         .quality_profiles()

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use cider_core::{MediaType, RootFolder};
 
-use super::convert::{datetime_to_unix, unix_to_datetime, unix_to_datetime_opt};
+use super::convert::{datetime_to_unix, unix_to_datetime, unix_to_datetime_opt, write_error};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -21,9 +21,9 @@ pub struct NewRootFolder {
     pub created_at: Timestamp,
 }
 
-// `root_folders.path` is UNIQUE but byte-exact, and every writer goes through
-// `RootFolderRepo::create`, so normalising here keeps `/music/` and `/music` one row.
-fn normalise_path(path: &str) -> String {
+/// `path` as a root folder stores it: without trailing slashes.
+#[must_use]
+pub fn normalise_path(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
         "/".to_owned()
@@ -85,9 +85,9 @@ impl<'a> RootFolderRepo<'a> {
     /// Insert a root folder and return the stored row.
     ///
     /// # Errors
+    /// [`StorageError::AlreadyExists`] if a root folder has that path,
     /// [`StorageError::MalformedData`] if a read-back row is inconsistent, or
-    /// [`StorageError::Query`] on a query failure (including a UNIQUE-path
-    /// violation).
+    /// [`StorageError::Query`] on a query failure.
     pub async fn create(&self, folder: &NewRootFolder) -> Result<RootFolder, StorageError> {
         let media_type = folder.media_type.as_str();
         let created_at = datetime_to_unix(folder.created_at);
@@ -97,11 +97,13 @@ impl<'a> RootFolderRepo<'a> {
              VALUES (?1, ?2, ?3)
              RETURNING id, path, media_type, created_at, copies_accepted_at",
         )
-        .bind(path)
+        // UNIQUE compares bytes, so only a normalised path keeps `/music/` and `/music` one row.
+        .bind(&path)
         .bind(media_type)
         .bind(created_at)
         .fetch_one(self.pool.write())
-        .await?;
+        .await
+        .map_err(|err| write_error(err, &format!("root folder {path}")))?;
         Self::decode_row(row)
     }
 
@@ -283,6 +285,7 @@ mod test {
     use std::collections::HashMap;
 
     use super::{NewRootFolder, RootFolderDeletion, RootFolderStats};
+    use crate::error::StorageError;
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, at, storage};
     use cider_core::MediaType;
@@ -375,7 +378,10 @@ mod test {
         let repo = storage.root_folders();
         repo.create(&sample("/data/movies")).await.expect("first");
         let err = repo.create(&sample("/data/movies")).await;
-        assert!(err.is_err(), "UNIQUE path must reject a duplicate");
+        assert!(
+            matches!(&err, Err(StorageError::AlreadyExists(what)) if what == "root folder /data/movies"),
+            "a stored path is refused by name, got {err:?}",
+        );
     }
 
     #[test]
