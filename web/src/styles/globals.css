@@ -214,9 +214,14 @@
   --status-upcoming-soft: color-mix(in srgb, var(--status-upcoming-dot) 15%, transparent);
 }
 
+/* Notices. sonner adds its stylesheet after this one: the `:root` in front makes these rules
+ * win. An open dialog takes the pointer from the body, and a notice above it keeps its own. */
+:root [data-sonner-toaster] {
+  pointer-events: auto;
+}
+
 /* sonner's own light text is under AA on its tinted notices, so light notices take the
- * status text. sonner adds its stylesheet after this one: the `:root` in front makes
- * this rule win. */
+ * status text. */
 :root [data-sonner-toaster][data-theme="light"] {
   --success-text: var(--status-available);
   --error-text: var(--status-failed);
