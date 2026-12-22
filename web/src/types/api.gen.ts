@@ -3668,6 +3668,11 @@ export interface components {
             hardlinks_unavailable: components["schemas"]["HardlinkUnavailableView"][];
             movies_missing: null | components["schemas"]["MoviesMissingView"];
             review_pending: null | components["schemas"]["ReviewPendingView"];
+            /**
+             * @description Root folders that are not there, or that cider may not list or write to,
+             *     in root-folder order.
+             */
+            root_folders_unusable: components["schemas"]["UnusableRootFolderView"][];
             scan_waiting: null | components["schemas"]["ScanWaitingView"];
             /**
              * @description Enabled indexers whose run of failures began six hours ago or more, while
@@ -7683,6 +7688,20 @@ export interface components {
             file: string;
             /** @description Why the file stays unrecorded, as an operator sentence. */
             reason: string;
+        };
+        /** @description A root folder cider cannot use. */
+        UnusableRootFolderView: {
+            /** @description Which library it holds. */
+            media_type: components["schemas"]["LibraryMediaView"];
+            /** @description Its path. */
+            path: string;
+            /**
+             * Format: int64
+             * @description The root folder.
+             */
+            root_folder_id: number;
+            /** @description What is wrong with it; never `ready`. */
+            state: components["schemas"]["RootFolderStateView"];
         };
         /**
          * @description Body for `PATCH /api/artists/{id}` — partial update of editable placement.

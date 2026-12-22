@@ -398,6 +398,17 @@ describe("rootFolderChip", () => {
     ).toEqual({ tone: "off", word: "Copies accepted" });
   });
 
+  it("says that a root is gone or closed to cider in place of how imports land", () => {
+    expect(
+      (["missing", "refused"] as const).map((state) =>
+        word(rootFolderChip({ ...folder(["linked"]), state }, { nowMs })),
+      ),
+    ).toEqual([
+      { tone: "failed", word: "Not found" },
+      { tone: "failed", word: "No access" },
+    ]);
+  });
+
   it("has no chip before a check covers the root", () => {
     expect(rootFolderChip(folder([]), { nowMs })).toBeNull();
   });

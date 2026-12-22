@@ -23,9 +23,11 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::activity_routes::ActivityMediaView;
-use crate::config_routes::root_folders;
+use crate::config_routes::root_folders::{self, RootFolderStateView};
 use crate::library_state::{self, LibraryStateView};
-use crate::ws::{EventHub, HardlinkVerdict, MissingSetting, RootWalk, ScanRootView};
+use crate::ws::{
+    EventHub, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk, ScanRootView,
+};
 
 const STUCK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 3);
 const OUTCOME_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
@@ -47,6 +49,9 @@ pub struct HomeView {
 /// One field per attention condition; `null` or empty when it does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AttentionView {
+    /// Root folders that are not there, or that cider may not list or write to,
+    /// in root-folder order.
+    pub root_folders_unusable: Vec<UnusableRootFolderView>,
     /// Enabled indexers whose run of failures began six hours ago or more, while
     /// it holds, by indexer id; a source a rate limit slows down or a bot
     /// challenge parks is never listed.
@@ -72,6 +77,19 @@ pub struct AttentionView {
     /// Monitored albums missing a wanted track, with no download in flight.
     #[schema(required = true)]
     pub albums_missing: Option<AlbumsMissingView>,
+}
+
+/// A root folder cider cannot use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct UnusableRootFolderView {
+    /// The root folder.
+    pub root_folder_id: i64,
+    /// Its path.
+    pub path: String,
+    /// Which library it holds.
+    pub media_type: LibraryMediaView,
+    /// What is wrong with it; never `ready`.
+    pub state: RootFolderStateView,
 }
 
 /// An enabled indexer that has sat out the default searches for six hours or
@@ -313,6 +331,7 @@ pub async fn home(
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
     let attention = AttentionView {
+        root_folders_unusable: root_folders_unusable(&storage).await?,
         source_sitting_out: sources.listed,
         review_pending: review_pending(&storage).await?,
         scan_waiting: scan_waiting(&storage, &hub).await?,
@@ -527,6 +546,23 @@ async fn grabs_failed(
             albums_imported: album.imported,
         }),
     )
+}
+
+async fn root_folders_unusable(
+    storage: &Storage,
+) -> Result<Vec<UnusableRootFolderView>, CiderError> {
+    let folders = storage.root_folders().list().await?;
+    Ok(root_folders::read_all(storage, folders)
+        .await?
+        .into_iter()
+        .filter(|read| read.state != RootFolderStateView::Ready)
+        .map(|read| UnusableRootFolderView {
+            root_folder_id: read.folder.id,
+            path: read.folder.path,
+            media_type: read.folder.media_type.into(),
+            state: read.state,
+        })
+        .collect())
 }
 
 async fn hardlinks_unavailable(

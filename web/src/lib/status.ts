@@ -11,6 +11,7 @@ import type {
   HardlinkStateView,
   LibraryState,
   MovieView,
+  RootFolderStateView,
   RootFolderView,
   SearchResultView,
   SeriesView,
@@ -365,14 +366,31 @@ const HARDLINK_RANK = [
   "linked",
 ] as const satisfies readonly HardlinkStateView[];
 
+const ROOT_STATE = {
+  ready: null,
+  missing: { tone: "failed", word: "Not found" },
+  refused: { tone: "failed", word: "No access" },
+} as const satisfies Record<RootFolderStateView, Entry | null>;
+
+/** Why cider cannot use a root folder; `null` while it can. */
+export function rootStateChip(state: RootFolderStateView): ChipStatus | null {
+  const entry = ROOT_STATE[state];
+  return entry === null ? null : chip(entry.tone, entry.word);
+}
+
 /**
- * How imports land in a root folder, from its worst check; accepted copies carry the
- * day they were accepted unless `dated` is false. `null` before any check covers it.
+ * Why cider cannot use a root folder, else how imports land in it, from its worst check;
+ * accepted copies carry the day they were accepted unless `dated` is false. `null` for a
+ * usable root before any check covers it.
  */
 export function rootFolderChip(
   folder: RootFolderView,
   { dated = true, nowMs = Date.now() }: { dated?: boolean; nowMs?: number } = {},
 ): ChipStatus | null {
+  const unusable = rootStateChip(folder.state);
+  if (unusable !== null) {
+    return unusable;
+  }
   const states = new Set(folder.hardlink.map((check) => check.state));
   const worst = HARDLINK_RANK.find((state) => states.has(state));
   if (worst === undefined) {

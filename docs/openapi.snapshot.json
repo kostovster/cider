@@ -1498,6 +1498,13 @@
               }
             ]
           },
+          "root_folders_unusable": {
+            "description": "Root folders that are not there, or that cider may not list or write to,\nin root-folder order.",
+            "items": {
+              "$ref": "#/components/schemas/UnusableRootFolderView"
+            },
+            "type": "array"
+          },
           "scan_waiting": {
             "oneOf": [
               {
@@ -1518,6 +1525,7 @@
           }
         },
         "required": [
+          "root_folders_unusable",
           "source_sitting_out",
           "review_pending",
           "scan_waiting",
@@ -9674,6 +9682,35 @@
           "file",
           "reason",
           "cause"
+        ],
+        "type": "object"
+      },
+      "UnusableRootFolderView": {
+        "description": "A root folder cider cannot use.",
+        "properties": {
+          "media_type": {
+            "$ref": "#/components/schemas/LibraryMediaView",
+            "description": "Which library it holds."
+          },
+          "path": {
+            "description": "Its path.",
+            "type": "string"
+          },
+          "root_folder_id": {
+            "description": "The root folder.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RootFolderStateView",
+            "description": "What is wrong with it; never `ready`."
+          }
+        },
+        "required": [
+          "root_folder_id",
+          "path",
+          "media_type",
+          "state"
         ],
         "type": "object"
       },
