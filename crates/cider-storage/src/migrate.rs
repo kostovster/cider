@@ -5132,7 +5132,7 @@ mod test {
             "a settle event lands"
         );
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117 and 0116 steps, its first seventy-four.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117 and 0116 steps, its first seventy-four.
         run_soft_rollback(&pool, &soft_rollback_steps()[..74]).await;
         let rolled_back = (
             applied_versions(&pool).await.contains(&116),
@@ -5170,7 +5170,7 @@ mod test {
         let searched = last_searched(&pool).await;
         run(&pool).await.expect("0113 applies");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114 and 0113 steps, its first ninety-seven.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114 and 0113 steps, its first ninety-seven.
         run_soft_rollback(&pool, &soft_rollback_steps()[..97]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -5299,7 +5299,7 @@ mod test {
         let children = movie_children(&pool).await;
         run(&pool).await.expect("0114 and 0115 apply");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115 and 0114 steps, its first eighty-eight.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115 and 0114 steps, its first eighty-eight.
         run_soft_rollback(&pool, &soft_rollback_steps()[..88]).await;
         let availability: Vec<String> =
             sqlx::query_scalar("SELECT availability_min FROM movies ORDER BY id")
@@ -5592,7 +5592,7 @@ mod test {
         run(&pool).await.expect("0100 to 0132 apply");
         let profiles = profile_rows(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102, 0101 and 0100 steps, all one hundred and thirty-eight.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102, 0101 and 0100 steps, all one hundred and thirty-eight.
         run_soft_rollback(&pool, &soft_rollback_steps()).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -5743,7 +5743,7 @@ mod test {
         .await
         .expect("every review row takes a refusal");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102 and 0101 steps, its first one hundred and thirty-seven.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102 and 0101 steps, its first one hundred and thirty-seven.
         run_soft_rollback(&pool, &soft_rollback_steps()[..137]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -5840,7 +5840,7 @@ mod test {
         let before = item_rows(&pool).await;
         run(&pool).await.expect("0102 applies");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103 and 0102 steps, its first one hundred and thirty-four.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103 and 0102 steps, its first one hundred and thirty-four.
         run_soft_rollback(&pool, &soft_rollback_steps()[..134]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -5877,7 +5877,7 @@ mod test {
         let pre_drop_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0103 and 0104 apply");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104 and 0103 steps, its first one hundred and thirty-one.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104 and 0103 steps, its first one hundred and thirty-one.
         run_soft_rollback(&pool, &soft_rollback_steps()[..131]).await;
         let seed: Vec<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT id, default_token_expiry_secs, updated_at FROM calendar_settings",
@@ -6044,7 +6044,7 @@ mod test {
         .await
         .expect("remember a deleted release group");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105 and 0104 steps, its first one hundred and twenty-eight.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105 and 0104 steps, its first one hundred and twenty-eight.
         run_soft_rollback(&pool, &soft_rollback_steps()[..128]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6210,7 +6210,7 @@ mod test {
         let pre_seasons_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0105 applies");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106 and 0105 steps, its first one hundred and twenty-four.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106 and 0105 steps, its first one hundred and twenty-four.
         run_soft_rollback(&pool, &soft_rollback_steps()[..124]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6318,7 +6318,7 @@ mod test {
         run(&pool).await.expect("0106 applies");
         let noted = deleted_release_titles(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107 and 0106 steps, its first one hundred and twenty-three.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107 and 0106 steps, its first one hundred and twenty-three.
         run_soft_rollback(&pool, &soft_rollback_steps()[..123]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6418,7 +6418,7 @@ mod test {
         let grabs = grab_indexer_rows(&pool).await;
         run(&pool).await.expect("0107 and 0108 apply");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108 and 0107 steps, its first one hundred and twenty-two.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108 and 0107 steps, its first one hundred and twenty-two.
         run_soft_rollback(&pool, &soft_rollback_steps()[..122]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6495,7 +6495,7 @@ mod test {
             .await
             .expect("a root folder's copies are accepted");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109 and 0108 steps, its first one hundred and twenty.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109 and 0108 steps, its first one hundred and twenty.
         run_soft_rollback(&pool, &soft_rollback_steps()[..120]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6565,7 +6565,7 @@ mod test {
         let pre_drop_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0109 applies");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110 and 0109 steps, its first one hundred and eighteen.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110 and 0109 steps, its first one hundred and eighteen.
         run_soft_rollback(&pool, &soft_rollback_steps()[..118]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6767,7 +6767,7 @@ mod test {
         let pairs = target_pairs(&pool).await;
         run(&pool).await.expect("0110 applies");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111 and 0110 steps, its first one hundred and fifteen.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111 and 0110 steps, its first one hundred and fifteen.
         run_soft_rollback(&pool, &soft_rollback_steps()[..115]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -6922,7 +6922,7 @@ mod test {
         let kept = (review_rows(&pool).await, refusal_pairs(&pool).await);
         run(&pool).await.expect("0111 applies");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112 and 0111 steps, its first one hundred and one.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112 and 0111 steps, its first one hundred and one.
         run_soft_rollback(&pool, &soft_rollback_steps()[..101]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7005,7 +7005,7 @@ mod test {
             .await
             .expect("every row is judged");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113 and 0112 steps, its first ninety-nine.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113 and 0112 steps, its first ninety-nine.
         run_soft_rollback(&pool, &soft_rollback_steps()[..99]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7096,7 +7096,7 @@ mod test {
             .expect("an indexer is throttled");
         run(&pool).await.expect("0116 to the newest apply");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116 and 0115 steps, its first seventy-eight.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116 and 0115 steps, its first seventy-eight.
         run_soft_rollback(&pool, &soft_rollback_steps()[..78]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7205,7 +7205,7 @@ mod test {
             .expect("the group is merged");
         let groups = deleted_groups(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118 and 0117 steps, its first fifty.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118 and 0117 steps, its first fifty.
         run_soft_rollback(&pool, &soft_rollback_steps()[..50]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7316,7 +7316,7 @@ mod test {
         run(&pool).await.expect("0118 applies");
         let reopened = review_states(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119 and 0118 steps, its first forty-eight.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119 and 0118 steps, its first forty-eight.
         run_soft_rollback(&pool, &soft_rollback_steps()[..48]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7491,7 +7491,7 @@ mod test {
             .await
             .expect("the refusal names a track");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-seven.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-seven.
         run_soft_rollback(&pool, &soft_rollback_steps()[..47]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7535,7 +7535,7 @@ mod test {
         cover(&pool, 2, 2).await;
         let rollback_started = unix_now();
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-seven.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-seven.
         run_soft_rollback(&pool, &soft_rollback_steps()[..47]).await;
         let grabs: Vec<(i64, String, Option<String>, Option<i64>)> = sqlx::query_as(
             "SELECT id, status, failure_reason, finished_at FROM grab_history ORDER BY id",
@@ -7684,7 +7684,7 @@ mod test {
         let cleared = review_states(&pool).await;
         let groups = deleted_groups(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121 and 0120 steps, its first forty-one.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121 and 0120 steps, its first forty-one.
         run_soft_rollback(&pool, &soft_rollback_steps()[..41]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -7864,7 +7864,7 @@ mod test {
                 .expect("an outcome 0121 admits is recorded");
         }
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122 and 0121 steps, its first thirty-eight.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122 and 0121 steps, its first thirty-eight.
         run_soft_rollback(&pool, &soft_rollback_steps()[..38]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -8348,7 +8348,7 @@ mod test {
             .await
             .expect("a form login");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123 and 0122 steps, its first twenty-nine.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123 and 0122 steps, its first twenty-nine.
         run_soft_rollback(&pool, &soft_rollback_steps()[..29]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -8459,7 +8459,7 @@ mod test {
             .expect("a search outcome is stored");
         }
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125, 0124 and 0123 steps, its first twenty-three.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124 and 0123 steps, its first twenty-three.
         run_soft_rollback(&pool, &soft_rollback_steps()[..23]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -8592,7 +8592,7 @@ mod test {
         run(&pool).await.expect("0124 applies");
         seed(&pool, &SEED_TWO_SERIES).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126, 0125 and 0124 steps, its first nineteen.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126, 0125 and 0124 steps, its first nineteen.
         run_soft_rollback(&pool, &soft_rollback_steps()[..19]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -8762,7 +8762,7 @@ mod test {
         let albums_only = default_profile_id(&pool).await;
         let flags = album_flags(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127, 0126 and 0125 steps, its first seventeen.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127, 0126 and 0125 steps, its first seventeen.
         run_soft_rollback(&pool, &soft_rollback_steps()[..17]).await;
         let row: (String, String, String) = sqlx::query_as(
             "SELECT name, kind, allowed_release_types FROM metadata_profiles WHERE id = ?1",
@@ -8856,7 +8856,7 @@ mod test {
         run(&pool).await.expect("0126 applies");
         let bare = movie_qualities(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128, 0127 and 0126 steps, its first thirteen.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128, 0127 and 0126 steps, its first thirteen.
         run_soft_rollback(&pool, &soft_rollback_steps()[..13]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -8933,7 +8933,7 @@ mod test {
             .await
             .expect("the failed grab asks for a retry");
 
-        // The rollback recipe's 0132, 0131,0130, 0129, 0128 and 0127 steps, its first eleven.
+        // The rollback recipe's 0132, 0131, 0130, 0129, 0128 and 0127 steps, its first eleven.
         run_soft_rollback(&pool, &soft_rollback_steps()[..11]).await;
         let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
         run(&pool).await.expect("0127 applies again");
@@ -9026,7 +9026,7 @@ mod test {
             .await
             .expect("the re-check marks the bootleg left out");
 
-        // The rollback recipe's 0132, 0131,0130, 0129 and 0128 steps, its first nine.
+        // The rollback recipe's 0132, 0131, 0130, 0129 and 0128 steps, its first nine.
         run_soft_rollback(&pool, &soft_rollback_steps()[..9]).await;
         let rolled_back = (
             applied_versions(&pool).await,
@@ -9186,7 +9186,7 @@ mod test {
         let filled = file_qualities(&pool).await;
         let filled_versions = applied_versions(&pool).await;
 
-        // The rollback recipe's 0132, 0131,0130 and 0129 steps, its first seven.
+        // The rollback recipe's 0132, 0131, 0130 and 0129 steps, its first seven.
         run_soft_rollback(&pool, &soft_rollback_steps()[..7]).await;
         let rolled_back = (
             applied_versions(&pool).await,
