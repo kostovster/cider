@@ -32,6 +32,9 @@ use cider_storage::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::Semaphore;
+use tokio::sync::broadcast::Receiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use axum::http::StatusCode;
 
@@ -1347,8 +1350,8 @@ async fn add_artist_defaults_monitored_true_and_returns_201() {
 
 #[tokio::test]
 async fn an_artist_add_fills_its_tracklists_then_searches_it_without_waiting() {
-    let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new(Semaphore::new(0));
+    let (steps_tx, mut steps) = unbounded_channel();
     let library = Arc::new(
         FakeArtistLibrary::default()
             .seed_add_result(artist(4))
@@ -1390,7 +1393,7 @@ async fn an_artist_add_fills_its_tracklists_then_searches_it_without_waiting() {
 
 #[tokio::test]
 async fn a_failed_search_after_an_artist_add_does_not_fail_the_add() {
-    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let (steps_tx, mut steps) = unbounded_channel();
     let library = Arc::new(
         FakeArtistLibrary::default()
             .seed_add_result(artist(4))
@@ -1439,7 +1442,7 @@ fn music_frame(action: &str, artist_id: i64) -> Value {
     })
 }
 
-async fn next_frame(frames: &mut tokio::sync::broadcast::Receiver<ServerEvent>) -> Value {
+async fn next_frame(frames: &mut Receiver<ServerEvent>) -> Value {
     let event = tokio::time::timeout(Duration::from_secs(10), frames.recv())
         .await
         .expect("a frame is sent")
@@ -1528,8 +1531,8 @@ async fn a_music_add_tells_open_pages_once_filled_and_once_searched() {
 
 #[tokio::test]
 async fn a_music_adds_first_changed_frame_waits_for_the_tracklists_and_its_second_for_the_search() {
-    let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new(Semaphore::new(0));
+    let (steps_tx, mut steps) = unbounded_channel();
     let library = Arc::new(
         FakeArtistLibrary::default()
             .seed_add_result(artist(4))
@@ -1560,10 +1563,7 @@ async fn a_music_adds_first_changed_frame_waits_for_the_tracklists_and_its_secon
     h.close().await;
 }
 
-async fn steps_until(
-    steps: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
-    last: &str,
-) -> Vec<String> {
+async fn steps_until(steps: &mut UnboundedReceiver<String>, last: &str) -> Vec<String> {
     let mut seen = Vec::new();
     while seen.last().is_none_or(|step| step != last) {
         seen.push(steps.recv().await.expect("a step"));
@@ -1715,7 +1715,7 @@ fn album_add() -> Value {
 // A library holding artist 7, reporting each tracklist fill and search on `steps`.
 fn held_artist_library(
     addition: AlbumAddition,
-    steps: tokio::sync::mpsc::UnboundedSender<String>,
+    steps: UnboundedSender<String>,
 ) -> FakeArtistLibrary {
     FakeArtistLibrary::default()
         .seed_artist(artist(7))
@@ -1724,7 +1724,7 @@ fn held_artist_library(
 }
 
 // Whatever a spawned search sent once the runtime ran it.
-async fn steps_sent(steps: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<String> {
+async fn steps_sent(steps: &mut UnboundedReceiver<String>) -> Vec<String> {
     tokio::task::yield_now().await;
     std::iter::from_fn(|| steps.try_recv().ok()).collect()
 }
@@ -1732,7 +1732,7 @@ async fn steps_sent(steps: &mut tokio::sync::mpsc::UnboundedReceiver<String>) ->
 #[tokio::test]
 async fn adding_an_album_to_a_held_artist_answers_201_tells_open_lists_of_the_artist_and_searches_only_that_album()
  {
-    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let (steps_tx, mut steps) = unbounded_channel();
     let library = Arc::new(held_artist_library(
         AlbumAddition::Added(album(31, 7, ReleaseType::Album, true)),
         steps_tx,
@@ -1774,7 +1774,7 @@ async fn adding_an_album_to_a_held_artist_answers_201_tells_open_lists_of_the_ar
 
 #[tokio::test]
 async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_no_added_frame() {
-    let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+    let (steps_tx, mut steps) = unbounded_channel();
     let library = Arc::new(held_artist_library(
         AlbumAddition::Monitored(album(31, 7, ReleaseType::Album, true)),
         steps_tx,
@@ -1808,32 +1808,41 @@ async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_no_a
     h.close().await;
 }
 
-// Artist 7's studio albums got, `lacking` of them to get.
-async fn get_studio_albums(
-    lacking: u64,
-) -> (
-    Harness,
-    (StatusCode, Value),
-    tokio::sync::mpsc::UnboundedReceiver<String>,
-    tokio::sync::broadcast::Receiver<ServerEvent>,
-) {
-    let (steps_tx, steps) = tokio::sync::mpsc::unbounded_channel();
-    let library = FakeArtistLibrary::default()
-        .seed_artist(artist(7))
-        .seed_studio_albums_lacking(lacking)
-        .report_steps(steps_tx);
-    let h = harness(Arc::new(library)).await;
-    let frames = h.hub.subscribe();
-    let answer = h.send("POST", "/api/artists/7/studio-albums", None).await;
-    (h, answer, steps, frames)
+struct StudioAlbumsCase {
+    h: Harness,
+    steps: UnboundedReceiver<String>,
+    frames: Receiver<ServerEvent>,
+}
+
+impl StudioAlbumsCase {
+    async fn lacking(albums: u64) -> Self {
+        let (steps_tx, steps) = unbounded_channel();
+        let library = FakeArtistLibrary::default()
+            .seed_artist(artist(7))
+            .seed_studio_albums_lacking(albums)
+            .report_steps(steps_tx);
+        let h = harness(Arc::new(library)).await;
+        let frames = h.hub.subscribe();
+        Self { h, steps, frames }
+    }
+
+    async fn get(&self, body: Value) -> (StatusCode, Value) {
+        self.h
+            .send("POST", "/api/artists/7/studio-albums", Some(body))
+            .await
+    }
 }
 
 #[tokio::test]
 async fn getting_an_artists_studio_albums_answers_their_count_then_fills_and_searches_the_artist() {
-    let (h, answer, mut steps, mut frames) = get_studio_albums(64).await;
+    let mut case = StudioAlbumsCase::lacking(64).await;
 
-    let ran = steps_until(&mut steps, "done 7").await;
-    let told = vec![next_frame(&mut frames).await, next_frame(&mut frames).await];
+    let answer = case.get(json!({ "albums": 64 })).await;
+    let ran = steps_until(&mut case.steps, "done 7").await;
+    let told = vec![
+        next_frame(&mut case.frames).await,
+        next_frame(&mut case.frames).await,
+    ];
 
     assert_eq!(
         (
@@ -1849,12 +1858,14 @@ async fn getting_an_artists_studio_albums_answers_their_count_then_fills_and_sea
         "the count is answered; the tracklists are filled before the artist's search, and open \
          pages told after each",
     );
-    h.close().await;
+    case.h.close().await;
 }
 
 #[tokio::test]
 async fn getting_an_artists_studio_albums_with_none_lacking_searches_nothing() {
-    let (h, answer, mut steps, frames) = get_studio_albums(0).await;
+    let mut case = StudioAlbumsCase::lacking(0).await;
+
+    let answer = case.get(json!({ "albums": 0 })).await;
 
     assert_eq!(
         (
@@ -1862,30 +1873,99 @@ async fn getting_an_artists_studio_albums_with_none_lacking_searches_nothing() {
             Vec::<String>::new(),
             true,
         ),
-        (answer, steps_sent(&mut steps).await, frames.is_empty()),
+        (
+            answer,
+            steps_sent(&mut case.steps).await,
+            case.frames.is_empty()
+        ),
         "with nothing to get, nothing is filled, searched or announced",
     );
-    h.close().await;
+    case.h.close().await;
 }
 
 #[tokio::test]
-async fn getting_the_studio_albums_of_an_unknown_artist_is_404_and_without_music_503() {
+async fn getting_another_number_of_studio_albums_than_the_artist_lacks_is_409_and_starts_nothing() {
+    let mut case = StudioAlbumsCase::lacking(66).await;
+
+    let answer = case.get(json!({ "albums": 1 })).await;
+
+    assert_eq!(
+        (
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "code": "conflict",
+                    "message": "the number of studio albums to get is now 66, not 1, so nothing \
+                                was changed",
+                }),
+            ),
+            Vec::<String>::new(),
+            true,
+        ),
+        (
+            answer,
+            steps_sent(&mut case.steps).await,
+            case.frames.is_empty()
+        ),
+        "the refusal says today's number, and nothing is filled, searched or announced",
+    );
+    case.h.close().await;
+}
+
+#[tokio::test]
+async fn getting_studio_albums_without_their_number_or_with_another_key_is_400() {
+    let mut case = StudioAlbumsCase::lacking(3).await;
+
+    let mut statuses = Vec::new();
+    for body in [json!({}), json!({ "albums": 3, "types": ["ep"] })] {
+        statuses.push(case.get(body).await.0);
+    }
+
+    assert_eq!(
+        (vec![StatusCode::BAD_REQUEST; 2], Vec::<String>::new()),
+        (statuses, steps_sent(&mut case.steps).await),
+        "the number is required and no other key is taken; nothing starts",
+    );
+    case.h.close().await;
+}
+
+#[tokio::test]
+async fn getting_the_studio_albums_of_an_unknown_artist_is_404() {
     let h = harness(Arc::new(
         FakeArtistLibrary::default().seed_studio_albums_lacking(3),
     ))
     .await;
-    let (unknown, _) = h.send("POST", "/api/artists/7/studio-albums", None).await;
-    h.close().await;
-    let disabled = harness_disabled().await;
-    let (without_music, _) = disabled
-        .send("POST", "/api/artists/7/studio-albums", None)
+
+    let (status, _) = h
+        .send(
+            "POST",
+            "/api/artists/7/studio-albums",
+            Some(json!({ "albums": 3 })),
+        )
         .await;
-    disabled.close().await;
+
+    assert_eq!(StatusCode::NOT_FOUND, status, "no artist has id 7");
+    h.close().await;
+}
+
+#[tokio::test]
+async fn getting_studio_albums_without_a_music_library_is_503() {
+    let h = harness_disabled().await;
+
+    let (status, _) = h
+        .send(
+            "POST",
+            "/api/artists/7/studio-albums",
+            Some(json!({ "albums": 3 })),
+        )
+        .await;
 
     assert_eq!(
-        (StatusCode::NOT_FOUND, StatusCode::SERVICE_UNAVAILABLE),
-        (unknown, without_music),
+        StatusCode::SERVICE_UNAVAILABLE,
+        status,
+        "the music library is off",
     );
+    h.close().await;
 }
 
 #[tokio::test]
@@ -1898,7 +1978,11 @@ async fn artist_detail_serves_the_studio_albums_lacking() {
 
     let (_, body) = h.send("GET", "/api/artists/1", None).await;
 
-    assert_eq!(Some(64), body["studio_albums_lacking"].as_u64());
+    assert_eq!(
+        Some(64),
+        body["studio_albums_lacking"].as_u64(),
+        "the artist's detail names how many there are to get",
+    );
     h.close().await;
 }
 
@@ -1964,7 +2048,7 @@ async fn adding_an_album_answers_400_404_409_422_and_503_as_it_must() {
     ];
     let mut answered = Vec::new();
     for (case, refusal, artist_id, body, _status) in &cases {
-        let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();
+        let (steps_tx, mut steps) = unbounded_channel();
         let library = held_artist_library(
             AlbumAddition::Added(album(31, 7, ReleaseType::Album, true)),
             steps_tx,
@@ -3064,9 +3148,7 @@ async fn an_artist_detail_names_the_release_types_its_profile_brings() {
     h.close().await;
 }
 
-async fn next_progress(
-    frames: &mut tokio::sync::broadcast::Receiver<cider_api::ws::ServerEvent>,
-) -> Value {
+async fn next_progress(frames: &mut Receiver<ServerEvent>) -> Value {
     loop {
         let event = tokio::time::timeout(std::time::Duration::from_secs(5), frames.recv())
             .await
@@ -3170,8 +3252,8 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
         })
         .await
         .expect("grab");
-    h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
+    h.hub.publish_queue(
+        QueueSnapshot::Complete(vec![QueueItemView {
             id: "abc".to_owned(),
             client_id: 1,
             name: "Blu - Missing".to_owned(),
@@ -3191,7 +3273,9 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
             artist_id: None,
             title: None,
             artist: None,
-        }]));
+        }]),
+        h.storage.grab_mark(),
+    );
     let mut frames = h.hub.subscribe();
 
     let (status, body) = h.send("POST", "/api/albums/search-missing", None).await;
@@ -3207,7 +3291,7 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
 
 #[tokio::test]
 async fn a_second_search_all_while_one_runs_is_refused() {
-    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let gate = Arc::new(Semaphore::new(0));
     let library = Arc::new(
         FakeArtistLibrary::default()
             .seed_artist(artist(1))

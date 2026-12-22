@@ -120,7 +120,11 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
       <SectionHeading title="Tracks" count={detail.tracks.length} />
       <TracksBand detail={detail} onFindReleases={handleFindReleases} />
       <SectionHeading title="History" />
-      <AlbumHistory lines={detail.history} acquisition={acquisition.data} />
+      <AlbumHistory
+        lines={detail.history}
+        acquisition={acquisition.data}
+        onFindReleases={handleFindReleases}
+      />
       {actions.dialogs}
       <AlbumPicker detail={detail} target={picker} onClose={() => setPicker(null)} />
     </ContentContainer>

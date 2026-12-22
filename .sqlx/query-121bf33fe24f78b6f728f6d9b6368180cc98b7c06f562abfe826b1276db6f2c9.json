@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   b.id AS \"id!: i64\",\n                   b.release_id,\n                   b.title AS \"title?: String\",\n                   b.movie_id AS \"movie_id?: i64\",\n                   b.series_id AS \"series_id?: i64\",\n                   b.album_id AS \"album_id?: i64\",\n                   COALESCE(m.title, s.title, a.title) AS \"target_title?: String\",\n                   b.reason,\n                   b.indexer AS \"indexer?: String\",\n                   b.blocklisted_at AS \"blocklisted_at!: i64\",\n                   b.kind,\n                   b.matcher_version AS \"matcher_version?: i64\"\n               FROM download_blocklist AS b\n               LEFT JOIN movies AS m ON m.id = b.movie_id\n               LEFT JOIN series AS s ON s.id = b.series_id\n               LEFT JOIN albums AS a ON a.id = b.album_id\n               ORDER BY b.blocklisted_at DESC, b.id DESC",
+  "query": "SELECT\n                   b.id AS \"id!: i64\",\n                   b.release_id,\n                   b.title AS \"title?: String\",\n                   b.movie_id AS \"movie_id?: i64\",\n                   b.series_id AS \"series_id?: i64\",\n                   b.album_id AS \"album_id?: i64\",\n                   COALESCE(m.title, s.title, a.title) AS \"target_title?: String\",\n                   artist.name AS \"target_artist?: String\",\n                   b.reason,\n                   b.indexer AS \"indexer?: String\",\n                   b.blocklisted_at AS \"blocklisted_at!: i64\",\n                   b.kind,\n                   b.matcher_version AS \"matcher_version?: i64\"\n               FROM download_blocklist AS b\n               LEFT JOIN movies AS m ON m.id = b.movie_id\n               LEFT JOIN series AS s ON s.id = b.series_id\n               LEFT JOIN albums AS a ON a.id = b.album_id\n               LEFT JOIN artists AS artist ON artist.id = a.artist_id\n               WHERE b.movie_id = ?1 OR b.series_id = ?2 OR b.album_id = ?3\n               ORDER BY b.blocklisted_at DESC, b.id DESC",
   "describe": {
     "columns": [
       {
@@ -76,8 +76,19 @@
         "origin": "Expression"
       },
       {
-        "name": "reason",
+        "name": "target_artist?: String",
         "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "reason",
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -88,7 +99,7 @@
       },
       {
         "name": "indexer?: String",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -99,7 +110,7 @@
       },
       {
         "name": "blocklisted_at!: i64",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -110,7 +121,7 @@
       },
       {
         "name": "kind",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -121,7 +132,7 @@
       },
       {
         "name": "matcher_version?: i64",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -132,7 +143,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 3
     },
     "nullable": [
       false,
@@ -142,6 +153,7 @@
       true,
       true,
       false,
+      true,
       false,
       true,
       false,
@@ -149,5 +161,5 @@
       true
     ]
   },
-  "hash": "51260f9c83b60f7a5b4fe9ee5ddf4ca4918df20f0c1a50aae4fb55c570fad06b"
+  "hash": "121bf33fe24f78b6f728f6d9b6368180cc98b7c06f562abfe826b1276db6f2c9"
 }

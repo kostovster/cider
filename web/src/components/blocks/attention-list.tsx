@@ -7,6 +7,7 @@ import {
   FolderX,
   Link2,
   Rss,
+  Unplug,
   type LucideIcon,
 } from "lucide-react";
 import { Link } from "react-router";
@@ -16,6 +17,7 @@ import { StatusChip } from "@/components/primitives/status-chip";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<AttentionKind, LucideIcon> = {
+  clients_not_answering: Unplug,
   root_folders_unusable: FolderX,
   scan_waiting: FolderSearch,
   source_sitting_out: Rss,

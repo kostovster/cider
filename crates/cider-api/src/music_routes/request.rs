@@ -151,6 +151,17 @@ impl AddArtistAlbumRequest {
     }
 }
 
+/// Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the
+/// artist lacks.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetStudioAlbumsRequest {
+    /// How many albums the caller expects to get, as the artist's
+    /// `studio_albums_lacking` names them. With any other number to get, nothing
+    /// is monitored (`409`).
+    pub albums: u64,
+}
+
 fn parse_mb_id(raw: String) -> Result<MbId, CiderError> {
     MbId::try_from(raw).map_err(|err| CiderError::BadRequest(err.to_string()))
 }

@@ -313,9 +313,16 @@ impl ArtistLibrary for FakeArtistLibrary {
             .flatten())
     }
 
-    async fn monitor_studio_albums(&self, id: i64) -> Result<Option<u64>, ImportError> {
-        let held = self.artists.lock().expect("lock").contains_key(&id);
-        Ok(held.then(|| *self.studio_albums_lacking.lock().expect("lock")))
+    async fn monitor_studio_albums(&self, id: i64, named: u64) -> Result<Option<u64>, ImportError> {
+        if !self.artists.lock().expect("lock").contains_key(&id) {
+            return Ok(None);
+        }
+        let lacking = *self.studio_albums_lacking.lock().expect("lock");
+        if lacking == named {
+            Ok(Some(lacking))
+        } else {
+            Err(ImportError::StudioAlbumsChanged { named, lacking })
+        }
     }
 
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError> {

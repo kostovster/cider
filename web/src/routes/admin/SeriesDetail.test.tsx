@@ -648,6 +648,25 @@ describe("Series page", () => {
     expect(screen.getByRole("button", { name: "75 earlier events" })).toBeInTheDocument();
   });
 
+  it.each([
+    ["stalled: no download progress within the stall TTL", "Stopped moving"],
+    [
+      "import conflict: /library/tv/MobLand/Season 2/MobLand - S02E08.mkv already exists",
+      "Another file has its name",
+    ],
+  ])("says why a download failed in plain words: %s", async (error, words) => {
+    stubDesktop();
+    const [row] = MOBLAND.history;
+    if (row === undefined) {
+      throw new Error("a history row expected");
+    }
+    serveSeries({ history: [{ ...row, event: "failed", error, quality: null }] });
+    renderAtRoute();
+
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(error)).toBeNull();
+  });
+
   it("lists three history rows on the phone, each its event and episode", async () => {
     serveSeries();
     renderAtRoute();

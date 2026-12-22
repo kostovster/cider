@@ -249,6 +249,23 @@ where
     }
 }
 
+/// One release group looked up by its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseGroupLookup {
+    pub album: AlbumMetadata,
+    /// The artists whose own page at the provider is known to list the group;
+    /// one the lookup cannot tell of is absent.
+    pub listed_for: Vec<MbId>,
+}
+
+impl ReleaseGroupLookup {
+    /// Whether `artist`'s own page at the provider is known to list the group.
+    #[must_use]
+    pub fn is_listed_for(&self, artist: &MbId) -> bool {
+        self.listed_for.contains(artist)
+    }
+}
+
 /// A music metadata provider behind a uniform interface.
 ///
 /// The trait is MBID-centric:
@@ -321,7 +338,7 @@ pub trait MusicMetadataProviderCore: TrackListings + Send + Sync {
         &self,
         artist: &MbId,
         release_group: &MbId,
-    ) -> Result<Option<AlbumMetadata>, MetadataError>;
+    ) -> Result<Option<ReleaseGroupLookup>, MetadataError>;
 
     /// Fetch one release group (album) by its MusicBrainz id, whichever artist's
     /// discography lists it.
@@ -329,7 +346,7 @@ pub trait MusicMetadataProviderCore: TrackListings + Send + Sync {
     /// # Errors
     /// Returns [`MetadataError::NotFound`] when the release-group id is unknown,
     /// or another [`MetadataError`] on auth/transport/shape failure.
-    async fn release_group(&self, mb_id: &MbId) -> Result<AlbumMetadata, MetadataError>;
+    async fn release_group(&self, mb_id: &MbId) -> Result<ReleaseGroupLookup, MetadataError>;
 
     /// Fetch the track list for a release group (album) by its MusicBrainz
     /// release-group id. The provider picks one canonical release of the group

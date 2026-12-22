@@ -7,7 +7,6 @@ mod boot_overlay;
 mod cleanup;
 mod config;
 mod credential_probe;
-mod download_client_health;
 mod episode_sync;
 mod file_reconcile;
 mod fingerprint;
@@ -274,8 +273,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
 
     // The egress policy is one live cell for the whole process, seeded
     // from the webhooks row's `allow_private` and cloned — never
-    // re-derived — into the adapter cache, the router's write boundary and both
-    // health loops. `PUT /api/webhooks-settings` stores into
+    // re-derived — into the adapter cache, the router's write boundary and the
+    // indexer health loop. `PUT /api/webhooks-settings` stores into
     // it, so every one of those legs reads the new opt-in on its next read and
     // none of them can disagree with another.
     let egress = EgressPolicy::new(cfg.webhooks.allow_private);
@@ -540,7 +539,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         series: series_library,
         artists: artist_library,
         event_bus: Arc::clone(&event_bus),
-        egress: egress.clone(),
+        egress,
         trust,
         artwork,
         request_ops,
@@ -616,15 +615,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     tokio::spawn(indexer_health::run_health_reprobe_loop(
         storage.clone(),
         adapter_cache.clone(),
-    ));
-    // Download-client egress verdicts: the same block-and-mark leg, minus
-    // the probe. It never dials — the reconcile loop retires open grabs against
-    // the live queue, so a second background dialer's transient failures would
-    // feed that destructive path — it only records WHY a blocked client is
-    // refused, behind the health pill Settings already renders.
-    tokio::spawn(download_client_health::run_egress_verdict_loop(
-        storage.clone(),
-        egress,
     ));
     // An slskd hung half way through a disconnect is asked to reconnect,
     // never restarted.

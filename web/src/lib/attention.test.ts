@@ -9,6 +9,7 @@ import {
   settingsHealth,
   type AttentionItem,
 } from "@/lib/attention";
+import { formatDayMonth } from "@/lib/format";
 import { HOME_MOCKUP_ATTENTION, makeHomeView } from "@/test/fixtures";
 
 type Attention = HomeView["attention"];
@@ -84,15 +85,23 @@ const GONE_ROOT: Attention["root_folders_unusable"][number] = {
   state: "missing",
 };
 
+const SILENT_CLIENT: Attention["clients_not_answering"][number] = {
+  client_id: 1,
+  name: "qBittorrent",
+  since: today(7, 56),
+};
+
 const EVERY_CONDITION: Attention = {
   ...HOME_MOCKUP_ATTENTION,
+  clients_not_answering: [SILENT_CLIENT],
   root_folders_unusable: [GONE_ROOT],
   scan_waiting: SCAN,
 };
 
 describe("needsYou", () => {
-  it("lists the six conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
+  it("lists the seven conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
     expect(rows(EVERY_CONDITION).map((item) => item.kind)).toEqual([
+      "clients_not_answering",
       "root_folders_unusable",
       "scan_waiting",
       "source_sitting_out",
@@ -120,6 +129,7 @@ describe("needsYou", () => {
         grabs_stuck: { count: 3, clients: ["slskd"], kinds: [], never_moved: false },
       }).map((item) => item.summary),
     ).toEqual([
+      "qBittorrent not answering",
       "Movies folder",
       "library scan",
       "RuTracker login",
@@ -131,6 +141,44 @@ describe("needsYou", () => {
 
   it("lists nothing when no condition holds", () => {
     expect(rows({})).toEqual([]);
+  });
+
+  it("gives each silent client a row of its own, leading to the download clients", () => {
+    const silent = rows({
+      clients_not_answering: [
+        SILENT_CLIENT,
+        { client_id: 3, name: "SABnzbd", since: today(-1, 42) },
+      ],
+    });
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    expect(
+      silent.map((item) => [
+        item.key,
+        item.title,
+        item.status?.tone,
+        line(item),
+        item.action,
+        item.to,
+      ]),
+    ).toEqual([
+      [
+        "clients_not_answering:1",
+        "qBittorrent",
+        "failed",
+        "Not answering · since 07:56",
+        "Open",
+        "/admin/settings/downloading#download-clients",
+      ],
+      [
+        "clients_not_answering:3",
+        "SABnzbd",
+        "failed",
+        `Not answering · since ${formatDayMonth(yesterday.toISOString())} 23:42`,
+        "Open",
+        "/admin/settings/downloading#download-clients",
+      ],
+    ]);
   });
 
   it.each(["rate_limited", "challenged"] as const)(
@@ -352,6 +400,7 @@ describe("libraryLines", () => {
 describe("ATTENTION_ORDER", () => {
   it("puts what the operator acts on before the backlog", () => {
     expect(ATTENTION_ORDER).toEqual([
+      "clients_not_answering",
       "root_folders_unusable",
       "scan_waiting",
       "source_sitting_out",

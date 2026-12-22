@@ -36,8 +36,8 @@ pub use orchestrator::{
     SearchTarget,
 };
 pub use probe::{
-    IndexerProbe, ProbeOutcome, StoredProbe, download_client_answers, probe_download_client,
-    probe_indexer, probe_stored_indexer,
+    ClientProbe, IndexerProbe, ProbeOutcome, StoredProbe, download_client_answers,
+    probe_download_client, probe_indexer, probe_stored_indexer,
 };
 pub use removal::remove_from_client;
 pub use scoring::{
@@ -46,8 +46,8 @@ pub use scoring::{
 #[cfg(feature = "test-util")]
 pub use service::ReleaseViewParts;
 pub use service::{
-    AlbumCandidates, AlbumRequest, CandidatesFor, ClientQueues, ClientRouter, Diagnosed,
-    ErrorCause, FailedLeg, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
+    AlbumCandidates, AlbumRequest, CandidatesFor, ClientQueues, ClientRead, ClientRouter,
+    Diagnosed, ErrorCause, FailedLeg, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
     JudgedReleases, MediaTarget, PeerFolder, PushError, PushRequest, PushTarget, Pushed,
     QueueItemView, QueueSnapshot, QueueStateView, ReleaseOrigin, ReleaseSearchView, ReleaseView,
     RoutedClient, ScoreView, SearchService, SearchServiceError, SkippedSourceView, SourceCauseView,

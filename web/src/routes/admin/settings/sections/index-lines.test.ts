@@ -64,6 +64,7 @@ function client(overrides: Partial<DownloadClientView>): DownloadClientView {
     path_mappings: [],
     created_at: 1,
     health: "healthy",
+    unread_since: null,
     ...overrides,
   };
 }
@@ -178,6 +179,30 @@ describe("downloadingLines", () => {
       },
       phone: { lead: ["failed", "slskd failing"], facts: ["1 client healthy", "1 blocked"] },
     });
+  });
+
+  const silent = { health: "unhealthy", unread_since: at(7, 56) } as const;
+  it.each([
+    ["one silent client", [silent, {}], ["failed", "qBittorrent not answering"], ["slskd healthy"]],
+    ["two silent clients", [silent, silent], ["failed", "qBittorrent and slskd not answering"], []],
+    [
+      "a silent client and one with a fault",
+      [silent, { health: "unhealthy" }],
+      ["failed", "qBittorrent and slskd failing"],
+      [],
+    ],
+    [
+      "a silent client that is switched off",
+      [{ ...silent, enabled: false }, {}],
+      undefined,
+      ["slskd healthy"],
+    ],
+    ["a client not read yet", [{ health: null }, {}], undefined, ["slskd healthy"]],
+  ] as const)("reads %s", (_case, [first, second], lead, facts) => {
+    const shown = [client(first), client({ id: 2, name: "slskd", ...second })];
+    expect(plain(downloadingLines({ clients: shown, blocked: 0 }).desktop)).toEqual(
+      lead === undefined ? { facts } : { lead, facts },
+    );
   });
 
   it("leaves out an empty blocklist", () => {

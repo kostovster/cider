@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, FileVideo, Trash2 } from "lucide-react";
+import { Ban, ChevronRight, FileVideo, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -12,7 +12,8 @@ import {
   type MovieView,
   type QualityProfileView,
 } from "@/lib/api";
-import { fileName, formatBytes, formatDayMonth, upperFirst } from "@/lib/format";
+import { failureLabel } from "@/lib/failure-reasons";
+import { dotJoin, fileName, formatBytes, formatCountOf, formatDayMonth } from "@/lib/format";
 import { profileWantsValue, qualityTierLabel } from "@/lib/movieMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
@@ -173,7 +174,7 @@ function BlocklistedRow({
       void queryClient.invalidateQueries({ queryKey: queryKeys.blocklist() });
     },
   });
-  const why = [upperFirst(release.reason), release.indexer].filter(Boolean).join(" · ");
+  const why = dotJoin([failureLabel(release.reason), release.indexer]);
   return (
     <li
       className={cn(
@@ -256,6 +257,27 @@ export function BlocklistedBand({
         <MoreBlocklisted more={more} />
       </ul>
     </>
+  );
+}
+
+/** How many releases are blocked for a movie that has its file: one link to them in the blocklist. */
+export function BlockedReleasesRow({ movie, blocked }: { movie: MovieView; blocked: number }) {
+  if (blocked === 0) {
+    return null;
+  }
+  return (
+    <Link
+      to={{ pathname: BLOCKLIST_PATH, search: `?${new URLSearchParams({ q: movie.title })}` }}
+      className={cn(
+        CARD,
+        "mt-2 flex min-h-11 items-center gap-3 px-4 text-body-m text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-body",
+      )}
+    >
+      <span className="flex-1">
+        {formatCountOf(blocked, { one: "release", many: "releases" })} blocked
+      </span>
+      <ChevronRight className="size-4 shrink-0" aria-hidden />
+    </Link>
   );
 }
 

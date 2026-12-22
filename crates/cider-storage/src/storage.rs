@@ -14,7 +14,7 @@ use cider_common::crypto::Encryptor;
 
 use crate::config::DB_FILE_NAME;
 use crate::error::StorageError;
-use crate::grab_gate::{GrabClaim, GrabClaims, GrabGate, GrabRegistration, SettledGrabs};
+use crate::grab_gate::{GrabClaim, GrabClaims, GrabGate, GrabMark, GrabRegistration, SettledGrabs};
 use crate::pool::{self, Pool};
 #[cfg(feature = "auth")]
 use crate::repo::CalendarTokenRepo;
@@ -252,6 +252,20 @@ impl Storage {
     #[must_use]
     pub fn try_settled_grabs(&self) -> Option<SettledGrabs<'_>> {
         self.grab_gate.settled()
+    }
+
+    /// For a queue read about to be kept for later readers: `None` while a grab
+    /// is registering, whose download the read may miss. Holds only across
+    /// clones of this handle.
+    #[must_use]
+    pub fn grab_mark(&self) -> Option<GrabMark> {
+        self.grab_gate.mark()
+    }
+
+    /// Whether no grab started registering since `mark`.
+    #[must_use]
+    pub fn no_grab_since(&self, mark: GrabMark) -> bool {
+        self.grab_gate.none_since(mark)
     }
 
     /// Download-blocklist repository — releases the reconciler must not grab
@@ -686,6 +700,7 @@ mod test {
     #[tokio::test]
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
         let TestStorage { storage, dir } = storage().await;
+        let shipped = migrations_applied(&storage).await;
         for statement in [
             "DROP INDEX idx_grab_history_picked_episode",
             "ALTER TABLE grab_history DROP COLUMN picked_episode_id",
@@ -702,8 +717,13 @@ mod test {
             sqlx::query(statement)
                 .execute(storage.pool().write())
                 .await
-                .expect("take the newest migrations back");
+                .expect("take five migrations back");
         }
+        assert_eq!(
+            shipped - 5,
+            migrations_applied(&storage).await,
+            "five are pending",
+        );
         storage.close().await;
         let before = files_in(dir.path());
         let folder = TempDir::new().expect("tempdir");
@@ -711,13 +731,10 @@ mod test {
         let copy = Storage::open_copy(&dir.path().join("cider.db"), folder.path())
             .await
             .expect("the copy opens");
-        let newest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(copy.pool().read())
-            .await
-            .expect("the copy's newest migration");
+        let applied = migrations_applied(&copy).await;
         copy.close().await;
 
-        assert_eq!(132, newest, "the copy is migrated");
+        assert_eq!(shipped, applied, "the copy is migrated");
         assert!(
             before == files_in(dir.path()),
             "no file beside the original is changed, added or gone: {:?}",
@@ -783,6 +800,13 @@ mod test {
             .into_iter()
             .map(|user| user.username)
             .collect()
+    }
+
+    async fn migrations_applied(storage: &Storage) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
+            .fetch_one(storage.pool().read())
+            .await
+            .expect("the applied migrations")
     }
 
     fn files_in(folder: &Path) -> BTreeMap<OsString, Vec<u8>> {

@@ -25,6 +25,9 @@ pub struct BlocklistEntryView {
     /// Title of the movie, series or album the target names, or `None` when
     /// there is no target or no library row holds it.
     pub target_title: Option<String>,
+    /// The artist of the album the target names; `null` for any other target.
+    #[schema(required = true)]
+    pub target_artist: Option<String>,
     /// Why the release was blocklisted (e.g. the terminal download error).
     pub reason: String,
     /// The indexer the blocklisted grab came from, or `None` when the grab
@@ -71,6 +74,7 @@ impl From<BlocklistEntry> for BlocklistEntryView {
             target_kind: entry.target.map(|target| target.kind.as_str().to_owned()),
             target_id: entry.target.map(|target| target.id),
             target_title: entry.target_title,
+            target_artist: entry.target_artist,
             reason: entry.reason,
             indexer: entry.indexer,
             blocklisted_at: entry.blocklisted_at,
@@ -296,6 +300,56 @@ mod test {
                 .map(|entry| entry.target_title)
                 .collect::<Vec<_>>(),
             "the view carries the title of the movie the entry targets",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_album_entry_names_its_artist() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let album = GrabTarget {
+            kind: GrabTargetKind::Album,
+            id: 9,
+        };
+        seed_title(&storage, album).await;
+        seed_title(&storage, MOVIE).await;
+        for (release_id, target, at) in [("rid-album", album, 200), ("rid-movie", MOVIE, 100)] {
+            let mut entry = seed(release_id, at);
+            entry.target = Some(target);
+            storage.blocklist().insert(&entry).await.expect("seed");
+        }
+        let artist = storage
+            .artists()
+            .list()
+            .await
+            .expect("artists")
+            .into_iter()
+            .next()
+            .expect("the album's artist")
+            .name;
+        let app = app(storage.clone());
+
+        let (status, body) = send(
+            &app,
+            Request::builder()
+                .uri("/api/blocklist")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+
+        assert_eq!(StatusCode::OK, status);
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&body).expect("json");
+        assert_eq!(
+            vec![
+                serde_json::json!(["rid-album", artist]),
+                serde_json::json!(["rid-movie", null]),
+            ],
+            entries
+                .iter()
+                .map(|entry| serde_json::json!([entry["release_id"], entry["target_artist"]]))
+                .collect::<Vec<_>>(),
+            "an album's entry carries its artist, and a movie's serves the key empty",
         );
         storage.close().await;
     }

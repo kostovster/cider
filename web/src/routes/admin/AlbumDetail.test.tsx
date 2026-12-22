@@ -25,7 +25,7 @@ import {
   makeSearchMissingView as tally,
   makeTrackView,
 } from "@/test/fixtures";
-import { cellTexts, renderMusicInShell, stubDesktop } from "@/test/music";
+import { cellTexts, renderMusicInShell, stubDesktop, stubWidth } from "@/test/music";
 import { Where } from "@/test/where";
 import { AlbumDetail } from "@/routes/admin/AlbumDetail";
 
@@ -518,9 +518,57 @@ describe("AlbumDetail history", () => {
   });
 });
 
+describe("AlbumDetail last search", () => {
+  it.each([
+    ["desktop", 1440],
+    ["phone", 390],
+  ])("opens the releases a search found and took none of, on the %s", async (_layout, width) => {
+    stubWidth(width);
+    const user = userEvent.setup();
+    serveAlbum({
+      acquisition: {
+        ...MOCKUP.acquisition,
+        last_outcome: {
+          since: MOCKUP.acquisition.last_search_at ?? "",
+          season_pack: false,
+          result: { reason: "all_refused", candidates: 429 },
+        },
+      },
+    });
+    server.use(
+      http.post(`/api/artists/1/albums/${ALBUM.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([makeReleaseView()])),
+      ),
+      http.get("/api/artists/1", () =>
+        HttpResponse.json({ ...MOCKUP.detail, artist: { quality_profile_id: 1 } }),
+      ),
+      http.get("/api/quality-profiles", () => HttpResponse.json([])),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(
+      await screen.findByRole("button", { name: /^Searched · 429 releases, none accepted/ }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(dialog).toHaveAccessibleDescription(`${TITLE} · ${MOCKUP.detail.artist_name}`);
+    await within(dialog).findByText("1 release");
+  });
+
+  it("leaves a search that found nothing as text", async () => {
+    serveAlbum();
+    renderAlbum();
+
+    await loaded();
+    await screen.findByText("Searched · nothing found");
+    expect(screen.queryByRole("button", { name: /^Searched/ })).toBeNull();
+  });
+});
+
 const RELEASE_GROUP = "b1392450-e666-3926-a536-22c65f834433";
 
-// An album cider only lists: not watched, nothing on disk, no track list read.
 const UNWATCHED: AlbumDetailView = {
   ...MOCKUP.detail,
   album: {
@@ -535,7 +583,6 @@ const UNWATCHED: AlbumDetailView = {
   history: [],
 };
 
-// The header's actions by name, in their order.
 function rowNames(): (string | null)[] {
   const row = screen.getByRole("button", { name: "More album actions" }).parentElement;
   return within(row ?? document.body)

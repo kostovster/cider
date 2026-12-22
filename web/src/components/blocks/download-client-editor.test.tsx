@@ -27,6 +27,7 @@ const CLIENT: DownloadClientView = {
   kind: "qbittorrent",
   name: "qbit",
   path_mappings: [],
+  unread_since: null,
   url: "http://192.168.1.20:8080",
   username: "admin",
 };
@@ -40,6 +41,7 @@ const SABNZBD_CLIENT: DownloadClientView = {
   kind: "sabnzbd",
   name: "sab",
   path_mappings: [],
+  unread_since: null,
   url: "http://192.168.1.20:8080",
   username: null,
 };

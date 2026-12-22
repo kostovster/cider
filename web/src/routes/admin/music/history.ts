@@ -25,6 +25,8 @@ export interface HistoryEntry {
   readonly text: string;
   readonly release: string | null;
   readonly at: string;
+  /** Makes the line a button. */
+  readonly onOpen?: () => void;
 }
 
 /** A served History line as an entry, led by `album` when it names one. */

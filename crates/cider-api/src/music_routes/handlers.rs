@@ -31,8 +31,8 @@ use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::music_routes::request::{
     AddArtistAlbumRequest, AddArtistRequest, AlbumListParams, AlbumLookupParams, ArtistListParams,
-    ArtistLookupParams, GrabAlbumRequest, MetadataProfileRequest, SetAlbumMonitoredRequest,
-    SetTrackMonitoredRequest, UpdateArtistRequest,
+    ArtistLookupParams, GetStudioAlbumsRequest, GrabAlbumRequest, MetadataProfileRequest,
+    SetAlbumMonitoredRequest, SetTrackMonitoredRequest, UpdateArtistRequest,
 };
 use crate::music_routes::view::{
     AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
@@ -682,18 +682,23 @@ pub async fn add_to_artist(
 /// `Album`) the artist's discography lists that is not monitored and lacks a
 /// track list or a wanted track's file.
 ///
-/// They are monitored in one write, whatever the artist's metadata profile
-/// allows, and counted in the answer; then their tracklists are filled and the
-/// artist searched for missing on a task of its own, which the answer does not
-/// wait for. With none to get nothing is started.
+/// The request names how many it expects to get; with any other number to get
+/// nothing is monitored or started. Otherwise they are monitored in one write,
+/// whatever the artist's metadata profile allows, and counted in the answer;
+/// then their tracklists are filled and the artist searched for missing on a
+/// task of its own, which the answer does not wait for. With none to get nothing
+/// is started.
 #[utoipa::path(
     post,
     path = "/api/artists/{id}/studio-albums",
     tag = "artists",
     params(("id" = i64, Path, description = "Artist id")),
+    request_body = GetStudioAlbumsRequest,
     responses(
         (status = 200, description = "How many albums were monitored", body = StudioAlbumsView),
+        (status = 400, description = "No number of albums or an unknown field"),
         (status = 404, description = "No such artist"),
+        (status = 409, description = "The artist has another number of studio albums to get than the request names; nothing changed"),
         (status = 503, description = "Music library disabled")
     ),
     security(("api_key" = []))
@@ -702,10 +707,11 @@ pub async fn get_studio_albums(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(hub): State<EventHub>,
     Path(id): Path<i64>,
+    body: AppJson<GetStudioAlbumsRequest>,
 ) -> Result<Json<StudioAlbumsView>, CiderError> {
     let library = require(library)?;
     let albums = library
-        .monitor_studio_albums(id)
+        .monitor_studio_albums(id, body.into_inner().albums)
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
