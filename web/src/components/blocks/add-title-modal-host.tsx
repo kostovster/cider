@@ -11,7 +11,7 @@ import { useSearchParams } from "react-router";
 
 import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
-import { AddTitleModal } from "@/components/blocks/add-title-modal";
+import { AddTitleModal } from "@/components/blocks/add-title/modal";
 
 const ADD_PARAM = "add";
 const QUERY_PARAM = "q";

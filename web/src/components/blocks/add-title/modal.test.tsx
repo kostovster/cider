@@ -34,7 +34,7 @@ import {
   makeArtistDetail,
   makeOdysseyCandidates,
 } from "@/test/fixtures";
-import { AddTitleModal, type AddTitleModalProps } from "@/components/blocks/add-title-modal";
+import { AddTitleModal, type AddTitleModalProps } from "@/components/blocks/add-title/modal";
 import {
   classesOf,
   expectCaption,
