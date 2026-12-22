@@ -492,7 +492,7 @@ describe("ArtistDetail history", () => {
     await loaded();
     expect(historyLines()).toEqual([
       ["Be Strong · Deleted 3 tracks · disappeared outside cider", formatDayMonth(at)],
-      ["Be Strong · Failed 3 tracks · import conflict", formatDayMonth(at)],
+      ["Be Strong · Failed 3 tracks · another file has its name", formatDayMonth(at)],
     ]);
   });
 
