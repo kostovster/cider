@@ -432,13 +432,11 @@ describe("scanChip", () => {
     expect(() => scanChip({ state: "stalled", roots: [] })).toThrow("unknown scan state: stalled");
   });
 
-  const skipped = (phase: "not_found" | "no_access", path: string): ScanRootView => ({
-    path,
-    media_type: "movies",
-    walk: { phase },
-    done: 0,
-    total: 0,
-  });
+  const skipped = (
+    phase: "not_found" | "no_access",
+    path: string,
+    seen: Pick<ScanRootView, "done" | "total"> = { done: 0, total: null },
+  ): ScanRootView => ({ path, media_type: "movies", walk: { phase }, ...seen });
 
   it.each([
     [
@@ -460,6 +458,16 @@ describe("scanChip", () => {
       [skipped("no_access", "/movies"), skipped("not_found", "/tv")],
       "Folder not found",
       "/tv was not found, so it was not scanned. cider has no access to /movies, so it was not scanned.",
+    ],
+    [
+      [skipped("not_found", "/movies", { done: 120, total: 1_340 })],
+      "Folder not found",
+      "/movies disappeared during the scan; 120 of 1,340 were scanned.",
+    ],
+    [
+      [skipped("no_access", "/movies", { done: 1, total: 2 }), skipped("no_access", "/tv")],
+      "No access",
+      "cider has no access to /tv, so it was not scanned. cider lost access to /movies during the scan; 1 of 2 were scanned.",
     ],
   ])("reads a completed scan that passed over %j as %s, in red", (roots, chip, sentence) => {
     const ended = { state: "completed", roots };

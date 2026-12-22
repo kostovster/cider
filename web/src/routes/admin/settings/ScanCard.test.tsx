@@ -116,7 +116,7 @@ describe("ScanCard from lg", () => {
               media_type: "movies",
               walk: { phase },
               done: 0,
-              total: 0,
+              total: null,
             },
           ],
         },
@@ -125,9 +125,31 @@ describe("ScanCard from lg", () => {
 
       expect(await screen.findByText(word)).toBeInTheDocument();
       expect(within(group()).queryByRole("progressbar")).toBeNull();
-      expect(within(group()).queryByText("0 of 0")).toBeNull();
+      expect(within(group()).queryByText("0 so far")).toBeNull();
     },
   );
+
+  it("keeps the bar and count of a folder that disappeared partway", async () => {
+    serve({
+      scan: {
+        ...makeLibraryScanRunning(NOW),
+        roots: [
+          {
+            path: "/mnt/media/movies",
+            media_type: "movies",
+            walk: { phase: "not_found" },
+            done: 120,
+            total: 340,
+          },
+        ],
+      },
+    });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText("Disappeared during the scan")).toBeInTheDocument();
+    expect(within(group()).getByText("120 of 340")).toBeInTheDocument();
+    expect(within(group()).getByRole("progressbar")).toBeInTheDocument();
+  });
 
   it("names the first folders that wait for review and leads to them through the one primary", async () => {
     serve();
