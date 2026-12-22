@@ -90,6 +90,15 @@ fn album(id: i64, artist_id: i64, release_type: ReleaseType, monitored: bool) ->
     }
 }
 
+// The facets of an album with no optional track.
+fn facets(total: u32, have: u32) -> AlbumTrackFacets {
+    AlbumTrackFacets {
+        total,
+        have,
+        missing: total - have,
+    }
+}
+
 fn release(id: &str, score: i32) -> ReleaseView {
     ReleaseView::from_parts(ReleaseViewParts {
         release_id: id.to_owned(),
@@ -263,24 +272,7 @@ async fn get_artist_returns_detail_with_discography_and_history() {
             at: at(30),
         }],
         // Album 5 is complete (10/10); album 6 is partial (1/3).
-        album_facets: HashMap::from([
-            (
-                5,
-                AlbumTrackFacets {
-                    total: 10,
-                    have: 10,
-                    missing: 0,
-                },
-            ),
-            (
-                6,
-                AlbumTrackFacets {
-                    total: 3,
-                    have: 1,
-                    missing: 2,
-                },
-            ),
-        ]),
+        album_facets: HashMap::from([(5, facets(10, 10)), (6, facets(3, 1))]),
     };
     let library = Arc::new(FakeArtistLibrary::default().seed_detail(detail));
     let h = harness(library).await;
@@ -353,15 +345,6 @@ async fn get_artist_returns_detail_with_discography_and_history() {
         "missing",
         album_by_id(6)["state"].as_str().expect("album 6 state"),
     );
-    assert_eq!(
-        json!([2, 1, []]),
-        json!([
-            body["artist"]["held_album_count"],
-            body["artist"]["complete_album_count"],
-            body["artist"]["missing_albums"],
-        ]),
-        "both albums are held, one whole; the partly held one is not monitored, so none is missing",
-    );
     h.close().await;
 }
 
@@ -413,23 +396,25 @@ async fn get_artist_detail_carries_album_counts_from_the_discography() {
             album(6, 1, ReleaseType::Single, false),
         ],
         history: vec![],
-        album_facets: HashMap::new(),
+        album_facets: HashMap::from([(5, facets(10, 10)), (6, facets(3, 1))]),
     };
     let library = Arc::new(FakeArtistLibrary::default().seed_detail(detail));
     let h = harness(library).await;
     let (status, body) = h.send("GET", "/api/artists/1", None).await;
-    assert_eq!(StatusCode::OK, status);
+    let artist = &body["artist"];
     assert_eq!(
-        2,
-        body["artist"]["album_count"].as_u64().expect("album_count"),
-        "detail album_count is the whole discography, not the monitored subset",
-    );
-    assert_eq!(
-        1,
-        body["artist"]["monitored_album_count"]
-            .as_u64()
-            .expect("monitored_album_count"),
-        "exactly one of the two albums is monitored",
+        (StatusCode::OK, json!([2, 1, 2, 1, []])),
+        (
+            status,
+            json!([
+                artist["album_count"],
+                artist["monitored_album_count"],
+                artist["held_album_count"],
+                artist["complete_album_count"],
+                artist["missing_albums"],
+            ]),
+        ),
+        "both albums are held and one whole; the other is not monitored, so none is missing",
     );
     h.close().await;
 }
@@ -450,11 +435,7 @@ fn track(id: i64, album_id: i64, disc: u16, number: u16, title: &str) -> Track {
 fn animals_detail() -> AlbumDetail {
     AlbumDetail {
         album: album(5, 1, ReleaseType::Album, true),
-        facets: AlbumTrackFacets {
-            total: 2,
-            have: 1,
-            missing: 1,
-        },
+        facets: facets(2, 1),
         artist_id: 1,
         artist_name: "Pink Floyd".to_owned(),
         tracks: vec![
