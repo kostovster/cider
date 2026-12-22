@@ -306,9 +306,12 @@ pub async fn locate_item(
     client: &dyn DownloadClient,
     external_id: &str,
 ) -> Result<QueueItem, ImportError> {
-    client
-        .queue()
-        .await?
+    listed(client.queue().await?, external_id)
+}
+
+// The download `queue` lists under the handle id `external_id`.
+pub fn listed(queue: Vec<QueueItem>, external_id: &str) -> Result<QueueItem, ImportError> {
+    queue
         .into_iter()
         .find(|item| item.handle.external_id == external_id)
         .ok_or_else(|| ImportError::DownloadItemNotFound {

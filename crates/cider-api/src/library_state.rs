@@ -83,7 +83,7 @@ impl QueueRead {
         service: &SearchService<'_>,
     ) -> Result<Vec<QueueItemView>, SearchServiceError> {
         match self {
-            Self::Strict => service.queue().await,
+            Self::Strict => service.prompt_queue().await,
             Self::Degrading { reader } => service.queue_by_client().await.and_then(|queues| {
                 queues.warn_unread(reader);
                 queues.snapshot().map(QueueSnapshot::into_items)

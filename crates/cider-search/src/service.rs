@@ -21,6 +21,7 @@ use cider_http::cache::CacheStatus;
 use cider_http::client::RedirectPolicy;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{HttpError, read_body_capped};
+use futures_util::future::join_all;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -282,6 +283,9 @@ impl From<SearchServiceError> for cider_common::error::CiderError {
         use SearchServiceError as E;
         match err {
             E::Storage(storage) => storage.into(),
+            E::Download(silent @ DownloadError::NoAnswer { .. }) => {
+                Self::NoAnswer(silent.to_string())
+            }
             // A refused request or copy is a caller error carrying an
             // actionable reason, not an upstream outage hidden behind a bare 502.
             E::Download(download) => download
@@ -1861,6 +1865,14 @@ pub struct SearchService<'a> {
     joins: fn(TrackerKind) -> bool,
 }
 
+// How long a queue read waits for a client: its own time limits and retries, or
+// the few seconds somebody waiting has.
+#[derive(Clone, Copy)]
+enum Patience {
+    Full,
+    Prompt,
+}
+
 // The map lets the [`ReleaseView`] projection resolve indexer ids back to record names.
 struct SearchRun {
     outcome: SearchOutcome,
@@ -2932,14 +2944,50 @@ impl<'a> SearchService<'a> {
     /// client's URL, else the first unreadable client's error;
     /// [`SearchServiceError::Storage`].
     pub async fn queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
-        let ClientQueues { items, reads } = self.queue_by_client().await?;
-        let mut failures: Vec<SearchServiceError> = reads
-            .into_iter()
-            .filter_map(|read| read.outcome.err())
-            .collect();
+        self.every_queue(Patience::Full).await
+    }
+
+    /// [`Self::queue`] for an API request.
+    ///
+    /// # Errors
+    /// [`DownloadError::NoAnswer`] when a client takes more than a few
+    /// seconds, else as [`Self::queue`].
+    pub async fn prompt_queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
+        self.every_queue(Patience::Prompt).await
+    }
+
+    async fn every_queue(
+        &self,
+        patience: Patience,
+    ) -> Result<Vec<QueueItemView>, SearchServiceError> {
+        let records = self.enabled_download_clients().await?;
+        if records.is_empty() {
+            return Err(SearchServiceError::NoDownloadClient);
+        }
+        let reads = join_all(records.iter().map(|record| async move {
+            let client = cached_download_client(&self.clients, record)?;
+            let queue = match patience {
+                Patience::Full => client.queue().await,
+                Patience::Prompt => client.prompt_queue().await,
+            };
+            queue.map_err(SearchServiceError::from)
+        }))
+        .await;
+        let mut items: Vec<QueueItemView> = Vec::new();
+        let mut failures: Vec<SearchServiceError> = Vec::new();
+        for read in reads {
+            match read {
+                Ok(queue) => items.extend(queue.iter().map(QueueItemView::from_item)),
+                Err(failure) => failures.push(failure),
+            }
+        }
         // A refused address is the operator's configuration, whichever client else is silent.
         failures.sort_by_key(|error| !matches!(error, SearchServiceError::EgressBlocked(_)));
-        failures.into_iter().next().map_or(Ok(items), Err)
+        if let Some(failure) = failures.into_iter().next() {
+            return Err(failure);
+        }
+        resolve_queue_media(self.storage, &mut items).await?;
+        Ok(items)
     }
 
     /// Every enabled download client's queue, lowest id first, read past the
@@ -2985,7 +3033,7 @@ impl<'a> SearchService<'a> {
     /// Pause a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::queue`].
+    /// As [`Self::prompt_queue`].
     pub async fn pause(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.pause(&target.handle).await?;
@@ -2995,7 +3043,7 @@ impl<'a> SearchService<'a> {
     /// Resume a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::queue`].
+    /// As [`Self::prompt_queue`].
     pub async fn resume(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.resume(&target.handle).await?;
@@ -3006,7 +3054,7 @@ impl<'a> SearchService<'a> {
     /// its files.
     ///
     /// # Errors
-    /// As [`Self::queue`].
+    /// As [`Self::prompt_queue`].
     pub async fn remove(
         &self,
         external_id: &str,
@@ -3033,7 +3081,7 @@ impl<'a> SearchService<'a> {
         external_id: &str,
     ) -> Result<DownloadClientRecord, SearchServiceError> {
         let owners: BTreeSet<i64> = self
-            .queue()
+            .prompt_queue()
             .await?
             .into_iter()
             .filter(|item| item.id == external_id)

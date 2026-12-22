@@ -621,6 +621,7 @@ dependencies = [
  "cider-parser",
  "cider-storage",
  "cider-test-support",
+ "futures-util",
  "jiff",
  "proptest",
  "serde",

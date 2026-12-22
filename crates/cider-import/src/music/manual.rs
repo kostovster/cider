@@ -362,7 +362,7 @@ async fn confined_download(
     client: &dyn DownloadClient,
     external_id: &str,
 ) -> Result<Vec<ListedFile>, ImportError> {
-    let item = landing::locate_item(client, external_id).await?;
+    let item = landing::listed(client.prompt_queue().await?, external_id)?;
     confined_item(client, &item).await
 }
 

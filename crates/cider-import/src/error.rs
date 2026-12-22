@@ -333,6 +333,16 @@ impl ImportError {
         }
     }
 
+    /// The caller-facing sentence when the download client let the request's
+    /// few seconds pass; `None` otherwise.
+    #[must_use]
+    pub fn download_silence(&self) -> Option<String> {
+        match self {
+            Self::Download(err @ DownloadError::NoAnswer { .. }) => Some(err.to_string()),
+            _ => None,
+        }
+    }
+
     /// The refusal of one copy of a release this failure is: a download client,
     /// or the push before it, refusing the copy for its own fault, or the
     /// indexer saying the copy's file is gone. `None` for every failure of the
