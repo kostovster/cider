@@ -610,6 +610,40 @@ impl<'a> AlbumRepo<'a> {
         })
     }
 
+    /// How many studio albums (type [`ReleaseType::Album`]) `artist_id`'s
+    /// discography lists that are not monitored and lack a tracklist or the file
+    /// of a track that makes its album wanted.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the id cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn studio_albums_lacking(&self, artist_id: i64) -> Result<u64, StorageError> {
+        let mut builder = QueryBuilder::new("SELECT COUNT(*) FROM (");
+        push_studio_albums_lacking(&mut builder, artist_id)?;
+        builder.push(")");
+        Ok(builder
+            .build_query_scalar()
+            .fetch_one(self.pool.read())
+            .await?)
+    }
+
+    /// Monitor the studio albums [`Self::studio_albums_lacking`] counts, in one
+    /// write; returns how many there were.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the id cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn monitor_studio_albums(&self, artist_id: i64) -> Result<u64, StorageError> {
+        let mut builder = QueryBuilder::new("UPDATE albums SET monitored = 1 WHERE id IN (");
+        push_studio_albums_lacking(&mut builder, artist_id)?;
+        builder.push(")");
+        Ok(builder
+            .build()
+            .execute(self.pool.write())
+            .await?
+            .rows_affected())
+    }
+
     /// Album counts for `artist_ids`, keyed by `artist_id`.
     ///
     /// An artist with no albums
@@ -1406,6 +1440,26 @@ enum FacetScope<'ids> {
     Library,
     Albums(&'ids str),
     Artists(&'ids str),
+}
+
+// The ids of the artist's studio albums to get. Which tracks an album wants stays the facets' rule.
+fn push_studio_albums_lacking(
+    builder: &mut QueryBuilder<Sqlite>,
+    artist_id: i64,
+) -> Result<(), StorageError> {
+    let artist = serde_json::to_string(&[artist_id])?;
+    builder.push("SELECT a.id FROM albums a LEFT JOIN ");
+    push_track_facets(builder, &FacetScope::Artists(&artist));
+    builder
+        .push(" facets ON facets.album_id = a.id WHERE a.artist_id = ")
+        .push_bind(artist_id)
+        .push(" AND a.release_type = ")
+        .push_bind(ReleaseType::Album.as_str())
+        .push(
+            " AND a.monitored = 0 AND a.left_out_of_discography = 0 \
+              AND (facets.album_id IS NULL OR 0 < facets.missing)",
+        );
+    Ok(())
 }
 
 fn push_track_facets(builder: &mut QueryBuilder<Sqlite>, scope: &FacetScope<'_>) {

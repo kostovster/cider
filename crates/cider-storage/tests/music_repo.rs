@@ -1999,6 +1999,151 @@ async fn shelf_totals_count_the_artists_and_albums_with_a_file() {
     );
 }
 
+struct StudioCase {
+    title: &'static str,
+    release_type: ReleaseType,
+    tracks: u16,
+    filed: u16,
+    // The numbers of the tracks off the standard edition.
+    optional: &'static [usize],
+    monitored: bool,
+}
+
+impl StudioCase {
+    const fn album(title: &'static str, tracks: u16, filed: u16) -> Self {
+        Self {
+            title,
+            release_type: ReleaseType::Album,
+            tracks,
+            filed,
+            optional: &[],
+            monitored: false,
+        }
+    }
+}
+
+#[tokio::test]
+async fn studio_albums_lacking_counts_what_monitoring_them_changes() {
+    const LEFT_OUT: &str = "Left out of the artist page";
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let fixtures = artist_fixtures(&storage).await;
+    let artist = add_artist(&storage, fixtures, ARTIST_MB, "Brian Eno").await;
+    let other = add_artist(&storage, fixtures, TRACK_MB, "Another").await;
+    let cases = [
+        StudioCase::album("No track list", 0, 0),
+        StudioCase::album("Nothing held", 2, 0),
+        StudioCase::album("Partly held", 2, 1),
+        StudioCase::album("Complete", 2, 2),
+        StudioCase {
+            optional: &[2],
+            ..StudioCase::album("Lacking a bonus track alone", 2, 1)
+        },
+        StudioCase {
+            optional: &[1, 2, 3],
+            ..StudioCase::album("Every track optional", 3, 1)
+        },
+        StudioCase::album(LEFT_OUT, 2, 0),
+        StudioCase {
+            monitored: true,
+            ..StudioCase::album("Monitored", 2, 0)
+        },
+        StudioCase {
+            release_type: ReleaseType::Ep,
+            ..StudioCase::album("An EP", 2, 0)
+        },
+        StudioCase {
+            release_type: ReleaseType::Live,
+            ..StudioCase::album("A live record", 2, 0)
+        },
+    ];
+    let mut listed = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        let mb = format!("a1b2c3d4-0000-4000-8000-{index:012}");
+        let (album, tracks) = album_with_tracks(&storage, artist, &mb, case.tracks).await;
+        storage
+            .albums()
+            .update(
+                album,
+                &AlbumUpdate {
+                    title: Some(case.title.to_owned()),
+                    release_type: Some(case.release_type),
+                    monitored: Some(case.monitored),
+                },
+            )
+            .await
+            .expect("shape the album");
+        let marks: Vec<i64> = case
+            .optional
+            .iter()
+            .map(|number| tracks[number - 1])
+            .collect();
+        storage
+            .tracks()
+            .mark_edition_extras(album, &marks, at(5))
+            .await
+            .expect("mark the optional tracks");
+        for track in tracks.iter().take(usize::from(case.filed)) {
+            storage
+                .track_files()
+                .insert(&new_track_file(*track, &format!("/music/{track}.flac")))
+                .await
+                .expect("a file");
+        }
+        if case.title != LEFT_OUT {
+            listed.push(mbid(&mb));
+        }
+    }
+    storage
+        .albums()
+        .note_discography(artist, &listed)
+        .await
+        .expect("note the discography");
+    let (others, _) = album_with_tracks(&storage, other, ALBUM_MB_2, 1).await;
+    storage
+        .albums()
+        .set_monitored(others, false)
+        .await
+        .expect("the other artist's album, not monitored");
+
+    let lacking = storage.albums().studio_albums_lacking(artist).await;
+    let monitored = storage.albums().monitor_studio_albums(artist).await;
+    let again = (
+        storage.albums().studio_albums_lacking(artist).await,
+        storage.albums().monitor_studio_albums(artist).await,
+    );
+
+    let titles: BTreeSet<String> = storage
+        .albums()
+        .monitored()
+        .await
+        .expect("monitored albums")
+        .into_iter()
+        .map(|album| album.title)
+        .collect();
+    assert_eq!(
+        (
+            (3, 3),
+            (0, 0),
+            BTreeSet::from(
+                ["Monitored", "No track list", "Nothing held", "Partly held",].map(str::to_owned)
+            ),
+        ),
+        (
+            (
+                lacking.expect("the count"),
+                monitored.expect("the albums monitored"),
+            ),
+            (
+                again.0.expect("the count again"),
+                again.1.expect("nothing left to monitor"),
+            ),
+            titles,
+        ),
+        "the write monitors exactly the counted albums: never one held in full but for optional \
+         tracks, an EP, a live record, one the artist page leaves out or another artist's",
+    );
+}
+
 #[tokio::test]
 async fn the_monitored_albums_are_listed_by_title() {
     let TestStorage { storage, dir: _dir } = storage().await;
