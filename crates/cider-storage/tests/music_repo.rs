@@ -10,7 +10,7 @@ use cider_storage::repo::{
     AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistAlbumRollupCounts, ArtistUpdate,
     ArtistWrite, EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum,
     NewArtist, NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack,
-    RecordingFile, SourceTrack, TrackUpdate,
+    RecordingFile, ShelfTotals, SourceTrack, TrackUpdate,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
 use cider_storage::{
@@ -1890,14 +1890,18 @@ async fn album_list_counts_for_artists_totals_and_monitored_per_artist() {
     assert_eq!(
         Some(&AlbumCounts {
             total: 3,
-            monitored: 2
+            monitored: 2,
+            held: 0,
+            complete: 0,
         }),
         counts.get(&with_albums)
     );
     assert_eq!(
         Some(&AlbumCounts {
             total: 1,
-            monitored: 0
+            monitored: 0,
+            held: 0,
+            complete: 0,
         }),
         counts.get(&none_monitored)
     );
@@ -1921,6 +1925,102 @@ async fn album_list_counts_for_artists_empty_input_returns_empty_map() {
         .await
         .expect("list_counts_for_artists");
     assert!(counts.is_empty());
+}
+
+#[tokio::test]
+async fn album_counts_for_artists_count_the_held_and_the_complete_albums() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Held").await;
+    for (mb, title, monitored, tracks, filed) in [
+        (ALBUM_MB, "Complete", false, 2, 2),
+        (ALBUM_MB_2, "Partial", true, 2, 1),
+        (ALBUM_MB_3, "Empty", true, 2, 0),
+    ] {
+        seed_album_shaped(
+            &storage,
+            artist,
+            mb,
+            title,
+            Some(at(1_000)),
+            monitored,
+            tracks,
+            filed,
+        )
+        .await;
+    }
+
+    assert_eq!(
+        HashMap::from([(
+            artist,
+            AlbumCounts {
+                total: 3,
+                monitored: 2,
+                held: 2,
+                complete: 1,
+            },
+        )]),
+        storage
+            .albums()
+            .list_counts_for_artists(&[artist])
+            .await
+            .expect("counts"),
+        "an album with a file is held whether it is monitored or not, and complete with every one",
+    );
+}
+
+#[tokio::test]
+async fn shelf_totals_count_the_artists_and_albums_with_a_file() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let (root, quality, metadata) = artist_fixtures(&storage).await;
+    let create = async |mb, name| {
+        storage
+            .artists()
+            .create(&new_artist(mb, name, root, quality, metadata))
+            .await
+            .expect("artist")
+            .id
+    };
+    let holding = create(ARTIST_MB, "Holding").await;
+    let listed = create(TRACK_MB, "Listed").await;
+    for (artist, mb, title, filed) in [
+        (holding, ALBUM_MB, "Whole", 2),
+        (holding, ALBUM_MB_2, "Part", 1),
+        (listed, ALBUM_MB_3, "Nothing", 0),
+    ] {
+        seed_album_shaped(&storage, artist, mb, title, Some(at(1_000)), true, 2, filed).await;
+    }
+
+    assert_eq!(
+        ShelfTotals {
+            artists: 1,
+            albums: 2,
+        },
+        storage.albums().shelf_totals().await.expect("totals"),
+    );
+}
+
+#[tokio::test]
+async fn the_monitored_albums_are_listed_by_title() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Monitored").await;
+    for (title, monitored) in [("Meddle", true), ("Obscured", false), ("Animals", true)] {
+        storage
+            .albums()
+            .create(&monitored_album(artist, title, monitored))
+            .await
+            .expect("album");
+    }
+
+    let titles: Vec<String> = storage
+        .albums()
+        .monitored()
+        .await
+        .expect("monitored albums")
+        .into_iter()
+        .map(|album| album.title)
+        .collect();
+
+    assert_eq!(vec!["Animals".to_owned(), "Meddle".to_owned()], titles);
 }
 
 #[tokio::test]
@@ -2102,16 +2202,28 @@ async fn album_list_track_facets_totals_have_per_album() {
         .expect("list_track_facets_for_albums");
 
     assert_eq!(
-        Some(&AlbumTrackFacets { total: 2, have: 2 }),
+        Some(&AlbumTrackFacets {
+            total: 2,
+            have: 2,
+            missing: 0,
+        }),
         facets.get(&full),
         "both tracks have a file; a track's second file does not inflate have/total",
     );
     assert_eq!(
-        Some(&AlbumTrackFacets { total: 2, have: 1 }),
+        Some(&AlbumTrackFacets {
+            total: 2,
+            have: 1,
+            missing: 1,
+        }),
         facets.get(&partial),
     );
     assert_eq!(
-        Some(&AlbumTrackFacets { total: 1, have: 0 }),
+        Some(&AlbumTrackFacets {
+            total: 1,
+            have: 0,
+            missing: 1,
+        }),
         facets.get(&zero_files),
     );
     assert!(
@@ -6192,7 +6304,11 @@ async fn an_optional_track_counts_neither_toward_the_wanted_tracks_nor_the_album
     assert_eq!(
         (
             vec![album.filed, album.wanted, album.rewanted],
-            Some(&AlbumTrackFacets { total: 3, have: 1 }),
+            Some(&AlbumTrackFacets {
+                total: 3,
+                have: 1,
+                missing: 2,
+            }),
         ),
         (wanted, facets.get(&album.album_id)),
         "the optional track drops out of the wanted tracks and the facets; the one the \
@@ -6243,6 +6359,76 @@ async fn set_edition_extra_never_marks_a_track_on_the_standard_edition() {
             tracks.edition_extras(album.album_id).await.expect("marks")
         ),
         "only a marked track of the named album changes; an unmarked one stays unmarked",
+    );
+}
+
+async fn facets_of(storage: &Storage, album_id: i64) -> Option<AlbumTrackFacets> {
+    storage
+        .albums()
+        .list_track_facets_for_albums(&[album_id])
+        .await
+        .expect("facets")
+        .get(&album_id)
+        .copied()
+}
+
+#[tokio::test]
+async fn track_facets_count_the_tracks_that_make_an_album_wanted_as_missing() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album = seed_edition_album(&storage).await;
+    storage
+        .tracks()
+        .mark_edition_extras(album.album_id, &[album.extra], at(10))
+        .await
+        .expect("mark");
+    storage
+        .track_files()
+        .insert(&new_track_file(album.extra, "/data/music/ok/03.flac"))
+        .await
+        .expect("file");
+
+    assert_eq!(
+        Some(AlbumTrackFacets {
+            total: 3,
+            have: 1,
+            missing: 2,
+        }),
+        facets_of(&storage, album.album_id).await,
+        "an optional track counts in nothing, its file included, while another track is standard",
+    );
+}
+
+#[tokio::test]
+async fn an_album_whose_every_track_is_optional_counts_them_all_and_misses_none() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Extras").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    storage
+        .tracks()
+        .mark_edition_extras(album, &tracks, at(10))
+        .await
+        .expect("mark");
+    let nothing_held = facets_of(&storage, album).await;
+    storage
+        .track_files()
+        .insert(&new_track_file(tracks[0], "/data/music/extras/01.flac"))
+        .await
+        .expect("file");
+
+    assert_eq!(
+        (
+            Some(AlbumTrackFacets {
+                total: 3,
+                have: 0,
+                missing: 0,
+            }),
+            Some(AlbumTrackFacets {
+                total: 3,
+                have: 1,
+                missing: 0,
+            }),
+        ),
+        (nothing_held, facets_of(&storage, album).await),
     );
 }
 

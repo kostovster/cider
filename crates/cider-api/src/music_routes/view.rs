@@ -30,8 +30,8 @@ pub(crate) fn album_library_state(
     is_downloading: bool,
     now: Timestamp,
 ) -> LibraryState {
-    let has_tracks = facets.total > 0;
-    let all_tracks_have_files = has_tracks && facets.have == facets.total;
+    let has_tracks = 0 < facets.have || 0 < facets.missing;
+    let all_tracks_have_files = facets.missing == 0;
     album_state(
         album.released_at,
         now,
@@ -1042,8 +1042,22 @@ mod test {
         // Album 9 is complete (5/5), album 10 is partial (2/4), album 11 has no
         // facet entry (a track-less album) and must not count as complete.
         let album_facets = HashMap::from([
-            (9, AlbumTrackFacets { total: 5, have: 5 }),
-            (10, AlbumTrackFacets { total: 4, have: 2 }),
+            (
+                9,
+                AlbumTrackFacets {
+                    total: 5,
+                    have: 5,
+                    missing: 0,
+                },
+            ),
+            (
+                10,
+                AlbumTrackFacets {
+                    total: 4,
+                    have: 2,
+                    missing: 2,
+                },
+            ),
         ]);
         let detail = ArtistDetail {
             artist,

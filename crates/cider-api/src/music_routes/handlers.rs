@@ -10,9 +10,7 @@ use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile};
 use cider_search::ReleaseSearchView;
-use cider_storage::{
-    ActivitySubjectKind, AlbumCounts, ArtistAlbumRollupCounts, NewMetadataProfile, Storage,
-};
+use cider_storage::{ActivitySubjectKind, ArtistAlbumRollupCounts, NewMetadataProfile, Storage};
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::config_routes::time;
@@ -173,10 +171,7 @@ pub async fn list_artists(
     let views = artists
         .into_iter()
         .map(|artist| {
-            let count = counts.get(&artist.id).copied().unwrap_or(AlbumCounts {
-                total: 0,
-                monitored: 0,
-            });
+            let count = counts.get(&artist.id).copied().unwrap_or_default();
             let state = artist_list_state(
                 rollups.get(&artist.id),
                 downloading_artists.contains(&artist.id),

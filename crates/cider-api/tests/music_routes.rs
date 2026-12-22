@@ -266,9 +266,17 @@ async fn get_artist_returns_detail_with_discography_and_history() {
                 AlbumTrackFacets {
                     total: 10,
                     have: 10,
+                    missing: 0,
                 },
             ),
-            (6, AlbumTrackFacets { total: 3, have: 1 }),
+            (
+                6,
+                AlbumTrackFacets {
+                    total: 3,
+                    have: 1,
+                    missing: 2,
+                },
+            ),
         ]),
     };
     let library = Arc::new(FakeArtistLibrary::default().seed_detail(detail));
@@ -430,7 +438,11 @@ fn track(id: i64, album_id: i64, disc: u16, number: u16, title: &str) -> Track {
 fn animals_detail() -> AlbumDetail {
     AlbumDetail {
         album: album(5, 1, ReleaseType::Album, true),
-        facets: AlbumTrackFacets { total: 2, have: 1 },
+        facets: AlbumTrackFacets {
+            total: 2,
+            have: 1,
+            missing: 1,
+        },
         artist_id: 1,
         artist_name: "Pink Floyd".to_owned(),
         tracks: vec![
@@ -1072,6 +1084,8 @@ async fn list_artists_carries_album_counts_defaulting_absent_to_zero() {
                 AlbumCounts {
                     total: 3,
                     monitored: 2,
+                    held: 0,
+                    complete: 0,
                 },
             ),
     );

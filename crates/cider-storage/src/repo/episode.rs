@@ -618,6 +618,26 @@ impl<'a> EpisodeRepo<'a> {
             .collect()
     }
 
+    /// How many series hold a file on an episode of a regular season.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn series_holding_files(&self) -> Result<u64, StorageError> {
+        let specials = i64::from(SPECIALS_SEASON_NUMBER);
+        sqlx::query_scalar!(
+            r#"SELECT COUNT(DISTINCT episodes.series_id) AS "count!: u32"
+               FROM episodes
+               JOIN seasons ON seasons.id = episodes.season_id
+               JOIN episode_file_episodes ON episode_file_episodes.episode_id = episodes.id
+               WHERE seasons.number <> ?1"#,
+            specials,
+        )
+        .fetch_one(self.pool.read())
+        .await
+        .map(u64::from)
+        .map_err(StorageError::from)
+    }
+
     /// Each of `series_ids`' monitored-episode [`SeriesMonitoredCounts`] as of
     /// `now_unix`, none for a series with no monitored episode. An undated episode
     /// has aired once an episode of its season has; one in `downloading` is
@@ -2160,6 +2180,49 @@ mod test {
             facet.next_airing,
             "a special airing next is still the next airing",
         );
+    }
+
+    #[tokio::test]
+    async fn a_series_with_only_a_special_on_disk_holds_no_files() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.episodes();
+        let (series_id, regular) = season(&storage, 1).await;
+        let specials = storage
+            .seasons()
+            .create(&NewSeason {
+                series_id,
+                number: 0,
+                monitored: false,
+            })
+            .await
+            .expect("specials season")
+            .id;
+        let mut counted = Vec::new();
+        for season_id in [specials, regular] {
+            let episode = repo
+                .create(&sample(series_id, season_id, 1))
+                .await
+                .expect("episode");
+            let file = storage
+                .episode_files()
+                .create(&test_util::episode_file(
+                    format!("/data/tv/{season_id}.mkv"),
+                    1_024,
+                    None,
+                    None,
+                    at(2_000),
+                ))
+                .await
+                .expect("file");
+            storage
+                .episode_files()
+                .attach(file.id, &[episode.id])
+                .await
+                .expect("attach");
+            counted.push(repo.series_holding_files().await.expect("count"));
+        }
+
+        assert_eq!(vec![0, 1], counted, "a special's file, then a regular one");
     }
 
     #[tokio::test]
