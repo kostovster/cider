@@ -43,6 +43,10 @@ function renderMissing(start: () => Response | Promise<Response>) {
   };
 }
 
+async function noticeType(text: string): Promise<string | null | undefined> {
+  return (await screen.findByText(text)).closest("li")?.getAttribute("data-type");
+}
+
 describe("Search all", () => {
   it("runs on the server, following its progress and partial tally, then confirms", async () => {
     stubDesktop();
@@ -61,12 +65,23 @@ describe("Search all", () => {
     await run.send(progress(2, 2, { considered: 5, grabbed: 3, unreached: 1 }));
 
     expect(
-      await screen.findByText(
+      await noticeType(
         "Searched 2 artists: grabbed 3 albums, 1 album left for the background search",
       ),
-    ).toBeInTheDocument();
+    ).toBe("success");
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeEnabled();
     await waitFor(() => expect(run.loads()).toBe(2));
+  });
+
+  it("ends in a plain notice when the run grabbed nothing", async () => {
+    stubDesktop();
+    const run = renderMissing(() => HttpResponse.json(progress(0, 2), { status: 202 }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search all 10" }));
+    await screen.findByRole("button", { name: "Searching 0 of 2 artists" });
+    await run.send(progress(2, 2, { considered: 5 }));
+
+    expect(await noticeType("Searched 2 artists: grabbed 0 albums")).not.toBe("success");
   });
 
   it("names the searches that failed beside the run, not in a toast", async () => {
@@ -153,13 +168,13 @@ describe("Search all", () => {
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeInTheDocument();
   });
 
-  it("confirms a start with nothing missing at once", async () => {
+  it("says in a plain notice at once that a start found nothing missing", async () => {
     stubDesktop();
     renderMissing(() => HttpResponse.json(progress(0, 0), { status: 202 }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Search all 10" }));
 
-    expect(await screen.findByText("Nothing missing to search")).toBeInTheDocument();
+    expect(await noticeType("Nothing missing to search")).not.toBe("success");
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeEnabled();
   });
 

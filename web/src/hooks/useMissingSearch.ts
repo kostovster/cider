@@ -48,7 +48,7 @@ function stateOf(
 
 /**
  * The server's search of every missing album: starts it, follows its `/ws` progress
- * and confirms a run this tab watched end with a toast.
+ * and says how a run this tab watched ended in a notice, green when it grabbed something.
  */
 export function useMissingSearch(): MissingSearch {
   const queryClient = useQueryClient();
@@ -65,7 +65,7 @@ export function useMissingSearch(): MissingSearch {
         queryClient.setQueryData(queryKeys.missingSearch(), started);
       }
       if (started.artists_total === 0) {
-        toast.success("Nothing missing to search");
+        toast("Nothing missing to search");
       }
     },
   });
@@ -75,7 +75,8 @@ export function useMissingSearch(): MissingSearch {
     const before = seen.current;
     seen.current = progress;
     if (isRunning(before) && progress !== undefined && !isRunning(progress)) {
-      toast.success(finishedText(progress));
+      const say = progress.tally.grabbed > 0 ? toast.success : toast;
+      say(finishedText(progress));
     }
   }, [progress]);
 
