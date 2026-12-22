@@ -11,14 +11,13 @@ import {
   type CatalogGroup,
   type CatalogSearch,
 } from "@/components/blocks/add-title/catalog-search";
-import { NOTICE } from "@/components/blocks/add-title/notice";
+import { PartialResults } from "@/components/blocks/add-title/partial-results";
 import { KIND_COPY } from "@/components/blocks/add-title/pick-words";
 import { LibraryOff } from "@/components/blocks/library-off";
 import { ErrorState } from "@/components/primitives/error-state";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
 import type { AddPick, AddTitleKind } from "@/store/add-title";
 
 /** The dialog's search: its field, and what the kind's provider has under the words typed. */
@@ -139,7 +138,11 @@ function Results({
   }
   return (
     <>
-      {partialError === null ? null : <p className={cn(NOTICE, "mx-2.5 mb-2")}>{partialError}</p>}
+      {partialError === null ? null : (
+        <div className="px-2.5">
+          <PartialResults message={partialError} onRetry={retry} />
+        </div>
+      )}
       {found.map((group) => (
         <Group key={group.noun} group={group} words={words} onAsk={onAsk} onLeave={onLeave} />
       ))}

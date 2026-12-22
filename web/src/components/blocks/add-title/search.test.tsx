@@ -268,15 +268,23 @@ describe("the Add dialog's music search", () => {
   });
 
   it("shows what one read found when the other failed, and says so", async () => {
+    let isDown = true;
     server.use(
       http.get("/api/artists/lookup", () => HttpResponse.json([RADIOHEAD])),
-      http.get("/api/albums/lookup", () => apiError(502, "upstream", "mb down")),
+      http.get("/api/albums/lookup", () =>
+        isDown ? apiError(502, "upstream", "mb down") : HttpResponse.json([OK_COMPUTER]),
+      ),
     );
     openSearch("artist", "radiohead");
 
     expect(await screen.findByRole("button", { name: /Radiohead/ })).toBeVisible();
-    const note = screen.getByText("Album search failed, so the results are partial.");
+    const note = screen.getByRole("alert");
+    expect(note).toHaveTextContent("Album search failed, so the results are partial.");
     expectText("partial results", classesOf(note), surfaceOf(note));
+    isDown = false;
+    await userEvent.setup().click(within(note).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: /OK Computer/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

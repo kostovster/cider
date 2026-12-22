@@ -321,6 +321,33 @@ describe("CommandPalette, TMDB and MusicBrainz on request", () => {
     expect(selectedRow()).toHaveTextContent("Silo");
   });
 
+  it.each([
+    ["movies", "Series", "SiloMovie · 2020Add", "/api/series/lookup"],
+    ["series", "Movie", "SiloSeries · 2023Add", "/api/movies/lookup"],
+  ])("lists the %s found when the other lookup failed", async (_found, failed, first, path) => {
+    stubTmdb(
+      [movieCandidate()],
+      [{ title: "Silo", tmdb_id: 9, year: 2023, poster_url: null, library: null }],
+    );
+    let isDown = true;
+    server.use(
+      http.get(path, () =>
+        isDown ? apiError(502, "upstream", "TMDB did not answer.") : HttpResponse.json([]),
+      ),
+    );
+
+    const { user, group } = await askTmdb("silo");
+
+    expect(optionsIn(group)).toEqual([first]);
+    expect(selectedRow()).toBe(within(group).getByRole("option"));
+    const notice = `${failed} search failed, so the results are partial.`;
+    expect(within(group).getByText(notice)).toBeInTheDocument();
+    isDown = false;
+    await user.click(within(group).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(group).queryByText(notice)).toBeNull());
+    expect(optionsIn(group)).toEqual([first]);
+  });
+
   it("leads with the album when artist and title were typed", async () => {
     stubMusicbrainz(
       [artistCandidate({ name: "Discovery Daft" }), artistCandidate({ mb_id: "artist-2" })],

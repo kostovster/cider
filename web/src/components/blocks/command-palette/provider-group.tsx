@@ -6,6 +6,7 @@ import type { LibraryMediaView } from "@/lib/api";
 import { useUiStore } from "@/store";
 import type { AddPick } from "@/store/add-title";
 import { AddWord } from "@/components/blocks/add-title/add-word";
+import { PartialResults } from "@/components/blocks/add-title/partial-results";
 import { useAddTitle } from "@/components/blocks/add-title/use-add-title";
 import {
   GROUP,
@@ -103,7 +104,7 @@ export function ProviderGroup({
   fold?: Fold | null;
   onLeave: () => void;
 }) {
-  const { picks, loading, error, retry } = answer;
+  const { picks, loading, error, partialError, retry } = answer;
   const shown = fold === null ? picks : picks.slice(0, fold.shown);
   return (
     <CommandGroup
@@ -128,7 +129,12 @@ export function ProviderGroup({
       ) : picks.length === 0 ? (
         <p className="px-2 py-2 text-small text-muted-foreground">{nothing}</p>
       ) : (
-        shown.map((pick) => <PickRow key={pickValue(pick)} pick={pick} onLeave={onLeave} />)
+        <>
+          {partialError === null ? null : <PartialResults message={partialError} onRetry={retry} />}
+          {shown.map((pick) => (
+            <PickRow key={pickValue(pick)} pick={pick} onLeave={onLeave} />
+          ))}
+        </>
       )}
       {fold !== null && picks.length > shown.length ? (
         <CommandItem value={fold.value} onSelect={fold.onOpen} className={ITEM}>
