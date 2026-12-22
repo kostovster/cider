@@ -257,7 +257,8 @@ impl cider_api::MovieLibrary for MovieCollaborators {
         };
         acquire::shared::refuse_a_copy_downloading(&self.storage, &release.release_id, movie)
             .await?;
-        self.grab_routed(&self.clients(), id, release, GrabbedBy::Operator, now)
+        let by = GrabbedBy::Operator { episode_id: None };
+        self.grab_routed(&self.clients(), id, release, by, now)
             .await
     }
 
@@ -2562,7 +2563,7 @@ mod search_loop_test {
         }
 
         assert_eq!(
-            vec![GrabbedBy::Operator, GrabbedBy::Cider],
+            vec![GrabbedBy::Operator { episode_id: None }, GrabbedBy::Cider],
             chosen,
             "a pick from the movie's release list is the operator's, a grab of the loop is not",
         );
@@ -4266,7 +4267,12 @@ mod search_loop_test {
         };
 
         service
-            .grab(movie_id, &release, GrabbedBy::Operator, Timestamp::now())
+            .grab(
+                movie_id,
+                &release,
+                GrabbedBy::Operator { episode_id: None },
+                Timestamp::now(),
+            )
             .await
             .expect("the operator's pick is grabbed");
         super::import_completed_with_client(&collaborators, client_id, &client)
@@ -4450,7 +4456,12 @@ mod search_loop_test {
         };
 
         cider_import::MovieService::new(&metadata, &storage, &port)
-            .grab(movie_id, &release, GrabbedBy::Operator, Timestamp::now())
+            .grab(
+                movie_id,
+                &release,
+                GrabbedBy::Operator { episode_id: None },
+                Timestamp::now(),
+            )
             .await
             .expect("the operator's pick is grabbed");
         super::import_completed_with_client(&removal_collaborators(&storage), client_id, &client)

@@ -2488,7 +2488,7 @@ impl<'a> SearchService<'a> {
                 },
                 ReleaseOrigin::PackFallback => PushTarget::AlbumPack { album_id },
             },
-            by: GrabbedBy::Operator,
+            by: GrabbedBy::Operator { episode_id: None },
             hint: None,
             nzb: None,
         };
@@ -7359,7 +7359,10 @@ mod test {
         chosen.sort_by(|left, right| left.0.cmp(&right.0));
         assert_eq!(
             vec![
-                ("picked".to_owned(), GrabbedBy::Operator),
+                (
+                    "picked".to_owned(),
+                    GrabbedBy::Operator { episode_id: None },
+                ),
                 ("raw".to_owned(), GrabbedBy::Cider),
             ],
             chosen,

@@ -680,6 +680,8 @@ mod test {
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
         let TestStorage { storage, dir } = storage().await;
         for statement in [
+            "DROP INDEX idx_grab_history_picked_episode",
+            "ALTER TABLE grab_history DROP COLUMN picked_episode_id",
             "ALTER TABLE grab_history DROP COLUMN picked_by_hand",
             "DELETE FROM _sqlx_migrations WHERE version = 132",
             "ALTER TABLE cleanup_settings DROP COLUMN watch_quorum_rule",

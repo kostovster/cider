@@ -3639,6 +3639,8 @@ async fn an_untitled_alias_named_season_one_file_is_judged_against_the_series_se
 
 const HELD: &str = "held";
 const PICKED: &str = "picked";
+// A pick from a season's or the series' release list.
+const BY_HAND: GrabbedBy = GrabbedBy::Operator { episode_id: None };
 // The name a WEB-DL 1080p file of episodes 7 and 8 lands under.
 const DOUBLE: &str = "Breaking Bad - S03E07-E08 WEBDL-1080p.mkv";
 
@@ -3748,7 +3750,7 @@ impl HeldSeason {
         self.import(
             &format!("Breaking.Bad.{numbers}.1080p.WEB-DL.x264-GRP"),
             &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[7],
         )
         .await
@@ -3818,7 +3820,7 @@ async fn a_picked_episode_of_the_same_quality_takes_the_held_files_name() {
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
 
     let outcomes = season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .import(release, &[release], BY_HAND, &[7])
         .await
         .expect("the pick lands");
 
@@ -3846,7 +3848,7 @@ async fn a_picked_episode_waits_for_a_running_settle_before_it_replaces_anything
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
     let settling = season.adoptions.turn().await;
     let files = [release];
-    let mut import = std::pin::pin!(season.import(release, &files, GrabbedBy::Operator, &[7]));
+    let mut import = std::pin::pin!(season.import(release, &files, BY_HAND, &[7]));
 
     let finished = common::finishes_unheld(import.as_mut()).await;
     let meanwhile = season.files().await;
@@ -3896,7 +3898,7 @@ async fn a_picked_episode_ranked_lower_replaces_the_held_file_and_reads_imported
     let release = "Breaking.Bad.S03E07.720p.WEB-DL.x264-GRP";
 
     let outcomes = season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .import(release, &[release], BY_HAND, &[7])
         .await
         .expect("the pick lands");
 
@@ -3931,7 +3933,7 @@ async fn a_picked_better_episode_reads_upgraded() {
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
 
     let outcomes = season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .import(release, &[release], BY_HAND, &[7])
         .await
         .expect("the pick lands");
 
@@ -3981,7 +3983,7 @@ async fn a_picked_pack_fills_the_missing_episodes_and_leaves_one_held_in_better_
                 "Breaking.Bad.S03E08.1080p.WEB-DL.x264-GRP",
                 "Breaking.Bad.S03E09.1080p.WEB-DL.x264-GRP",
             ],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[5, 6, 7, 8, 9],
         )
         .await
@@ -4047,7 +4049,7 @@ async fn a_picked_pack_of_a_quality_the_profile_does_not_list_replaces_no_listed
                 "Breaking.Bad.S03E07.2160p.WEB-DL.x265-GRP",
                 "Breaking.Bad.S03E08.2160p.WEB-DL.x265-GRP",
             ],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[7, 8],
         )
         .await
@@ -4071,7 +4073,7 @@ async fn a_picked_pack_s_double_file_fills_the_missing_episode_beside_a_better_o
         .import(
             "Breaking.Bad.S03.1080p.WEB-DL.x264-GRP",
             &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[7, 8],
         )
         .await
@@ -4095,7 +4097,7 @@ async fn a_picked_episode_only_unlinks_a_file_that_backs_another_episode() {
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
 
     season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .import(release, &[release], BY_HAND, &[7])
         .await
         .expect("the pick lands");
 
@@ -4121,7 +4123,7 @@ async fn a_picked_episode_never_takes_the_name_of_a_file_that_backs_another_epis
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
 
     let outcomes = season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .import(release, &[release], BY_HAND, &[7])
         .await
         .expect("a conflict is an outcome");
 
@@ -4155,7 +4157,7 @@ async fn a_picked_episode_never_touches_a_file_in_an_extras_folder() {
     let release = "Breaking.Bad.S03E07.720p.WEB-DL.x264-GRP";
 
     season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .import(release, &[release], BY_HAND, &[7])
         .await
         .expect("the pick lands");
 
@@ -4196,7 +4198,7 @@ async fn a_picked_grab_keeps_the_gate_for_an_episode_it_does_not_cover() {
                 "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP",
                 "Breaking.Bad.S03E08.1080p.WEB-DL.x264-GRP",
             ],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[7],
         )
         .await
@@ -4338,7 +4340,7 @@ async fn a_picked_grab_that_covers_nothing_keeps_the_gate() {
         .import(
             "Breaking Bad Complete Collection",
             &["Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP"],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[],
         )
         .await
@@ -4380,7 +4382,7 @@ async fn a_picked_grab_keeps_the_gate_for_a_file_of_another_series() {
         .import(
             "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP",
             &["The.Wire.S03E07.1080p.WEB-DL.x264-GRP"],
-            GrabbedBy::Operator,
+            BY_HAND,
             &[7],
         )
         .await
@@ -4414,9 +4416,7 @@ async fn a_picked_episode_under_another_name_whose_record_fails_leaves_the_held_
     .expect("fail the import's record");
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
 
-    let refused = season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
-        .await;
+    let refused = season.import(release, &[release], BY_HAND, &[7]).await;
 
     assert!(
         matches!(refused, Err(ImportError::Storage(_))),
@@ -4450,9 +4450,7 @@ async fn a_picked_episode_whose_record_fails_leaves_the_held_file_and_no_staged_
     .expect("fail the import's record");
     let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
 
-    let refused = season
-        .import(release, &[release], GrabbedBy::Operator, &[7])
-        .await;
+    let refused = season.import(release, &[release], BY_HAND, &[7]).await;
 
     assert!(
         matches!(refused, Err(ImportError::Storage(_))),

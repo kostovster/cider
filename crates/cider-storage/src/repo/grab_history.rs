@@ -76,7 +76,24 @@ pub enum GrabbedBy {
     /// cider's own search, or a caller naming no library title.
     Cider,
     /// The operator, from the release list of a library title.
-    Operator,
+    Operator {
+        /// The episode whose list it was; `None` for any other list, and once
+        /// that episode is gone.
+        episode_id: Option<i64>,
+    },
+}
+
+impl GrabbedBy {
+    const fn is_operator(self) -> bool {
+        matches!(self, Self::Operator { .. })
+    }
+
+    const fn episode_id(self) -> Option<i64> {
+        match self {
+            Self::Operator { episode_id } => episode_id,
+            Self::Cider => None,
+        }
+    }
 }
 
 /// One open grab reduced to its library target and download handle.
@@ -219,6 +236,7 @@ struct GrabRow {
     series_id: Option<i64>,
     album_id: Option<i64>,
     picked_by_hand: bool,
+    picked_episode_id: Option<i64>,
     status: String,
     grabbed_at: i64,
     last_progress_at: Option<i64>,
@@ -250,7 +268,9 @@ impl GrabRow {
             target: self.target,
             media_target,
             by: if self.picked_by_hand {
-                GrabbedBy::Operator
+                GrabbedBy::Operator {
+                    episode_id: self.picked_episode_id,
+                }
             } else {
                 GrabbedBy::Cider
             },
@@ -277,6 +297,7 @@ macro_rules! grab_row {
                    series_id AS "series_id?: i64",
                    album_id AS "album_id?: i64",
                    picked_by_hand AS "picked_by_hand!: bool",
+                   picked_episode_id AS "picked_episode_id?: i64",
                    status,
                    grabbed_at AS "grabbed_at!: i64",
                    last_progress_at AS "last_progress_at?: i64",
@@ -1497,10 +1518,11 @@ where
         GrabRow,
         r#"INSERT INTO grab_history
                    (release_id, title, indexer, indexer_id, download_client, external_id,
-                    target, movie_id, series_id, album_id, status, grabbed_at, picked_by_hand)
+                    target, movie_id, series_id, album_id, status, grabbed_at, picked_by_hand,
+                    picked_episode_id)
                VALUES (?1, ?2, ?3,
                        (SELECT MIN(id) FROM indexers WHERE name = ?3 HAVING COUNT(*) = 1),
-                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                RETURNING
                    "# + grab_row!(),
         grab.release_id,
@@ -1514,7 +1536,8 @@ where
         title.album,
         grab.status.as_str(),
         grab.grabbed_at,
-        matches!(grab.by, GrabbedBy::Operator),
+        grab.by.is_operator(),
+        grab.by.episode_id(),
     })
     .fetch_one(executor)
     .await?;
@@ -1568,14 +1591,15 @@ pub(super) async fn count_open_for_client(
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use cider_core::{GrabStatus, GrabTargetKind};
+    use cider_core::{GrabStatus, GrabTargetKind, MediaType};
 
     use super::{
         GrabRecord, GrabTarget, GrabbedBy, MatcherVersion, NewGrab, OpenGrabTarget, RetryScope,
     };
     use crate::error::StorageError;
+    use crate::repo::{NewEpisode, NewSeason};
     use crate::storage::Storage;
-    use crate::test_util::{TestStorage, at, seed_title, storage};
+    use crate::test_util::{Placement, TestStorage, at, new_series, seed_title, storage};
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     #[tokio::test]
@@ -1765,8 +1789,16 @@ mod test {
     async fn a_grab_keeps_who_chose_its_release() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.grab_history();
+        let episode = seed_an_episode(&storage).await;
+        let chosen = [
+            GrabbedBy::Operator { episode_id: None },
+            GrabbedBy::Operator {
+                episode_id: Some(episode),
+            },
+            GrabbedBy::Cider,
+        ];
         let mut stored = Vec::new();
-        for by in [GrabbedBy::Operator, GrabbedBy::Cider] {
+        for by in chosen {
             let id = repo
                 .insert(&NewGrab {
                     by,
@@ -1785,10 +1817,77 @@ mod test {
         }
 
         assert_eq!(
-            vec![GrabbedBy::Operator, GrabbedBy::Cider],
+            chosen.to_vec(),
             stored,
-            "a pick from a release list reads back as the operator's, any other as cider's",
+            "a pick from a release list reads back as the operator's, with the episode whose list \
+             it was, any other as cider's",
         );
+    }
+
+    #[tokio::test]
+    async fn a_pick_of_an_episode_that_is_gone_stays_the_operator_s_and_names_none() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let episode = seed_an_episode(&storage).await;
+        let picked = storage
+            .grab_history()
+            .insert(&NewGrab {
+                by: GrabbedBy::Operator {
+                    episode_id: Some(episode),
+                },
+                ..sample("rid-1")
+            })
+            .await
+            .expect("insert");
+        sqlx::query("DELETE FROM episodes WHERE id = ?1")
+            .bind(episode)
+            .execute(storage.pool().write())
+            .await
+            .expect("the episode goes");
+
+        let read = storage
+            .grab_history()
+            .by_id(picked.id)
+            .await
+            .expect("the grab reads")
+            .expect("the grab is kept");
+
+        assert_eq!(
+            GrabbedBy::Operator { episode_id: None },
+            read.by,
+            "the grab outlives the episode it was picked for",
+        );
+    }
+
+    async fn seed_an_episode(storage: &Storage) -> i64 {
+        let placement = Placement::on_seeded_profile(storage, MediaType::Tv, "/data/tv").await;
+        let series = storage
+            .series()
+            .create(&new_series(81_189, "Breaking Bad", placement))
+            .await
+            .expect("the series");
+        let season = storage
+            .seasons()
+            .create(&NewSeason {
+                series_id: series.id,
+                number: 3,
+                monitored: true,
+            })
+            .await
+            .expect("the season");
+        storage
+            .episodes()
+            .create(&NewEpisode {
+                series_id: series.id,
+                season_id: season.id,
+                number: 7,
+                absolute_number: None,
+                title: None,
+                aired_at: None,
+                monitored: true,
+            })
+            .await
+            .expect("the episode")
+            .id
     }
 
     #[test]

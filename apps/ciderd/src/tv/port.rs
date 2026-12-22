@@ -332,12 +332,14 @@ impl SeriesLibrary for TvCollaborators {
     async fn grab(
         &self,
         series_id: i64,
+        episode_id: Option<i64>,
         release: &GrabRelease,
         now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
         let Some(series) = self.storage().series().by_id(series_id).await? else {
             return Ok(None);
         };
+        self.require_episode_of(series_id, episode_id).await?;
         let title = GrabTarget {
             kind: GrabTargetKind::Series,
             id: series_id,
@@ -356,7 +358,7 @@ impl SeriesLibrary for TvCollaborators {
             &router,
             &series,
             release,
-            GrabbedBy::Operator,
+            GrabbedBy::Operator { episode_id },
             now,
             coverage,
         )
@@ -506,6 +508,26 @@ impl TvCollaborators {
             .await?
             .map(|_series| ())
             .ok_or(ImportError::SeriesNotFound { id })
+    }
+
+    async fn require_episode_of(
+        &self,
+        series_id: i64,
+        episode_id: Option<i64>,
+    ) -> Result<(), ImportError> {
+        let Some(id) = episode_id else {
+            return Ok(());
+        };
+        self.storage()
+            .episodes()
+            .by_id(id)
+            .await?
+            .filter(|episode| episode.series_id == series_id)
+            .map(|_episode| ())
+            .ok_or_else(|| ImportError::InvalidReference {
+                kind: "episode",
+                detail: format!("series {series_id} has no episode {id}"),
+            })
     }
 
     async fn resolve_tvdb(&self, source: SeriesSource) -> Result<TvdbId, ImportError> {
@@ -1788,7 +1810,7 @@ mod test {
         use cider_storage::test_util::{self, Placement, TestStorage, storage};
         use cider_storage::{
             GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewIndexer, NewQualityProfile,
-            NewRootFolder, NewSeason, NewSeries,
+            NewRootFolder, NewSeason, NewSeries, Storage,
         };
         use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
         use cider_test_support::mocks::{
@@ -2484,6 +2506,7 @@ mod test {
             collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "rid".to_owned(),
                         title: "X-Men.97.S02E01.1080p.WEB-DL.x264-FLUX".to_owned(),
@@ -2512,6 +2535,7 @@ mod test {
             collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "rid".to_owned(),
                         title: title.to_owned(),
@@ -2677,6 +2701,7 @@ mod test {
                 collaborators
                     .grab(
                         series_id,
+                        None,
                         &GrabRelease {
                             release_id: hash.to_owned(),
                             title: title.to_owned(),
@@ -2752,6 +2777,7 @@ mod test {
             let grabbed = collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "span-release".to_owned(),
                         title: "X-Men.97.S02-S03.1080p.WEB-DL.x264-FLUX".to_owned(),
@@ -2844,6 +2870,7 @@ mod test {
             collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "span".to_owned(),
                         title: SPAN_TITLE.to_owned(),
@@ -2984,7 +3011,7 @@ mod test {
                 indexer: None,
             };
             let mut chosen = Vec::new();
-            for picked in [true, false] {
+            for list in ["series", "episode", "none"] {
                 let indexer =
                     cider_test_support::mocks::tv_newznab_mock(ROUTED_EPISODE_TITLE, MAGNET).await;
                 let (collaborators, series_id, _dir) = seed(&indexer, true).await;
@@ -3001,16 +3028,18 @@ mod test {
                 )
                 .await;
 
-                if picked {
-                    collaborators
-                        .grab(series_id, &release, Timestamp::now())
-                        .await
-                        .expect("the pick is grabbed");
-                } else {
+                let episode_id = first_episode(collaborators.storage(), series_id).await;
+                if list == "none" {
                     collaborators
                         .search_missing(series_id, Timestamp::now())
                         .await
                         .expect("search-missing runs");
+                } else {
+                    let of_the_episode = (list == "episode").then_some(episode_id);
+                    collaborators
+                        .grab(series_id, of_the_episode, &release, Timestamp::now())
+                        .await
+                        .expect("the pick is grabbed");
                 }
 
                 chosen.extend(
@@ -3021,16 +3050,89 @@ mod test {
                         .await
                         .expect("the grabs read")
                         .into_iter()
-                        .map(|grab| grab.by),
+                        .map(|grab| match grab.by {
+                            GrabbedBy::Operator { episode_id: named } => {
+                                Some(named == Some(episode_id))
+                            }
+                            GrabbedBy::Cider => None,
+                        }),
                 );
                 collaborators.storage().close().await;
             }
 
             assert_eq!(
-                vec![GrabbedBy::Operator, GrabbedBy::Cider],
+                vec![Some(false), Some(true), None],
                 chosen,
-                "a pick from the series' release list is the operator's, a grab cider's search \
-                 made is not",
+                "a pick is the operator's and names the episode whose release list it came from, \
+                 a grab cider's search made is not",
+            );
+        }
+
+        async fn first_episode(storage: &Storage, series_id: i64) -> i64 {
+            storage
+                .episodes()
+                .by_series(series_id)
+                .await
+                .expect("the episodes read")
+                .first()
+                .expect("the series has an episode")
+                .id
+        }
+
+        #[tokio::test]
+        async fn a_pick_for_an_episode_of_another_series_is_a_bad_reference_and_grabs_nothing() {
+            let indexer = MockServer::start().await;
+            let (collaborators, series_id, _dir) = seed(&indexer, true).await;
+            let storage = collaborators.storage();
+            let other = storage
+                .series()
+                .create(&test_util::new_series(
+                    79_126,
+                    "The Wire",
+                    test_util::Placement::on_seeded_profile(storage, MediaType::Tv, "/data/other")
+                        .await,
+                ))
+                .await
+                .expect("the other series");
+            let release = GrabRelease {
+                release_id: "rid".to_owned(),
+                title: ROUTED_EPISODE_TITLE.to_owned(),
+                download_url: "magnet:?xt=urn:btih:xmendeadbeef".to_owned(),
+                indexer: None,
+            };
+
+            let refused = [
+                collaborators
+                    .grab(
+                        other.id,
+                        Some(first_episode(storage, series_id).await),
+                        &release,
+                        Timestamp::now(),
+                    )
+                    .await,
+                collaborators
+                    .grab(series_id, Some(i64::MAX), &release, Timestamp::now())
+                    .await,
+            ];
+
+            assert!(
+                refused.iter().all(|answer| matches!(
+                    answer,
+                    Err(ImportError::InvalidReference {
+                        kind: "episode",
+                        ..
+                    })
+                )),
+                "neither another series' episode nor one that is gone is picked: {refused:?}",
+            );
+            assert!(
+                storage
+                    .grab_history()
+                    .list()
+                    .await
+                    .expect("the grabs read")
+                    .is_empty(),
+                "a refused pick records no grab",
             );
         }
 
@@ -3055,7 +3157,7 @@ mod test {
             };
 
             let err = collaborators
-                .grab(series_id, &release, Timestamp::now())
+                .grab(series_id, None, &release, Timestamp::now())
                 .await
                 .expect_err("no enabled client accepts a magnet");
 
@@ -3111,7 +3213,7 @@ mod test {
             };
 
             let err = collaborators
-                .grab(series_id, &release, Timestamp::now())
+                .grab(series_id, None, &release, Timestamp::now())
                 .await
                 .expect_err("the copy is already downloading for the series");
 

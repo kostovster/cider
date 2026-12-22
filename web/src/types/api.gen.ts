@@ -2435,8 +2435,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.
-         * @description The grab targets the series (the import loop claims TV downloads by series);
-         *     the episode segment only selects which search the chosen release came from.
+         * @description The grab targets the series and names the episode as the one picked, so its
+         *     import always replaces the files that episode held before.
          */
         post: operations["grab_episode"];
         delete?: never;
@@ -13789,6 +13789,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SeriesGrabAck"];
                 };
+            };
+            /** @description The episode is not of this series */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No such series */
             404: {

@@ -17206,7 +17206,7 @@
     },
     "/api/series/{id}/episodes/{episode_id}/grab": {
       "post": {
-        "description": "The grab targets the series (the import loop claims TV downloads by series);\nthe episode segment only selects which search the chosen release came from.",
+        "description": "The grab targets the series and names the episode as the one picked, so its\nimport always replaces the files that episode held before.",
         "operationId": "grab_episode",
         "parameters": [
           {
@@ -17250,6 +17250,9 @@
               }
             },
             "description": "Release grabbed"
+          },
+          "400": {
+            "description": "The episode is not of this series"
           },
           "404": {
             "description": "No such series"

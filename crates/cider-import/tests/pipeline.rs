@@ -16,8 +16,8 @@ use cider_core::{
 use cider_events::{
     BusConfig, DeliveryOutcome, Event, EventBus, MediaImportConflict, SafeWebhookUrl, Subscriber,
 };
-use cider_import::AdoptionLock;
 use cider_import::pipeline::{ImportOutcome, ImportPipeline, MatchHint};
+use cider_import::{AdoptionLock, ImportError};
 use cider_storage::test_util::{self, TestStorage, at, movie_file, storage};
 use cider_storage::{
     GrabTarget, GrabbedBy, MovieUpdate, NewGrab, NewMovie, NewMovieFile, NewQualityProfile,
@@ -835,7 +835,7 @@ async fn non_upgrade_is_rejected_without_writing() {
         .await
         .expect_err("a same-tier release is not an upgrade");
     assert!(
-        matches!(err, cider_import::ImportError::NotAnUpgrade { .. }),
+        matches!(err, ImportError::NotAnUpgrade { .. }),
         "got {err:?}",
     );
     // No new file row, no history row.
@@ -1050,10 +1050,7 @@ async fn import_too_small(
     storage: &Storage,
     movie_id: i64,
     release_dir: PathBuf,
-) -> (
-    Result<Vec<ImportOutcome>, cider_import::ImportError>,
-    Vec<MovieFile>,
-) {
+) -> (Result<Vec<ImportOutcome>, ImportError>, Vec<MovieFile>) {
     let client = FakeDownloadClient::completed("heat", "Heat", release_dir);
     let (bus, _disp) = common::quiet_bus();
     let pipeline = ImportPipeline::new(storage, &bus, &[], AdoptionLock::default());
@@ -1080,10 +1077,10 @@ async fn import_too_small(
 fn assert_refused_for_the_runtime(
     source: &Path,
     minimum_bytes_per_minute: u64,
-    result: Result<Vec<ImportOutcome>, cider_import::ImportError>,
+    result: Result<Vec<ImportOutcome>, ImportError>,
 ) {
     let size_bytes = std::fs::metadata(source).expect("source size").len();
-    let Err(cider_import::ImportError::ImplausibleForRuntime {
+    let Err(ImportError::ImplausibleForRuntime {
         path,
         release,
         runtime_minutes,
@@ -1123,7 +1120,7 @@ async fn unknown_download_id_is_not_found() {
         .await
         .expect_err("absent id");
     assert!(
-        matches!(err, cider_import::ImportError::DownloadItemNotFound { .. }),
+        matches!(err, ImportError::DownloadItemNotFound { .. }),
         "got {err:?}",
     );
     storage.close().await;
@@ -1144,7 +1141,7 @@ async fn no_matching_movie_is_reported() {
         .await
         .expect_err("no movie matches");
     assert!(
-        matches!(err, cider_import::ImportError::NoMovieMatch { .. }),
+        matches!(err, ImportError::NoMovieMatch { .. }),
         "got {err:?}",
     );
     storage.close().await;
@@ -1180,7 +1177,7 @@ async fn symlinked_media_is_not_imported() {
         .await
         .expect_err("a symlink is not importable media");
     assert!(
-        matches!(err, cider_import::ImportError::NoMediaFile { .. }),
+        matches!(err, ImportError::NoMediaFile { .. }),
         "got {err:?}",
     );
 
@@ -1224,7 +1221,7 @@ async fn symlink_save_path_is_not_imported() {
         .await
         .expect_err("a symlink save path is not importable media");
     assert!(
-        matches!(err, cider_import::ImportError::NoMediaFile { .. }),
+        matches!(err, ImportError::NoMediaFile { .. }),
         "got {err:?}",
     );
     storage.close().await;
@@ -2070,7 +2067,7 @@ async fn adopt_in_place_rejects_a_non_utf8_path() {
         .await
         .expect_err("a non-UTF-8 path is rejected, not adopted");
     assert!(
-        matches!(err, cider_import::ImportError::File(_)),
+        matches!(err, ImportError::File(_)),
         "rejected as a file error: {err:?}",
     );
     assert!(
@@ -2266,6 +2263,7 @@ async fn a_movie_whose_library_file_name_runs_to_239_bytes_imports() {
 
 const HELD: &str = "held";
 const PICKED: &str = "picked";
+const BY_HAND: GrabbedBy = GrabbedBy::Operator { episode_id: None };
 
 // A movie of the seeded profile (Blu-ray 1080p, its cutoff, before WEB-DL
 // 1080p before WEB-DL 720p) in a library of its own.
@@ -2314,7 +2312,7 @@ impl HeldMovie {
         &self,
         release: &str,
         by: GrabbedBy,
-    ) -> Result<Vec<ImportOutcome>, cider_import::ImportError> {
+    ) -> Result<Vec<ImportOutcome>, ImportError> {
         let grab_id = self
             .storage
             .grab_history()
@@ -2436,7 +2434,7 @@ async fn a_picked_copy_of_the_same_quality_takes_the_held_files_name() {
     movie.hold(name, QualityTier::WebDl1080p).await;
 
     let outcomes = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("the pick lands");
 
@@ -2460,8 +2458,7 @@ async fn a_picked_copy_waits_for_a_running_settle_before_it_replaces_anything() 
     let name = "Heat (1999) WEBDL-1080p.mkv";
     movie.hold(name, QualityTier::WebDl1080p).await;
     let settling = movie.adoptions.turn().await;
-    let mut import =
-        std::pin::pin!(movie.import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator));
+    let mut import = std::pin::pin!(movie.import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND));
 
     let finished = common::finishes_unheld(import.as_mut()).await;
     let meanwhile = movie.state().await;
@@ -2516,7 +2513,7 @@ async fn a_picked_copy_ranked_lower_replaces_the_held_file_and_reads_imported() 
         .expect("the movie at its cutoff is unmonitored");
 
     let outcomes = movie
-        .import("Heat.1999.720p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.720p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("the pick lands");
 
@@ -2546,7 +2543,7 @@ async fn a_picked_better_copy_reads_upgraded() {
         .await;
 
     let outcomes = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("the pick lands");
 
@@ -2583,7 +2580,7 @@ async fn a_picked_copy_replaces_the_held_file_while_the_profile_allows_no_upgrad
         .expect("switch upgrades off");
 
     movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("the pick lands");
 
@@ -2614,7 +2611,7 @@ async fn a_picked_copy_replaces_every_held_file_but_one_in_an_extras_folder() {
         .await;
 
     let outcomes = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("the pick lands");
 
@@ -2656,11 +2653,11 @@ async fn a_picked_copy_whose_record_fails_leaves_the_held_file_and_no_staged_cop
     .expect("fail the import's record");
 
     let refused = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await;
 
     assert!(
-        matches!(refused, Err(cider_import::ImportError::Storage(_))),
+        matches!(refused, Err(ImportError::Storage(_))),
         "the failed record fails the import: {refused:?}",
     );
     assert_eq!(
@@ -2684,11 +2681,11 @@ async fn a_picked_copy_under_another_name_whose_record_fails_leaves_the_held_fil
     .expect("fail the import's record");
 
     let refused = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await;
 
     assert!(
-        matches!(refused, Err(cider_import::ImportError::Storage(_))),
+        matches!(refused, Err(ImportError::Storage(_))),
         "the failed record fails the import: {refused:?}",
     );
     let state = movie.state().await;
@@ -2718,7 +2715,7 @@ async fn a_picked_copy_never_takes_a_name_its_movie_does_not_record() {
     );
 
     let outcomes = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("a conflict is an outcome");
 
@@ -2755,7 +2752,7 @@ async fn a_picked_copy_never_takes_a_name_another_movie_records() {
         .expect("record the file on the other movie");
 
     let outcomes = movie
-        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", BY_HAND)
         .await
         .expect("a conflict is an outcome");
 

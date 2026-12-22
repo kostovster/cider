@@ -276,22 +276,18 @@ pub trait SeriesLibrary: Send + Sync {
         scope: SearchScope,
     ) -> Result<ReleaseSearchView, ImportError>;
 
-    /// Grab a chosen release for series `series_id`: push it to the enabled
-    /// download client and record the acquisition. Returns the client-side handle
-    /// id (when the client reports one), or `None` when the series is absent.
-    ///
-    /// The recorded grab always carries the typed [`GrabTargetKind::Series`] link
-    /// to `series_id` (`grab_history.series_id` is the series id) regardless of
-    /// the route's scope — the import loop claims TV downloads by series.
+    /// Grab the release the operator chose for series `series_id`, from the
+    /// release list of its episode `episode_id` when one is given. Returns the
+    /// download client's handle, `None` when the series is absent.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no client is enabled or the client
-    /// rejects the push, or [`ImportError`] on a persistence failure.
-    ///
-    /// [`GrabTargetKind::Series`]: cider_core::GrabTargetKind::Series
+    /// [`ImportError::InvalidReference`] for an episode that is not of the
+    /// series, [`ImportError::Download`] when no client is enabled or it rejects
+    /// the push, or [`ImportError`] on a persistence failure.
     async fn grab(
         &self,
         series_id: i64,
+        episode_id: Option<i64>,
         release: &GrabRelease,
         now: Timestamp,
     ) -> Result<Option<String>, ImportError>;

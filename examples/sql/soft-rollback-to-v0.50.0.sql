@@ -18,6 +18,8 @@
 PRAGMA foreign_keys=OFF;
 BEGIN;
 -- 0132
+DROP INDEX idx_grab_history_picked_episode;
+ALTER TABLE grab_history DROP COLUMN picked_episode_id;
 ALTER TABLE grab_history DROP COLUMN picked_by_hand;
 DELETE FROM _sqlx_migrations WHERE version = 132;
 -- 0131

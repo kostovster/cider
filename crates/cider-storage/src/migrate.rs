@@ -9429,12 +9429,19 @@ mod test {
         let third_value = sqlx::query("UPDATE grab_history SET picked_by_hand = 2")
             .execute(pool.write())
             .await;
+        let an_episode_of_no_pick = sqlx::query("UPDATE grab_history SET picked_episode_id = 1")
+            .execute(pool.write())
+            .await;
 
         assert_eq!(
-            (vec![(1, 0), (2, 0)], true),
-            (picked_by_hand(&pool).await, third_value.is_err()),
+            (vec![(1, 0), (2, 0)], true, true),
+            (
+                picked_by_hand(&pool).await,
+                third_value.is_err(),
+                an_episode_of_no_pick.is_err_and(|err| err.to_string().contains("CHECK")),
+            ),
             "a grab stored before the upgrade, one still downloading included, keeps the rule it \
-             was grabbed under, and the mark takes only a yes or a no",
+             was grabbed under; the mark takes only a yes or a no, and only a pick names an episode",
         );
         pool.close().await;
     }

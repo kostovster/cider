@@ -199,7 +199,7 @@ pub async fn picked_grab(
             .grab_history()
             .by_id(id)
             .await?
-            .filter(|grab| matches!(grab.by, GrabbedBy::Operator))),
+            .filter(|grab| matches!(grab.by, GrabbedBy::Operator { .. }))),
         None => Ok(None),
     }
 }
