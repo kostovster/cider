@@ -316,18 +316,15 @@ export function DownloadClientPane({ editor }: { editor: DownloadClientEditorSta
 export function DownloadClientEditor({
   open,
   onOpenChange,
-  onSaved,
   guardId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
   guardId: GuardId;
 }) {
   const editor = useDownloadClientEditor({
     guardId,
     idle: { seed: undefined },
-    onSaved,
     onClosed: () => onOpenChange(false),
   });
   return (

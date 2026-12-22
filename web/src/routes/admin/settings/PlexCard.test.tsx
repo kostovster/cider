@@ -147,6 +147,41 @@ describe("PlexCard", () => {
     expect(calls.puts).toEqual([]);
   });
 
+  it("takes a new server's one library of each kind, and none where it has two", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve({
+      settings: UNSET,
+      sections: () =>
+        HttpResponse.json([...PLEX_SECTIONS_MOCKUP, { key: "4", title: "Anime", kind: "series" }]),
+    });
+    renderCard();
+
+    await user.type(await screen.findByLabelText("Server"), "http://192.0.2.10:32400");
+    await user.click(screen.getByRole("button", { name: "Test" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Movies" })).toHaveTextContent("Movies"),
+    );
+    expect(screen.getByRole("combobox", { name: "Music" })).toHaveTextContent("Music");
+    expect(screen.getByRole("combobox", { name: "Series" })).toHaveTextContent("Don't refresh");
+  });
+
+  it("never changes a saved server's libraries on its Test", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const calls = serve({ settings: { ...PLEX_MOCKUP, movies_section: null } });
+    renderCard();
+    await within(await status()).findByText("Connected");
+
+    await user.click(screen.getByRole("button", { name: "Test" }));
+
+    await waitFor(() => expect(calls.listings).toHaveLength(2));
+    await within(await status()).findByText("Connected");
+    expect(screen.getByRole("combobox", { name: "Movies" })).toHaveTextContent("Don't refresh");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
   it("says why the libraries could not be listed, under them", async () => {
     serve({
       sections: () => apiError(502, "bad_gateway", "Plex sent a library list cider could not read"),

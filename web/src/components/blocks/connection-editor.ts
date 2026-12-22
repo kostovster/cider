@@ -38,7 +38,6 @@ interface PaneEditorOptions<V extends FieldValues, T extends Stored, N> {
   listed?: readonly T[] | undefined;
   /** The target an idle editor holds: a dialog always edits its one record. */
   idle?: EditorTarget<T, N> | null;
-  onSaved?: () => void;
   onClosed?: () => void;
   /** Runs whenever the editor switches to another target or closes. */
   onSwitch?: () => void;
@@ -150,7 +149,6 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
     if (outcome.saved) {
       // invalidateQueries never rejects; a failed refetch shows in the list's own error state.
       void queryClient.invalidateQueries({ queryKey: options.listKey });
-      options.onSaved?.();
       pending.current = null;
       close();
     }

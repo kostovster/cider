@@ -335,18 +335,15 @@ export function IndexerPane({
 export function IndexerEditor({
   open,
   onOpenChange,
-  onSaved,
   guardId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
   guardId: GuardId;
 }) {
   const editor = useIndexerEditor({
     guardId: () => guardId,
     idle: { seed: "new" },
-    onSaved,
     onClosed: () => onOpenChange(false),
   });
   return (

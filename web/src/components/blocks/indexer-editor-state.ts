@@ -62,14 +62,12 @@ export function useIndexerEditor({
   guardId,
   listed,
   idle,
-  onSaved,
   onClosed,
 }: {
   guardId: (target: IndexerTarget | null) => GuardId;
   /** The indexers as last read; an open one that leaves the list closes. */
   listed?: readonly IndexerView[] | undefined;
   idle?: IndexerTarget;
-  onSaved?: () => void;
   onClosed?: () => void;
 }): IndexerEditorState {
   return useConnectionEditor<IndexerFormValues, IndexerView, "new">({
@@ -90,7 +88,6 @@ export function useIndexerEditor({
     saveFailed: () => "Failed to save indexer.",
     listed,
     ...(idle === undefined ? {} : { idle }),
-    ...(onSaved === undefined ? {} : { onSaved }),
     ...(onClosed === undefined ? {} : { onClosed }),
   });
 }

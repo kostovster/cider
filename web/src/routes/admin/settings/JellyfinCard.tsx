@@ -60,8 +60,6 @@ async function checkJellyfin(body: UpdateJellyfinSettingsRequest): Promise<Serve
 }
 
 export interface JellyfinCardProps {
-  /** Called once a save succeeds. */
-  onSaved?: () => void;
   /** Called with `true` when a save starts and `false` when it settles, whatever the outcome. */
   onSavingChange?: (saving: boolean) => void;
   /** The unsaved-changes guard id; the settings page's `plex.jellyfin-server` by default. */
@@ -95,7 +93,6 @@ function ApiKeyField({ form, hasApiKey }: { form: UseFormReturn<FormValues>; has
  * cider, and the pane closes once it is back.
  */
 export function JellyfinRow({
-  onSaved,
   onSavingChange,
   guardId = "plex.jellyfin-server",
   anchored = false,
@@ -127,7 +124,6 @@ export function JellyfinRow({
       onSaved: () => {
         connection.reset();
         pane.close();
-        onSaved?.();
       },
     },
     onSavingChange,

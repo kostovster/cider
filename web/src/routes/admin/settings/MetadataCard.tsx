@@ -41,6 +41,7 @@ import { RestartSaveBar, SettingsLoad } from "@/routes/admin/settings/restart-fo
 import { useRestartSettingsForm } from "@/routes/admin/settings/useRestartSettingsForm";
 
 const COUNTRIES = countries();
+const TMDB_KEY_PAGE = "https://www.themoviedb.org/settings/api";
 
 // The capture excludes parentheses so the match stays linear on any stored value; whitespace is trimmed afterwards rather than by overlapping `\s*` groups.
 const CONTACT_IN_USER_AGENT = /\(([^()]*)\)\s*$/;
@@ -223,6 +224,18 @@ function TmdbFields({ form, hasSecret }: { form: MetadataForm; hasSecret: boolea
         hasSecret={hasSecret}
         onClear={() => form.setValue("tmdbApiKey", "")}
         className="w-full"
+        labelAction={
+          hasSecret ? null : (
+            <a
+              href={TMDB_KEY_PAGE}
+              target="_blank"
+              rel="noreferrer"
+              className="-my-3 inline-flex min-h-11 items-center rounded-sm text-small text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:my-0 lg:min-h-0"
+            >
+              Get a free key
+            </a>
+          )
+        }
       />
       <div className="flex w-full flex-col gap-1.5">
         <Label htmlFor="metadata-tmdb-region">Region</Label>
@@ -291,6 +304,8 @@ export interface MetadataCardProps {
   onSavingChange?: (saving: boolean) => void;
   /** The unsaved-changes guard id; the settings page's `plex.metadata` by default. */
   guardId?: GuardId;
+  /** Whether both sources' fields are open from the start. */
+  startOpen?: boolean;
 }
 
 /**
@@ -302,10 +317,14 @@ export function MetadataCard({
   onSaved,
   onSavingChange,
   guardId = "plex.metadata",
+  startOpen = false,
 }: MetadataCardProps) {
   const layout = useLayout();
   // Both open on a link to #metadata, the anchor the two share.
-  const panes = { tmdb: useEditPane("metadata"), musicbrainz: useEditPane("metadata") };
+  const panes = {
+    tmdb: useEditPane("metadata", startOpen),
+    musicbrainz: useEditPane("metadata", startOpen),
+  };
   const settingsQuery = useQuery(queries.metadataSettings());
   const settings = settingsQuery.data;
   const checks = {

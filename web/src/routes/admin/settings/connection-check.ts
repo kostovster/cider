@@ -79,7 +79,8 @@ type Tested<V> =
  * when the page opens and again whenever the saved row changes. `test`'s
  * verdict for the form as typed (`null`, for a form with nothing to probe,
  * reads as unset) stands until the next Test or `reset`; a Test still running
- * when `reset` is called is dropped.
+ * when `reset` is called is dropped. `test` answers the verdict it shows,
+ * `null` for a dropped one.
  */
 export function useConnectionCheck<S extends object, V extends Probed>({
   target,
@@ -107,13 +108,15 @@ export function useConnectionCheck<S extends object, V extends Probed>({
       : latest === undefined
         ? { state: "unset" }
         : { state: "probed", result: latest.result };
-  const test = async (run: () => Promise<V | null>) => {
+  const test = async (run: () => Promise<V | null>): Promise<V | null> => {
     const started = generation.current;
     setTested({ kind: "testing" });
     const verdict = await run();
-    if (generation.current === started) {
-      setTested({ kind: "tested", verdict });
+    if (generation.current !== started) {
+      return null;
     }
+    setTested({ kind: "tested", verdict });
+    return verdict;
   };
   const reset = () => {
     generation.current += 1;

@@ -1,25 +1,12 @@
 import { Link } from "react-router";
-import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
 
 import { ScanBar } from "@/components/blocks/attention-list";
 import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
-import {
-  hasRun,
-  isAlreadyRunning,
-  scanCounts,
-  useScanStatus,
-  useStartScan,
-} from "@/hooks/useLibraryScan";
-import {
-  errorMessage,
-  type LibraryMediaView,
-  type MissingSetting,
-  type ScanRootView,
-  type ScanStatusView,
-} from "@/lib/api";
+import { hasRun, scanCounts } from "@/hooks/useLibraryScan";
+import type { LibraryMediaView, MissingSetting, ScanRootView, ScanStatusView } from "@/lib/api";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import {
   formatClock,
@@ -30,8 +17,7 @@ import {
   wholePercent,
 } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
-import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
-import { factChip, isSkipped, skippedFolders, skippedWord } from "@/lib/status";
+import { factChip, isSkipped, skippedWord } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 
 const SOURCES = {
@@ -162,29 +148,55 @@ function missingSettings(view: ScanStatusView): MissingSetting[] {
   return [...new Set(settings)];
 }
 
-function MissingSettings({ view }: { view: ScanStatusView }) {
+const MISSING_SETTING =
+  "h-11 w-full text-body-m font-medium lg:h-8 lg:w-auto lg:text-small" as const;
+
+function MissingSettings({
+  view,
+  onMissingSetting,
+}: {
+  view: ScanStatusView;
+  onMissingSetting: (() => void) | undefined;
+}) {
   const settings = missingSettings(view);
   return settings.length === 0 ? null : (
     <div className="flex flex-col gap-2 px-4 py-3 lg:flex-row">
-      {settings.map((setting) => (
-        <Button
-          key={setting}
-          asChild
-          variant="outline"
-          className="h-11 w-full text-body-m font-medium lg:h-8 lg:w-auto lg:text-small"
-        >
-          <Link to={SETTING_ROUTE}>{SETTING_NAMES[setting].action}</Link>
-        </Button>
-      ))}
+      {settings.map((setting) => {
+        const { action } = SETTING_NAMES[setting];
+        return onMissingSetting === undefined ? (
+          <Button key={setting} asChild variant="outline" className={MISSING_SETTING}>
+            <Link to={SETTING_ROUTE}>{action}</Link>
+          </Button>
+        ) : (
+          <Button
+            key={setting}
+            type="button"
+            variant="outline"
+            className={MISSING_SETTING}
+            onClick={onMissingSetting}
+          >
+            {action}
+          </Button>
+        );
+      })}
     </div>
   );
 }
 
 /**
  * A running scan: since when and for how long, a button per setting it waits
- * for, each root folder's walk with its bar, and the counts so far.
+ * for, each root folder's walk with its bar, and the counts so far. The buttons
+ * run `onMissingSetting`, else lead to the settings.
  */
-export function ScanRunning({ view, nowMs }: { view: ScanStatusView; nowMs: number }) {
+export function ScanRunning({
+  view,
+  nowMs,
+  onMissingSetting,
+}: {
+  view: ScanStatusView;
+  nowMs: number;
+  onMissingSetting?: (() => void) | undefined;
+}) {
   const started = view.started_at ?? Math.floor(nowMs / MS_PER_SECOND);
   const elapsed = Math.max(0, Math.floor(nowMs / MS_PER_SECOND) - started);
   const soFar = elapsed < SECS_PER_MINUTE ? elapsed : elapsed - (elapsed % SECS_PER_MINUTE);
@@ -207,7 +219,7 @@ export function ScanRunning({ view, nowMs }: { view: ScanStatusView; nowMs: numb
           </p>
         </div>
       </div>
-      <MissingSettings view={view} />
+      <MissingSettings view={view} onMissingSetting={onMissingSetting} />
       {view.roots.map((root) => (
         <RootProgress key={root.path} root={root} />
       ))}
@@ -223,12 +235,14 @@ export function StartScanButton({
   className,
   onStart,
   pending,
+  disabled = false,
 }: {
   view: ScanStatusView | undefined;
   variant: "default" | "outline";
   className?: string;
   onStart: () => void;
   pending: boolean;
+  disabled?: boolean;
 }) {
   const again = view !== undefined && hasRun(view);
   return (
@@ -237,113 +251,10 @@ export function StartScanButton({
       variant={variant}
       className={className}
       onClick={onStart}
-      disabled={view?.state === "running" || pending}
+      disabled={view?.state === "running" || pending || disabled}
     >
       {again ? <RefreshCw aria-hidden /> : null}
       {again ? "Scan again" : "Scan my library"}
     </Button>
-  );
-}
-
-function ScanWaiting({ waitingOn, checks }: { waitingOn: string | null; checks: number }) {
-  return (
-    <div className="flex flex-col gap-1 text-sm text-status-upcoming">
-      <p className="font-medium">The scan is waiting</p>
-      <p className="first-letter:uppercase">{waitingOn ?? "A metadata provider did not answer."}</p>
-      <p className="text-muted-foreground">
-        Still waiting after {checks} {checks === 1 ? "check" : "checks"}.
-      </p>
-    </div>
-  );
-}
-
-function ScanSummary({ view }: { view: ScanStatusView }) {
-  const counts = [
-    { label: "Adopted", value: view.confident },
-    { label: "Uncertain", value: view.needs_review },
-    { label: "No match", value: view.no_match },
-  ];
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-3 overflow-hidden rounded-md border border-border bg-card">
-        {counts.map((count, index) => (
-          <div key={count.label} className={cn("px-4 py-3", index > 0 && "border-l border-border")}>
-            <p className="text-small text-muted-foreground">{count.label}</p>
-            <p className="text-section tracking-normal">{formatCount(count.value)}</p>
-          </div>
-        ))}
-      </div>
-      <Button asChild variant="outline" className="self-start">
-        <Link to={SCAN_REVIEW_PATH}>Review matches</Link>
-      </Button>
-    </div>
-  );
-}
-
-/**
- * The library scan as the first-run wizard's step shows it: the last run's counts or
- * what a running scan waits on, then the start control.
- */
-export function ScanPanel({ startVariant = "default" }: { startVariant?: "default" | "outline" }) {
-  const status = useScanStatus();
-  const { start, alreadyRunning } = useStartScan();
-  const view = status.data;
-  const running = view?.state === "running";
-  const completed = view?.state === "completed";
-  const failed = view?.state === "failed";
-  const skipped = view === undefined ? null : skippedFolders(view);
-  const startLabel = failed ? "Try again" : completed ? "Scan again" : "Scan my library";
-  const handleStartScan = () =>
-    start.mutate(undefined, {
-      onError: (err) => {
-        if (!isAlreadyRunning(err)) {
-          toast.error(errorMessage(err, "Couldn't start the scan."));
-        }
-      },
-    });
-
-  return (
-    <div data-testid="scan-panel" className="flex flex-col gap-4">
-      {completed && view ? <ScanSummary view={view} /> : null}
-      <div className="flex flex-col gap-3">
-        {failed && view ? (
-          <p className="text-sm text-destructive">Scan failed: {view.error ?? "unknown error"}</p>
-        ) : null}
-        {skipped === null ? null : <p className="text-sm text-status-failed">{skipped}</p>}
-        {status.isError ? (
-          <p className="text-sm text-destructive">
-            Couldn't load the scan status.{" "}
-            <button
-              type="button"
-              className="underline"
-              // refetch never rejects; a failure lands in status.isError again.
-              onClick={() => void status.refetch()}
-            >
-              Retry
-            </button>
-          </p>
-        ) : null}
-        <Button
-          type="button"
-          variant={startVariant}
-          className="self-start"
-          onClick={handleStartScan}
-          disabled={running || start.isPending}
-        >
-          {startLabel}
-        </Button>
-        {running && view ? (
-          <p className="text-sm text-muted-foreground">
-            Found {view.total_seen} items, {view.needs_review} uncertain.
-          </p>
-        ) : null}
-        {running && view && 0 < view.deferred ? (
-          <ScanWaiting waitingOn={view.waiting_on ?? null} checks={view.deferred} />
-        ) : null}
-        {alreadyRunning && running ? (
-          <p className="text-sm text-muted-foreground">A scan is already running.</p>
-        ) : null}
-      </div>
-    </div>
   );
 }

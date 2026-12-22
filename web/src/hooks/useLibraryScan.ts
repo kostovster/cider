@@ -16,8 +16,8 @@ export function useScanStatus() {
 }
 
 /**
- * Starts a scan. A start the single-flight answers 409 re-reads the status, so a scan
- * started elsewhere shows its progress; `alreadyRunning` says that happened.
+ * Starts a scan. A start the single-flight answers 409 is no failure: it re-reads the status,
+ * so a scan started elsewhere shows its progress.
  */
 export function useStartScan() {
   const queryClient = useQueryClient();
@@ -31,11 +31,10 @@ export function useStartScan() {
       }
     },
   });
-  const alreadyRunning = isAlreadyRunning(start.error);
-  return { start, alreadyRunning, failed: start.isError && !alreadyRunning };
+  return { start, failed: start.isError && !isAlreadyRunning(start.error) };
 }
 
-export function isAlreadyRunning(err: unknown): boolean {
+function isAlreadyRunning(err: unknown): boolean {
   return err instanceof ApiError && err.status === CONFLICT;
 }
 

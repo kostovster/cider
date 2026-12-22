@@ -271,12 +271,7 @@ describe("the setup wizard's Add indexer dialog", () => {
     const [open, setOpen] = useState(true);
     return (
       <>
-        <IndexerEditor
-          open={open}
-          onOpenChange={setOpen}
-          onSaved={() => {}}
-          guardId="wizard.indexers"
-        />
+        <IndexerEditor open={open} onOpenChange={setOpen} guardId="wizard.indexers" />
         <DirtyProbe />
       </>
     );

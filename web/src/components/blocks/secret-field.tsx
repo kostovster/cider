@@ -38,6 +38,8 @@ export interface SecretFieldProps {
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  /** Stands at the right end of the label's line. */
+  labelAction?: ReactNode;
   ref?: Ref<HTMLInputElement>;
 }
 
@@ -48,6 +50,7 @@ export function SecretField({
   value,
   onChange,
   className,
+  labelAction,
   ref,
 }: SecretFieldProps) {
   const [revealed, setRevealed] = useState(false);
@@ -62,6 +65,7 @@ export function SecretField({
       <div className="flex items-center gap-2">
         <Label htmlFor={inputId}>{label}</Label>
         {hasSecret ? <StatusChip status={SECRET_SET} /> : null}
+        {labelAction ? <span className="ml-auto flex">{labelAction}</span> : null}
       </div>
       <div className="flex items-center gap-2">
         <Input
@@ -109,6 +113,7 @@ export function ClearableSecretField<T extends FieldValues>({
   hasSecret,
   onClear,
   className,
+  labelAction,
   children,
 }: {
   control: Control<T>;
@@ -120,6 +125,7 @@ export function ClearableSecretField<T extends FieldValues>({
   hasSecret: boolean;
   onClear: () => void;
   className?: string;
+  labelAction?: ReactNode;
   children?: ReactNode;
 }) {
   const clearing = useWatch({ control, name: clearName }) === true;
@@ -136,6 +142,7 @@ export function ClearableSecretField<T extends FieldValues>({
             hasSecret={hasSecret}
             value={clearing ? "" : field.value}
             onChange={field.onChange}
+            labelAction={labelAction}
           />
         )}
       />

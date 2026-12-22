@@ -578,7 +578,6 @@ describe("the setup wizard's Add download client dialog", () => {
           <DownloadClientEditor
             open={open}
             onOpenChange={setOpen}
-            onSaved={() => {}}
             guardId="wizard.download-clients"
           />
           <DirtyProbe />

@@ -144,6 +144,16 @@ function sectionOptions(
   return [{ value: current, label }, ...options];
 }
 
+// A library with no choice made takes the server's when it has exactly one of the kind.
+function takeOnlyLibraries(form: PlexForm, sections: readonly PlexSectionView[]) {
+  for (const { name, kind } of SECTION_FIELDS) {
+    const [only, ...others] = sections.filter((section) => section.kind === kind);
+    if (only !== undefined && others.length === 0 && form.getValues(name) === "") {
+      form.setValue(name, only.key, { shouldDirty: true });
+    }
+  }
+}
+
 function savedLibraryNames(
   settings: PlexSettingsView,
   sections: readonly PlexSectionView[] | null | undefined,
@@ -296,10 +306,14 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
   const { form, isReady } = plex.plexForm;
   const { connection } = plex;
   const sections = connection.latest?.sections ?? null;
-  const handleTest = () => {
-    // test never rejects: a failed probe is the verdict it shows.
-    void connection.test(() => checkPlex(buildBody(form.getValues())));
+  const testForm = async () => {
+    const check = await connection.test(() => checkPlex(buildBody(form.getValues())));
+    if (check?.sections && !settings.url) {
+      takeOnlyLibraries(form, check.sections);
+    }
   };
+  // testForm never rejects: a failed probe is the verdict it shows.
+  const handleTest = () => void testForm();
   return (
     <>
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -352,7 +366,6 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
 const LOAD_FAILED = "Couldn't load the Plex settings.";
 
 export interface PlexCardProps {
-  onSaved?: () => void;
   /** Called with `true` when a save starts and `false` when it settles, whatever the outcome. */
   onSavingChange?: (saving: boolean) => void;
   /** The unsaved-changes guard id; the settings page's `plex.plex-server` by default. */
@@ -363,8 +376,8 @@ export interface PlexCardProps {
  * Plex as the setup wizard shows it: the connection's status, then the form's
  * fields open. Saving restarts cider.
  */
-export function PlexCard({ onSaved, onSavingChange, guardId = "plex.plex-server" }: PlexCardProps) {
-  const plex = usePlexSettings({ guardId, onSaved, onSavingChange });
+export function PlexCard({ onSavingChange, guardId = "plex.plex-server" }: PlexCardProps) {
+  const plex = usePlexSettings({ guardId, onSavingChange });
   return (
     <SettingsGroup anchor="plex-server" title="Plex" drawn>
       <SettingsLoad

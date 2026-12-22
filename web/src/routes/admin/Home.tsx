@@ -39,7 +39,7 @@ function HomePhoneActions() {
 /** The admin front door: what is coming, what needs the operator, and the library's numbers. */
 export function Home() {
   return (
-    <SetupWizardGate>
+    <SetupWizardGate phoneActions={<HomePhoneActions />}>
       <HomeContent />
     </SetupWizardGate>
   );
