@@ -10,6 +10,7 @@ import { requestLine } from "@/lib/status";
 import { seasonsName } from "@/lib/seasons";
 import { Heading } from "@/components/primitives/heading";
 import { ErrorState } from "@/components/primitives/error-state";
+import { PageTitle } from "@/components/primitives/page-title";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -282,7 +283,7 @@ export function MyRequests() {
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-220">
       <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
-        <Heading level={1}>My requests</Heading>
+        <PageTitle>My requests</PageTitle>
       </div>
       <RequestsBody />
     </div>
