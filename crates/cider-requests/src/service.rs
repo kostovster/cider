@@ -470,7 +470,16 @@ impl<'a> RequestService<'a> {
             RequestTarget::Movie { tmdb_id } => self.library.add_movie(tmdb_id).await?,
             RequestTarget::Series { tvdb_id, .. } => {
                 let monitor = SeasonMonitor::from_partial(request.partial.as_ref());
-                self.library.add_series(tvdb_id, &monitor).await?
+                let added = self.library.add_series(tvdb_id, &monitor).await?;
+                // Recorded before the decision: an approval that then fails or
+                // loses a race is made again on a series already switched on.
+                if added.turned_on_new_seasons {
+                    self.storage
+                        .requests()
+                        .mark_turned_on_new_seasons(request.id)
+                        .await?;
+                }
+                added.id
             }
         };
         self.library_publisher.publish_library(LibraryChange::new(
@@ -634,7 +643,8 @@ mod test {
 
     use crate::error::RequestError;
     use crate::ports::{
-        LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
+        AddedSeries, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata,
+        SeasonMonitor,
     };
 
     fn auto_approved() -> UserUpdate {
@@ -930,13 +940,23 @@ mod test {
             &self,
             tvdb_id: TvdbId,
             monitor: &SeasonMonitor,
-        ) -> Result<i64, LibraryError> {
+        ) -> Result<AddedSeries, LibraryError> {
             self.refusal()?;
             self.series_adds
                 .lock()
                 .expect("lock")
                 .push((tvdb_id, monitor.clone()));
-            Ok(self.rows.series(tvdb_id).await)
+            let id = self.rows.series(tvdb_id).await;
+            let turned_on_new_seasons = match monitor {
+                SeasonMonitor::WholeSeries => {
+                    self.rows.storage.series().monitor_whole_series(id).await?
+                }
+                SeasonMonitor::Only { .. } => false,
+            };
+            Ok(AddedSeries {
+                id,
+                turned_on_new_seasons,
+            })
         }
         fn start_search(&self, target: RequestTarget, id: i64) {
             self.searches.lock().expect("lock").push((target, id));
@@ -974,7 +994,7 @@ mod test {
             &self,
             tvdb_id: TvdbId,
             monitor: &SeasonMonitor,
-        ) -> Result<i64, LibraryError> {
+        ) -> Result<AddedSeries, LibraryError> {
             self.inner.add_series(tvdb_id, monitor).await
         }
         fn start_search(&self, target: RequestTarget, id: i64) {
@@ -1495,6 +1515,7 @@ mod test {
                 decided_at: None,
                 decided_by: None,
                 decline_reason: None,
+                turned_on_new_seasons: false,
             },
             request,
             "the request stays Pending and undecided when its auto-approve add fails",
@@ -1876,6 +1897,51 @@ mod test {
                 .expect("history")
                 .is_empty(),
             "no row is written for an unknown target",
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_approval_that_turns_new_seasons_on_records_it() {
+        let fx = Fixture::new().await;
+        let user = fx.user(1, false).await;
+        let mut recorded = Vec::new();
+        for partial in [
+            Some(SeasonPartial {
+                season_numbers: BTreeSet::from([1]),
+            }),
+            None,
+            None,
+        ] {
+            let request = fx
+                .storage
+                .requests()
+                .create(&NewRequest {
+                    requester_id: user,
+                    target: series_target(),
+                    target_title: "The Wire".to_owned(),
+                    target_year: Some(2002),
+                    target_poster_url: None,
+                    partial,
+                    created_at: 100,
+                })
+                .await
+                .expect("request");
+            let approved = fx
+                .service()
+                .approve_request(request.id, Approver::Operator, at(200))
+                .await
+                .expect("approve");
+            recorded.push((
+                approved.turned_on_new_seasons,
+                fx.stored(request.id).await.turned_on_new_seasons,
+            ));
+        }
+
+        assert_eq!(
+            vec![(false, false), (true, true), (false, false)],
+            recorded,
+            "a request for chosen seasons turns nothing on, the first whole-series one does, and \
+             the next one finds it on",
         );
     }
 

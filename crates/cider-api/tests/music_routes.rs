@@ -2486,10 +2486,10 @@ async fn store_albums(storage: &Storage) -> [i64; 2] {
 
 #[tokio::test]
 async fn artist_and_album_detail_carry_the_album_notes() {
-    // Album 1 is unmonitored because its import reached the cutoff, and the
-    // track refresh compared it with its standard edition; album 2 was
-    // unmonitored by hand and never compared.
-    use cider_storage::{ActivitySubject, AutoUnmonitorReason};
+    // Both hold their one track at the cutoff. Album 1 is unmonitored because its
+    // import reached it, and the track refresh compared it with its standard
+    // edition; album 2 was unmonitored by hand and never compared.
+    use cider_storage::{ActivitySubject, AutoUnmonitorReason, NewTrack};
 
     let library = Arc::new(
         FakeArtistLibrary::default()
@@ -2511,6 +2511,33 @@ async fn artist_and_album_detail_carry_the_album_notes() {
         store_albums(&h.storage).await,
         "the stored ids match the fake's"
     );
+    for album_id in [1, 2] {
+        let track = h
+            .storage
+            .tracks()
+            .create(&NewTrack {
+                album_id,
+                mb_id: None,
+                disc_number: 1,
+                track_number: 1,
+                title: "Pigs on the Wing".to_owned(),
+                duration_ms: None,
+            })
+            .await
+            .expect("track");
+        h.storage
+            .track_files()
+            .insert(&cider_storage::test_util::track_file(
+                track.id,
+                format!("/data/music/{album_id}.flac"),
+                1,
+                Some(QualityTier::Flac),
+                None,
+                at(5_000),
+            ))
+            .await
+            .expect("track file");
+    }
     h.storage
         .activity_events()
         .auto_unmonitor(
@@ -2535,20 +2562,19 @@ async fn artist_and_album_detail_carry_the_album_notes() {
     let (_, album_detail) = h.send("GET", "/api/albums/1", None).await;
     let notes = |album: &Value| {
         (
-            album.get("auto_unmonitored_at").cloned(),
+            album.get("best_quality_reached").cloned(),
             album.get("edition_judged_at").cloned(),
         )
     };
 
-    let stopped = Some(json!(rfc3339::print(at(7_000))));
     let judged = Some(json!(rfc3339::print(at(6_000))));
     assert_eq!(
         (
             vec![
-                (stopped.clone(), judged.clone()),
-                (Some(Value::Null), Some(Value::Null)),
+                (Some(json!(true)), judged.clone()),
+                (Some(json!(false)), Some(Value::Null)),
             ],
-            (stopped, judged),
+            (Some(json!(true)), judged),
         ),
         (
             artist_detail["albums"]
@@ -2559,8 +2585,8 @@ async fn artist_and_album_detail_carry_the_album_notes() {
                 .collect::<Vec<_>>(),
             notes(&album_detail["album"]),
         ),
-        "the album cider unmonitored carries the note and its edition date on both \
-         surfaces; the other carries null for both",
+        "the album cider stopped watching says its best quality is reached and carries \
+         its edition date on both surfaces; the other says neither",
     );
     h.close().await;
 }

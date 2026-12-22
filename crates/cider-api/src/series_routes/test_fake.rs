@@ -31,6 +31,7 @@ pub struct FakeSeriesLibrary {
     candidates: Mutex<Vec<SeriesCandidate>>,
     add_result: Mutex<Option<Series>>,
     last_add: Mutex<Option<AddSeries>>,
+    last_update: Mutex<Option<(i64, SeriesPatch)>>,
     history: Mutex<HashMap<i64, Vec<EpisodeHistory>>>,
     seasons: Mutex<HashMap<(i64, u16), Season>>,
     last_season_toggle: Mutex<Option<(i64, u16, bool)>>,
@@ -176,6 +177,9 @@ impl FakeSeriesLibrary {
     pub fn last_add(&self) -> Option<AddSeries> {
         *self.last_add.lock().expect("lock")
     }
+    pub fn last_update(&self) -> Option<(i64, SeriesPatch)> {
+        self.last_update.lock().expect("lock").clone()
+    }
     pub fn last_delete(&self) -> Option<(i64, bool)> {
         *self.last_delete.lock().expect("lock")
     }
@@ -246,6 +250,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
                     total_episodes,
                     season_count: 0,
                     next_airing: None,
+                    announced_season: None,
                 }
             })
             .collect())
@@ -275,6 +280,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
     }
 
     async fn update(&self, id: i64, patch: &SeriesPatch) -> Result<Option<Series>, ImportError> {
+        *self.last_update.lock().expect("lock") = Some((id, patch.clone()));
         let mut series = self.series.lock().expect("lock");
         Ok(series.get_mut(&id).map(|s| {
             if let Some(monitored) = patch.monitored {
@@ -324,19 +330,22 @@ impl SeriesLibrary for FakeSeriesLibrary {
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError> {
+    ) -> Result<Season, ImportError> {
         *self.last_season_toggle.lock().expect("lock") =
             Some((series_id, season_number, monitored));
-        Ok(self
-            .seasons
+        self.seasons
             .lock()
             .expect("lock")
             .get(&(series_id, season_number))
             .cloned()
-            .map(|mut season| {
-                season.monitored = monitored;
-                season
-            }))
+            .map(|season| Season {
+                monitored,
+                ..season
+            })
+            .ok_or(ImportError::SeasonNotFound {
+                series_id,
+                number: season_number,
+            })
     }
 
     async fn set_episode_monitored(

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   request_user_id AS \"request_user_id!: i64\",\n                   target_kind,\n                   target_tmdb_id AS \"target_tmdb_id?: i64\",\n                   target_tvdb_id AS \"target_tvdb_id?: i64\",\n                   target_title,\n                   target_year AS \"target_year?: i64\",\n                   target_poster_url AS \"target_poster_url?: String\",\n                   status,\n                   season_partial AS \"season_partial?: String\",\n                   created_at AS \"created_at!: i64\",\n                   decided_at AS \"decided_at?: i64\",\n                   decided_by AS \"decided_by?: i64\",\n                   decline_reason AS \"decline_reason?: String\"\n               FROM requests WHERE id = ?1",
+  "query": "INSERT INTO requests\n                   (request_user_id, target_kind, target_tmdb_id, target_tvdb_id,\n                    target_title, target_year, target_poster_url,\n                    status, season_partial, created_at)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)\n               RETURNING\n                   id AS \"id!: i64\",\n                   request_user_id AS \"request_user_id!: i64\",\n                   target_kind,\n                   target_tmdb_id AS \"target_tmdb_id?: i64\",\n                   target_tvdb_id AS \"target_tvdb_id?: i64\",\n                   target_title,\n                   target_year AS \"target_year?: i64\",\n                   target_poster_url AS \"target_poster_url?: String\",\n                   status,\n                   season_partial AS \"season_partial?: String\",\n                   created_at AS \"created_at!: i64\",\n                   decided_at AS \"decided_at?: i64\",\n                   decided_by AS \"decided_by?: i64\",\n                   decline_reason AS \"decline_reason?: String\",\n                   turned_on_new_seasons AS \"turned_on_new_seasons!: bool\"",
   "describe": {
     "columns": [
       {
@@ -156,27 +156,39 @@
             "name": "decline_reason"
           }
         }
+      },
+      {
+        "name": "turned_on_new_seasons!: bool",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "turned_on_new_seasons"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 10
     },
     "nullable": [
+      null,
       false,
-      false,
-      false,
-      true,
-      true,
       false,
       true,
       true,
       false,
       true,
+      true,
+      false,
+      true,
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "4db07c7539bd9ca274a82ab5ac60172a44db66dd953d1067cb0fc9231efbcf9f"
+  "hash": "0f552653a88d4633cc8f882a3abba6938eb3a49772dab3ec47788cfd6810daf4"
 }

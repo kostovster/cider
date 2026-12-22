@@ -310,31 +310,26 @@ impl<'pool> ActivityEventRepo<'pool> {
         })
     }
 
-    /// When cider last unmonitored each of `ids`, subjects of `kind`, on its
-    /// own: an entry for every one whose newest `auto_unmonitored` or
-    /// `remonitored` event is the `auto_unmonitored` one, so a subject monitored
-    /// again since has none, also when it was unmonitored by hand after that.
-    /// An id with no such event, or of no row, has no entry.
-    ///
-    /// The note this backs explains why an item is not watched, so callers pass
-    /// only the subjects that are unmonitored now.
+    /// Those of `ids`, subjects of `kind`, cider unmonitored on its own: the
+    /// ones whose newest `auto_unmonitored` or `remonitored` event is the
+    /// `auto_unmonitored` one, so a subject monitored again since is left out,
+    /// also when it was unmonitored by hand after that.
     ///
     /// # Errors
-    /// [`StorageError::Json`] if the ids cannot be encoded,
-    /// [`StorageError::MalformedData`] on a stored time out of range, or
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
-    pub async fn auto_unmonitored_at(
+    pub async fn auto_unmonitored(
         &self,
         kind: ActivitySubjectKind,
         ids: &[i64],
-    ) -> Result<HashMap<i64, Timestamp>, StorageError> {
+    ) -> Result<Vec<i64>, StorageError> {
         if ids.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(Vec::new());
         }
         let subject_kind = kind.as_str();
         let ids = serde_json::to_string(ids)?;
-        sqlx::query!(
-            r#"SELECT event.subject_id AS "subject_id!: i64", event.at AS "at!: i64"
+        sqlx::query_scalar!(
+            r#"SELECT event.subject_id AS "subject_id!: i64"
                FROM activity_event event
                WHERE event.subject_kind = ?1
                  AND event.subject_id IN (SELECT value FROM json_each(?2))
@@ -349,10 +344,8 @@ impl<'pool> ActivityEventRepo<'pool> {
             ids,
         )
         .fetch_all(self.pool.read())
-        .await?
-        .into_iter()
-        .map(|row| unix_to_datetime(row.at, "activity_event.at").map(|at| (row.subject_id, at)))
-        .collect()
+        .await
+        .map_err(StorageError::from)
     }
 
     /// The albums whose newest `moved` copy-settled event falls between
@@ -806,7 +799,6 @@ mod test {
     use std::collections::HashMap;
 
     use cider_core::{MediaType, ReleaseType, SeriesStatus};
-    use jiff::Timestamp;
 
     use super::{
         ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled, CutoffSweep,
@@ -997,78 +989,74 @@ mod test {
     }
 
     #[tokio::test]
-    async fn the_note_holds_only_while_the_auto_unmonitor_is_the_newest_monitor_event() {
+    async fn a_movie_is_unmonitored_by_cider_only_while_that_is_its_newest_monitor_event() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let library = library(&storage).await;
         let movie = ActivitySubject::Movie(library.movie);
-        let mut notes = Vec::new();
+        let mut stopped = Vec::new();
 
         auto_unmonitor(&storage, movie, 500).await;
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
         storage
             .movies()
             .set_monitored(library.movie, true)
             .await
             .expect("monitor again");
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
         storage
             .movies()
             .set_monitored(library.movie, false)
             .await
             .expect("unmonitor by hand");
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
         storage
             .movies()
             .set_monitored(library.movie, true)
             .await
             .expect("monitor again");
         auto_unmonitor(&storage, movie, 900).await;
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
 
         assert_eq!(
-            vec![Some(at(500)), None, None, Some(at(900))],
-            notes,
-            "auto-unmonitored shows the note, a remonitor hides it, a later manual \
-             unmonitor keeps it hidden, and a new auto-unmonitor shows its own time",
+            vec![true, false, false, true],
+            stopped,
+            "a remonitor ends it, a later unmonitor by hand does not bring it back, and a \
+             new auto-unmonitor does",
         );
         storage.close().await;
     }
 
     #[tokio::test]
-    async fn the_note_read_answers_only_for_the_ids_asked_about() {
+    async fn the_auto_unmonitored_read_answers_only_for_the_ids_asked_about() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let library = library(&storage).await;
         auto_unmonitor(&storage, ActivitySubject::Episode(library.episode), 500).await;
         set_season_flag(&storage, library.season, false).await;
 
-        let notes = (
+        let stopped = (
             storage
                 .activity_events()
-                .auto_unmonitored_at(ActivitySubjectKind::Episode, &[library.episode, 9_999])
+                .auto_unmonitored(ActivitySubjectKind::Episode, &[library.episode, 9_999])
                 .await
-                .expect("episode notes"),
+                .expect("episodes"),
             storage
                 .activity_events()
-                .auto_unmonitored_at(ActivitySubjectKind::Season, &[])
+                .auto_unmonitored(ActivitySubjectKind::Season, &[])
                 .await
                 .expect("no ids"),
             storage
                 .activity_events()
-                .auto_unmonitored_at(
+                .auto_unmonitored(
                     ActivitySubjectKind::Season,
                     &[library.season, library.episode],
                 )
                 .await
-                .expect("season notes"),
+                .expect("seasons"),
         );
 
         assert_eq!(
-            (
-                HashMap::from([(library.episode, at(500))]),
-                HashMap::new(),
-                HashMap::new(),
-            ),
-            notes,
+            (vec![library.episode], Vec::new(), Vec::new()),
+            stopped,
             "the read answers for the asked ids of the asked kind only: an episode's event \
              never answers for a season, whatever its id",
         );
@@ -1557,7 +1545,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_search_outcome_leaves_the_stopped_watching_note_alone() {
+    async fn a_search_outcome_leaves_a_movie_unmonitored_by_cider() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let library = library(&storage).await;
         let movie = ActivitySubject::Movie(library.movie);
@@ -1565,10 +1553,9 @@ mod test {
 
         record_outcome(&storage, movie, &TargetSearchOutcome::NoResults, 700).await;
 
-        assert_eq!(
-            Some(at(600)),
-            movie_note(&storage, library.movie).await,
-            "the note reads only auto_unmonitored and remonitored events",
+        assert!(
+            stopped_by_cider(&storage, library.movie).await,
+            "only auto_unmonitored and remonitored events count",
         );
         storage.close().await;
     }
@@ -2017,14 +2004,13 @@ mod test {
         events
     }
 
-    async fn movie_note(storage: &Storage, movie_id: i64) -> Option<Timestamp> {
+    async fn stopped_by_cider(storage: &Storage, movie_id: i64) -> bool {
         storage
             .activity_events()
-            .auto_unmonitored_at(ActivitySubjectKind::Movie, &[movie_id])
+            .auto_unmonitored(ActivitySubjectKind::Movie, &[movie_id])
             .await
-            .expect("movie note")
-            .get(&movie_id)
-            .copied()
+            .expect("auto-unmonitored read")
+            == [movie_id]
     }
 
     async fn monitored(storage: &Storage, library: &Library) -> [bool; 4] {

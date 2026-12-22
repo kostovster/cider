@@ -7,10 +7,11 @@
 
 use std::collections::HashMap;
 
-use cider_core::{Season, SeasonNumbers};
-use sqlx::{Executor, Sqlite};
+use cider_core::{SPECIALS_SEASON_NUMBER, Season, SeasonNumbers};
+use jiff::Timestamp;
+use sqlx::{Executor, Sqlite, SqliteConnection};
 
-use super::convert::{i64_to_u16, i64_to_u32, u16_to_i64};
+use super::convert::{datetime_to_unix, i64_to_u16, i64_to_u32, u16_to_i64};
 use super::search_outcome::{self, CycleItems, SearchCycle};
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -231,6 +232,56 @@ impl<'a> SeasonRepo<'a> {
             monitored: row.monitored,
         })
     }
+}
+
+// A season yet to start: a regular one none of whose episodes has aired by ?3,
+// as `cider_core::SeasonAirDates` tells an undated episode's airing.
+macro_rules! seasons_yet_to_start {
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
+            "seasons.series_id = ?1 AND seasons.number <> ?4 \
+             AND NOT EXISTS (SELECT 1 FROM episodes \
+                              WHERE episodes.season_id = seasons.id AND episodes.aired_at <= ?3)"
+        ] $($rest)*)
+    };
+}
+
+/// Set `monitored` on each season of series `series_id` yet to start at `now`
+/// and on its episodes, inside the caller's transaction. A season that has
+/// started and the specials are never touched.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(super) async fn set_yet_to_start_monitored(
+    conn: &mut SqliteConnection,
+    series_id: i64,
+    monitored: bool,
+    now: Timestamp,
+) -> Result<(), StorageError> {
+    let now = datetime_to_unix(now);
+    let specials = i64::from(SPECIALS_SEASON_NUMBER);
+    super::with_sql!(sqlx::query {
+        "UPDATE episodes SET monitored = ?2
+          WHERE season_id IN (SELECT seasons.id FROM seasons WHERE "
+            + seasons_yet_to_start!()
+            + ")",
+        series_id,
+        monitored,
+        now,
+        specials,
+    })
+    .execute(&mut *conn)
+    .await?;
+    super::with_sql!(sqlx::query {
+        "UPDATE seasons SET monitored = ?2 WHERE " + seasons_yet_to_start!(),
+        series_id,
+        monitored,
+        now,
+        specials,
+    })
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn insert_with<'executor, E>(

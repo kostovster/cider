@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   tvdb_id AS \"tvdb_id!: i64\",\n                   tmdb_id AS \"tmdb_id?: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   status,\n                   overview AS \"overview?: String\",\n                   network AS \"network?: String\",\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1)) AS \"monitored!: bool\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   path AS \"path?: String\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT json_group_array(json_object('title', series_aliases.title, 'year', series_aliases.year)\n                           ORDER BY series_aliases.id)\n                      FROM series_aliases WHERE series_aliases.series_id = series.id) AS \"aliases!: String\"\n               FROM series\n               WHERE poster_url IS NULL AND metadata_refreshed_at IS NULL\n               ORDER BY id",
+  "query": "UPDATE series\n                   SET status = COALESCE(?2, status),\n                       quality_profile_id = COALESCE(?3, quality_profile_id),\n                       root_folder_id = COALESCE(?4, root_folder_id),\n                       path = COALESCE(?5, path)\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   tvdb_id AS \"tvdb_id!: i64\",\n                   tmdb_id AS \"tmdb_id?: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   status,\n                   overview AS \"overview?: String\",\n                   network AS \"network?: String\",\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) OR (series.monitors_new_seasons = 1 AND series.status <> 'ended')) AS \"monitored!: bool\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   path AS \"path?: String\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT json_group_array(json_object('title', series_aliases.title, 'year', series_aliases.year)\n                           ORDER BY series_aliases.id)\n                      FROM series_aliases WHERE series_aliases.series_id = series.id) AS \"aliases!: String\"",
   "describe": {
     "columns": [
       {
@@ -149,7 +149,7 @@
       {
         "name": "monitored!: bool",
         "ordinal": 13,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
@@ -215,30 +215,30 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 5
     },
     "nullable": [
+      null,
       false,
-      false,
-      true,
-      true,
-      false,
-      true,
       true,
       true,
       false,
       true,
       true,
       true,
-      true,
-      false,
-      false,
       false,
       true,
+      true,
+      true,
+      true,
+      null,
+      false,
       false,
       true,
-      true
+      false,
+      true,
+      null
     ]
   },
-  "hash": "81749a46d5d5a2e3619e2919ccce269a009d48ef7d2692aa95365b9c4ebf5b34"
+  "hash": "18bb6941fd1476fb164977aacd8299a5f890de0301c098aa9a4d2360b9b052a3"
 }
