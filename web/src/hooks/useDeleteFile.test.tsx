@@ -29,15 +29,29 @@ async function open(file: Partial<FileDelete>) {
   const remove =
     file.remove ??
     vi.fn(() => Promise.resolve({ blocklisted: false, blocklist_unresolved: false }));
-  render(<Harness file={{ path: BIRDLAND, detail: "S2E5 · 2.9 GB", refresh, ...file, remove }} />);
+  render(
+    <Harness
+      file={{
+        path: BIRDLAND,
+        detail: "S2E5 · 2.9 GB",
+        anotherCopy: { missingTracks: 0 },
+        refresh,
+        ...file,
+        remove,
+      }}
+    />,
+  );
   await user.click(screen.getByRole("button", { name: "open" }));
   return { user, refresh, remove, dialog: await screen.findByRole("dialog") };
 }
 
 describe("useDeleteFile", () => {
-  it("opens the R2-07 one-file delete: Delete from disk ticked, Blocklist an opt-in", async () => {
+  it("opens the R2-07 one-file delete: Delete from disk ticked, the two others opt-ins", async () => {
     const { dialog } = await open({});
 
+    const another = within(dialog).getByRole("checkbox", { name: "Get another copy" });
+    expect(another).not.toBeChecked();
+    expect(another).toHaveAccessibleDescription("Searches for one now");
     expect(dialog).toHaveAccessibleName("Delete this file?");
     expect(within(dialog).getByText("MobLand - S02E05 - Birdland WEBDL-1080p.mkv")).toHaveClass(
       "font-mono",
@@ -61,8 +75,43 @@ describe("useDeleteFile", () => {
     expect(
       await screen.findByText("File deleted; the release it came from won't be downloaded again"),
     ).toBeInTheDocument();
-    expect(remove).toHaveBeenCalledWith(true, true);
+    expect(remove).toHaveBeenCalledWith({ kind: "delete", fromDisk: true, blocklist: true });
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("gets another copy: both boxes ticked and locked, the button named for it", async () => {
+    const { user, dialog, remove, refresh } = await open({
+      remove: vi.fn(() => Promise.resolve({ blocklisted: true, blocklist_unresolved: false })),
+    });
+
+    await user.click(within(dialog).getByRole("checkbox", { name: "Get another copy" }));
+
+    for (const name of ["Delete from disk", "Blocklist this release"]) {
+      const box = within(dialog).getByRole("checkbox", { name });
+      expect(box).toBeChecked();
+      expect(box).toBeDisabled();
+    }
+    expect(within(dialog).queryByRole("button", { name: "Delete file" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Get another copy" }));
+
+    expect(await screen.findByText("File deleted, searching for another copy")).toBeInTheDocument();
+    expect(remove).toHaveBeenCalledWith({ kind: "get_another" });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts the tracks the album already misses in what it searches for", async () => {
+    const { dialog } = await open({ anotherCopy: { missingTracks: 10 } });
+
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Get another copy" }),
+    ).toHaveAccessibleDescription("Searches for one now, and for the album’s 10 missing tracks");
+  });
+
+  it("offers no other copy of a file cider never searches for", async () => {
+    const { dialog } = await open({ anotherCopy: null });
+
+    expect(within(dialog).queryByRole("checkbox", { name: "Get another copy" })).toBeNull();
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
   });
 
   it("keeps a refused delete in the dialog, refetching when the file is already gone", async () => {

@@ -69,7 +69,9 @@ fn series_list_state(
 pub const SERIES_DISABLED: &str =
     "tv library disabled: set a TMDB API key in Settings → Media servers";
 
-fn require(library: Option<Arc<dyn SeriesLibrary>>) -> Result<Arc<dyn SeriesLibrary>, CiderError> {
+pub(super) fn require(
+    library: Option<Arc<dyn SeriesLibrary>>,
+) -> Result<Arc<dyn SeriesLibrary>, CiderError> {
     library.ok_or(CiderError::Unavailable(SERIES_DISABLED))
 }
 

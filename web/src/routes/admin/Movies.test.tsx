@@ -192,7 +192,43 @@ describe("Movies list", () => {
     expect(file).not.toContain(formatDayMonth(loopSearched));
   });
 
+  it("says a missing movie's next search comes soon once its time has passed", async () => {
+    const passed = new Date(NOW.getTime() - 4 * 86_400_000).toISOString();
+    const missing = { state: "missing", monitored: true, next_search_at: passed } as const;
+    serveMovies([
+      makeMovie({ ...missing, id: 5, title: "Dune", search_tier: "regular" }),
+      makeMovie({ ...missing, id: 6, title: "Tenet", search_tier: "daily" }),
+    ]);
+    renderMovies("/admin/movies?lens=missing");
+
+    expect(await screen.findByRole("link", { name: /Dune/ })).toHaveTextContent(
+      /^DuneNext search soon$/,
+    );
+    expect(screen.getByRole("link", { name: /Tenet/ })).toHaveTextContent(
+      /^TenetSearched daily · next search soon$/,
+    );
+  });
+
+  it("says when a missing movie was searched while nothing says how that ended", async () => {
+    stubDesktop();
+    const searched = new Date(NOW.getTime() - 3 * 86_400_000).toISOString();
+    const missing = { state: "missing", monitored: true, last_outcome: null } as const;
+    serveMovies([
+      makeMovie({ ...missing, id: 5, title: "Dune", last_search_at: searched }),
+      makeMovie({ ...missing, id: 6, title: "Tenet", last_search_at: null }),
+    ]);
+    renderMovies("/admin/movies");
+
+    const table = await screen.findByRole("table");
+    const fileOf = (title: string) =>
+      cellTexts(htmlElement(within(table).getByRole("link", { name: title }).closest("tr")))[2];
+    expect(fileOf("Dune")).toBe(`Searched ${formatDayMonth(searched)}`);
+    expect(fileOf("Tenet")).toBe("Not searched yet");
+  });
+
   it("groups the phone Missing lens as Nothing found, Waiting for a home release and Not out yet", async () => {
+    // Ahead of Wildwood's next search at 14:12.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW).setHours(11, 0) });
     serveMovies([...MOCKUP, DUNE_THREE]);
     renderMovies("/admin/movies?lens=missing");
 

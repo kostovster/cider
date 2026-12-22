@@ -103,7 +103,7 @@ describe("useConfirmDialog", () => {
     await waitFor(() =>
       expect(onResult).toHaveBeenCalledWith({
         ok: true,
-        result: { checkbox: true, extraCheckbox: false },
+        result: { checkbox: true, extraCheckbox: false, takeover: false },
       }),
     );
   });
@@ -121,9 +121,89 @@ describe("useConfirmDialog", () => {
     await waitFor(() =>
       expect(onResult).toHaveBeenCalledWith({
         ok: true,
-        result: { checkbox: false, extraCheckbox: true },
+        result: { checkbox: false, extraCheckbox: true, takeover: false },
       }),
     );
+  });
+
+  describe("a checkbox that takes the two others over", () => {
+    const takeover = {
+      title: "Delete this file?",
+      confirmLabel: "Delete file",
+      takeover: { label: "Get another copy", detail: "Searches now", confirmLabel: "Get it" },
+      checkboxLabel: "Delete from disk",
+      extraCheckboxLabel: "Blocklist this release",
+    };
+    const boxes = () =>
+      ["Get another copy", "Delete from disk", "Blocklist this release"].map((name) => {
+        const box = screen.getByRole("checkbox", { name });
+        return [box.getAttribute("aria-checked"), box.hasAttribute("disabled")];
+      });
+
+    it("ticks and locks both, names the button and answers all three", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      render(<RequestHarness onResult={onResult} request={() => takeover} />);
+      await user.click(screen.getByRole("button", { name: "open" }));
+      expect(boxes()).toEqual([
+        ["false", false],
+        ["false", false],
+        ["false", false],
+      ]);
+
+      await user.click(screen.getByRole("checkbox", { name: "Get another copy" }));
+
+      expect(boxes()).toEqual([
+        ["true", false],
+        ["true", true],
+        ["true", true],
+      ]);
+      expect(screen.queryByRole("button", { name: "Delete file" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Get it" }));
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: true,
+          result: { checkbox: true, extraCheckbox: true, takeover: true },
+        }),
+      );
+    });
+
+    it("gives both back what they held once unticked", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      render(<RequestHarness onResult={onResult} request={() => takeover} />);
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("checkbox", { name: "Blocklist this release" }));
+      await user.click(screen.getByRole("checkbox", { name: "Get another copy" }));
+      await user.click(screen.getByRole("checkbox", { name: "Get another copy" }));
+
+      expect(boxes()).toEqual([
+        ["false", false],
+        ["false", false],
+        ["true", false],
+      ]);
+      await user.click(screen.getByRole("button", { name: "Delete file" }));
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: true,
+          result: { checkbox: false, extraCheckbox: true, takeover: false },
+        }),
+      );
+    });
+
+    it("opens unticked again after a confirm that had it ticked", async () => {
+      const user = userEvent.setup();
+      render(<RequestHarness onResult={vi.fn()} request={() => takeover} />);
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("checkbox", { name: "Get another copy" }));
+      await user.click(screen.getByRole("button", { name: "Get it" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+
+      expect(screen.getByRole("checkbox", { name: "Get another copy" })).not.toBeChecked();
+      expect(screen.getByRole("button", { name: "Delete file" })).toBeInTheDocument();
+    });
   });
 
   it("renders no second checkbox when none is asked for", async () => {
@@ -238,7 +318,7 @@ describe("useConfirmDialog", () => {
       await waitFor(() =>
         expect(onResult).toHaveBeenCalledWith({
           ok: true,
-          result: { checkbox: false, extraCheckbox: false },
+          result: { checkbox: false, extraCheckbox: false, takeover: false },
         }),
       );
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -504,7 +584,11 @@ describe("useConfirmDialog", () => {
       await user.click(screen.getByRole("button", { name: "Delete file" }));
 
       await waitFor(() =>
-        expect(action).toHaveBeenCalledWith({ checkbox: true, extraCheckbox: true }),
+        expect(action).toHaveBeenCalledWith({
+          checkbox: true,
+          extraCheckbox: true,
+          takeover: false,
+        }),
       );
     });
   });
@@ -619,7 +703,7 @@ describe("useConfirmDialog", () => {
       await waitFor(() =>
         expect(onResult).toHaveBeenCalledWith({
           ok: true,
-          result: { checkbox: false, extraCheckbox: false },
+          result: { checkbox: false, extraCheckbox: false, takeover: false },
         }),
       );
     });

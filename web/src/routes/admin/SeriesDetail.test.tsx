@@ -703,7 +703,7 @@ describe("Series page", () => {
     server.use(
       http.delete("/api/series/1/episodes/205/files/1", ({ request }) => {
         deleteUrl = request.url;
-        return new HttpResponse(null, { status: 204 });
+        return HttpResponse.json({ blocklisted: false, blocklist_unresolved: false });
       }),
     );
     renderAtRoute();

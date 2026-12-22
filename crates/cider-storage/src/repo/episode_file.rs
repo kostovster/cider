@@ -7,13 +7,14 @@ use std::collections::BTreeSet;
 use cider_core::{EpisodeFile, EpisodeHistoryKind, QualityTier};
 use sqlx::{Executor, Sqlite, SqliteConnection};
 
-use super::activity_event::{self, ActivitySubject, CopySettled};
-use super::blocklist::{self, BlocklistKind, NewBlocklistEntry};
+use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
+use super::blocklist::{self, BlocklistKind};
 use super::convert::{
     datetime_to_unix, i64_to_u64, str_to_quality_opt, u64_to_i64, unix_to_datetime, write_error,
 };
 use super::episode;
 use super::episode_history::{self, NewEpisodeHistory};
+use super::on_delete::OnDelete;
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -661,32 +662,33 @@ impl<'a> EpisodeFileRepo<'a> {
         Ok(())
     }
 
-    /// Delete the file `file_id` at `path` — its episode links cascade away —
-    /// record every row of `history`, and upsert `blocklist_entry` when given —
-    /// one transaction, so all of it lands or none of it does.
+    /// Delete the file `file_id` at `path`, linked to `grab_id` (`None` for an
+    /// unlinked row), with its episode links, record every row of `history`,
+    /// forget how the last search of each episode left without a file, and of
+    /// its season, ended, and write what `asked` names, all of it or nothing.
     ///
-    /// `history` names the episodes the file backed, so the caller reads the
-    /// links first: the delete removes them. Returns `false`, having written
-    /// nothing, when no row matches `file_id`, `path` and the grab link
-    /// `grab_id` (`None` for an unlinked row) — the row was removed since the
-    /// caller read it, its id now names a different file (ids are reused once
-    /// freed), or its grab link changed, so the release the caller resolved from
-    /// it may no longer be the file's.
+    /// Returns `false`, having written nothing, when no row matches all three.
     ///
     /// # Errors
-    /// [`StorageError::Query`] on a query failure (an unknown episode in
-    /// `history` violates the FK), or [`StorageError::MalformedData`] if a
-    /// history row reads back inconsistent. Either way the transaction rolls
-    /// back, so nothing is written.
+    /// [`StorageError::Query`] on a query failure, an unknown episode in
+    /// `history` included, or [`StorageError::MalformedData`] if a history row
+    /// reads back inconsistent.
     pub async fn delete_recorded(
         &self,
         file_id: i64,
         path: &str,
         grab_id: Option<i64>,
         history: &[NewEpisodeHistory],
-        blocklist_entry: Option<&NewBlocklistEntry>,
+        asked: Option<OnDelete<'_>>,
     ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
+        // Read before the delete, which takes the file's links with its row.
+        let backed = sqlx::query_scalar!(
+            "SELECT episode_id FROM episode_file_episodes WHERE episode_file_id = ?1",
+            file_id,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
         let deleted = sqlx::query!(
             "DELETE FROM episode_files WHERE id = ?1 AND path = ?2 AND grab_id IS ?3",
             file_id,
@@ -700,7 +702,19 @@ impl<'a> EpisodeFileRepo<'a> {
             for row in history {
                 episode_history::record_with(&mut *tx, row).await?;
             }
-            if let Some(entry) = blocklist_entry {
+            for episode_id in backed {
+                activity_event::forget_search_while_held(&mut tx, LostFile::Episode(episode_id))
+                    .await?;
+                if asked.is_some_and(OnDelete::monitors) {
+                    sqlx::query!(
+                        "UPDATE episodes SET monitored = 1 WHERE id = ?1 AND monitored = 0",
+                        episode_id,
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
                 blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
             }
             tx.commit().await?;
@@ -776,6 +790,8 @@ impl<'a> EpisodeFileRepo<'a> {
                     created_at: deleted_at,
                 };
                 episode_history::record_with(&mut *tx, &row).await?;
+                activity_event::forget_search_while_held(&mut tx, LostFile::Episode(episode_id))
+                    .await?;
                 remonitor_with_season(&mut tx, episode_id).await?;
             }
             tx.commit().await?;
@@ -999,9 +1015,10 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         EpisodeCopyChange, EpisodeRefile, EpisodeRelocation, EpisodeUnlink, HeldEpisodeFile,
-        NewEpisodeFile, NewEpisodeImport, SettledEpisodeCopy, StorageError,
+        NewEpisodeFile, NewEpisodeImport, OnDelete, SettledEpisodeCopy, StorageError,
     };
     use crate::repo::activity_event::CopySettled;
+    use crate::repo::blocklist::NewBlocklistEntry;
     use crate::repo::episode::NewEpisode;
     use crate::repo::episode_history::NewEpisodeHistory;
     use crate::repo::grab_history::{GrabbedBy, NewGrab};
@@ -1626,6 +1643,118 @@ mod test {
     }
 
     #[tokio::test]
+    async fn asking_for_another_copy_monitors_every_episode_the_file_backed_and_no_season() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (e1, e2) = two_episodes(&storage).await;
+        let e3 = unmonitored_season(&storage, &[e1, e2]).await;
+        let files = storage.episode_files();
+        let file = files.create(&sample("/double.mkv")).await.expect("create");
+        files.attach(file.id, &[e1, e2]).await.expect("attach");
+
+        let matched = files
+            .delete_recorded(
+                file.id,
+                &file.path,
+                file.grab_id,
+                &[deleted(e1), deleted(e2)],
+                Some(OnDelete::GetAnother(None)),
+            )
+            .await
+            .expect("delete_recorded");
+
+        assert_eq!(
+            (true, vec![true, true, false], false),
+            (
+                matched,
+                monitored_episodes(&storage, &[e1, e2, e3]).await,
+                season_monitored(&storage, e1).await,
+            ),
+            "both episodes of the double file are wanted again, their season and its other \
+             episode stay as they were",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_asks_for_no_other_copy_monitors_no_episode() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (e1, e2) = two_episodes(&storage).await;
+        unmonitored_season(&storage, &[e1, e2]).await;
+        let files = storage.episode_files();
+        let entry = NewBlocklistEntry {
+            release_id: "rid-x".to_owned(),
+            title: None,
+            target: None,
+            reason: "deleted by operator".to_owned(),
+            indexer: None,
+            blocklisted_at: 2_000,
+        };
+        for (episode, asked) in [(e1, None), (e2, Some(OnDelete::Blocklist(&entry)))] {
+            let file = files
+                .create(&sample(&format!("/{episode}.mkv")))
+                .await
+                .expect("create");
+            files.attach(file.id, &[episode]).await.expect("attach");
+            files
+                .delete_recorded(
+                    file.id,
+                    &file.path,
+                    file.grab_id,
+                    &[deleted(episode)],
+                    asked,
+                )
+                .await
+                .expect("delete_recorded");
+        }
+
+        assert_eq!(
+            vec![false, false],
+            monitored_episodes(&storage, &[e1, e2]).await
+        );
+    }
+
+    #[tokio::test]
+    async fn asking_for_another_copy_writes_nothing_when_the_row_changed() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (e1, e2) = two_episodes(&storage).await;
+        unmonitored_season(&storage, &[e1, e2]).await;
+        let files = storage.episode_files();
+        let file = files.create(&sample("/x.mkv")).await.expect("create");
+        files.attach(file.id, &[e1]).await.expect("attach");
+
+        let mut matched = Vec::new();
+        for (path, grab_id) in [("/before.mkv", None), ("/x.mkv", Some(77))] {
+            matched.push(
+                files
+                    .delete_recorded(
+                        file.id,
+                        path,
+                        grab_id,
+                        &[deleted(e1)],
+                        Some(OnDelete::GetAnother(None)),
+                    )
+                    .await
+                    .expect("delete_recorded"),
+            );
+        }
+
+        assert_eq!(
+            (
+                vec![false, false],
+                Some(file.clone()),
+                vec![false],
+                Vec::<RecordedRow>::new(),
+            ),
+            (
+                matched,
+                files.by_id(file.id).await.expect("by_id"),
+                monitored_episodes(&storage, &[e1]).await,
+                recorded(&storage, e1).await,
+            ),
+            "a replaced or re-linked row stays, and its episode is not monitored",
+        );
+    }
+
+    #[tokio::test]
     async fn delete_recorded_writes_nothing_when_the_path_no_longer_matches() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (e1, _e2) = two_episodes(&storage).await;
@@ -2085,6 +2214,68 @@ mod test {
             "a shared file whose path changed since it was read keeps every link, and the \
              landing writes no copy_settled event",
         );
+    }
+
+    // Returns a third episode of the season, unmonitored like `episodes` and the season.
+    async fn unmonitored_season(storage: &Storage, episodes: &[i64]) -> i64 {
+        let first = storage
+            .episodes()
+            .by_id(episodes[0])
+            .await
+            .expect("by_id")
+            .expect("the episode");
+        let third = storage
+            .episodes()
+            .create(&NewEpisode {
+                series_id: first.series_id,
+                season_id: first.season_id,
+                number: 3,
+                absolute_number: Some(3),
+                title: None,
+                aired_at: Some(at(300)),
+                monitored: true,
+            })
+            .await
+            .expect("e3");
+        storage
+            .seasons()
+            .set_monitored_with_episodes(first.season_id, false)
+            .await
+            .expect("unmonitor the season");
+        third.id
+    }
+
+    async fn monitored_episodes(storage: &Storage, episodes: &[i64]) -> Vec<bool> {
+        let mut monitored = Vec::new();
+        for &episode in episodes {
+            monitored.push(
+                storage
+                    .episodes()
+                    .by_id(episode)
+                    .await
+                    .expect("by_id")
+                    .expect("the episode")
+                    .monitored,
+            );
+        }
+        monitored
+    }
+
+    async fn season_monitored(storage: &Storage, episode: i64) -> bool {
+        let season_id = storage
+            .episodes()
+            .by_id(episode)
+            .await
+            .expect("by_id")
+            .expect("the episode")
+            .season_id;
+        storage
+            .seasons()
+            .by_id(season_id)
+            .await
+            .expect("by_id")
+            .expect("the season")
+            .monitored
     }
 
     async fn third_episode(storage: &Storage, sibling: i64) -> i64 {

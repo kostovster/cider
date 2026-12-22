@@ -41,7 +41,9 @@ use crate::movie_routes::view::{
 pub const MOVIES_DISABLED: &str =
     "movie library disabled: set a TMDB API key in Settings → Media servers";
 
-fn require(library: Option<Arc<dyn MovieLibrary>>) -> Result<Arc<dyn MovieLibrary>, CiderError> {
+pub(super) fn require(
+    library: Option<Arc<dyn MovieLibrary>>,
+) -> Result<Arc<dyn MovieLibrary>, CiderError> {
     library.ok_or(CiderError::Unavailable(MOVIES_DISABLED))
 }
 

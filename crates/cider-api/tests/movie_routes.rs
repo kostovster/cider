@@ -2154,7 +2154,7 @@ async fn seed_file(storage: &Storage, movie_id: i64, path: &str) -> i64 {
         .insert(&cider_storage::test_util::movie_file(
             movie_id,
             path.to_owned(),
-            8_000_000_000,
+            SEEDED_FILE_SIZE,
             QualityTier::WebDl1080p,
             at(100),
         ))
@@ -2221,8 +2221,8 @@ async fn delete_movie_file_removes_only_the_row_by_default() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/{file_id}?path={}",
-                path_echo(&path)
+                "/api/movies/{movie_id}/files/{file_id}?{}",
+                file_echo(&path)
             ),
             None,
         )
@@ -2252,8 +2252,8 @@ async fn delete_movie_file_with_delete_from_disk_removes_the_file() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&path={}",
-                path_echo(&path)
+                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&{}",
+                file_echo(&path)
             ),
             None,
         )
@@ -2289,8 +2289,8 @@ async fn delete_movie_file_is_idempotent_when_file_already_gone_on_disk() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&path={}",
-                path_echo(&path)
+                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&{}",
+                file_echo(&path)
             ),
             None,
         )
@@ -2311,8 +2311,8 @@ async fn delete_unknown_movie_file_is_404() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/9999?path={}",
-                path_echo(NEVER_LISTED)
+                "/api/movies/{movie_id}/files/9999?{}",
+                file_echo(NEVER_LISTED)
             ),
             None,
         )
@@ -2332,8 +2332,8 @@ async fn delete_file_belonging_to_a_different_movie_is_404() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{wrong_owner}/files/{file_of_a}?path={}",
-                path_echo("/data/movies/a.mkv")
+                "/api/movies/{wrong_owner}/files/{file_of_a}?{}",
+                file_echo("/data/movies/a.mkv")
             ),
             None,
         )
@@ -2351,9 +2351,9 @@ async fn delete_file_belonging_to_a_different_movie_is_404() {
 }
 
 #[tokio::test]
-async fn delete_movie_file_without_a_path_echo_is_400() {
-    // File ids are reused, so the listed file's path is a required part
-    // of the delete; a request that omits it is refused before any row is read.
+async fn delete_movie_file_without_the_listed_files_echo_is_400() {
+    // File ids are reused, so the listed file's path and size are a required part
+    // of the delete; a request that omits them is refused before any row is read.
     let dir = TempDir::new().expect("file tempdir");
     let on_disk = dir.path().join("movie.mkv");
     std::fs::write(&on_disk, b"bytes").expect("write file");
@@ -2392,7 +2392,7 @@ async fn delete_movie_file_without_a_path_echo_is_400() {
                 .expect("by_id")
                 .is_some(),
         ),
-        "a delete without the listed file's path is a 400 in the standard error \
+        "a delete that echoes no listed file is a 400 in the standard error \
          envelope that leaves the file and its row",
     );
 }
@@ -2403,7 +2403,7 @@ async fn delete_movie_file_under_unknown_movie_is_404() {
     let (status, _) = h
         .send(
             "DELETE",
-            &format!("/api/movies/9999/files/1?path={}", path_echo(NEVER_LISTED)),
+            &format!("/api/movies/9999/files/1?{}", file_echo(NEVER_LISTED)),
             None,
         )
         .await;
@@ -2412,8 +2412,13 @@ async fn delete_movie_file_under_unknown_movie_is_404() {
 
 const NEVER_LISTED: &str = "/data/movies/never-listed.mkv";
 
-fn path_echo(path: &str) -> String {
-    url::form_urlencoded::byte_serialize(path.as_bytes()).collect()
+const SEEDED_FILE_SIZE: u64 = 8_000_000_000;
+
+fn file_echo(path: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("path", path)
+        .append_pair("size_bytes", &SEEDED_FILE_SIZE.to_string())
+        .finish()
 }
 
 #[tokio::test]

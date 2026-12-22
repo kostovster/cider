@@ -75,6 +75,7 @@ pub mod metadata_settings;
 pub mod movie;
 pub mod movie_file;
 pub mod movie_history;
+mod on_delete;
 #[cfg(feature = "crypto")]
 mod optional_secret;
 #[cfg(feature = "crypto")]
@@ -187,6 +188,7 @@ pub use movie_file::{
     RecordedMovieImport, SettledMovieCopy,
 };
 pub use movie_history::{MovieFailure, MovieHistoryRepo, NewMovieHistory};
+pub use on_delete::OnDelete;
 #[cfg(feature = "crypto")]
 pub use plex_settings::{PlexSettings, PlexSettingsRepo, PlexSettingsUpdate};
 pub use quality_profile::{

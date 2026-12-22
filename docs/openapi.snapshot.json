@@ -3114,7 +3114,7 @@
         "type": "object"
       },
       "DeleteFileOutcome": {
-        "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on — a manually imported file, or\na grab predating the typed link, has no originating release. That outcome is\nreported rather than swallowed behind a 204: the operator ticked a box, and\n\"the release is now blocked\" and \"there was no release to block\" are\ndifferent answers.",
+        "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on: a file no followed download\nbrought records no grab, so its release is unknown.",
         "properties": {
           "blocklist_unresolved": {
             "description": "Whether the caller asked to blocklist but no originating release could be\nresolved — the request succeeded, the opt-in did not apply.",
@@ -11901,7 +11901,7 @@
     },
     "/api/albums/{album_id}/files/{file_id}": {
       "delete": {
-        "description": "404 when the file does not exist, when it holds a path other than the echoed\n`path` (the id now names another file), when its track does not belong\nto the addressed album (an unknown album likewise cannot match any track),\nor when it is removed or replaced while the delete runs. With\n`delete_from_disk=true` the on-disk file is removed first, only when it lies\nin a music root folder (409 with nothing removed otherwise; a file already\ngone counts as removed). The row delete, a `deleted` history row on the\nfile's track and any blocklist entry then commit together or not at all; the\ntrack / album / artist and their monitored state stay. A storage failure\ntherefore leaves the database unchanged, though with `delete_from_disk=true`\nthe file may already be gone from disk; retrying completes the delete.",
+        "description": "404 when the file does not exist, when it is not the echoed one (the id now\nnames another file), when its track does not belong\nto the addressed album (an unknown album likewise cannot match any track),\nor when it is removed or replaced while the delete runs. With\n`delete_from_disk=true` the on-disk file is removed first, only when it lies\nin a music root folder (409 with nothing removed otherwise; a file already\ngone counts as removed). The row delete, a `deleted` history row on the\nfile's track and any blocklist entry then commit together or not at all; the\ntrack / album / artist and their monitored state stay. A storage failure\ntherefore leaves the database unchanged, though with `delete_from_disk=true`\nthe file may already be gone from disk; retrying completes the delete.\n\n`get_another_copy=true` monitors the album in that same commit and then\nsearches its missing tracks on a task of its own, which the answer does not\nwait for. An optional track, which is never searched for, answers 409 with\nnothing deleted.",
         "operationId": "delete_album_file",
         "parameters": [
           {
@@ -11934,6 +11934,17 @@
             }
           },
           {
+            "description": "The `size_bytes` of the file the caller listed. Required: a copy that\nreplaced the file can take both its id and its path. A row of another\nsize answers 404 and nothing is deleted.",
+            "in": "query",
+            "name": "size_bytes",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "When `true`, also remove the file from disk; when absent or `false`,\nonly the database row is removed. Defaults to `false`.",
             "in": "query",
             "name": "delete_from_disk",
@@ -11946,6 +11957,15 @@
             "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
             "in": "query",
             "name": "blocklist_release",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "in": "query",
+            "name": "get_another_copy",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -11964,13 +11984,16 @@
             "description": "Deleted"
           },
           "400": {
-            "description": "Missing or malformed query (path is required)"
+            "description": "Missing or malformed query (path and size_bytes are required)"
           },
           "404": {
             "description": "No such album or file"
           },
           "409": {
-            "description": "The file lies outside every reachable music root folder; nothing deleted"
+            "description": "The file lies outside every reachable music root folder, or another copy of an optional track was asked for; nothing deleted"
+          },
+          "503": {
+            "description": "Another copy was asked for and the music library is not configured; nothing deleted"
           }
         },
         "security": [
@@ -16124,7 +16147,7 @@
     },
     "/api/movies/{id}/files/{file_id}": {
       "delete": {
-        "description": "404 when the movie does not exist, when the file does not exist, when the\nfile exists but belongs to a different movie or holds a path other than the\nechoed `path` (the id now names another file), or when it is removed\nor replaced while the delete runs. With `delete_from_disk=true` the on-disk\nfile is removed first, only when it lies in a movies root folder (409 with\nnothing removed otherwise; a file already gone counts as removed); the row\ndelete, its `deleted` history row and any blocklist entry then commit\ntogether or not at all. A storage failure therefore leaves the database\nunchanged, though with `delete_from_disk=true` the file may already be gone\nfrom disk; retrying completes the delete.",
+        "description": "404 when the movie does not exist, when the file does not exist, when the\nfile exists but belongs to a different movie or is not the echoed one (the\nid now names another file), or when it is removed or replaced while the\ndelete runs. With `delete_from_disk=true` the on-disk file is removed first,\nonly when it lies in a movies root folder (409 with nothing removed\notherwise; a file already gone counts as removed); the row delete, its\n`deleted` history row and any blocklist entry then commit together or not at\nall. A storage failure therefore leaves the database unchanged, though with\n`delete_from_disk=true` the file may already be gone from disk; retrying\ncompletes the delete.\n\n`get_another_copy=true` monitors the movie in that same commit and then\nsearches it on a task of its own, which the answer does not wait for.",
         "operationId": "delete_movie_file",
         "parameters": [
           {
@@ -16157,6 +16180,17 @@
             }
           },
           {
+            "description": "The `size_bytes` of the file the caller listed. Required: a copy that\nreplaced the file can take both its id and its path. A row of another\nsize answers 404 and nothing is deleted.",
+            "in": "query",
+            "name": "size_bytes",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "When `true`, also remove the file from disk; when absent or `false`,\nonly the database row is removed. Defaults to `false`.",
             "in": "query",
             "name": "delete_from_disk",
@@ -16169,6 +16203,15 @@
             "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
             "in": "query",
             "name": "blocklist_release",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "in": "query",
+            "name": "get_another_copy",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -16187,13 +16230,16 @@
             "description": "Deleted"
           },
           "400": {
-            "description": "Missing or malformed query (path is required)"
+            "description": "Missing or malformed query (path and size_bytes are required)"
           },
           "404": {
             "description": "No such movie or file"
           },
           "409": {
             "description": "The file lies outside every reachable movies root folder; nothing deleted"
+          },
+          "503": {
+            "description": "Another copy was asked for and the movie library is not configured; nothing deleted"
           }
         },
         "security": [
@@ -18249,7 +18295,7 @@
     },
     "/api/series/{id}/episodes/{episode_id}/files/{file_id}": {
       "delete": {
-        "description": "404 when the series, episode, or file does not exist, when the episode\nbelongs to a different series, when the file holds a path other than the\nechoed `path` (the id now names another file), when it does not back\nthe addressed episode, or when it is removed or replaced while the delete\nruns. With `delete_from_disk=true` the on-disk file is removed first, only\nwhen it lies in a TV root folder (409 with nothing removed otherwise; a file\nalready gone counts as removed). The row delete (its episode links cascade\naway), a `deleted` history row for **every** episode the file backed — a\nmulti-episode file disappears for its siblings too, and their trails must\nsay why — and any blocklist entry then commit together or not at all. A\nstorage failure therefore leaves the database unchanged, though with\n`delete_from_disk=true` the file may already be gone from disk; retrying\ncompletes the delete.",
+        "description": "404 when the series, episode, or file does not exist, when the episode\nbelongs to a different series, when the file is not the echoed one (the id\nnow names another file), when it does not back\nthe addressed episode, or when it is removed or replaced while the delete\nruns. With `delete_from_disk=true` the on-disk file is removed first, only\nwhen it lies in a TV root folder (409 with nothing removed otherwise; a file\nalready gone counts as removed). The row delete (its episode links cascade\naway), a `deleted` history row for **every** episode the file backed — a\nmulti-episode file disappears for its siblings too, and their trails must\nsay why — and any blocklist entry then commit together or not at all. A\nstorage failure therefore leaves the database unchanged, though with\n`delete_from_disk=true` the file may already be gone from disk; retrying\ncompletes the delete.\n\n`get_another_copy=true` monitors every episode the file backed, never its\nseason, in that same commit and then searches the series' missing episodes on\na task of its own, which the answer does not wait for.",
         "operationId": "delete_episode_file",
         "parameters": [
           {
@@ -18292,6 +18338,17 @@
             }
           },
           {
+            "description": "The `size_bytes` of the file the caller listed. Required: a copy that\nreplaced the file can take both its id and its path. A row of another\nsize answers 404 and nothing is deleted.",
+            "in": "query",
+            "name": "size_bytes",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "When `true`, also remove the file from disk; when absent or `false`,\nonly the database row is removed. Defaults to `false`.",
             "in": "query",
             "name": "delete_from_disk",
@@ -18304,6 +18361,15 @@
             "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
             "in": "query",
             "name": "blocklist_release",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "in": "query",
+            "name": "get_another_copy",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -18322,13 +18388,16 @@
             "description": "Deleted"
           },
           "400": {
-            "description": "Missing or malformed query (path is required)"
+            "description": "Missing or malformed query (path and size_bytes are required)"
           },
           "404": {
             "description": "No such series, episode, or file"
           },
           "409": {
             "description": "The file lies outside every reachable TV root folder; nothing deleted"
+          },
+          "503": {
+            "description": "Another copy was asked for and the TV library is not configured; nothing deleted"
           }
         },
         "security": [
