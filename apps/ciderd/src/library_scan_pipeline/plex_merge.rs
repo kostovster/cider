@@ -2,12 +2,9 @@ use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, PlexClient};
 use cider_storage::{Storage, StorageError};
 use jiff::{SignedDuration, Timestamp};
 
-use crate::plex_links;
+use crate::plex_links::{self, PLEX_SCAN_TIME};
 
 const MERGE_SITE: &str = "split_album_merge";
-
-// Plex scans the album's folder at its own pace after the refresh.
-const SETTLE_DELAY: SignedDuration = SignedDuration::from_mins(10);
 
 const MOVE_WINDOW: SignedDuration = SignedDuration::from_hours(7 * 24);
 
@@ -28,7 +25,7 @@ pub async fn merge_moved_albums(
     };
     let moved = storage
         .activity_events()
-        .albums_last_moved_between(now - MOVE_WINDOW, now - SETTLE_DELAY)
+        .albums_last_moved_between(now - MOVE_WINDOW, now - PLEX_SCAN_TIME)
         .await?;
     if !moved.is_empty() {
         let albums = plex_links::held_albums(storage, &moved).await?;
@@ -59,19 +56,19 @@ mod test {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{MOVE_WINDOW, SETTLE_DELAY, merge_moved_albums};
+    use super::{MOVE_WINDOW, PLEX_SCAN_TIME, merge_moved_albums};
 
     const ROOT: &str = "/music";
     const MUSIC_SECTION: &str = "7";
 
     #[tokio::test]
-    async fn an_album_moved_less_than_the_settle_delay_ago_is_not_checked_yet() {
+    async fn an_album_moved_less_than_a_plex_scan_ago_is_not_checked_yet() {
         let TestStorage { storage, dir: _db } = storage().await;
         let now = Timestamp::now();
         let artist = artist(&storage).await;
         for (title, moved_ago) in [
-            ("Animals", SETTLE_DELAY + SignedDuration::from_mins(1)),
-            ("Meddle", SETTLE_DELAY - SignedDuration::from_mins(1)),
+            ("Animals", PLEX_SCAN_TIME + SignedDuration::from_mins(1)),
+            ("Meddle", PLEX_SCAN_TIME - SignedDuration::from_mins(1)),
             ("Ummagumma", MOVE_WINDOW + SignedDuration::from_mins(1)),
         ] {
             let album = album(&storage, artist, title).await;

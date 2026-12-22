@@ -17,15 +17,35 @@ use utoipa::ToSchema;
 
 const PLEX: &str = "Plex";
 
-/// A title to find in Plex.
+/// A title of the library to find in Plex; `id` is its own there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlexTitle {
-    Movie(TmdbId),
-    Series(TvdbId),
-    /// The library's artist with this id.
-    Artist(i64),
-    /// The library's album with this id.
-    Album(i64),
+    Movie { id: i64, tmdb_id: TmdbId },
+    Series { id: i64, tvdb_id: TvdbId },
+    Artist { id: i64 },
+    Album { id: i64 },
+}
+
+impl PlexTitle {
+    #[must_use]
+    pub const fn kind(self) -> LibraryTitleKind {
+        match self {
+            Self::Movie { .. } => LibraryTitleKind::Movie,
+            Self::Series { .. } => LibraryTitleKind::Series,
+            Self::Artist { .. } => LibraryTitleKind::Artist,
+            Self::Album { .. } => LibraryTitleKind::Album,
+        }
+    }
+
+    #[must_use]
+    pub const fn id(self) -> i64 {
+        match self {
+            Self::Movie { id, .. }
+            | Self::Series { id, .. }
+            | Self::Artist { id }
+            | Self::Album { id } => id,
+        }
+    }
 }
 
 /// Where a title opens in Plex.
@@ -38,7 +58,10 @@ pub enum PlexLinkView {
         /// The title in the Plex app of an iPhone or iPad.
         app_url: String,
     },
-    /// Plex does not list the title, as for a while after its import.
+    /// Plex does not list the title yet: a file of it landed so lately that
+    /// Plex may still scan for it, so ask again.
+    NotListedYet,
+    /// Plex does not list the title.
     NotListed,
     /// No Plex is connected, or none of its libraries is chosen for the
     /// title's kind.
@@ -100,8 +123,8 @@ pub async fn movie_plex_link(
         .by_id(id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let title = PlexTitle::Movie(tracked.movie.tmdb_id);
-    link_of_held(&storage, &links, LibraryTitleKind::Movie, id, title).await
+    let tmdb_id = tracked.movie.tmdb_id;
+    link_of_held(&storage, &links, PlexTitle::Movie { id, tmdb_id }).await
 }
 
 /// `GET /api/series/{id}/plex-link` — where a series with an episode on disk
@@ -128,8 +151,8 @@ pub async fn series_plex_link(
         .by_id(id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let title = PlexTitle::Series(series.tvdb_id);
-    link_of_held(&storage, &links, LibraryTitleKind::Series, id, title).await
+    let tvdb_id = series.tvdb_id;
+    link_of_held(&storage, &links, PlexTitle::Series { id, tvdb_id }).await
 }
 
 /// `GET /api/artists/{id}/plex-link` — where an artist with an album on disk
@@ -151,8 +174,7 @@ pub async fn artist_plex_link(
     State(links): State<Arc<dyn PlexLinks>>,
     Path(id): Path<i64>,
 ) -> Result<Response, CiderError> {
-    let title = PlexTitle::Artist(id);
-    link_of_held(&storage, &links, LibraryTitleKind::Artist, id, title).await
+    link_of_held(&storage, &links, PlexTitle::Artist { id }).await
 }
 
 /// `GET /api/albums/{id}/plex-link` — where an album with a track on disk
@@ -174,8 +196,7 @@ pub async fn album_plex_link(
     State(links): State<Arc<dyn PlexLinks>>,
     Path(id): Path<i64>,
 ) -> Result<Response, CiderError> {
-    let title = PlexTitle::Album(id);
-    link_of_held(&storage, &links, LibraryTitleKind::Album, id, title).await
+    link_of_held(&storage, &links, PlexTitle::Album { id }).await
 }
 
 /// `GET /api/request/browse/movies/{tmdb_id}/plex-link` — where a movie on
@@ -203,8 +224,8 @@ pub async fn browse_movie_plex_link(
         .by_tmdb_id(tmdb_id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let title = PlexTitle::Movie(tmdb_id);
-    link_of_held(&storage, &links, LibraryTitleKind::Movie, movie.id, title).await
+    let id = movie.id;
+    link_of_held(&storage, &links, PlexTitle::Movie { id, tmdb_id }).await
 }
 
 /// `GET /api/request/browse/series/{tvdb_id}/plex-link` — where a series with
@@ -232,19 +253,20 @@ pub async fn browse_series_plex_link(
         .by_tvdb_id(tvdb_id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let title = PlexTitle::Series(tvdb_id);
-    link_of_held(&storage, &links, LibraryTitleKind::Series, series.id, title).await
+    let id = series.id;
+    link_of_held(&storage, &links, PlexTitle::Series { id, tvdb_id }).await
 }
 
 async fn link_of_held(
     storage: &Storage,
     links: &Arc<dyn PlexLinks>,
-    kind: LibraryTitleKind,
-    id: i64,
     title: PlexTitle,
 ) -> Result<Response, CiderError> {
-    let held = storage.library_titles().held(kind, &[id]).await?;
-    if !held.contains(&id) {
+    let held = storage
+        .library_titles()
+        .held(title.kind(), &[title.id()])
+        .await?;
+    if !held.contains(&title.id()) {
         return Err(CiderError::NotFound);
     }
     match links.link(title).await {

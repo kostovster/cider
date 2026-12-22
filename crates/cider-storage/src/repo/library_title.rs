@@ -4,9 +4,10 @@
 use std::collections::{HashMap, HashSet};
 
 use cider_core::{MbId, SearchName, TmdbId};
+use jiff::Timestamp;
 
 use super::album::{self, AlbumRepo};
-use super::convert::{i64_to_tmdb, str_to_mb};
+use super::convert::{i64_to_tmdb, str_to_mb, unix_to_datetime_opt};
 use super::episode::EpisodeRepo;
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -89,6 +90,44 @@ impl<'a> LibraryTitleRepo<'a> {
                 .await
                 .map(|facets| holding(facets, |facet| facet.have)),
         }
+    }
+
+    /// When the newest file of title `id` landed, a special's and an optional
+    /// track's included; `None` while it has no file.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a time out of range, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn newest_landing(
+        &self,
+        kind: LibraryTitleKind,
+        id: i64,
+    ) -> Result<Option<Timestamp>, StorageError> {
+        let newest = match kind {
+            LibraryTitleKind::Movie => "SELECT MAX(added_at) FROM movie_files WHERE movie_id = ?1",
+            LibraryTitleKind::Series => {
+                "SELECT MAX(f.imported_at) FROM episode_files f \
+                   JOIN episode_file_episodes x ON x.episode_file_id = f.id \
+                   JOIN episodes e ON e.id = x.episode_id \
+                  WHERE e.series_id = ?1"
+            }
+            LibraryTitleKind::Artist => {
+                "SELECT MAX(f.imported_at) FROM track_files f \
+                   JOIN tracks t ON t.id = f.track_id \
+                   JOIN albums a ON a.id = t.album_id \
+                  WHERE a.artist_id = ?1"
+            }
+            LibraryTitleKind::Album => {
+                "SELECT MAX(f.imported_at) FROM track_files f \
+                   JOIN tracks t ON t.id = f.track_id \
+                  WHERE t.album_id = ?1"
+            }
+        };
+        let landed = sqlx::query_scalar::<_, Option<i64>>(newest)
+            .bind(id)
+            .fetch_one(self.pool.read())
+            .await?;
+        unix_to_datetime_opt(landed, "newest landing")
     }
 
     /// The library's movie of each TMDB id in `tmdb_ids`; an id it lacks has no

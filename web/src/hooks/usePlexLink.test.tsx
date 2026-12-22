@@ -9,7 +9,7 @@ import { usePlexLink, usePortalPlexLink } from "@/hooks/usePlexLink";
 import { PLEX_LISTING, servePlexLink } from "@/test/plex";
 
 const MOVIE = "/api/movies/7";
-const NOT_LISTED = { kind: "not_listed" } as const;
+const NOT_YET = { kind: "not_listed_yet" } as const;
 
 // The app's own client, so its retry and focus defaults hold as they do for a user.
 function open(onDisk = true) {
@@ -52,7 +52,7 @@ describe("usePlexLink", () => {
 
   it("has no link once the last file is deleted, and asks anew for the next one", async () => {
     vi.useFakeTimers();
-    const plex = servePlexLink(MOVIE, PLEX_LISTING, NOT_LISTED);
+    const plex = servePlexLink(MOVIE, PLEX_LISTING, NOT_YET);
     const { result, rerender } = open();
     await pass(10);
     expect(result.current).toEqual(PLEX_LISTING);
@@ -68,9 +68,9 @@ describe("usePlexLink", () => {
     expect(result.current).toBeNull();
   });
 
-  it("asks every 30 s while Plex does not list the title yet, and no more once it does", async () => {
+  it("asks every 30 s while Plex may still scan for the title, and no more once it lists it", async () => {
     vi.useFakeTimers();
-    const plex = servePlexLink(MOVIE, NOT_LISTED, NOT_LISTED, PLEX_LISTING);
+    const plex = servePlexLink(MOVIE, NOT_YET, NOT_YET, PLEX_LISTING);
     const { result } = open();
     await pass(10);
     expect(plex.asked).toBe(1);
@@ -90,7 +90,12 @@ describe("usePlexLink", () => {
   it.each([
     { when: "Plex fails", answers: [502] },
     { when: "no Plex is connected", answers: [{ kind: "not_connected" } as const] },
-    { when: "Plex fails after it did not list the title", answers: [NOT_LISTED, 502] },
+    { when: "Plex does not list the title", answers: [{ kind: "not_listed" } as const] },
+    {
+      when: "Plex has had its time to scan for the title",
+      answers: [NOT_YET, NOT_YET, { kind: "not_listed" } as const],
+    },
+    { when: "Plex fails after it did not list the title", answers: [NOT_YET, 502] },
   ])("does not ask again when $when, until the page is opened anew", async ({ answers }) => {
     vi.useFakeTimers();
     const plex = servePlexLink(MOVIE, ...answers);
@@ -109,7 +114,7 @@ describe("usePlexLink", () => {
   it("asks nothing more while a busy import re-reads the open page", async () => {
     vi.useFakeTimers();
     const plex = servePlexLink(MOVIE, PLEX_LISTING);
-    const waiting = servePlexLink("/api/movies/8", NOT_LISTED);
+    const waiting = servePlexLink("/api/movies/8", NOT_YET);
     const { queryClient, wrapper } = open();
     renderHook(() => usePlexLink("movie", 8, true), { wrapper });
     await pass(10);

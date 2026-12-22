@@ -859,7 +859,7 @@ describe("Watch in Plex", () => {
   it("comes by itself once Plex lists a film that has just arrived", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     serveTitle(makeMovieBrowseDetail(HELD));
-    const plex = servePlexLink(MOVIE, { kind: "not_listed" }, PLEX_LISTING);
+    const plex = servePlexLink(MOVIE, { kind: "not_listed_yet" }, PLEX_LISTING);
     renderAt("/request/browse/movies/693134");
 
     expect(await screen.findByText("In library")).toBeInTheDocument();

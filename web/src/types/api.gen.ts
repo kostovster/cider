@@ -6229,6 +6229,9 @@ export interface components {
             web_url: string;
         } | {
             /** @enum {string} */
+            kind: "not_listed_yet";
+        } | {
+            /** @enum {string} */
             kind: "not_listed";
         } | {
             /** @enum {string} */
