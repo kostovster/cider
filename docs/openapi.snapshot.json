@@ -7390,6 +7390,15 @@
         ],
         "type": "object"
       },
+      "RootFolderStateView": {
+        "description": "What cider can do with a library folder.",
+        "enum": [
+          "ready",
+          "missing",
+          "refused"
+        ],
+        "type": "string"
+      },
       "RootFolderView": {
         "description": "Read view of a configured root folder.",
         "properties": {
@@ -7407,7 +7416,7 @@
             "type": "integer"
           },
           "free_bytes": {
-            "description": "Bytes free on its filesystem, or `None` when cider cannot read it.",
+            "description": "Bytes free on its filesystem, or `None` when cider cannot read it or\n`state` is not `ready`.",
             "format": "int64",
             "minimum": 0,
             "type": [
@@ -7449,6 +7458,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "state": {
+            "$ref": "#/components/schemas/RootFolderStateView",
+            "description": "What cider can do with it, read from the disk now."
+          },
           "title_count": {
             "description": "The movies, series or artists stored in it.",
             "format": "int64",
@@ -7464,6 +7477,7 @@
           "copies_accepted_at",
           "title_count",
           "size_bytes",
+          "state",
           "free_bytes",
           "hardlink",
           "hardlink_checked_at"
@@ -16337,7 +16351,10 @@
             "description": "Created root folder"
           },
           "400": {
-            "description": "Non-absolute path or unknown media_type"
+            "description": "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"
+          },
+          "409": {
+            "description": "The folder is already added; the message names its library"
           }
         },
         "security": [
@@ -16345,7 +16362,7 @@
             "api_key": []
           }
         ],
-        "summary": "`POST /api/root-folders` — register a root folder.",
+        "summary": "`POST /api/root-folders` — register a root folder cider can list and write\nto.",
         "tags": [
           "root-folders"
         ]

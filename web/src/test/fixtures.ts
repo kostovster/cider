@@ -124,6 +124,7 @@ export const EMPTY_ROOT_FOLDER = {
   title_count: 0,
   size_bytes: 0,
   free_bytes: null,
+  state: "ready" as const,
   hardlink: [],
   hardlink_checked_at: null,
 };

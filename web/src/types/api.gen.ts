@@ -2162,7 +2162,10 @@ export interface paths {
         /** `GET /api/root-folders` — list every root folder. */
         get: operations["list_root_folders"];
         put?: never;
-        /** `POST /api/root-folders` — register a root folder. */
+        /**
+         * `POST /api/root-folders` — register a root folder cider can list and write
+         *     to.
+         */
         post: operations["create_root_folder"];
         delete?: never;
         options?: never;
@@ -6525,6 +6528,11 @@ export interface components {
             /** @description Whether its imports hard-link. */
             state: components["schemas"]["HardlinkStateView"];
         };
+        /**
+         * @description What cider can do with a library folder.
+         * @enum {string}
+         */
+        RootFolderStateView: "ready" | "missing" | "refused";
         /** @description Read view of a configured root folder. */
         RootFolderView: {
             /**
@@ -6540,7 +6548,8 @@ export interface components {
             created_at: number;
             /**
              * Format: int64
-             * @description Bytes free on its filesystem, or `None` when cider cannot read it.
+             * @description Bytes free on its filesystem, or `None` when cider cannot read it or
+             *     `state` is not `ready`.
              */
             free_bytes: number | null;
             /**
@@ -6568,6 +6577,8 @@ export interface components {
              * @description The bytes of the files recorded for those titles.
              */
             size_bytes: number;
+            /** @description What cider can do with it, read from the disk now. */
+            state: components["schemas"]["RootFolderStateView"];
             /**
              * Format: int64
              * @description The movies, series or artists stored in it.
@@ -13093,8 +13104,15 @@ export interface operations {
                     "application/json": components["schemas"]["RootFolderView"];
                 };
             };
-            /** @description Non-absolute path or unknown media_type */
+            /** @description Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The folder is already added; the message names its library */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
