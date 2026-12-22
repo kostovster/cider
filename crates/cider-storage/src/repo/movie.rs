@@ -771,7 +771,8 @@ impl<'a> MovieRepo<'a> {
     }
 }
 
-/// [`MovieRepo::delete`] inside the caller's transaction.
+/// Delete movie `id` with all it owns, once its open grabs, which it returns, are
+/// retired. The caller commits.
 ///
 /// # Errors
 /// [`StorageError::Query`] on a query failure.

@@ -230,7 +230,8 @@ pub struct Request {
     pub decided_by: Option<i64>,
     /// Reason recorded on a decline, or `None`.
     pub decline_reason: Option<String>,
-    /// Whether approving it turned the series' new seasons on.
+    /// Whether the series' New seasons switch is on through this approved request
+    /// or another, and nobody set it by hand since.
     pub turned_on_new_seasons: bool,
 }
 

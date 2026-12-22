@@ -19,6 +19,7 @@ use super::convert::{
 };
 use super::episode::{self, NewEpisode};
 use super::grab_history::GrabTarget;
+use super::request;
 use super::season::{self, NewSeason};
 use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
@@ -222,10 +223,10 @@ pub struct RefreshedSeries {
     pub new_episodes: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Inserted {
-    seasons: u32,
-    episodes: u32,
+    seasons: Vec<i64>,
+    episodes: Vec<i64>,
 }
 
 /// A season together with the episodes that belong to it — the per-season
@@ -690,6 +691,7 @@ impl<'a> SeriesRepo<'a> {
             return Ok(None);
         };
         overwrite_metadata(&mut tx, id, patch, now).await?;
+        let since = request::newest_event(&mut tx).await?;
         let inserted = upsert_children(
             &mut tx,
             id,
@@ -701,11 +703,12 @@ impl<'a> SeriesRepo<'a> {
         if goes_on && before.monitors_new_seasons {
             season::set_yet_to_start_monitored(&mut tx, id, true, now).await?;
         }
+        request::record_gained(&mut tx, id, &inserted.seasons, &inserted.episodes, since).await?;
         tx.commit().await?;
         Ok(self.by_id(id).await?.map(|series| RefreshedSeries {
             series,
-            new_seasons: inserted.seasons,
-            new_episodes: inserted.episodes,
+            new_seasons: u32::try_from(inserted.seasons.len()).unwrap_or(u32::MAX),
+            new_episodes: u32::try_from(inserted.episodes.len()).unwrap_or(u32::MAX),
         }))
     }
 
@@ -1119,7 +1122,7 @@ async fn upsert_children(
         present.insert(pair);
     }
 
-    let mut counts = Inserted::default();
+    let mut added = Inserted::default();
     for group in children {
         let (season_id, season_monitored) =
             if let Some(&resolved) = seasons.get(&group.season.number) {
@@ -1133,7 +1136,7 @@ async fn upsert_children(
                 )
                 .await?;
                 if resolved.inserted {
-                    counts.seasons += 1;
+                    added.seasons.push(resolved.id);
                 }
                 let pair = (resolved.id, resolved.monitored);
                 seasons.insert(group.season.number, pair);
@@ -1162,7 +1165,7 @@ async fn upsert_children(
             } else {
                 // A duplicate within `children` conflicts on the second insert and
                 // is absorbed (ON CONFLICT DO NOTHING) rather than aborting.
-                let inserted: Option<(i64,)> = sqlx::query_as(
+                let inserted: Option<i64> = sqlx::query_scalar(
                     "INSERT INTO episodes \
                          (series_id, season_id, number, absolute_number, title, aired_at, monitored) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
@@ -1177,17 +1180,16 @@ async fn upsert_children(
                 .bind(season_monitored)
                 .fetch_optional(&mut **tx)
                 .await?;
-                if inserted.is_some() {
-                    counts.episodes += 1;
-                }
+                added.episodes.extend(inserted);
                 present.insert((season_id, number));
             }
         }
     }
-    Ok(counts)
+    Ok(added)
 }
 
-/// [`SeriesRepo::delete`] inside the caller's transaction.
+/// Delete series `id` with all it owns, once its open grabs, which it returns,
+/// are retired. The caller commits.
 ///
 /// # Errors
 /// [`StorageError::Query`] on a query failure.

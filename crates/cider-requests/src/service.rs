@@ -18,7 +18,7 @@ use cider_events::{
     RequestCompleted, RequestCreated, RequestDeclined,
 };
 use cider_storage::repo::{
-    ApprovedTitle, DecideOutcome, LeftDownload, NewRequest, RequestDecision, TakeBack, TitleChange,
+    ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
 };
 use cider_storage::{Storage, StorageError};
 
@@ -303,8 +303,8 @@ impl<'a> RequestService<'a> {
     }
 
     /// Take `requester_id`'s request `id` back with what approving it changed in
-    /// the library, until something it asks for has arrived. Returns the
-    /// downloads started for it, for the caller to remove from their clients.
+    /// the library, until something it asks for has arrived. Returns the request
+    /// and what changed; the caller removes the downloads it names.
     ///
     /// # Errors
     /// A [`RequestError`] naming why it stays, a title being grabbed or imported
@@ -313,16 +313,14 @@ impl<'a> RequestService<'a> {
         &self,
         id: i64,
         requester_id: i64,
-    ) -> Result<Vec<LeftDownload>, RequestError> {
+    ) -> Result<(Request, TakenBack), RequestError> {
         let request = self
             .storage
             .requests()
             .by_id(id)
             .await?
+            .filter(|request| request.requester_id == requester_id)
             .ok_or(RequestError::RequestNotFound { id })?;
-        if request.requester_id != requester_id {
-            return Err(RequestError::NotTheRequesters);
-        }
         // Only an approved request changed the library; one still waiting never
         // waits for it.
         let _held = match request.status {
@@ -330,14 +328,11 @@ impl<'a> RequestService<'a> {
             _ => None,
         };
         let taken_back = match self.storage.requests().take_back(id, requester_id).await? {
-            TakeBack::TakenBack(taken_back) => taken_back,
-            TakeBack::NotFound => return Err(RequestError::RequestNotFound { id }),
-            TakeBack::NotTheRequesters => return Err(RequestError::NotTheRequesters),
-            TakeBack::Decided(RequestStatus::Declined) => {
-                return Err(RequestError::AlreadyDeclined);
-            }
-            TakeBack::Arrived | TakeBack::Decided(_) => return Err(RequestError::AlreadyArrived),
-        };
+            TakeBack::TakenBack(taken_back) => Ok(taken_back),
+            TakeBack::NotFound => Err(RequestError::RequestNotFound { id }),
+            TakeBack::Decided(RequestStatus::Declined) => Err(RequestError::AlreadyDeclined),
+            TakeBack::Arrived | TakeBack::Decided(_) => Err(RequestError::AlreadyArrived),
+        }?;
         if let Some(change) = taken_back.title {
             let (action, library_id) = match change {
                 TitleChange::Removed(library_id) => (LibraryChangeAction::Removed, library_id),
@@ -349,7 +344,7 @@ impl<'a> RequestService<'a> {
                 library_id,
             ));
         }
-        Ok(taken_back.downloads)
+        Ok((request, taken_back))
     }
 
     /// Reconcile an import against the approved requests: for every approved
@@ -667,7 +662,9 @@ mod test {
         BusConfig, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher,
         NoopLibraryPublisher, Subscriber,
     };
-    use cider_storage::repo::{ApprovedTitle, LeftDownload, NewRequest, RequestDecision};
+    use cider_storage::repo::{
+        ApprovedTitle, LeftDownload, NewRequest, RequestDecision, TakenBack,
+    };
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         GrabTarget, NewEpisode, NewGrab, NewMovie, NewQualityProfile, NewRootFolder, NewSeason,
@@ -2808,7 +2805,7 @@ mod test {
             let movie_id = fx.rows.movie_id(tmdb()).await.expect("the movie row");
             downloading(&fx, movie_id).await;
 
-            let downloads = fx
+            let (_request, taken_back) = fx
                 .service()
                 .take_back(request.id, request.requester_id)
                 .await
@@ -2833,7 +2830,7 @@ mod test {
                     held.then_some(movie_id),
                 ),
                 (
-                    downloads,
+                    taken_back.downloads,
                     fx.publisher.changes(),
                     fx.library.holds(),
                     fx.rows.movie_id(tmdb()).await,
@@ -2849,16 +2846,16 @@ mod test {
         let request = requested_movie(&fx, false).await;
         fx.library.busy.store(true, Ordering::SeqCst);
 
-        let downloads = fx
+        let (_request, taken_back) = fx
             .service()
             .take_back(request.id, request.requester_id)
             .await
             .expect("the request is taken back");
 
         assert_eq!(
-            (Vec::new(), Vec::new(), None),
+            (TakenBack::default(), Vec::new(), None),
             (
-                downloads,
+                taken_back,
                 fx.publisher.changes(),
                 fx.storage
                     .requests()
@@ -2895,7 +2892,7 @@ mod test {
         assert_eq!(
             vec![
                 (404, "not found".to_owned()),
-                (403, "forbidden".to_owned()),
+                (404, "not found".to_owned()),
                 (
                     409,
                     "This is just being added to the library. Try again in a moment.".to_owned()

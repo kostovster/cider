@@ -22,10 +22,8 @@ use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
 use cider_requests::RequestService;
-use cider_search::{AdapterCache, SearchService};
-use cider_storage::repo::LeftDownload;
+use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
-use tracing::Instrument as _;
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
@@ -34,6 +32,7 @@ use crate::ws::EventHub;
 
 use super::ops::{self, RequestOps, require_request_ops};
 use super::progress::{PortalProgressView, ProgressReads};
+use super::take_back;
 
 const ME_HISTORY_LIMIT: i64 = 200;
 
@@ -407,8 +406,8 @@ pub async fn my_requests(
     responses(
         (status = 204, description = "Request taken back"),
         (status = 401, description = "No active request session"),
-        (status = 403, description = "Not the caller's request, or CSRF check failed"),
-        (status = 404, description = "No such request"),
+        (status = 403, description = "CSRF check failed"),
+        (status = 404, description = "The caller has no such request"),
         (status = 409, description = "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed")
     )
 )]
@@ -421,38 +420,11 @@ pub async fn cancel_my_request(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
     let ops = require_request_ops(ops.as_ref())?;
-    let downloads = ops::request_service(&storage, &event_bus, ops)
+    let (request, taken_back) = ops::request_service(&storage, &event_bus, ops)
         .take_back(id, session.user_id)
         .await?;
-    if !downloads.is_empty() {
-        tokio::spawn(remove_downloads(storage, clients, downloads).in_current_span());
-    }
+    take_back::follow_up(storage, clients, &request, taken_back);
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn remove_downloads(
-    storage: cider_storage::Storage,
-    clients: AdapterCache,
-    downloads: Vec<LeftDownload>,
-) {
-    let service = SearchService::new(&storage, clients);
-    for LeftDownload {
-        download_client,
-        external_id,
-    } in downloads
-    {
-        if let Err(err) = service
-            .remove_on_client(download_client, &external_id, true)
-            .await
-        {
-            tracing::warn!(
-                download_client,
-                external_id,
-                error = %err,
-                "a request taken back retired its open grab; the download stays on its client, remove it there by hand",
-            );
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1015,7 +987,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn cancel_another_users_request_is_403() {
+    async fn cancel_another_users_request_answers_as_an_unknown_id_does() {
         let (app, _key, storage, _dir) = router_with_portal().await;
         let (session_a, csrf_a, user_a) = seed_user_session(&storage, 7).await;
         let (session_b, csrf_b, _user_b) = seed_user_session(&storage, 8).await;
@@ -1036,18 +1008,26 @@ mod test {
             .expect("history")[0]
             .id;
 
-        // B tries to cancel A's request → 403, and the row survives.
-        let resp = app
-            .oneshot(authed_mutation(
-                "DELETE",
-                &format!("/api/request/me/requests/{a_request}"),
-                &session_b,
-                &csrf_b,
-                None,
-            ))
-            .await
-            .expect("cross-user cancel");
-        assert_eq!(StatusCode::FORBIDDEN, resp.status());
+        let mut answers = Vec::new();
+        for id in [9_999, a_request] {
+            let response = app
+                .clone()
+                .oneshot(authed_mutation(
+                    "DELETE",
+                    &format!("/api/request/me/requests/{id}"),
+                    &session_b,
+                    &csrf_b,
+                    None,
+                ))
+                .await
+                .expect("a cancel");
+            answers.push((response.status(), json_body(response).await));
+        }
+        assert_eq!(
+            (StatusCode::NOT_FOUND, &answers[0]),
+            (answers[0].0, &answers[1]),
+            "a member who tries ids learns nothing of another's request",
+        );
         assert!(
             storage
                 .requests()
@@ -1055,7 +1035,7 @@ mod test {
                 .await
                 .expect("by_id")
                 .is_some(),
-            "A's request must survive B's forbidden cancel",
+            "A's request must survive B's cancel",
         );
         storage.close().await;
     }

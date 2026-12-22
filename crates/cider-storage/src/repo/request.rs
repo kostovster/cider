@@ -15,9 +15,11 @@ use crate::repo::convert::{
 };
 
 pub use self::approval::ApprovedTitle;
+pub(super) use self::monitoring::{newest_event, record_gained};
 pub use self::take_back::{TakeBack, TakenBack, TitleChange};
 
 mod approval;
+mod monitoring;
 mod take_back;
 #[cfg(test)]
 mod take_back_test;
@@ -315,7 +317,7 @@ impl<'a> RequestRepo<'a> {
     /// Approve the pending request `id` for the library title it resolved to:
     /// what it asks for is monitored, a movie holding a file excepted, and, for a
     /// whole series, the seasons it gains later too. A request that is not
-    /// pending changes nothing and is reported as [`Self::decide`] does.
+    /// pending changes nothing and is reported by its actual status.
     ///
     /// # Errors
     /// Any [`StorageError`] of a read or write; nothing is written then.
@@ -327,35 +329,21 @@ impl<'a> RequestRepo<'a> {
         decided_by: Option<i64>,
     ) -> Result<DecideOutcome, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let request = match by_id_with(&mut tx, id).await? {
-            None => return Ok(DecideOutcome::NotFound),
-            Some(request) if !matches!(request.status, RequestStatus::Pending) => {
-                return Ok(DecideOutcome::IllegalTransition(request.status));
+        match by_id_with(&mut tx, id).await? {
+            None => Ok(DecideOutcome::NotFound),
+            Some(request) if matches!(request.status, RequestStatus::Pending) => {
+                approval::switch_on(&mut tx, &request, title).await?;
+                let approved = set_approved(&mut tx, id, decided_at, decided_by).await?;
+                tx.commit().await?;
+                Ok(DecideOutcome::Decided(approved))
             }
-            Some(request) => request,
-        };
-        approval::switch_on(&mut tx, &request, title).await?;
-        let approved = RequestStatus::Approved.as_str();
-        let row = super::with_sql!(sqlx::query_as {
-            RequestRow,
-            r#"UPDATE requests
-                   SET status = ?2, decided_at = ?3, decided_by = ?4
-                 WHERE id = ?1
-               RETURNING
-                   "# + request_row!(),
-            id,
-            approved,
-            decided_at,
-            decided_by,
-        })
-        .fetch_one(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        decode_row(row).map(DecideOutcome::Decided)
+            Some(request) => Ok(DecideOutcome::IllegalTransition(request.status)),
+        }
     }
 
     /// Whether anything the approved `request` asks for has arrived since it was
-    /// approved, which is when [`Self::take_back`] refuses it.
+    /// approved: an import of a requested episode, or, for a movie, an import or
+    /// any file. It cannot be taken back then.
     ///
     /// # Errors
     /// Returns [`StorageError::MalformedData`] on a decode failure, or
@@ -374,30 +362,19 @@ impl<'a> RequestRepo<'a> {
     /// Any [`StorageError`] of a read or write; nothing is written then.
     pub async fn take_back(&self, id: i64, requester_id: i64) -> Result<TakeBack, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let request = match by_id_with(&mut tx, id).await? {
-            None => return Ok(TakeBack::NotFound),
-            // Request ids are reused, so an id the caller owned a moment ago may
-            // name another user's request now.
-            Some(request) if request.requester_id != requester_id => {
-                return Ok(TakeBack::NotTheRequesters);
-            }
-            Some(request) => request,
+        // Request ids are reused, so an id the caller owned a moment ago may name
+        // another user's request now.
+        let own = by_id_with(&mut tx, id)
+            .await?
+            .filter(|request| request.requester_id == requester_id);
+        let outcome = match own {
+            None => TakeBack::NotFound,
+            Some(request) => take_back::end(&mut tx, &request).await?,
         };
-        let taken_back = match request.status {
-            RequestStatus::Pending => TakenBack::default(),
-            RequestStatus::Approved if take_back::arrived(&mut tx, &request).await? => {
-                return Ok(TakeBack::Arrived);
-            }
-            RequestStatus::Approved => take_back::undo(&mut tx, &request).await?,
-            ended @ (RequestStatus::Declined | RequestStatus::Completed) => {
-                return Ok(TakeBack::Decided(ended));
-            }
-        };
-        sqlx::query!("DELETE FROM requests WHERE id = ?1", id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(TakeBack::TakenBack(taken_back))
+        if matches!(outcome, TakeBack::TakenBack(_)) {
+            tx.commit().await?;
+        }
+        Ok(outcome)
     }
 
     /// Return an `Approved` request to `Pending`, clearing its decision and what
@@ -503,6 +480,30 @@ async fn by_id_with(conn: &mut SqliteConnection, id: i64) -> Result<Option<Reque
     row.map(decode_row).transpose()
 }
 
+async fn set_approved(
+    conn: &mut SqliteConnection,
+    id: i64,
+    decided_at: i64,
+    decided_by: Option<i64>,
+) -> Result<Request, StorageError> {
+    let approved = RequestStatus::Approved.as_str();
+    let row = super::with_sql!(sqlx::query_as {
+        RequestRow,
+        r#"UPDATE requests
+                   SET status = ?2, decided_at = ?3, decided_by = ?4
+                 WHERE id = ?1
+               RETURNING
+                   "# + request_row!(),
+        id,
+        approved,
+        decided_at,
+        decided_by,
+    })
+    .fetch_one(conn)
+    .await?;
+    decode_row(row)
+}
+
 async fn season_ids<F>(
     conn: &mut SqliteConnection,
     series_id: i64,
@@ -524,6 +525,21 @@ where
         }
     }
     Ok(ids)
+}
+
+async fn episode_ids(
+    conn: &mut SqliteConnection,
+    seasons: &[i64],
+) -> Result<Vec<i64>, StorageError> {
+    let seasons = serde_json::to_string(seasons)?;
+    sqlx::query_scalar!(
+        r#"SELECT id AS "id!: i64" FROM episodes
+            WHERE season_id IN (SELECT value FROM json_each(?1))"#,
+        seasons,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(StorageError::from)
 }
 
 // A series is known by its TVDB id alone, whatever cross-reference a request

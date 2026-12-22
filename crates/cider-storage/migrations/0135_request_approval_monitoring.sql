@@ -3,17 +3,20 @@
 --
 -- `requests.added_movie_id` or `requests.added_series_id` names the title the
 -- approval added, and is empty when the title was there before and once the title
--- is gone. `request_monitoring` holds one row for the movie, or for each season
--- and episode, the approved request asked for: `switched_on_event_id` is the
--- `remonitored` event the approval's own switch wrote, empty for one that was
--- monitored before. A season or episode listed only later has no row. The event is
--- no foreign key: it goes only with its movie, season or episode, whose row here
--- goes with it.
+-- is gone. `request_monitoring` holds one row for the movie, and for each season
+-- and episode, the request put on: by its approval, or later, when the series
+-- gained one through what the approval had switched on. `switched_on_event_id` is
+-- the newest `remonitored` event it had then, empty for one that arrived
+-- monitored; a newer one is somebody else's switch. The event is no foreign key:
+-- it goes only with its movie, season or episode, whose row here goes with it.
 --
--- A request approved by then and still on its way starts with what the times
--- tell: it added its title when the title is no older than the decision, and of
--- such a title it switched on what was first switched on since. One whose title
--- was there before keeps no row, so taking it back leaves the library as it is.
+-- A request approved by then and still on its way starts with what is certain. An
+-- approval added its title and wrote its switches while its request ran, 30
+-- seconds at most, so only what falls into that time is the approval's: the title
+-- added in it, and of such a title what was switched on in it. A movie added then
+-- was added monitored, with no event, so it is the approval's while none speaks of
+-- it. Anything else has no row, and taking the request back leaves it as it is.
+-- Only a request for a whole series turned New seasons on.
 -- No season, episode or movie changes its monitoring.
 --
 -- ROLLBACK: an older image does not read the table or the columns. Restore the
@@ -45,27 +48,33 @@ CREATE UNIQUE INDEX idx_request_monitoring_season
 CREATE UNIQUE INDEX idx_request_monitoring_episode
     ON request_monitoring (episode_id, request_id) WHERE episode_id IS NOT NULL;
 
-UPDATE requests
-   SET added_movie_id = (SELECT movies.id FROM movies
-                          WHERE movies.tmdb_id = requests.target_tmdb_id
-                            AND movies.added_at >= requests.decided_at)
- WHERE status = 'approved' AND target_kind = 'movie';
+CREATE TEMP TABLE approval AS
+SELECT id AS request_id, target_kind, target_tmdb_id, target_tvdb_id, season_partial,
+       decided_at AS began_at, decided_at + 30 AS over_at
+  FROM requests
+ WHERE status = 'approved';
 
 UPDATE requests
-   SET added_series_id = (SELECT series.id FROM series
-                           WHERE series.tvdb_id = requests.target_tvdb_id
-                             AND series.added_at >= requests.decided_at)
- WHERE status = 'approved' AND target_kind = 'series';
+   SET added_movie_id = movies.id
+  FROM approval
+  JOIN movies ON movies.tmdb_id = approval.target_tmdb_id
+             AND movies.added_at BETWEEN approval.began_at AND approval.over_at
+ WHERE requests.id = approval.request_id AND approval.target_kind = 'movie';
 
--- The series followed its new seasons from the approval on.
+UPDATE requests
+   SET added_series_id = series.id
+  FROM approval
+  JOIN series ON series.tvdb_id = approval.target_tvdb_id
+             AND series.added_at BETWEEN approval.began_at AND approval.over_at
+ WHERE requests.id = approval.request_id AND approval.target_kind = 'series';
+
 UPDATE requests
    SET turned_on_new_seasons = 1
- WHERE added_series_id IN (SELECT id FROM series WHERE monitors_new_seasons = 1);
+ WHERE season_partial IS NULL
+   AND added_series_id IN (SELECT id FROM series WHERE monitors_new_seasons = 1);
 
--- A movie was added monitored, which writes no event, so it gets the one its
--- approval would have written.
-INSERT INTO activity_event (at, subject_kind, subject_id, kind, reason)
-SELECT requests.decided_at, 'movie', movies.id, 'remonitored', 'flag_set'
+INSERT INTO request_monitoring (request_id, movie_id, switched_on_event_id)
+SELECT requests.id, movies.id, NULL
   FROM requests
   JOIN movies ON movies.id = requests.added_movie_id
  WHERE movies.monitored = 1
@@ -73,33 +82,29 @@ SELECT requests.decided_at, 'movie', movies.id, 'remonitored', 'flag_set'
                     WHERE event.subject_kind = 'movie' AND event.subject_id = movies.id
                       AND event.kind IN ('auto_unmonitored', 'remonitored'));
 
-INSERT INTO request_monitoring (request_id, movie_id, switched_on_event_id)
-SELECT requests.id, requests.added_movie_id, min(event.id)
-  FROM requests
-  JOIN activity_event event
-    ON event.subject_kind = 'movie' AND event.subject_id = requests.added_movie_id
-   AND event.kind = 'remonitored' AND event.at >= requests.decided_at
- GROUP BY requests.id;
-
 INSERT INTO request_monitoring (request_id, season_id, switched_on_event_id)
-SELECT requests.id, seasons.id, min(event.id)
+SELECT requests.id, seasons.id, max(event.id)
   FROM requests
+  JOIN approval ON approval.request_id = requests.id
   JOIN seasons ON seasons.series_id = requests.added_series_id
   JOIN activity_event event
     ON event.subject_kind = 'season' AND event.subject_id = seasons.id
-   AND event.kind = 'remonitored' AND event.at >= requests.decided_at
+   AND event.kind = 'remonitored' AND event.at BETWEEN approval.began_at AND approval.over_at
  WHERE CASE WHEN requests.season_partial IS NULL THEN seasons.number <> 0
             ELSE seasons.number IN (SELECT value FROM json_each(requests.season_partial)) END
  GROUP BY requests.id, seasons.id;
 
 INSERT INTO request_monitoring (request_id, episode_id, switched_on_event_id)
-SELECT requests.id, episodes.id, min(event.id)
+SELECT requests.id, episodes.id, max(event.id)
   FROM requests
+  JOIN approval ON approval.request_id = requests.id
   JOIN seasons ON seasons.series_id = requests.added_series_id
   JOIN episodes ON episodes.season_id = seasons.id
   JOIN activity_event event
     ON event.subject_kind = 'episode' AND event.subject_id = episodes.id
-   AND event.kind = 'remonitored' AND event.at >= requests.decided_at
+   AND event.kind = 'remonitored' AND event.at BETWEEN approval.began_at AND approval.over_at
  WHERE CASE WHEN requests.season_partial IS NULL THEN seasons.number <> 0
             ELSE seasons.number IN (SELECT value FROM json_each(requests.season_partial)) END
  GROUP BY requests.id, episodes.id;
+
+DROP TABLE approval;

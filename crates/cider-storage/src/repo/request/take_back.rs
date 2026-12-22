@@ -7,6 +7,7 @@ use cider_core::{
 };
 use sqlx::SqliteConnection;
 
+use super::monitoring::{EPISODES, MOVIES, SEASONS};
 use crate::error::StorageError;
 use crate::repo::convert;
 use crate::repo::title_delete::{LeftDownload, RetiredGrab};
@@ -19,10 +20,8 @@ pub(super) const REQUEST_TAKEN_BACK_REASON: &str = "the request it was grabbed f
 pub enum TakeBack {
     /// The request is gone.
     TakenBack(TakenBack),
-    /// No request has the id.
+    /// The user has no request with the id.
     NotFound,
-    /// The request is another user's.
-    NotTheRequesters,
     /// The request ended before: declined or completed.
     Decided(RequestStatus),
     /// Something it asked for has arrived.
@@ -61,6 +60,29 @@ impl OtherRequests {
     }
 }
 
+/// Delete `request` and undo what its approval changed in the library, unless it
+/// ended before or something it asked for arrived. The caller commits.
+///
+/// # Errors
+/// Any [`StorageError`] of a read or write.
+pub(super) async fn end(
+    conn: &mut SqliteConnection,
+    request: &Request,
+) -> Result<TakeBack, StorageError> {
+    let outcome = match request.status {
+        RequestStatus::Pending => TakeBack::TakenBack(TakenBack::default()),
+        RequestStatus::Approved if arrived(conn, request).await? => TakeBack::Arrived,
+        RequestStatus::Approved => TakeBack::TakenBack(undo(conn, request).await?),
+        ended @ (RequestStatus::Declined | RequestStatus::Completed) => TakeBack::Decided(ended),
+    };
+    if matches!(outcome, TakeBack::TakenBack(_)) {
+        sqlx::query!("DELETE FROM requests WHERE id = ?1", request.id)
+            .execute(conn)
+            .await?;
+    }
+    Ok(outcome)
+}
+
 /// Whether anything the approved `request` asks for arrived since its decision:
 /// an import of a requested episode, or, for a movie, an import or any file.
 ///
@@ -71,7 +93,7 @@ pub(super) async fn arrived(
     conn: &mut SqliteConnection,
     request: &Request,
 ) -> Result<bool, StorageError> {
-    let since = decided_at(request);
+    let since = decided_at(request)?;
     match request.target {
         RequestTarget::Movie { tmdb_id } => {
             let natural = convert::tmdb_to_i64(tmdb_id);
@@ -121,18 +143,18 @@ pub(super) async fn arrived(
     }
 }
 
-/// Undo what approving `request` changed in the library. Runs on the caller's
-/// transaction, which deletes the request after it.
-///
-/// # Errors
-/// Any [`StorageError`] of a read or write.
-pub(super) async fn undo(
+async fn undo(conn: &mut SqliteConnection, request: &Request) -> Result<TakenBack, StorageError> {
+    match title_row(conn, request.target).await? {
+        Some(title) => undo_on(conn, request, title).await,
+        None => Ok(TakenBack::default()),
+    }
+}
+
+async fn undo_on(
     conn: &mut SqliteConnection,
     request: &Request,
+    title: i64,
 ) -> Result<TakenBack, StorageError> {
-    let Some(title) = title_row(conn, request.target).await? else {
-        return Ok(TakenBack::default());
-    };
     let others = other_requests(conn, request).await?;
     let retired = match request.target {
         RequestTarget::Movie { .. } => stop_movie(conn, request, title, &others).await?,
@@ -158,8 +180,17 @@ pub(super) async fn undo(
     })
 }
 
-fn decided_at(request: &Request) -> i64 {
-    request.decided_at.unwrap_or(request.created_at)
+fn decided_at(request: &Request) -> Result<i64, StorageError> {
+    debug_assert!(
+        matches!(request.status, RequestStatus::Approved),
+        "invariant: only an approved request changed the library"
+    );
+    request.decided_at.ok_or_else(|| {
+        StorageError::MalformedData(format!(
+            "requests: approved request {} has no decided_at",
+            request.id
+        ))
+    })
 }
 
 async fn title_row(
@@ -222,32 +253,28 @@ async fn other_requests(
     })
 }
 
-// Off only while the newest switch to on is the approval's own.
 async fn stop_movie(
     conn: &mut SqliteConnection,
     request: &Request,
     movie_id: i64,
     others: &OtherRequests,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
-    if !others.approved.is_empty() {
-        return Ok(Vec::new());
+    if others.approved.is_empty() {
+        MOVIES.switch_off(conn, request.id, &[movie_id]).await?;
+        retire_movie_grabs(conn, request, movie_id).await
+    } else {
+        Ok(Vec::new())
     }
-    sqlx::query!(
-        "UPDATE movies SET monitored = 0
-          WHERE id = ?1 AND monitored = 1
-            AND (SELECT switched_on_event_id FROM request_monitoring
-                  WHERE movie_id = ?1 AND request_id = ?2)
-              = (SELECT max(event.id) FROM activity_event event
-                  WHERE event.subject_kind = 'movie' AND event.subject_id = ?1
-                    AND event.kind = 'remonitored')",
-        movie_id,
-        request.id,
-    )
-    .execute(&mut *conn)
-    .await?;
+}
+
+async fn retire_movie_grabs(
+    conn: &mut SqliteConnection,
+    request: &Request,
+    movie_id: i64,
+) -> Result<Vec<RetiredGrab>, StorageError> {
     let failed = GrabStatus::Failed.as_str();
     let grabbed = GrabStatus::Grabbed.as_str();
-    let since = decided_at(request);
+    let since = decided_at(request)?;
     sqlx::query_as!(
         RetiredGrab,
         r#"UPDATE grab_history SET status = ?2, failure_reason = ?3
@@ -276,8 +303,9 @@ async fn stop_series(
             && !others.cover_season(number)
     })
     .await?;
-    let asked = serde_json::to_string(&asked)?;
-    switch_off(conn, request, &asked).await?;
+    let episodes = super::episode_ids(conn, &asked).await?;
+    EPISODES.switch_off(conn, request.id, &episodes).await?;
+    SEASONS.switch_off(conn, request.id, &asked).await?;
     if request.turned_on_new_seasons && !others.approved.iter().any(Option::is_none) {
         sqlx::query!(
             "UPDATE series SET monitors_new_seasons = 0 WHERE id = ?1",
@@ -286,68 +314,7 @@ async fn stop_series(
         .execute(&mut *conn)
         .await?;
     }
-    retire_series_grabs(conn, request, series_id, &asked).await
-}
-
-// A season or episode the approval found has a row, one listed since has none.
-// A found one goes off while the newest switch to on is the approval's own. One
-// listed since came on by what the approval switched on, the New seasons switch
-// for a season and its season for an episode, unless it was switched on later.
-async fn switch_off(
-    conn: &mut SqliteConnection,
-    request: &Request,
-    asked: &str,
-) -> Result<(), StorageError> {
-    let seasons = sqlx::query_scalar!(
-        r#"SELECT season.id AS "id!: i64"
-             FROM (SELECT seasons.id, seasons.monitored,
-                          (SELECT max(event.id) FROM activity_event event
-                            WHERE event.subject_kind = 'season' AND event.subject_id = seasons.id
-                              AND event.kind = 'remonitored') AS switched_on
-                     FROM seasons) season
-             LEFT JOIN request_monitoring found
-               ON found.season_id = season.id AND found.request_id = ?1
-            WHERE season.id IN (SELECT value FROM json_each(?2)) AND season.monitored = 1
-              AND CASE WHEN found.request_id IS NULL THEN ?3 AND season.switched_on IS NULL
-                       ELSE found.switched_on_event_id = season.switched_on END"#,
-        request.id,
-        asked,
-        request.turned_on_new_seasons,
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    let seasons = serde_json::to_string(&seasons)?;
-    sqlx::query!(
-        "UPDATE episodes SET monitored = 0
-          WHERE id IN (
-              SELECT episode.id
-                FROM (SELECT episodes.id, episodes.season_id, episodes.monitored,
-                             (SELECT max(event.id) FROM activity_event event
-                               WHERE event.subject_kind = 'episode'
-                                 AND event.subject_id = episodes.id
-                                 AND event.kind = 'remonitored') AS switched_on
-                        FROM episodes) episode
-                LEFT JOIN request_monitoring found
-                  ON found.episode_id = episode.id AND found.request_id = ?1
-               WHERE episode.season_id IN (SELECT value FROM json_each(?2))
-                 AND episode.monitored = 1
-                 AND CASE WHEN found.request_id IS NULL
-                          THEN episode.season_id IN (SELECT value FROM json_each(?3))
-                               AND episode.switched_on IS NULL
-                          ELSE found.switched_on_event_id = episode.switched_on END)",
-        request.id,
-        asked,
-        seasons,
-    )
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query!(
-        "UPDATE seasons SET monitored = 0 WHERE id IN (SELECT value FROM json_each(?1))",
-        seasons,
-    )
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
+    retire_series_grabs(conn, request, series_id, &serde_json::to_string(&asked)?).await
 }
 
 // A grab cider made since the decision goes when it covers only episodes of the
@@ -362,7 +329,7 @@ async fn retire_series_grabs(
 ) -> Result<Vec<RetiredGrab>, StorageError> {
     let failed = GrabStatus::Failed.as_str();
     let grabbed = GrabStatus::Grabbed.as_str();
-    let since = decided_at(request);
+    let since = decided_at(request)?;
     let covers = EpisodeHistoryKind::Grabbed.as_str();
     sqlx::query_as!(
         RetiredGrab,

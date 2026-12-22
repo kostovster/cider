@@ -1,4 +1,4 @@
-// The line has to reach the production log, whose filter holds `cider_api` at WARN.
+// The lines have to reach the production log, whose filter holds the rest of `cider_api` at WARN.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -12,7 +12,8 @@ use cider_api::{RequestOps, RouterDeps, build_router};
 use cider_common::auth::session::SessionStore as _;
 use cider_common::log_capture::LogCapture;
 use cider_core::{
-    GrabTargetKind, MediaType, RequestTarget, Role, SeasonPartial, TargetSummary, TmdbId, TvdbId,
+    DownloadClientKind, GrabTargetKind, MediaType, RequestTarget, Role, SeasonPartial,
+    TargetSummary, TmdbId, TvdbId,
 };
 use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
@@ -21,6 +22,7 @@ use cider_requests::{
 use cider_storage::repo::ApprovedTitle;
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
 use cider_storage::{GrabTarget, NewGrab, NewRequest, SqliteSessionStore, Storage};
+use jiff::Timestamp;
 use tower::ServiceExt as _;
 
 // Only the hold is asked of it: a take-back looks nothing up and adds nothing.
@@ -74,8 +76,34 @@ impl RequestOps for QuietLibrary {
     }
 }
 
-// An approved request whose movie downloads on a client that is not set up any
-// more: the request's id and the movie's.
+const CLIENT: i64 = 1;
+const GONE_CLIENT: i64 = 2;
+const LINES: [&[&str]; 3] = [
+    &[
+        " INFO ",
+        "a requester took an approved request back",
+        "request_id=1",
+        "title=Fight Club",
+        "library=\"removed\"",
+        "MARK_left",
+        "MARK_shared",
+    ],
+    &[
+        " INFO ",
+        "another grab waits on it",
+        "download_client=1",
+        "MARK_shared",
+    ],
+    &[
+        " WARN ",
+        "remove it there by hand",
+        "download_client=2",
+        "MARK_left",
+    ],
+];
+
+// Its movie downloads on a client that is not set up any more and, for another
+// title's grab too, on one that is.
 async fn downloading_request(storage: &Storage, member: i64) -> (i64, i64) {
     let placement = Placement::on_seeded_profile(storage, MediaType::Movies, "/movies").await;
     let movie = storage
@@ -112,25 +140,47 @@ async fn downloading_request(storage: &Storage, member: i64) -> (i64, i64) {
         .approve(request.id, title, 2, None)
         .await
         .expect("the approval");
-    storage
-        .grab_history()
-        .insert(&NewGrab {
-            external_id: Some("MARK_kept_download".to_owned()),
-            media_target: Some(GrabTarget {
-                kind: GrabTargetKind::Movie,
-                id: movie.id,
-            }),
-            ..test_util::new_grab("release", "Fight.Club", 3)
-        })
-        .await
-        .expect("a grab");
+    let requested = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: movie.id,
+    };
+    let another = GrabTarget {
+        kind: GrabTargetKind::Series,
+        id: 7,
+    };
+    test_util::seed_title(storage, another).await;
+    for (download_client, external_id, title) in [
+        (GONE_CLIENT, "MARK_left", requested),
+        (CLIENT, "MARK_shared", requested),
+        (CLIENT, "MARK_shared", another),
+    ] {
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                download_client,
+                external_id: Some(external_id.to_owned()),
+                media_target: Some(title),
+                ..test_util::new_grab("release", "Fight.Club", 3)
+            })
+            .await
+            .expect("a grab");
+    }
     (request.id, movie.id)
 }
 
 #[tokio::test]
-async fn a_download_its_client_keeps_is_named_in_the_log_and_the_request_stays_taken_back() {
+async fn a_request_taken_back_logs_what_went_and_each_download_that_stays() {
     let capture = LogCapture::ciderd();
     let TestStorage { storage, dir: _dir } = storage().await;
+    storage
+        .download_clients()
+        .create(&test_util::new_download_client(
+            "qbit",
+            DownloadClientKind::Qbittorrent,
+            "https://qbit.example",
+        ))
+        .await
+        .expect("a client");
     let member = storage
         .users()
         .create("sam", "!seed", Role::User, 1)
@@ -139,13 +189,7 @@ async fn a_download_its_client_keeps_is_named_in_the_log_and_the_request_stays_t
         .id;
     let (request_id, movie_id) = downloading_request(&storage, member).await;
     let session = SqliteSessionStore::new(storage.pool().clone())
-        .create_session(
-            member,
-            86_400,
-            jiff::Timestamp::now().as_second(),
-            None,
-            None,
-        )
+        .create_session(member, 86_400, Timestamp::now().as_second(), None, None)
         .await
         .expect("a session");
     let (router, _token) = build_router(RouterDeps {
@@ -164,18 +208,12 @@ async fn a_download_its_client_keeps_is_named_in_the_log_and_the_request_stays_t
         .await
         .expect("a response");
     tokio::time::timeout(Duration::from_secs(20), async {
-        while !capture.has_line_with(&[
-            " WARN ",
-            "cider_api::request_routes::requests: a request taken back retired its open grab",
-            "remove it there by hand",
-            "MARK_kept_download",
-            "download_client=1",
-        ]) {
+        while !LINES.iter().all(|line| capture.has_line_with(line)) {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .unwrap_or_else(|_elapsed| panic!("no line names the download; log:\n{}", capture.text()));
+    .unwrap_or_else(|_elapsed| panic!("a line is missing; log:\n{}", capture.text()));
 
     assert_eq!(
         (StatusCode::NO_CONTENT, None, None),

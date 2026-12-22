@@ -1,8 +1,8 @@
 //! Error type for the requests orchestrator. Storage and port failures keep
-//! their cause. The REST status of each: a refusal 409, `NotTheRequesters` 403,
-//! `UnknownTarget` and a season the provider does not list 422, the not-found
-//! variants 404, a library that is not set up 503 with its sentence, a library
-//! store failure 500, any other port failure 502.
+//! their cause. The REST status of each: a refusal 409, `UnknownTarget` and a
+//! season the provider does not list 422, the not-found variants 404, a library
+//! that is not set up 503 with its sentence, a library store failure 500, any
+//! other port failure 502.
 
 use cider_core::{RequestStatus, RequestTargetKind};
 use cider_storage::StorageError;
@@ -50,7 +50,8 @@ pub enum RequestError {
         id: i64,
     },
 
-    /// A decision targeted a request row that does not exist.
+    /// A decision targeted a request row that does not exist, or a user's
+    /// take-back one that is not the user's own.
     #[error("request {id} not found")]
     RequestNotFound {
         /// The request id that was missing.
@@ -70,10 +71,6 @@ pub enum RequestError {
         /// The status the caller tried to move it to.
         to: RequestStatus,
     },
-
-    /// Another user's request was to be taken back.
-    #[error("not the requester's own request")]
-    NotTheRequesters,
 
     /// A request was to be taken back after something it asks for arrived.
     #[error("Part of this has already arrived, so it can't be cancelled.")]
@@ -101,7 +98,6 @@ impl From<RequestError> for cider_common::error::CiderError {
             | E::IllegalTransition { .. }
             | E::AlreadyArrived
             | E::AlreadyDeclined => Self::Conflict(err.to_string()),
-            E::NotTheRequesters => Self::Forbidden,
             E::RequesterNotFound { .. } | E::RequestNotFound { .. } => Self::NotFound,
         }
     }

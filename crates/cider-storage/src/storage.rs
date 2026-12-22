@@ -240,8 +240,8 @@ impl Storage {
     }
 
     /// Claim `items` of one `kind` for an automatic grab: `None` while another
-    /// grab holds any of them. Never waits. Holds only across clones of this
-    /// handle.
+    /// grab, or a request being taken back, holds any of them. Never waits. Holds
+    /// only across clones of this handle.
     pub fn claim_grab(&self, kind: &'static str, items: &[i64]) -> Option<GrabClaim<'_>> {
         self.grab_claims.claim(kind, items)
     }

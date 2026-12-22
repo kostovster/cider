@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 
 use cider_core::{
     EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, Request,
-    RequestStatus, RequestTarget, Role, SeasonPartial, TmdbId, TvdbId,
+    RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
 };
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use super::take_back::REQUEST_TAKEN_BACK_REASON;
@@ -14,7 +15,7 @@ use super::{
 use crate::repo::title_delete::LeftDownload;
 use crate::repo::{
     GrabTarget, GrabbedBy, NewEpisode, NewEpisodeHistory, NewGrab, NewMovie, NewMovieHistory,
-    NewSeason, NewSeasonWithEpisodes,
+    NewSeason, NewSeasonWithEpisodes, SeriesMetadataPatch,
 };
 use crate::storage::Storage;
 use crate::test_util::{self, Placement, TestStorage, at};
@@ -121,7 +122,6 @@ impl Household {
         approved
     }
 
-    // The member's approved request for a series that was there before.
     async fn held_series_request(&self, series: i64, seasons: Option<&[u16]>) -> i64 {
         let request = self.ask(self.member, series_target(SERIES), seasons).await;
         self.approve(request, found(series)).await;
@@ -225,7 +225,6 @@ impl Household {
             .id
     }
 
-    // The ids of season `number`'s episodes, by episode number.
     async fn episodes(&self, series: i64, number: u16) -> Vec<i64> {
         let season = self.season(series, number).await;
         self.storage
@@ -280,8 +279,18 @@ impl Household {
             .expect("the switch is set");
     }
 
-    // The provider lists `seasons`, new ones and new episodes among them.
     async fn refresh(&self, series: i64, seasons: &[(u16, usize)]) {
+        self.refresh_as(SeriesStatus::Continuing, series, seasons, Some(at(5)))
+            .await;
+    }
+
+    async fn refresh_as(
+        &self,
+        status: SeriesStatus,
+        series: i64,
+        seasons: &[(u16, usize)],
+        aired_at: Option<Timestamp>,
+    ) {
         let stored = self
             .storage
             .series()
@@ -289,13 +298,20 @@ impl Household {
             .await
             .expect("the series reads")
             .expect("the series is there");
-        let groups: Vec<NewSeasonWithEpisodes> = seasons
+        let mut groups: Vec<NewSeasonWithEpisodes> = seasons
             .iter()
             .map(|&(number, episodes)| group(number, false, &vec![false; episodes]))
             .collect();
+        for episode in groups.iter_mut().flat_map(|group| &mut group.episodes) {
+            episode.aired_at = aired_at;
+        }
+        let answer = SeriesMetadataPatch {
+            status,
+            ..test_util::metadata_of(&stored)
+        };
         self.storage
             .series()
-            .refresh(series, &test_util::metadata_of(&stored), &groups, at(1_500))
+            .refresh(series, &answer, &groups, at(1_500))
             .await
             .expect("the refresh writes")
             .expect("the series is there");
@@ -321,7 +337,6 @@ impl Household {
             .is_none()
     }
 
-    // Every row a take-back can change.
     async fn everything(&self) -> Vec<String> {
         let mut rows = Vec::new();
         for table in [
@@ -881,6 +896,69 @@ async fn what_the_series_gained_since_the_approval_goes_off_with_what_brought_it
 }
 
 #[tokio::test]
+async fn a_season_new_seasons_brought_goes_off_after_the_operator_set_that_switch() {
+    for on in [false, true] {
+        let home = Household::new().await;
+        let series = home.series(SERIES, &[(1, false, vec![false])]).await;
+        let request = home.ask(home.member, series_target(SERIES), None).await;
+        home.approve(request, added(series)).await;
+        home.refresh(series, &[(1, 1), (2, 1)]).await;
+        home.set_new_seasons(series, on).await;
+        home.refresh(series, &[(1, 1), (2, 2), (3, 1)]).await;
+        let gained = home.flags(series).await;
+
+        let outcome = home.take_back(request).await;
+
+        let season_3 = (3, on, vec![on]);
+        let expected = if on {
+            (
+                taken_back(TitleChange::Stopped(series), &[]),
+                vec![
+                    (1, false, vec![false]),
+                    (2, false, vec![false; 2]),
+                    season_3.clone(),
+                ],
+            )
+        } else {
+            (taken_back(TitleChange::Removed(series), &[]), Vec::new())
+        };
+        assert_eq!(
+            (
+                vec![(1, true, vec![true]), (2, true, vec![true; 2]), season_3],
+                expected,
+            ),
+            (gained, (outcome, home.flags(series).await)),
+            "season 3 came by the operator's own switch, set to {on}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_season_that_comes_on_as_an_ended_series_goes_on_is_the_requests() {
+    let home = Household::new().await;
+    let series = home.series(SERIES, &[(1, false, vec![false])]).await;
+    let request = home.held_series_request(series, None).await;
+    for (status, seasons) in [
+        (SeriesStatus::Ended, [(1, 1)].as_slice()),
+        (SeriesStatus::Ended, &[(1, 1), (2, 1)]),
+        (SeriesStatus::Continuing, &[(1, 1), (2, 1)]),
+    ] {
+        home.refresh_as(status, series, seasons, None).await;
+    }
+    let gained = home.flags(series).await;
+
+    home.take_back(request).await;
+
+    assert_eq!(
+        (
+            vec![(1, true, vec![true]), (2, true, vec![true])],
+            vec![(1, false, vec![false]), (2, false, vec![false])],
+        ),
+        (gained, home.flags(series).await),
+    );
+}
+
+#[tokio::test]
 async fn new_seasons_stay_on_unless_this_request_turned_them_on() {
     let home = Household::new().await;
     let mut kept = Vec::new();
@@ -1283,7 +1361,7 @@ async fn another_users_request_is_left_alone() {
     let before = home.everything().await;
 
     assert_eq!(
-        (TakeBack::NotTheRequesters, TakeBack::NotFound, before),
+        (TakeBack::NotFound, TakeBack::NotFound, before),
         (
             home.take_back(theirs).await,
             home.take_back(9_999).await,

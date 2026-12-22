@@ -9605,6 +9605,7 @@ mod test {
             &pool,
             &[
                 "UPDATE requests SET decided_at = 100",
+                "UPDATE activity_event SET at = 102",
                 "UPDATE series SET added_at = 100 WHERE tvdb_id = 81189",
                 "UPDATE series SET monitors_new_seasons = 1",
                 "UPDATE seasons SET monitored = 1
@@ -9639,7 +9640,7 @@ mod test {
                     count(movie_id), count(season_id), count(episode_id)
                FROM requests
                LEFT JOIN request_monitoring
-                 ON request_id = requests.id AND switched_on_event_id IS NOT NULL
+                 ON request_id = requests.id
               GROUP BY requests.id ORDER BY target",
         )
         .fetch_all(pool.read())
@@ -9670,6 +9671,72 @@ mod test {
             "a title older than the decision was there before, a season monitored before the \
              decision is not the request's, and no flag changes",
         );
+        pool.close().await;
+    }
+
+    // Off and on again long after the decision: a movie and a season that arrived
+    // monitored, and one the approval had switched on.
+    #[tokio::test]
+    async fn what_the_operator_switched_on_before_the_upgrade_is_no_approvals() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        seed(
+            &pool,
+            &[
+                "UPDATE movies SET monitored = 0 WHERE tmdb_id = 550",
+                "UPDATE movies SET monitored = 1 WHERE tmdb_id = 550",
+                "UPDATE seasons SET monitored = 0
+                  WHERE series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+                "UPDATE seasons SET monitored = 1 WHERE number <> 0
+                    AND series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+            ],
+        )
+        .await;
+        run(&pool).await.expect("the migration applies");
+        let recorded = approvals(&pool).await;
+
+        for request in sqlx::query_as::<_, (i64, i64)>(
+            "SELECT id, request_user_id FROM requests WHERE target_tmdb_id = 550 OR target_tvdb_id = 81189",
+        )
+        .fetch_all(pool.read())
+        .await
+        .expect("the requests")
+        {
+            crate::repo::RequestRepo::new(&pool)
+                .take_back(request.0, request.1)
+                .await
+                .expect("the request is taken back");
+        }
+
+        let kept: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM movies WHERE tmdb_id = 550 AND monitored = 1),
+                    (SELECT count(*) FROM seasons JOIN series ON series.id = seasons.series_id
+                      WHERE series.tvdb_id = 81189 AND seasons.monitored = 1)",
+        )
+        .fetch_one(pool.read())
+        .await
+        .expect("the flags");
+        assert_eq!(
+            ((550, true, false, 0, 0, 0), (1, 2)),
+            (recorded[0], kept),
+            "taking the request back leaves what the operator switched on",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_request_for_chosen_seasons_starts_as_none_that_turned_new_seasons_on() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        seed(
+            &pool,
+            &["UPDATE requests SET season_partial = '[2]' WHERE target_tvdb_id = 81189"],
+        )
+        .await;
+
+        run(&pool).await.expect("the migration applies");
+
+        assert_eq!((81189, true, false, 0, 1, 1), approvals(&pool).await[2]);
         pool.close().await;
     }
 

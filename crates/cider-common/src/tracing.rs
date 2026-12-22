@@ -29,6 +29,8 @@ pub const CIDERD_FILTER_DIRECTIVES: &[&str] = &[
     // Its INFO lines say what an operator file delete removed and which release
     // it blocklisted.
     "cider_api::file_delete=info",
+    // Its INFO lines say what a request taken back removed.
+    "cider_api::request_routes::take_back=info",
     // Its INFO line names each library file a title delete removes.
     "cider_import::fs=info",
     // Its INFO lines say what the boot album folder split plans and moves.
