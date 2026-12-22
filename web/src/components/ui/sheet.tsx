@@ -2,6 +2,7 @@ import * as React from "react";
 import { XIcon } from "lucide-react";
 import { Dialog as SheetPrimitive } from "radix-ui";
 
+import { returningFocus } from "@/lib/usedControls";
 import { cn } from "@/lib/utils";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -62,6 +63,7 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: SheetSide;
@@ -94,6 +96,8 @@ function SheetContent({
           className,
           SAFE_AREA[side].panel,
         )}
+        // [kit-shadcn] Customized: the focus goes back to what opened it, as the dialog's.
+        onCloseAutoFocus={returningFocus(onCloseAutoFocus)}
         {...props}
       >
         {children}
