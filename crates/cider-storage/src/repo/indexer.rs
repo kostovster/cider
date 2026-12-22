@@ -312,18 +312,12 @@ impl<'a> IndexerRepo<'a> {
     /// Apply a partial update made at `at` (Unix seconds) and return the stored
     /// row with its secret decrypted, or `None` if no row has `id`.
     ///
-    /// PATCH semantics (see [`IndexerUpdate`]): a `None` field leaves the
-    /// column unchanged; a `Some` replaces it. A new address, credential or
-    /// timeout may make the row's run of failures due at once. An slskd's new
-    /// address and key reach its download client too.
+    /// A new address, credential or timeout may make its run of failures due at
+    /// once. An slskd's new address and key reach its download client too.
     ///
     /// # Errors
-    /// Returns [`StorageError::Crypto`] if encryption fails,
-    /// [`StorageError::Json`] if the auth or `categories` cannot be
-    /// serialised, [`StorageError::MalformedData`] if a stored row is
-    /// inconsistent, [`StorageError::SlskdTaken`] if the new address is another
-    /// slskd's, or [`StorageError::Query`] on any query failure; nothing is
-    /// written then.
+    /// [`StorageError::SlskdTaken`] if the new address is another slskd's, or a
+    /// crypto, decode, serialisation or query failure; nothing is written then.
     pub async fn update(
         &self,
         id: i64,

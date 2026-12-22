@@ -371,17 +371,13 @@ impl<'a> DownloadClientRepo<'a> {
     /// Apply a partial update and return the stored row with its password
     /// decrypted, or `None` if no row has `id`.
     ///
-    /// A `None` field leaves its column unchanged and a `Some` replaces it; a
-    /// `None` password keeps the stored secret. An update that enables a
-    /// disabled client restarts the stall clock of its open grabs at `at`. A
-    /// new address or credential leaves the client with no health until cider
-    /// reads it there. An slskd's new address and key reach its indexer too.
+    /// Enabling a disabled client restarts its open grabs' stall clock at `at`;
+    /// a new address or credential clears its health. An slskd's new address
+    /// and key reach its indexer too.
     ///
     /// # Errors
-    /// Returns [`StorageError::Crypto`] if encryption fails,
-    /// [`StorageError::MalformedData`] if a stored row is inconsistent,
-    /// [`StorageError::SlskdTaken`] if the new address is another slskd's, or
-    /// [`StorageError::Query`] on any query failure; nothing is written then.
+    /// [`StorageError::SlskdTaken`] if the new address is another slskd's, or a
+    /// crypto, decode or query failure; nothing is written then.
     pub async fn update(
         &self,
         id: i64,
