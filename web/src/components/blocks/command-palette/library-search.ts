@@ -1,120 +1,87 @@
-import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { api, isLibraryOff } from "@/lib/api";
-import type { AlbumListItemView, ArtistView, MovieView, SeriesView } from "@/lib/api";
+import type { PickKind } from "@/lib/addTitle";
+import { api } from "@/lib/api";
+import type { LibraryHitView } from "@/lib/api";
 import { releaseYear } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { albumChip, artistChip, movieChip, seriesChip, type ChipStatus } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
-import { caption, groupState, type ThumbKind } from "@/components/blocks/command-palette/hits";
+import { unreachable } from "@/lib/utils";
+import { caption } from "@/components/blocks/command-palette/rows";
 
-const ALBUM_HITS = 8;
-
-interface LibraryHit {
-  key: string;
-  kind: ThumbKind;
-  href: string;
-  title: string;
-  caption: string;
-  imageUrl: string | null;
-  chip: ChipStatus | null;
+/** A library title as the palette lists it. */
+export interface LibraryHit extends Pick<LibraryHitView, "match" | "held"> {
+  readonly value: string;
+  readonly kind: PickKind;
+  readonly href: string;
+  readonly title: string;
+  readonly caption: string;
+  readonly imageUrl: string | null;
+  readonly chip: ChipStatus | null;
 }
 
-function fromMovie(m: MovieView): LibraryHit {
-  return {
-    key: `movie:${m.id}`,
-    kind: "movie",
-    href: titlePath("movie", m.id),
-    title: m.title,
-    caption: caption("Movie", m.year),
-    imageUrl: m.poster_url ?? null,
-    chip: movieChip(m),
-  };
-}
+type Shown = Omit<LibraryHit, "match" | "held" | "value" | "kind" | "href">;
 
-function fromSeries(s: SeriesView): LibraryHit {
-  return {
-    key: `series:${s.id}`,
-    kind: "series",
-    href: titlePath("series", s.id),
-    title: s.title,
-    caption: caption("Series", s.year),
-    imageUrl: s.poster_url ?? null,
-    chip: seriesChip(s, { progress: null }),
-  };
-}
-
-function fromArtist(a: ArtistView): LibraryHit {
-  return {
-    key: `artist:${a.id}`,
-    kind: "artist",
-    href: titlePath("artist", a.id),
-    title: a.name,
-    caption: "Artist",
-    imageUrl: a.image_url ?? null,
-    chip: artistChip(a, { progress: null }),
-  };
-}
-
-function fromAlbum(a: AlbumListItemView): LibraryHit {
-  return {
-    key: `album:${a.id}`,
-    kind: "album",
-    href: titlePath("album", a.id),
-    title: a.title,
-    caption: caption("Album", a.artist_name, releaseYear(a.released_at)),
-    imageUrl: a.cover_art_url ?? null,
-    chip: albumChip(a, { progress: null }),
-  };
-}
-
-// `GET /api/artists` answers library-off while no MusicBrainz contact email is set:
-// a library without music, not a failed search. `null` marks it.
-function nullWhenMusicDisabled(error: unknown): null {
-  if (isLibraryOff(error)) {
-    return null;
+function shown({ title }: LibraryHitView): Shown {
+  switch (title.kind) {
+    case "movie":
+      return {
+        title: title.title,
+        caption: caption("Movie", title.year),
+        imageUrl: title.poster_url ?? null,
+        chip: movieChip(title),
+      };
+    case "series":
+      return {
+        title: title.title,
+        caption: caption("Series", title.year),
+        imageUrl: title.poster_url ?? null,
+        chip: seriesChip(title, { progress: null }),
+      };
+    case "artist":
+      return {
+        title: title.name,
+        caption: "Artist",
+        imageUrl: title.image_url ?? null,
+        chip: artistChip(title, { progress: null }),
+      };
+    case "album":
+      return {
+        title: title.title,
+        caption: caption("Album", title.artist_name, releaseYear(title.released_at)),
+        imageUrl: title.cover_art_url ?? null,
+        chip: albumChip(title, { progress: null }),
+      };
+    default:
+      return unreachable(title, `Unknown library title: ${JSON.stringify(title)}`);
   }
-  throw error;
 }
 
-export function useLibrarySearch(debounced: string, active: boolean) {
-  const libraryMovies = useQuery({
-    queryKey: queryKeys.paletteLibraryMovies(debounced),
-    queryFn: ({ signal }) => api.listMovies({ title: debounced }, signal),
-    enabled: active,
-  });
-  const librarySeries = useQuery({
-    queryKey: queryKeys.paletteLibrarySeries(debounced),
-    queryFn: ({ signal }) => api.listSeries({ q: debounced }, signal),
-    enabled: active,
-  });
-  const libraryArtists = useQuery({
-    queryKey: queryKeys.paletteLibraryArtists(debounced),
-    queryFn: ({ signal }) => api.listArtists({ q: debounced }, signal).catch(nullWhenMusicDisabled),
-    enabled: active,
-  });
-  const libraryAlbums = useQuery({
-    queryKey: queryKeys.paletteLibraryAlbums(debounced),
-    queryFn: ({ signal }) => api.listAlbums({ q: debounced, limit: ALBUM_HITS }, signal),
-    enabled: active,
-  });
-
-  const libraryHits = useMemo<LibraryHit[]>(
-    () => [
-      ...(libraryMovies.data ?? []).map(fromMovie),
-      ...(librarySeries.data ?? []).map(fromSeries),
-      ...(libraryArtists.data ?? []).map(fromArtist),
-      ...(libraryAlbums.data ?? []).map(fromAlbum),
-    ],
-    [libraryMovies.data, librarySeries.data, libraryArtists.data, libraryAlbums.data],
-  );
-  const group = groupState([libraryMovies, librarySeries, libraryArtists, libraryAlbums]);
+function libraryHit(hit: LibraryHitView): LibraryHit {
+  const { kind, id } = hit.title;
   return {
-    libraryHits,
-    libraryLoading: active && group.loading,
-    libraryError: group.error !== null,
-    musicDisabled: libraryArtists.data === null,
-    retry: group.retry,
+    ...shown(hit),
+    match: hit.match,
+    held: hit.held,
+    kind,
+    value: `${kind}:${id}`,
+    href: titlePath(kind, id),
+  };
+}
+
+/** The library's titles named by `words`, best first; asks nothing for none. */
+export function useLibrarySearch(words: string) {
+  const search = useQuery({
+    queryKey: queryKeys.librarySearch(words),
+    queryFn: ({ signal }) => api.searchLibrary(words, signal),
+    enabled: words !== "",
+  });
+  return {
+    hits: (search.data ?? []).map(libraryHit),
+    loading: search.isLoading,
+    failed: search.isError,
+    // refetch never rejects; a failure renders the group's error state again.
+    retry: () => void search.refetch(),
   };
 }

@@ -1,15 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
-import { Disc3, Film, Plus, Search as SearchIcon, Settings, SunMoon } from "lucide-react";
+import { Disc3, Film, Plus, Settings, SunMoon, type LucideIcon } from "lucide-react";
 
-import { errorMessage } from "@/lib/api";
+import { libraryPath, musicGroups, type MusicGroup } from "@/lib/addTitle";
+import { isLibraryOff } from "@/lib/api";
+import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useLayout } from "@/hooks/useLayout";
 import { useUiStore } from "@/store";
-import type { AddTitleKind } from "@/store/add-title";
+import type { AddPick, AddTitleKind } from "@/store/add-title";
+import { namedCommands, PAGES } from "@/components/blocks/command-palette/commands";
+import { leadingGroup } from "@/components/blocks/command-palette/lead";
+import { LibraryGroup } from "@/components/blocks/command-palette/library-group";
+import { useLibrarySearch } from "@/components/blocks/command-palette/library-search";
+import { GROUP, Heading, ITEM, KBD } from "@/components/blocks/command-palette/parts";
+import { ProviderGroup } from "@/components/blocks/command-palette/provider-group";
 import {
-  Command,
+  useMusicbrainzSearch,
+  useTmdbSearch,
+} from "@/components/blocks/command-palette/provider-search";
+import { pickValue, wholeValue } from "@/components/blocks/command-palette/rows";
+import { useSelection } from "@/components/blocks/command-palette/selection";
+import {
+  Command as CommandMenu,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -17,42 +31,54 @@ import {
 } from "@/components/ui/command";
 import {
   Dialog,
-  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ErrorState } from "@/components/primitives/error-state";
-import { StatusChip } from "@/components/primitives/status-chip";
-import { ReleasePicker } from "@/components/blocks/release-picker";
-import { NAV_COMMANDS } from "@/components/blocks/command-palette/commands";
-import { useLibrarySearch } from "@/components/blocks/command-palette/library-search";
-import {
-  GROUP,
-  GroupSkeleton,
-  Heading,
-  ITEM,
-  KBD,
-  Thumb,
-} from "@/components/blocks/command-palette/parts";
-import {
-  useMusicbrainzSearch,
-  useTmdbSearch,
-  type AddHit,
-} from "@/components/blocks/command-palette/provider-search";
 import { settingsHref } from "@/routes/admin/settings/sections";
-import {
-  searchSettings,
-  settingsPageLabel,
-  type SettingsEntry,
-} from "@/routes/admin/settings/settings-registry";
+import { searchSettings, settingsPageLabel } from "@/routes/admin/settings/settings-registry";
 
-const DEBOUNCE_MS = 220;
+const DEBOUNCE_MS = 120;
 const SETTINGS_HITS = 6;
 
-const TMDB_ROW = "search-tmdb";
-const MUSICBRAINZ_ROW = "search-musicbrainz";
+type Provider = "tmdb" | "musicbrainz";
+
+interface ProviderSearch {
+  readonly provider: Provider;
+  readonly value: string;
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly scope: string;
+}
+
+const PROVIDER_SEARCHES: readonly ProviderSearch[] = [
+  {
+    provider: "tmdb",
+    value: "search-tmdb",
+    icon: Film,
+    label: "Search TMDB for",
+    scope: "Movies and series",
+  },
+  {
+    provider: "musicbrainz",
+    value: "search-musicbrainz",
+    icon: Disc3,
+    label: "Search MusicBrainz for",
+    scope: "Artists and albums",
+  },
+];
+
+interface Under<T> {
+  readonly words: string;
+  readonly values: readonly T[];
+}
+
+const NONE = { words: "", values: [] } as const;
+
+function under<T>(given: Under<T>, words: string): readonly T[] {
+  return given.words === words ? given.values : [];
+}
 
 function PaletteFooter({ enterHint }: { enterHint: string }) {
   return (
@@ -76,193 +102,191 @@ interface CommandPaletteBodyProps {
 
 export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
   const navigate = useNavigate();
-  const layout = useLayout();
+  const phone = useLayout() === "phone";
   const openAddModal = useUiStore((s) => s.openAddModal);
   const openAddPick = useUiStore((s) => s.openAddPick);
   const setTheme = useUiStore((s) => s.setTheme);
   const theme = useUiStore((s) => s.theme);
 
-  const [query, setQuery] = useState("");
-  const debounced = useDebouncedValue(query.trim(), DEBOUNCE_MS);
-  const active = debounced.length > 0;
-  // The query each provider was asked about; a new query asks again.
-  const [asked, setAsked] = useState<{ tmdb: string | null; musicbrainz: string | null }>({
-    tmdb: null,
-    musicbrainz: null,
-  });
-  const tmdbAsked = active && asked.tmdb === debounced;
-  const musicbrainzAsked = active && asked.musicbrainz === debounced;
-  const [selected, setSelected] = useState("");
-
-  const settingsHits = searchSettings(query, SETTINGS_HITS);
-  const [releaseQuery, setReleaseQuery] = useState<string | null>(null);
-
-  const {
-    libraryHits,
-    libraryLoading,
-    libraryError,
-    musicDisabled,
-    retry: retryLibrary,
-  } = useLibrarySearch(debounced, active);
-  const tmdb = useTmdbSearch(debounced, tmdbAsked);
-  const musicbrainz = useMusicbrainzSearch(debounced, musicbrainzAsked);
-  const tmdbHits = tmdb.hits;
-  const musicbrainzHits = musicbrainz.hits;
-  const needle = debounced.toLowerCase();
-  const navMatches = active
-    ? NAV_COMMANDS.filter((c) => c.label.toLowerCase().includes(needle))
-    : NAV_COMMANDS;
-  const actions = [
-    { id: "action-add-movie", label: "Add movie…", icon: Plus, run: () => openAdd("movie") },
-    { id: "action-add-series", label: "Add series…", icon: Plus, run: () => openAdd("series") },
-    {
-      id: "action-search-releases",
-      label: "Search releases…",
-      icon: SearchIcon,
-      run: () => setReleaseQuery(query.trim()),
-    },
-    {
-      id: "action-toggle-theme",
-      label: "Toggle theme",
-      icon: SunMoon,
-      run: () => setTheme(theme === "dark" ? "light" : "dark"),
-    },
-  ].filter((action) => !active || action.label.toLowerCase().includes(needle));
-
-  // A new query selects "Search TMDB for …", as the drawn palette does; an
-  // answer from TMDB or MusicBrainz selects its first title.
-  useEffect(() => {
-    if (active) {
-      setSelected(TMDB_ROW);
-    }
-  }, [active, debounced]);
-  const firstTmdb = tmdbHits[0]?.key;
-  const firstMusicbrainz = musicbrainzHits[0]?.key;
-  useEffect(() => {
-    if (firstTmdb !== undefined) {
-      setSelected(firstTmdb);
-    }
-  }, [firstTmdb]);
-  useEffect(() => {
-    if (firstMusicbrainz !== undefined) {
-      setSelected(firstMusicbrainz);
-    }
-  }, [firstMusicbrainz]);
-
-  function openAdd(kind: AddTitleKind) {
-    onClose();
-    openAddModal(kind, query.trim());
-  }
+  const [typed, setTyped] = useState("");
+  const words = useDebouncedValue(typed.trim(), DEBOUNCE_MS);
+  // Each holds for the words it was given under; other words start over.
+  const [asked, setAsked] = useState<Under<Provider>>(NONE);
+  const [opened, setOpened] = useState<Under<MusicGroup["kind"]>>(NONE);
+  const [entered, setEntered] = useState(false);
+  const providers = under(asked, words);
+  const wholeGroups = under(opened, words);
 
   const go = (to: string) => {
     onClose();
     navigate(to);
   };
-
-  const pickAdd = (hit: AddHit) => {
-    if (hit.heldAt !== null) {
-      go(hit.heldAt);
+  const add = (kind: AddTitleKind) => () => {
+    onClose();
+    openAddModal(kind);
+  };
+  const handlePick = (pick: AddPick) => {
+    const held = libraryPath(pick);
+    if (held !== null) {
+      go(held);
       return;
     }
     onClose();
-    openAddPick(hit.pick);
+    openAddPick(pick);
   };
 
-  const phone = layout === "phone";
-  const isAddRow = (value: string) => value.startsWith("add-");
-  const enterHint =
-    selected === TMDB_ROW || selected === MUSICBRAINZ_ROW
-      ? "search"
-      : isAddRow(selected)
-        ? "add"
-        : "open";
+  const library = useLibrarySearch(words);
+  const hits = library.hits.map((hit) => ({ ...hit, run: () => go(hit.href) }));
+  const tmdb = useTmdbSearch(words, providers.includes("tmdb"));
+  const musicbrainz = useMusicbrainzSearch(words, providers.includes("musicbrainz"));
+  const musicOff = isLibraryOff(musicbrainz.artist.error);
+  const music = musicGroups(words, {
+    artists: musicbrainz.artist.picks,
+    albums: musicbrainz.album.picks,
+  }).map((group) => ({
+    ...group,
+    shown: wholeGroups.includes(group.kind) ? group.picks.length : group.shown,
+  }));
 
-  const addRow = (hit: AddHit) => (
-    <CommandItem key={hit.key} value={hit.key} onSelect={() => pickAdd(hit)} className={ITEM}>
-      <Thumb url={hit.imageUrl} kind={hit.kind} phone={phone} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{hit.title}</span>
-        <span className="block truncate text-small text-muted-foreground">{hit.caption}</span>
-      </span>
-      {hit.heldAt !== null ? (
-        <span className="shrink-0 text-small text-muted-foreground">In library</span>
-      ) : (
-        <span className="shrink-0 text-small text-link">Add</span>
-      )}
-    </CommandItem>
-  );
-
-  const providerRow = (value: string, Icon: typeof Film, label: string, scope: string) => (
-    <CommandItem
-      value={value}
-      onSelect={() =>
-        setAsked((current) =>
-          value === TMDB_ROW
-            ? { ...current, tmdb: debounced }
-            : { ...current, musicbrainz: debounced },
-        )
-      }
-      className={ITEM}
-    >
-      <Icon className="size-4.5" aria-hidden />
-      <span className="min-w-0 flex-1">
-        {label} “{debounced}”
-      </span>
-      <span className="shrink-0 text-small text-muted-foreground">{scope}</span>
-      {selected === value ? (
-        <kbd className={cn(KBD, "shrink-0 text-muted-foreground")}>↵</kbd>
-      ) : null}
-    </CommandItem>
-  );
-
-  const providerGroup = (
-    label: string,
+  const actions = namedCommands(words, [
+    ...PAGES.map(({ to, ...page }) => ({ ...page, run: () => go(to) })),
+    { value: "action-add-movie", label: "Add movie…", icon: Plus, run: add("movie") },
+    { value: "action-add-series", label: "Add series…", icon: Plus, run: add("series") },
+    { value: "action-add-music", label: "Add artist or album…", icon: Plus, run: add("artist") },
     {
-      hits,
-      loading,
-      error,
-      retry,
-    }: { hits: AddHit[]; loading: boolean; error: unknown; retry: () => void },
-  ) => (
-    <CommandGroup
-      className={GROUP}
-      heading={<Heading label={label} {...(loading || error ? {} : { count: hits.length })} />}
-    >
-      {error ? (
-        <ErrorState
-          className="border-none"
-          message={errorMessage(error, `Couldn't search ${label.split(" ")[0]}.`)}
-          onRetry={retry}
-        />
-      ) : loading ? (
-        <GroupSkeleton />
-      ) : hits.length === 0 ? (
-        <p className="px-2 py-2 text-small text-muted-foreground">Nothing matched “{debounced}”.</p>
-      ) : (
-        hits.map(addRow)
-      )}
-    </CommandGroup>
-  );
+      value: "action-toggle-theme",
+      label: "Toggle theme",
+      icon: SunMoon,
+      run: () => setTheme(theme === "dark" ? "light" : "dark"),
+    },
+  ]);
+  const settings = searchSettings(words, SETTINGS_HITS).map((entry) => ({
+    value: `setting:${entry.id}`,
+    label: entry.label,
+    icon: Settings,
+    page: settingsPageLabel(entry),
+    run: () => go(settingsHref(entry.page, entry.anchor)),
+  }));
+  const searches = PROVIDER_SEARCHES.filter(
+    ({ provider }) => words !== "" && !providers.includes(provider),
+  ).map((search) => ({
+    ...search,
+    run: () => setAsked({ words, values: [...providers, search.provider] }),
+  }));
+
+  const shown: Readonly<Record<Provider, readonly AddPick[]>> = {
+    tmdb: tmdb.picks,
+    musicbrainz: music.flatMap((group) => group.picks.slice(0, group.shown)),
+  };
+  const [hit] = hits;
+  const [action] = actions;
+  const [setting] = settings;
+  const [search] = searches;
+  const leading = leadingGroup(words, { library: hit, actions: action, settings: setting });
+  const leader = { library: hit, actions: action, settings: setting, provider: search }[leading];
+  const answered = providers.at(-1);
+  const firstPick = answered === undefined ? undefined : shown[answered][0];
+
+  const settled = typed.trim() === words && !library.loading;
+  const asking = [tmdb, musicbrainz.artist, musicbrainz.album].some(({ loading }) => loading);
+  const selectable = settled && !asking;
+  const { selected, select, menu, hand } = useSelection({
+    at: [words, ...providers, selectable].join("/"),
+    lead: selectable ? (firstPick ? pickValue(firstPick) : (leader?.value ?? null)) : null,
+    values: [
+      ...[...hits, ...searches, ...settings, ...actions].map(({ value }) => value),
+      ...[...shown.tmdb, ...shown.musicbrainz].map(pickValue),
+      ...music.map(({ kind }) => wholeValue(kind)),
+    ],
+  });
+
+  // Enter pressed ahead of the library's answer runs the first row once that is in.
+  useEffect(() => {
+    if (!entered || !settled) {
+      return;
+    }
+    setEntered(false);
+    if (!library.failed) {
+      leader?.run();
+    }
+  }, [entered, settled, library.failed, leader]);
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) {
+      return;
+    }
+    const control =
+      event.target instanceof Element ? event.target.closest<HTMLElement>("a, button") : null;
+    if (event.repeat) {
+      event.preventDefault();
+    } else if (control !== null) {
+      // cmdk would take the key for its selected row.
+      event.preventDefault();
+      control.click();
+    } else if (!settled) {
+      event.preventDefault();
+      setEntered(true);
+    }
+  };
+
+  const adds = [...shown.tmdb, ...shown.musicbrainz].filter((pick) => libraryPath(pick) === null);
+  const enterHint = searches.some(({ value }) => value === selected)
+    ? "search"
+    : adds.some((pick) => pickValue(pick) === selected)
+      ? "add"
+      : "open";
+
+  const field = {
+    autoFocus: true,
+    value: typed,
+    onValueChange: (value: string) => {
+      setTyped(value);
+      setEntered(false);
+    },
+    placeholder: "Search library, or jump to…",
+  };
+  const actionsGroup =
+    actions.length > 0 ? (
+      <CommandGroup
+        key="actions"
+        className={GROUP}
+        heading={<Heading label={words === "" ? "Go to" : "Actions"} />}
+      >
+        {actions.map(({ value, label, icon: Icon, run }) => (
+          <CommandItem key={value} value={value} onSelect={run} className={ITEM}>
+            <Icon />
+            <span>{label}</span>
+          </CommandItem>
+        ))}
+      </CommandGroup>
+    ) : null;
+  const settingsGroup =
+    settings.length > 0 ? (
+      <CommandGroup key="settings" className={GROUP} heading={<Heading label="Settings" />}>
+        {settings.map(({ value, label, icon: Icon, page, run }) => (
+          <CommandItem key={value} value={value} onSelect={run} className={ITEM}>
+            <Icon />
+            <span className="truncate">{label}</span>
+            <span className="ml-auto shrink-0 text-small text-muted-foreground">{page}</span>
+          </CommandItem>
+        ))}
+      </CommandGroup>
+    ) : null;
 
   return (
-    <>
-      <Command
+    <div className="contents" {...hand}>
+      <CommandMenu
         shouldFilter={false}
         loop
         label="Command palette"
-        value={selected}
-        onValueChange={setSelected}
+        {...menu}
+        onKeyDown={handleKeyDown}
         className={cn("rounded-none border-none", phone ? "bg-background" : "bg-card")}
       >
         {phone ? (
           <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
             <div className="min-w-0 flex-1 [&_[data-slot=command-input-wrapper]]:h-11 [&_[data-slot=command-input-wrapper]]:rounded-lg [&_[data-slot=command-input-wrapper]]:border [&_[data-slot=command-input-wrapper]]:border-input [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]]:py-0 [&_[data-slot=command-input-wrapper]>kbd]:hidden [&_[data-slot=command-input-wrapper]>svg]:text-foreground [&_[data-slot=command-input]]:text-body-m">
-              <CommandInput
-                autoFocus
-                value={query}
-                onValueChange={setQuery}
-                placeholder="Search library, or jump to…"
-              />
+              <CommandInput {...field} />
             </div>
             <button
               type="button"
@@ -273,148 +297,87 @@ export function CommandPaletteBody({ onClose }: CommandPaletteBodyProps) {
             </button>
           </div>
         ) : (
-          <CommandInput
-            autoFocus
-            value={query}
-            onValueChange={setQuery}
-            placeholder="Search library, or jump to…"
-            className="text-body-m"
-          />
+          <CommandInput {...field} className="text-body-m" />
         )}
         <CommandList className={cn(phone ? "max-h-none flex-1 px-2" : "max-h-[60vh]")}>
-          {active && (libraryLoading || libraryError || libraryHits.length > 0) ? (
-            <CommandGroup className={GROUP} heading={<Heading label="Library" />}>
-              {libraryError ? (
-                <ErrorState
-                  className="border-none"
-                  message="Couldn't search your library."
-                  onRetry={retryLibrary}
+          {leading === "actions" ? actionsGroup : null}
+          {leading === "settings" ? settingsGroup : null}
+          <LibraryGroup
+            hits={hits}
+            loading={library.loading}
+            failed={library.failed}
+            onRetry={library.retry}
+          />
+          {providers.includes("tmdb") ? (
+            <ProviderGroup
+              provider="TMDB"
+              titles="movies and series"
+              media="movies"
+              answer={tmdb}
+              nothing={`Nothing matched “${words}”.`}
+              onPick={handlePick}
+              onLeave={onClose}
+            />
+          ) : null}
+          {providers.includes("musicbrainz") && musicOff ? (
+            <ProviderGroup
+              provider="MusicBrainz"
+              titles="artists and albums"
+              media="music"
+              answer={musicbrainz.artist}
+              nothing=""
+              onPick={handlePick}
+              onLeave={onClose}
+            />
+          ) : null}
+          {providers.includes("musicbrainz") && !musicOff
+            ? music.map(({ kind, picks, shown: count }) => (
+                <ProviderGroup
+                  key={kind}
+                  provider="MusicBrainz"
+                  titles={`${kind}s`}
+                  media="music"
+                  answer={{ ...musicbrainz[kind], picks }}
+                  nothing={`No ${kind} matched “${words}”.`}
+                  fold={{
+                    shown: count,
+                    value: wholeValue(kind),
+                    label: `Show all ${formatCount(picks.length)} ${kind}s`,
+                    onOpen: () => {
+                      const next = picks[count];
+                      setOpened({ words, values: [...wholeGroups, kind] });
+                      if (next !== undefined) {
+                        select(pickValue(next));
+                      }
+                    },
+                  }}
+                  onPick={handlePick}
+                  onLeave={onClose}
                 />
-              ) : libraryLoading ? (
-                <GroupSkeleton />
-              ) : (
-                libraryHits.map((hit) => (
-                  <CommandItem
-                    key={hit.key}
-                    value={hit.key}
-                    onSelect={() => go(hit.href)}
-                    className={ITEM}
-                  >
-                    <Thumb url={hit.imageUrl} kind={hit.kind} phone={phone} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{hit.title}</span>
-                      <span className="block truncate text-small text-muted-foreground">
-                        {hit.caption}
-                      </span>
-                    </span>
-                    {hit.chip ? <StatusChip status={hit.chip} /> : null}
-                  </CommandItem>
-                ))
-              )}
-            </CommandGroup>
-          ) : null}
-
-          {active && tmdbAsked ? providerGroup("TMDB · movies and series", tmdb) : null}
-          {active && musicbrainzAsked
-            ? providerGroup("MusicBrainz · artists and albums", musicbrainz)
+              ))
             : null}
-          {active && !(tmdbAsked && (musicbrainzAsked || musicDisabled)) ? (
+          {searches.length > 0 ? (
             <CommandGroup className={GROUP}>
-              {tmdbAsked
-                ? null
-                : providerRow(TMDB_ROW, Film, "Search TMDB for", "Movies and series")}
-              {musicbrainzAsked || musicDisabled
-                ? null
-                : providerRow(
-                    MUSICBRAINZ_ROW,
-                    Disc3,
-                    "Search MusicBrainz for",
-                    "Artists and albums",
-                  )}
-            </CommandGroup>
-          ) : null}
-
-          {settingsHits.length > 0 ? (
-            <CommandGroup className={GROUP} heading={<Heading label="Settings" />}>
-              {settingsHits.map((entry: SettingsEntry) => (
-                <CommandItem
-                  key={entry.id}
-                  value={`setting:${entry.id}`}
-                  onSelect={() => go(settingsHref(entry.page, entry.anchor))}
-                  className={ITEM}
-                >
-                  <Settings />
-                  <span className="truncate">{entry.label}</span>
-                  <span className="ml-auto shrink-0 text-small text-muted-foreground">
-                    {settingsPageLabel(entry)}
+              {searches.map(({ value, icon: Icon, label, scope, run }) => (
+                <CommandItem key={value} value={value} onSelect={run} className={ITEM}>
+                  <Icon className="size-4.5" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    {label} “{words}”
                   </span>
+                  <span className="shrink-0 text-small text-muted-foreground">{scope}</span>
+                  {selected === value ? (
+                    <kbd className={cn(KBD, "shrink-0 text-muted-foreground")}>↵</kbd>
+                  ) : null}
                 </CommandItem>
               ))}
             </CommandGroup>
           ) : null}
-
-          {navMatches.length > 0 || actions.length > 0 ? (
-            <CommandGroup
-              className={GROUP}
-              heading={<Heading label={active ? "Actions" : "Go to"} />}
-            >
-              {navMatches.map((cmd) => (
-                <CommandItem
-                  key={cmd.id}
-                  value={cmd.id}
-                  onSelect={() => go(cmd.to)}
-                  className={ITEM}
-                >
-                  <cmd.icon />
-                  <span>{cmd.label}</span>
-                </CommandItem>
-              ))}
-              {actions.map((action) => (
-                <CommandItem
-                  key={action.id}
-                  value={action.id}
-                  onSelect={action.run}
-                  className={ITEM}
-                >
-                  <action.icon />
-                  <span>{action.label}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
+          {leading === "settings" ? null : settingsGroup}
+          {leading === "actions" ? null : actionsGroup}
         </CommandList>
         {phone ? null : <PaletteFooter enterHint={enterHint} />}
-      </Command>
-
-      <ReleaseSearchDialog query={releaseQuery} onClose={() => setReleaseQuery(null)} />
-    </>
-  );
-}
-
-// Hosts `ReleasePicker` `query` target in a dialog so the palette's advanced affordance reaches free-text release search without inlining release rows into the palette itself or re-mounting the retired `/admin/search` page.
-function ReleaseSearchDialog({ query, onClose }: { query: string | null; onClose: () => void }) {
-  const open = query !== null;
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          onClose();
-        }
-      }}
-    >
-      <DialogContent scrollBody className="max-w-3xl sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>Search releases</DialogTitle>
-          <DialogDescription>Free-text search across the enabled indexers.</DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          {open ? (
-            <ReleasePicker target={{ kind: "query", text: query }} showQueryControls />
-          ) : null}
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
+      </CommandMenu>
+    </div>
   );
 }
 
@@ -449,7 +412,7 @@ export function CommandPalette() {
           "gap-0 overflow-hidden p-0",
           layout === "desktop"
             ? "top-24 left-content-center max-w-160 translate-y-0 sm:max-w-160"
-            : "top-0 left-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col rounded-none border-0 bg-background pr-(--inset-right) pb-(--inset-bottom) pl-(--inset-left) sm:max-w-none [&>[data-slot=command]]:min-h-0 [&>[data-slot=command]]:flex-1",
+            : "top-0 left-0 flex h-dvh max-h-none max-w-none translate-x-0 translate-y-0 flex-col rounded-none border-0 bg-background pr-(--inset-right) pb-(--inset-bottom) pl-(--inset-left) sm:max-w-none [&_[data-slot=command]]:min-h-0 [&_[data-slot=command]]:flex-1",
         )}
       >
         <DialogHeader chrome={false} className="sr-only">

@@ -16,6 +16,9 @@ export type AttentionView = Schemas["AttentionView"];
 export type MissingSetting = Schemas["MissingSetting"];
 export type SittingOutSourceView = Schemas["SittingOutSourceView"];
 export type LibraryMediaView = Schemas["LibraryMediaView"];
+/** One title the library has under the words searched for, as its own list serves it. */
+export type LibraryHitView = Schemas["LibraryHitView"];
+export type LibraryRefView = Schemas["LibraryRefView"];
 export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
 export type TitleDayView = Schemas["TitleDayView"];
@@ -188,33 +191,21 @@ export interface MovieListFilters {
   quality_profile_id?: number | undefined;
   year_min?: number | undefined;
   year_max?: number | undefined;
-  title?: string | undefined;
 }
 
-/** Query filters for `GET /api/series`. Sort is applied client-side; free-text is `q`. */
+/** Query filters for `GET /api/series`. Sort is applied client-side. */
 export interface SeriesListFilters {
   monitored?: boolean | undefined;
   root_folder_id?: number | undefined;
   quality_profile_id?: number | undefined;
   status?: string | undefined;
-  q?: string | undefined;
 }
 
-/** Query filters for `GET /api/artists`. Sort is applied client-side; free-text is `q`. */
+/** Query filters for `GET /api/artists`. Sort is applied client-side. */
 export interface ArtistListFilters {
   monitored?: boolean | undefined;
   metadata_profile?: number | undefined;
   root_folder?: number | undefined;
-  q?: string | undefined;
-}
-
-/**
- * Query filters for `GET /api/albums`. Sort + monitored lens are client-side;
- * free-text is `q`, and `limit` caps the result at the first albums by title.
- */
-export interface AlbumListFilters {
-  q?: string | undefined;
-  limit?: number | undefined;
 }
 
 /** Inclusive-start / exclusive-end window for `GET /api/calendar`, plus the monitored gate. */
@@ -570,6 +561,11 @@ export const api = {
     return get<SubscriberView[]>("/api/webhooks", signal);
   },
 
+  /** The library's own titles named by `query`, best match first, a few of each kind. */
+  searchLibrary(query: string, signal?: AbortSignal): Promise<LibraryHitView[]> {
+    return get<LibraryHitView[]>("/api/library/search", signal, { q: query });
+  },
+
   listMovies(filters: MovieListFilters = {}, signal?: AbortSignal): Promise<MovieView[]> {
     return get<MovieView[]>("/api/movies", signal, { ...filters });
   },
@@ -750,9 +746,6 @@ export const api = {
     return patch<void>(`/api/artists/${id}/albums/${albumId}/tracks/${trackId}`, {
       monitored,
     } satisfies SetTrackMonitoredRequest);
-  },
-  listAlbums(filters: AlbumListFilters = {}, signal?: AbortSignal): Promise<AlbumListItemView[]> {
-    return get<AlbumListItemView[]>("/api/albums", signal, { ...filters });
   },
   searchMissingAlbum(id: number): Promise<SearchMissingView> {
     return post<SearchMissingView>(`/api/albums/${id}/search-missing`);

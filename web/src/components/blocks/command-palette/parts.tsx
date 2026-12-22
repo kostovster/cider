@@ -1,18 +1,15 @@
+import type { ReactNode } from "react";
+
+import type { PickKind } from "@/lib/addTitle";
 import { cn } from "@/lib/utils";
+import { useLayout } from "@/hooks/useLayout";
 import { Artwork } from "@/components/primitives/artwork";
 import { kindThumb } from "@/components/primitives/kind-thumb";
-import type { ThumbKind } from "@/components/blocks/command-palette/hits";
+import { CommandItem } from "@/components/ui/command";
 import { Skeleton } from "@/components/ui/skeleton";
 
-export function Thumb({
-  url,
-  kind,
-  phone,
-}: {
-  url: string | null;
-  kind: ThumbKind;
-  phone: boolean;
-}) {
+function Thumb({ url, kind }: { url: string | null; kind: PickKind }) {
+  const phone = useLayout() === "phone";
   const thumb = kindThumb(kind, url);
   return (
     <Artwork
@@ -66,5 +63,36 @@ export function Heading({ label, count }: { label: string; count?: number }) {
         </span>
       )}
     </span>
+  );
+}
+
+interface TitleRowProps {
+  value: string;
+  kind: PickKind;
+  imageUrl: string | null;
+  title: string;
+  caption: string;
+  children: ReactNode;
+  onSelect: () => void;
+}
+
+export function TitleRow({
+  value,
+  kind,
+  imageUrl,
+  title,
+  caption,
+  children,
+  onSelect,
+}: TitleRowProps) {
+  return (
+    <CommandItem value={value} onSelect={onSelect} className={ITEM}>
+      <Thumb url={imageUrl} kind={kind} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{title}</span>
+        <span className="block truncate text-small text-muted-foreground">{caption}</span>
+      </span>
+      {children}
+    </CommandItem>
   );
 }
