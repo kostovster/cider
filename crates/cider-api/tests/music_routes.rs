@@ -75,6 +75,7 @@ fn bare_detail(artist: Artist) -> ArtistDetail {
         albums: Vec::new(),
         history: Vec::new(),
         album_facets: HashMap::new(),
+        studio_albums_lacking: 0,
     }
 }
 
@@ -463,6 +464,7 @@ async fn get_artist_returns_detail_with_discography_and_history() {
         }],
         // Album 5 is complete (10/10); album 6 is partial (1/3).
         album_facets: HashMap::from([(5, facets(10, 10)), (6, facets(3, 1))]),
+        studio_albums_lacking: 0,
     };
     let library = Arc::new(FakeArtistLibrary::default().seed_detail(detail));
     let h = harness(library).await;
@@ -587,6 +589,7 @@ async fn get_artist_detail_carries_album_counts_from_the_discography() {
         ],
         history: vec![],
         album_facets: HashMap::from([(5, facets(10, 10)), (6, facets(3, 1))]),
+        studio_albums_lacking: 0,
     };
     let library = Arc::new(FakeArtistLibrary::default().seed_detail(detail));
     let h = harness(library).await;
@@ -1802,6 +1805,100 @@ async fn adding_an_album_the_artist_already_holds_answers_200_and_publishes_no_a
         ),
         "a held album is answered monitored, its artist never named as added, and searched",
     );
+    h.close().await;
+}
+
+// Artist 7's studio albums got, `lacking` of them to get.
+async fn get_studio_albums(
+    lacking: u64,
+) -> (
+    Harness,
+    (StatusCode, Value),
+    tokio::sync::mpsc::UnboundedReceiver<String>,
+    tokio::sync::broadcast::Receiver<ServerEvent>,
+) {
+    let (steps_tx, steps) = tokio::sync::mpsc::unbounded_channel();
+    let library = FakeArtistLibrary::default()
+        .seed_artist(artist(7))
+        .seed_studio_albums_lacking(lacking)
+        .report_steps(steps_tx);
+    let h = harness(Arc::new(library)).await;
+    let frames = h.hub.subscribe();
+    let answer = h.send("POST", "/api/artists/7/studio-albums", None).await;
+    (h, answer, steps, frames)
+}
+
+#[tokio::test]
+async fn getting_an_artists_studio_albums_answers_their_count_then_fills_and_searches_the_artist() {
+    let (h, answer, mut steps, mut frames) = get_studio_albums(64).await;
+
+    let ran = steps_until(&mut steps, "done 7").await;
+    let told = vec![next_frame(&mut frames).await, next_frame(&mut frames).await];
+
+    assert_eq!(
+        (
+            (StatusCode::OK, json!({ "albums": 64 })),
+            vec![
+                "fill 7".to_owned(),
+                "search 7".to_owned(),
+                "done 7".to_owned()
+            ],
+            vec![music_frame("changed", 7), music_frame("changed", 7)],
+        ),
+        (answer, ran, told),
+        "the count is answered; the tracklists are filled before the artist's search, and open \
+         pages told after each",
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn getting_an_artists_studio_albums_with_none_lacking_searches_nothing() {
+    let (h, answer, mut steps, frames) = get_studio_albums(0).await;
+
+    assert_eq!(
+        (
+            (StatusCode::OK, json!({ "albums": 0 })),
+            Vec::<String>::new(),
+            true,
+        ),
+        (answer, steps_sent(&mut steps).await, frames.is_empty()),
+        "with nothing to get, nothing is filled, searched or announced",
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn getting_the_studio_albums_of_an_unknown_artist_is_404_and_without_music_503() {
+    let h = harness(Arc::new(
+        FakeArtistLibrary::default().seed_studio_albums_lacking(3),
+    ))
+    .await;
+    let (unknown, _) = h.send("POST", "/api/artists/7/studio-albums", None).await;
+    h.close().await;
+    let disabled = harness_disabled().await;
+    let (without_music, _) = disabled
+        .send("POST", "/api/artists/7/studio-albums", None)
+        .await;
+    disabled.close().await;
+
+    assert_eq!(
+        (StatusCode::NOT_FOUND, StatusCode::SERVICE_UNAVAILABLE),
+        (unknown, without_music),
+    );
+}
+
+#[tokio::test]
+async fn artist_detail_serves_the_studio_albums_lacking() {
+    let detail = ArtistDetail {
+        studio_albums_lacking: 64,
+        ..bare_detail(artist(1))
+    };
+    let h = harness(Arc::new(FakeArtistLibrary::default().seed_detail(detail))).await;
+
+    let (_, body) = h.send("GET", "/api/artists/1", None).await;
+
+    assert_eq!(Some(64), body["studio_albums_lacking"].as_u64());
     h.close().await;
 }
 

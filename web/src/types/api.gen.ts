@@ -548,6 +548,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artists/{id}/studio-albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/artists/{id}/studio-albums` — get every studio album (type
+         *     `Album`) the artist's discography lists that is not monitored and lacks a
+         *     track list or a wanted track's file.
+         * @description They are monitored in one write, whatever the artist's metadata profile
+         *     allows, and counted in the answer; then their tracklists are filled and the
+         *     artist searched for missing on a task of its own, which the answer does not
+         *     wait for. With none to get nothing is started.
+         */
+        post: operations["get_studio_albums"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artwork": {
         parameters: {
             query?: never;
@@ -3630,6 +3655,13 @@ export interface components {
              *     empty when it brings nothing new.
              */
             new_release_types: string[];
+            /**
+             * Format: int64
+             * @description Studio albums (type `Album`) the artist's discography lists that are not
+             *     monitored and lack a track list or a wanted track's file: what
+             *     `POST /api/artists/{id}/studio-albums` would monitor.
+             */
+            studio_albums_lacking: number;
             /**
              * Format: int32
              * @description Every album's `track_count`, summed.
@@ -7681,6 +7713,14 @@ export interface components {
             /** @description The release title at grab time. */
             title: string;
         };
+        /** @description Result of getting an artist's studio albums. */
+        StudioAlbumsView: {
+            /**
+             * Format: int64
+             * @description Albums the request monitored.
+             */
+            albums: number;
+        };
         /** @description The recent delivery health of a subscriber. */
         SubscriberHealthView: {
             /** @description Most recent failed delivery (RFC3339), when any. */
@@ -9764,6 +9804,43 @@ export interface operations {
             };
             /** @description No download client / grab failure */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Music library disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_studio_albums: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artist id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many albums were monitored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioAlbumsView"];
+                };
+            };
+            /** @description No such artist */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -37,7 +37,7 @@ use crate::music_routes::request::{
 use crate::music_routes::view::{
     AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
     ArtistCandidateView, ArtistDetailView, ArtistView, MetadataProfileView, MissingAlbumView,
-    TrackHistoryView,
+    StudioAlbumsView, TrackHistoryView,
 };
 
 /// `POST /api/artists/{id}/albums/{album_id}/grab` acknowledgement: the
@@ -676,6 +676,43 @@ pub async fn add_to_artist(
     };
     start_fill_and_search(library, hub, id, MissingOf::Album(album.id));
     Ok((status, Json(AlbumView::from(album))))
+}
+
+/// `POST /api/artists/{id}/studio-albums` — get every studio album (type
+/// `Album`) the artist's discography lists that is not monitored and lacks a
+/// track list or a wanted track's file.
+///
+/// They are monitored in one write, whatever the artist's metadata profile
+/// allows, and counted in the answer; then their tracklists are filled and the
+/// artist searched for missing on a task of its own, which the answer does not
+/// wait for. With none to get nothing is started.
+#[utoipa::path(
+    post,
+    path = "/api/artists/{id}/studio-albums",
+    tag = "artists",
+    params(("id" = i64, Path, description = "Artist id")),
+    responses(
+        (status = 200, description = "How many albums were monitored", body = StudioAlbumsView),
+        (status = 404, description = "No such artist"),
+        (status = 503, description = "Music library disabled")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn get_studio_albums(
+    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(hub): State<EventHub>,
+    Path(id): Path<i64>,
+) -> Result<Json<StudioAlbumsView>, CiderError> {
+    let library = require(library)?;
+    let albums = library
+        .monitor_studio_albums(id)
+        .await
+        .map_err(map_import_error)?
+        .ok_or(CiderError::NotFound)?;
+    if 0 < albums {
+        start_fill_and_search(library, hub, id, MissingOf::Artist);
+    }
+    Ok(Json(StudioAlbumsView { albums }))
 }
 
 /// `PATCH /api/artists/{id}` — partial update of an artist's editable placement.

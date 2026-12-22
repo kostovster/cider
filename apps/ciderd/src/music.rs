@@ -876,6 +876,19 @@ impl ArtistLibrary for MusicCollaborators {
         addition.map(Some)
     }
 
+    async fn monitor_studio_albums(&self, id: i64) -> Result<Option<u64>, ImportError> {
+        if self.storage.artists().by_id(id).await?.is_none() {
+            return Ok(None);
+        }
+        let monitored = self.storage.albums().monitor_studio_albums(id).await?;
+        tracing::info!(
+            artist_id = id,
+            albums = monitored,
+            "music artist's lacking studio albums monitored",
+        );
+        Ok(Some(monitored))
+    }
+
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError> {
         let artists = self.storage.artists().list().await?;
         Ok(artists
@@ -919,11 +932,13 @@ impl ArtistLibrary for MusicCollaborators {
             .albums()
             .list_track_facets_for_albums(&album_ids)
             .await?;
+        let studio_albums_lacking = self.storage.albums().studio_albums_lacking(id).await?;
         Ok(Some(ArtistDetail {
             artist,
             albums,
             history,
             album_facets,
+            studio_albums_lacking,
         }))
     }
 
@@ -3186,6 +3201,46 @@ mod test {
             "a group another artist's album holds, by id or as the group it survives as, is \
              refused; an uncredited or unknown group, or an artist with no id, is not listed; \
              no album changes",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn getting_the_studio_albums_monitors_as_many_as_the_artists_detail_counted() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        for (suffix, title, release_type) in [
+            ("01", "Animals", ReleaseType::Album),
+            ("02", "An EP", ReleaseType::Ep),
+            ("03", "Meddle", ReleaseType::Album),
+        ] {
+            held_album(&storage, artist_id, album_meta(suffix, title, release_type)).await;
+        }
+        let collaborators = adding(&storage, fake_provider());
+        let lacking = async || {
+            collaborators
+                .detail(artist_id)
+                .await
+                .expect("the detail reads")
+                .expect("the artist is stored")
+                .studio_albums_lacking
+        };
+
+        let before = lacking().await;
+        let got = collaborators.monitor_studio_albums(artist_id).await;
+        let after = lacking().await;
+        let unknown = collaborators.monitor_studio_albums(404).await;
+
+        assert_eq!(
+            (2, Some(2), 0, None, BTreeSet::from([ReleaseType::Album])),
+            (
+                before,
+                got.expect("the albums are monitored"),
+                after,
+                unknown.expect("no artist is no error"),
+                monitored_release_types(&storage, artist_id).await,
+            ),
+            "the count served is the count monitored, the EP left alone, and no artist answers none",
         );
         storage.close().await;
     }

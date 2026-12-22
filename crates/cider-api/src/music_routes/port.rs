@@ -73,6 +73,8 @@ pub struct ArtistDetail {
     /// Track facets of the whole discography, keyed by album id. An album with
     /// no tracks has no entry.
     pub album_facets: HashMap<i64, AlbumTrackFacets>,
+    /// How many albums [`ArtistLibrary::monitor_studio_albums`] would monitor.
+    pub studio_albums_lacking: u64,
 }
 
 /// The full detail of one album: the album with its owning artist, its tracks
@@ -184,6 +186,14 @@ pub trait ArtistLibrary: Send + Sync {
         artist_id: i64,
         release_group: &MbId,
     ) -> Result<Option<AlbumAddition>, ImportError>;
+
+    /// Monitor every studio album (type `Album`) artist `id`'s discography lists that is not
+    /// monitored and lacks a tracklist or a wanted track's file, whatever its metadata profile
+    /// allows; the number monitored, or `None` when no artist has `id`.
+    ///
+    /// # Errors
+    /// Returns [`ImportError`] on a persistence failure.
+    async fn monitor_studio_albums(&self, id: i64) -> Result<Option<u64>, ImportError>;
 
     /// List tracked artists matching `filter`, sort-name then id.
     ///

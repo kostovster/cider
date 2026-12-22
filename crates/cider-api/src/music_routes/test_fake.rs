@@ -38,6 +38,7 @@ pub struct FakeArtistLibrary {
     album_addition: Mutex<Option<AlbumAddition>>,
     // Each album add, as `(artist id, release group)`.
     albums_added: Mutex<Vec<(i64, String)>>,
+    studio_albums_lacking: Mutex<u64>,
     last_delete_artist: Mutex<Option<(i64, bool)>>,
     last_delete_album: Mutex<Option<(i64, bool)>>,
     last_refresh_album: Mutex<Option<i64>>,
@@ -146,6 +147,11 @@ impl FakeArtistLibrary {
     #[must_use]
     pub fn seed_album_addition(self, addition: AlbumAddition) -> Self {
         *self.album_addition.lock().expect("lock") = Some(addition);
+        self
+    }
+    #[must_use]
+    pub fn seed_studio_albums_lacking(self, albums: u64) -> Self {
+        *self.studio_albums_lacking.lock().expect("lock") = albums;
         self
     }
     pub fn albums_added_to_artists(&self) -> Vec<(i64, String)> {
@@ -305,6 +311,11 @@ impl ArtistLibrary for FakeArtistLibrary {
         Ok(held
             .then(|| self.album_addition.lock().expect("lock").clone())
             .flatten())
+    }
+
+    async fn monitor_studio_albums(&self, id: i64) -> Result<Option<u64>, ImportError> {
+        let held = self.artists.lock().expect("lock").contains_key(&id);
+        Ok(held.then(|| *self.studio_albums_lacking.lock().expect("lock")))
     }
 
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError> {
