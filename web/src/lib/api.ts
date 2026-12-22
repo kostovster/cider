@@ -1,6 +1,8 @@
 import type { components } from "@/types/api.gen";
 
+import type { PlexLinkView } from "@/lib/plexLink";
 import { csrfHeaders } from "@/lib/session";
+import { TITLE_SEGMENTS, type TitleKind } from "@/lib/titlePath";
 
 type Schemas = components["schemas"];
 
@@ -564,6 +566,10 @@ export const api = {
   /** The library's own titles named by `query`, best match first, a few of each kind. */
   searchLibrary(query: string, signal?: AbortSignal): Promise<LibraryHitView[]> {
     return get<LibraryHitView[]>("/api/library/search", signal, { q: query });
+  },
+
+  plexLink(kind: TitleKind, id: number, signal?: AbortSignal): Promise<PlexLinkView> {
+    return get<PlexLinkView>(`/api/${TITLE_SEGMENTS[kind]}/${id}/plex-link`, signal);
   },
 
   listMovies(filters: MovieListFilters = {}, signal?: AbortSignal): Promise<MovieView[]> {

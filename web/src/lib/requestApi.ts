@@ -1,6 +1,9 @@
 import type { components } from "@/types/api.gen";
 
+import type { PlexLinkView } from "@/lib/plexLink";
+import type { PortalKind } from "@/lib/portalKind";
 import { csrfHeaders } from "@/lib/session";
+import { TITLE_SEGMENTS } from "@/lib/titlePath";
 
 type Schemas = components["schemas"];
 
@@ -162,6 +165,12 @@ export const requestApi = {
   },
   seriesDetail(tvdbId: number, signal?: AbortSignal): Promise<SeriesBrowseDetailView> {
     return call<SeriesBrowseDetailView>(`/api/request/browse/series/${tvdbId}`, {
+      ...(signal ? { signal } : {}),
+    });
+  },
+  /** Where the title with this TMDB (movie) or TVDB (series) id opens in Plex. */
+  plexLink(kind: PortalKind, id: number, signal?: AbortSignal): Promise<PlexLinkView> {
+    return call<PlexLinkView>(`/api/request/browse/${TITLE_SEGMENTS[kind]}/${id}/plex-link`, {
       ...(signal ? { signal } : {}),
     });
   },

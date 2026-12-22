@@ -4,11 +4,16 @@ import { setupServer } from "msw/node";
 // Default handlers: `/ready` answers a new boot id on every call, so a save that
 // waits for cider to restart sees it back at its first poll; Home's calendar reads
 // answer nothing coming and no feed link, since every screen under the setup gate
-// renders Home. Every other request needs the test's own `server.use(...)`.
+// renders Home; a title on disk opens in no Plex, since every title page asks. Every
+// other request needs the test's own `server.use(...)`.
 export const server = setupServer(
   http.get("/ready", () => HttpResponse.json({ status: "ready", boot_id: crypto.randomUUID() })),
   http.get("/api/calendar", () => HttpResponse.json([])),
   http.get("/api/calendar/tokens", () => HttpResponse.json([])),
+  http.get("/api/:titles/:id/plex-link", () => HttpResponse.json({ kind: "not_connected" })),
+  http.get("/api/request/browse/:titles/:id/plex-link", () =>
+    HttpResponse.json({ kind: "not_connected" }),
+  ),
 );
 
 /** `/ready` answers each boot id or failing status in turn, then the last one for good. */

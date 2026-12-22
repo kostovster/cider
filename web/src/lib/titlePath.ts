@@ -1,6 +1,8 @@
-type TitleKind = "movie" | "series" | "artist" | "album";
+/** What a title of the library is. */
+export type TitleKind = "movie" | "series" | "artist" | "album";
 
-const SEGMENTS = {
+/** How a title's kind is written in a path, the app's and the API's alike. */
+export const TITLE_SEGMENTS = {
   movie: "movies",
   series: "series",
   artist: "artists",
@@ -20,6 +22,6 @@ export function titlePath<K extends TitleKind>(
   id: number,
   ...[opts]: PathOptions<K>
 ): string {
-  const path = `/admin/${SEGMENTS[kind]}/${id}`;
+  const path = `/admin/${TITLE_SEGMENTS[kind]}/${id}`;
   return opts?.episode === undefined ? path : `${path}?${EPISODE_PARAM}=${opts.episode}`;
 }
