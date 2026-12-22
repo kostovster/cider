@@ -3861,7 +3861,10 @@ export interface components {
         };
         /** @description The browse settings as the UI reads them. */
         BrowseSettingsView: {
-            /** @description The absolute base directories the picker may traverse. */
+            /**
+             * @description The absolute base directories the picker may traverse; with none, the
+             *     top folders cider can see, without the system's and its own data folder.
+             */
             roots: string[];
             /**
              * Format: int64
@@ -10446,7 +10449,9 @@ export interface operations {
             query?: {
                 /**
                  * @description Absolute directory to list. Absent, empty, or exactly `/` returns the
-                 *     configured browse roots themselves as the top-level entries.
+                 *     folders the picker is confined to as the top-level entries: the saved
+                 *     browse roots, or with none saved the top folders cider can see but the
+                 *     system's and its own data folder.
                  */
                 path?: string;
             };

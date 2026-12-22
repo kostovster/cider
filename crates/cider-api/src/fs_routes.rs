@@ -1,13 +1,8 @@
 //! `/api/fs/browse` — the directory picker for the root-folder add flow.
 //!
-//! Lets the operator pick a directory when adding a library root. It is a
-//! read-only listing of immediate sub-directories, hard-confined to the browse
-//! roots saved in Settings, read on each request.
-//!
-//! A path outside every root is a 403; a path inside a root that
-//! does not exist is a 404; a path that is a file rather than a directory is a
-//! 400. With no `path` query the configured roots themselves are returned as the
-//! top-level entries.
+//! A read-only listing of immediate sub-directories, confined to the browse
+//! roots saved in Settings, or with none saved to the top folders cider can see
+//! but the system's and its own data folder.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -20,12 +15,44 @@ use serde::{Deserialize, Serialize};
 
 use crate::config_routes::browse_settings;
 
+const TOP_FOLDER: &str = "/";
+
+// The folders of `/` a Linux system keeps for itself, a Debian one's among them.
+const SYSTEM_FOLDERS: [&str; 24] = [
+    "bin",
+    "bin.usr-is-merged",
+    "boot",
+    "cdrom",
+    "dev",
+    "etc",
+    "home",
+    "lib",
+    "lib.usr-is-merged",
+    "lib32",
+    "lib64",
+    "libx32",
+    "lost+found",
+    "opt",
+    "proc",
+    "root",
+    "run",
+    "sbin",
+    "sbin.usr-is-merged",
+    "snap",
+    "sys",
+    "tmp",
+    "usr",
+    "var",
+];
+
 /// Query parameters for [`browse`].
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct BrowseParams {
     /// Absolute directory to list. Absent, empty, or exactly `/` returns the
-    /// configured browse roots themselves as the top-level entries.
+    /// folders the picker is confined to as the top-level entries: the saved
+    /// browse roots, or with none saved the top folders cider can see but the
+    /// system's and its own data folder.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -79,23 +106,45 @@ pub async fn browse(
     params: AppQuery<BrowseParams>,
 ) -> Result<Json<Vec<DirEntryView>>, CiderError> {
     let params = params.into_inner();
-    let roots = browse_settings::stored_roots(&storage).await?;
-    let trimmed = params.path.as_deref().map(str::trim).unwrap_or_default();
-    if trimmed.is_empty() || trimmed == "/" {
-        return Ok(Json(roots_listing(&roots)));
-    }
-    let requested = PathBuf::from(trimmed);
+    let saved = browse_settings::stored_roots(&storage).await?;
+    let data_dir = storage.data_dir().to_path_buf();
+    let requested = PathBuf::from(params.path.as_deref().map(str::trim).unwrap_or_default());
     let context = requested.clone();
     // canonicalize + read_dir block the worker thread for the whole call — a
     // browse into a slow or unmounted mount would park an async request until it
     // returns. Run the confinement check and the listing together on the blocking
     // pool in one hop.
     let listing = browse_blocking(context, move || {
+        let top = Path::new(TOP_FOLDER);
+        let roots = picker_roots(saved, top, &data_dir)?;
+        if requested.as_os_str().is_empty() || requested == top {
+            return Ok(roots_listing(&roots));
+        }
         let dir = resolve_within_roots(&requested, &roots)?;
         list_subdirectories(&dir)
     })
     .await?;
     Ok(Json(listing))
+}
+
+// The folders the picker is confined to: the saved ones, else each folder of
+// `top` but the system's and `data_dir`, cider's own.
+fn picker_roots(
+    saved: Vec<PathBuf>,
+    top: &Path,
+    data_dir: &Path,
+) -> Result<Vec<PathBuf>, CiderError> {
+    if !saved.is_empty() {
+        return Ok(saved);
+    }
+    let own =
+        std::fs::canonicalize(data_dir).map_err(|err| CiderError::Internal(err.to_string()))?;
+    Ok(list_subdirectories(top)?
+        .into_iter()
+        .filter(|entry| !SYSTEM_FOLDERS.contains(&entry.name.as_str()))
+        .map(|entry| PathBuf::from(entry.path))
+        .filter(|path| *path != own)
+        .collect())
 }
 
 // A `spawn_blocking` closure inherits neither the caller's tracing span nor its subscriber, so both are carried across.
@@ -229,7 +278,7 @@ mod test {
     use cider_storage::{BrowseSettingsUpdate, Storage};
 
     use super::{
-        BrowseParams, BrowseReject, browse, browse_blocking, lexically_normalise,
+        BrowseParams, BrowseReject, browse, browse_blocking, lexically_normalise, picker_roots,
         resolve_within_roots, roots_listing,
     };
 
@@ -381,6 +430,82 @@ mod test {
             .await
             .expect_err("a real sub-path outside every root must still be forbidden");
         assert!(matches!(err, CiderError::Forbidden), "got {err:?}");
+    }
+
+    // A machine's top folder: media mounted beside cider's own data folder.
+    struct Machine {
+        top: TempDir,
+        data: PathBuf,
+    }
+
+    impl Machine {
+        fn new() -> Self {
+            let top = TempDir::new().expect("tempdir");
+            for folder in ["media", "downloads", "data", "etc", "usr", "root", ".cache"] {
+                std::fs::create_dir(top.path().join(folder)).expect("mkdir");
+            }
+            std::fs::write(top.path().join("swapfile"), b"").expect("write a file");
+            std::os::unix::fs::symlink("/etc", top.path().join("linked")).expect("symlink");
+            let data = top.path().join("data");
+            Self { top, data }
+        }
+
+        fn folder(&self, name: &str) -> PathBuf {
+            self.top.path().join(name)
+        }
+    }
+
+    #[test]
+    fn with_no_saved_roots_the_picker_lists_the_top_folders_but_the_systems_and_ciders_own() {
+        let machine = Machine::new();
+
+        let listed = picker_roots(Vec::new(), machine.top.path(), &machine.data)
+            .expect("the top folder lists");
+
+        assert_eq!(
+            vec![machine.folder("downloads"), machine.folder("media")],
+            listed,
+            "no system folder, dot-folder, symlink, file or data folder is listed",
+        );
+    }
+
+    #[test]
+    fn ciders_data_folder_is_left_out_however_its_path_is_written() {
+        let machine = Machine::new();
+        let written = machine.folder("media").join("..").join("data");
+
+        let listed =
+            picker_roots(Vec::new(), machine.top.path(), &written).expect("the top folder lists");
+
+        assert!(
+            !listed.contains(&machine.data),
+            "the data folder is told by the folder it is, got {listed:?}",
+        );
+    }
+
+    #[test]
+    fn saved_roots_stay_the_only_ones() {
+        let machine = Machine::new();
+        let saved = vec![machine.folder("media").join("movies")];
+
+        let listed = picker_roots(saved.clone(), machine.top.path(), &machine.data)
+            .expect("saved roots need no reading");
+
+        assert_eq!(saved, listed);
+    }
+
+    #[tokio::test]
+    async fn with_no_saved_roots_a_system_path_and_the_data_folder_stay_forbidden() {
+        let TestStorage { storage, dir } = storage().await;
+        for path in ["/etc".to_owned(), dir.path().to_string_lossy().into_owned()] {
+            let params = BrowseParams {
+                path: Some(path.clone()),
+            };
+            let err = browse(State(storage.clone()), AppQuery::new(params))
+                .await
+                .expect_err("neither is a folder the picker lists");
+            assert!(matches!(err, CiderError::Forbidden), "{path}: got {err:?}");
+        }
     }
 
     #[test]

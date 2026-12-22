@@ -1958,7 +1958,7 @@
         "description": "The browse settings as the UI reads them.",
         "properties": {
           "roots": {
-            "description": "The absolute base directories the picker may traverse.",
+            "description": "The absolute base directories the picker may traverse; with none, the\ntop folders cider can see, without the system's and its own data folder.",
             "items": {
               "type": "string"
             },
@@ -13260,7 +13260,7 @@
         "operationId": "browse",
         "parameters": [
           {
-            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nconfigured browse roots themselves as the top-level entries.",
+            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nfolders the picker is confined to as the top-level entries: the saved\nbrowse roots, or with none saved the top folders cider can see but the\nsystem's and its own data folder.",
             "in": "query",
             "name": "path",
             "required": false,
