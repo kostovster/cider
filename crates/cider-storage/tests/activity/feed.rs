@@ -905,38 +905,6 @@ fn failures() -> ActivityFilter {
 }
 
 #[tokio::test]
-async fn every_failed_album_grab_the_totals_count_is_listed_under_failed() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let (album, _tracks) = seed_album(&storage, "Pink Floyd", "Animals", 2).await;
-    let target = GrabTarget {
-        kind: GrabTargetKind::Album,
-        id: album,
-    };
-    let id = grab(&storage, "Animals.FLAC", Some(target), 10).await;
-    storage
-        .grab_history()
-        .fail_by_id(id, "stalled: no download progress", 1_000)
-        .await
-        .expect("fail grab");
-
-    let totals = storage
-        .grab_history()
-        .outcomes_since(0)
-        .await
-        .expect("outcomes");
-    let failed = page_all(&storage, failures()).await;
-    assert_eq!(
-        1, totals.album.failed,
-        "the 30-day total counts the failed album grab"
-    );
-    assert_eq!(
-        usize::try_from(totals.album.failed).expect("count"),
-        failed.len(),
-        "History's Failed lists every failure the totals and Home's row count"
-    );
-}
-
-#[tokio::test]
 async fn a_failed_album_grab_that_wrote_track_failures_is_listed_once() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let (album, tracks) = seed_album(&storage, "Pink Floyd", "Animals", 2).await;

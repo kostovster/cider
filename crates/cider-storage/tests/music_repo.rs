@@ -7,10 +7,10 @@ use cider_core::{
 };
 use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
 use cider_storage::repo::{
-    AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistUpdate, ArtistWrite, DayOffset,
-    EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum, NewArtist,
-    NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack, RecordingFile,
-    ShelfTotals, SourceTrack, TrackUpdate,
+    ActivityFilter, ActivityKind, ActivityKinds, AlbumCounts, AlbumFill, AlbumTrackFacets,
+    AlbumUpdate, ArtistUpdate, ArtistWrite, DayOffset, EditionRewrite, EditionTrack, FileAdoption,
+    FolderOwnFile, KeptTrack, NewAlbum, NewArtist, NewMetadataProfile, NewTrack, NewTrackFile,
+    NewTrackHistory, PlannedTrack, RecordingFile, ShelfTotals, SourceTrack, TrackUpdate,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
 use cider_storage::{
@@ -6894,6 +6894,23 @@ async fn covered(storage: &Storage, grab_id: i64) -> Vec<(Option<i64>, String)> 
         .collect()
 }
 
+// When each failed grab ended, newest first.
+async fn failure_times(storage: &Storage) -> Vec<i64> {
+    let failures = ActivityFilter {
+        kinds: ActivityKinds::new(vec![ActivityKind::Failed]),
+        ..ActivityFilter::default()
+    };
+    storage
+        .activity()
+        .page(failures, None, 50)
+        .await
+        .expect("the failures read")
+        .items
+        .into_iter()
+        .map(|failure| failure.at)
+        .collect()
+}
+
 async fn grab_state(storage: &Storage, grab_id: i64) -> (GrabStatus, Option<String>) {
     storage
         .grab_history()
@@ -7113,18 +7130,12 @@ async fn a_track_delete_retires_the_open_item_grab_it_leaves_covering_no_track()
         (
             (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
             (GrabStatus::Grabbed, None),
-            1,
+            vec![5_000],
         ),
         (
             grab_state(&storage, item.id).await,
             grab_state(&storage, whole.id).await,
-            storage
-                .grab_history()
-                .outcomes_since(5_000)
-                .await
-                .expect("the outcomes read")
-                .album
-                .failed,
+            failure_times(&storage).await,
         ),
         "the item grab ends failed when its track is deleted, and the album grab stays open",
     );
@@ -7167,7 +7178,7 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
             true,
             (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
             (GrabStatus::Grabbed, None),
-            1,
+            vec![5_000],
             Vec::<BlocklistEntry>::new(),
             vec![TrackHistoryKind::Imported],
         ),
@@ -7175,13 +7186,7 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
             rewritten,
             grab_state(&storage, item.id).await,
             grab_state(&storage, whole.id).await,
-            storage
-                .grab_history()
-                .outcomes_since(5_000)
-                .await
-                .expect("the outcomes read")
-                .album
-                .failed,
+            failure_times(&storage).await,
             storage
                 .blocklist()
                 .list()
@@ -7352,7 +7357,7 @@ async fn an_album_merge_retires_the_removed_album_s_item_grab_with_no_blocklist_
 }
 
 #[tokio::test]
-async fn home_counts_an_item_grab_as_an_album_grab() {
+async fn a_failed_item_grab_counts_its_album_among_the_titles_that_got_nothing() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = listed_album(&storage).await;
     let item = grab_covering(
@@ -7363,39 +7368,24 @@ async fn home_counts_an_item_grab_as_an_album_grab() {
         &[album.paranoid],
     )
     .await;
-    let imported = grab_covering(
-        &storage,
-        album.id,
-        "rid-imported",
-        GrabStatus::Grabbed,
-        &[album.bonus],
-    )
-    .await;
     storage
         .grab_history()
         .fail_by_id(
             item.id,
             "the download holds no copy of the wanted track",
-            5_000,
+            // A day after the album's own import.
+            10 * DAY,
         )
         .await
         .expect("the item grab fails");
-    storage
-        .grab_history()
-        .mark_status(imported.id, GrabStatus::Imported, 5_000)
-        .await
-        .expect("the item grab imports");
-
-    let outcomes = storage
-        .grab_history()
-        .outcomes_since(5_000)
-        .await
-        .expect("the outcomes read");
 
     assert_eq!(
-        (1, 1),
-        (outcomes.album.failed, outcomes.album.imported),
-        "an item grab that ended counts among the album grabs Home and Downloads read",
+        1,
+        storage
+            .activity()
+            .titles_without_arrival_since(10 * DAY, UTC_DAYS)
+            .await
+            .expect("the count reads"),
     );
 }
 
