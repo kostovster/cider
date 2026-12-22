@@ -10,7 +10,8 @@ use sqlx::{Executor, Sqlite, SqliteConnection};
 use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::blocklist::{self, BlocklistKind};
 use super::convert::{
-    datetime_to_unix, i64_to_u64, str_to_quality_opt, u64_to_i64, unix_to_datetime, write_error,
+    datetime_to_unix, i64_to_u64, refuse_unrecorded_name, str_to_quality_opt, u64_to_i64,
+    unix_to_datetime, write_error,
 };
 use super::episode;
 use super::episode_history::{self, NewEpisodeHistory};
@@ -216,13 +217,8 @@ impl<'a> EpisodeFileRepo<'a> {
         for previous in import.superseded {
             if delete_superseded(&mut *tx, previous).await? {
                 removed_superseded_ids.insert(previous.id);
-            } else if previous.path == import.file.path {
-                // Its row went meanwhile, so the file at that name is not the
-                // episodes' to replace.
-                return Err(StorageError::AlreadyExists(format!(
-                    "an unrecorded file at {}",
-                    previous.path
-                )));
+            } else {
+                refuse_unrecorded_name(&previous.path, &import.file.path)?;
             }
         }
         let mut unlinked_every_file = true;

@@ -28,6 +28,21 @@ pub(super) fn is_unique_violation(err: &sqlx::Error) -> bool {
         .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
 }
 
+/// Refuse a file landing at `landed` when `replaced` is that very path: the
+/// replaced file's row went meanwhile, so its name is not the landing's to take.
+///
+/// # Errors
+/// [`StorageError::AlreadyExists`] naming the path.
+pub(super) fn refuse_unrecorded_name(replaced: &str, landed: &str) -> Result<(), StorageError> {
+    if replaced == landed {
+        Err(StorageError::AlreadyExists(format!(
+            "an unrecorded file at {replaced}"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
 /// Encode a `Timestamp` as the whole Unix seconds stored in a `*_at` column,
 /// a fraction truncated toward zero.
 pub(super) fn datetime_to_unix(value: Timestamp) -> i64 {
