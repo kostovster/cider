@@ -73,16 +73,16 @@ describe("Music lists", () => {
     const rows = screen.getAllByRole("link").map((link) => {
       const copy = htmlElement(link.cloneNode(true) as Element);
       copy.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
-      return [...copy.querySelectorAll("span > span.block, [data-visual-part]")].map(
+      return [...copy.querySelectorAll(".text-body-m, .text-small, [data-visual-part]")].map(
         (part) => part.textContent,
       );
     });
     expect(rows).toEqual([
-      ["The 2 Bears", "7 albums", "1 incomplete"],
-      ["20syl", "7 albums", "Complete"],
-      ["6th Borough Project", "2 albums · Not monitored", "Complete"],
-      ["Adam F", "2 albums · Not monitored", "1 of 2 complete"],
-      ["Alligatorz", "1 album", "Complete"],
+      ["The 2 Bears", "1 incomplete", "7 albums"],
+      ["20syl", "Complete", "7 albums"],
+      ["6th Borough Project", "Complete", "2 albums · Not monitored"],
+      ["Adam F", "1 of 2 complete", "2 albums · Not monitored"],
+      ["Alligatorz", "Complete", "1 album"],
       ["Zero 7", "No albums · Not monitored"],
     ]);
     expect(screen.getByText("1 incomplete")).toHaveClass("text-status-missing");
@@ -256,7 +256,7 @@ describe("Music lists artists only", () => {
     expect(
       within(list)
         .getAllByRole("link")
-        .map((link) => link.querySelector("span > span:last-child")?.textContent),
+        .map((link) => link.querySelector(".text-small")?.textContent),
     ).toEqual([
       "10 000 Hz Legend, Moon Safari and 1 more",
       "Futility, Here and Now",

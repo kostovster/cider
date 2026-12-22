@@ -3,6 +3,7 @@ import { formatCount } from "@/lib/format";
 import { compareForIndex } from "@/lib/letters";
 import { artistInitial, trackCountLabel } from "@/lib/musicMeta";
 import type { Lens } from "@/hooks/useLibraryList";
+import type { LinePart } from "@/components/blocks/list-row";
 import type { Thumb } from "@/components/primitives/artwork";
 
 export function artistThumb(artist: ArtistView): Thumb {
@@ -44,16 +45,17 @@ export function sortByMissing(artists: readonly ArtistView[]): ArtistView[] {
 
 /**
  * What an artist misses, in the order served: "2 Slow Stories · 2 tracks missing" for one
- * album, else the first two named and the rest counted; `null` with nothing missing.
+ * album, else the first two named and the rest counted; empty with nothing missing. Only the
+ * album names may be cut.
  */
-export function missingLine({ missing_albums: missing }: ArtistView): string | null {
+export function missingLine({ missing_albums: missing }: ArtistView): LinePart[] {
   const [first, second, ...rest] = missing;
   if (first === undefined) {
-    return null;
+    return [];
   }
   if (second === undefined) {
-    return `${first.title} · ${trackCountLabel(first.missing_tracks)} missing`;
+    return [{ cut: first.title }, `${trackCountLabel(first.missing_tracks)} missing`];
   }
-  const named = `${first.title}, ${second.title}`;
-  return rest.length === 0 ? named : `${named} and ${formatCount(rest.length)} more`;
+  const cut = `${first.title}, ${second.title}`;
+  return [rest.length === 0 ? { cut } : { cut, end: `and ${formatCount(rest.length)} more` }];
 }

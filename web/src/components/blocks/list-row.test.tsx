@@ -7,7 +7,7 @@ import { Search } from "lucide-react";
 import { libraryChip } from "@/lib/status";
 import type { ComponentProps } from "react";
 
-import { ListRow, RowThumb } from "@/components/blocks/list-row";
+import { ListRow, RowLine, RowThumb } from "@/components/blocks/list-row";
 
 function renderRow(props: Partial<ComponentProps<typeof ListRow>> = {}) {
   return render(
@@ -17,7 +17,7 @@ function renderRow(props: Partial<ComponentProps<typeof ListRow>> = {}) {
           to="/admin/albums/7"
           thumb={{ shape: "cover", src: null, alt: "", fallback: "disc" }}
           title="Space Is the Place"
-          meta="1973 · Nothing found 10 Nov"
+          line={[{ cut: "1973 · Nothing found 10 Nov" }]}
           {...props}
         />
       </ul>
@@ -34,6 +34,19 @@ describe("ListRow", () => {
     expect(within(link).getByText("Space Is the Place")).toBeInTheDocument();
     expect(within(link).getByText("1973 · Nothing found 10 Nov")).toBeInTheDocument();
     expect(within(link).getByText("Complete")).toBeInTheDocument();
+  });
+
+  it("stands the status on the title's line, the line under it across the full width", () => {
+    renderRow({ status: libraryChip("available", { word: "17 of 18 complete" }) });
+
+    const title = screen.getByText("Space Is the Place");
+    const chip = screen.getByText("17 of 18 complete");
+    expect(title).toHaveClass("truncate");
+    expect(chip).toHaveClass("shrink-0");
+    expect(chip.parentElement).toBe(title.parentElement);
+    expect(title.parentElement?.nextElementSibling).toHaveTextContent(
+      /^1973 · Nothing found 10 Nov$/,
+    );
   });
 
   it("puts its action beside the link, never inside it, as a 44 px button", async () => {
@@ -76,6 +89,49 @@ describe("ListRow", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("The search failed.");
     expect(screen.getByRole("link")).not.toContainElement(alert);
+  });
+});
+
+describe("RowLine", () => {
+  const line = (parts: ComponentProps<typeof RowLine>["parts"]) =>
+    render(<RowLine parts={parts} />).container;
+
+  it("joins its parts with dots, leaving out the ones with nothing to say", () => {
+    const parts = [
+      { cut: "" },
+      null,
+      libraryChip("missing", { word: "3 missing" }),
+      "Not monitored",
+    ];
+
+    expect(line(parts)).toHaveTextContent(/^3 missing · Not monitored$/);
+    expect(screen.getByText("3 missing")).toHaveClass("text-status-missing");
+  });
+
+  it("draws nothing with nothing to say", () => {
+    expect(line([null, { cut: "" }])).toBeEmptyDOMElement();
+  });
+
+  it("cuts only the words it is given to cut, never a count or what stands beside it", () => {
+    const row = line([
+      { cut: "S2E9 · Thu 24 Dec" },
+      libraryChip("missing", { word: "3 missing" }),
+      "Not monitored",
+    ]).firstElementChild;
+
+    const cut = [...(row?.children ?? [])].filter((part) => part.matches(".truncate"));
+    const kept = [...(row?.children ?? [])].filter((part) => part.matches(".shrink-0"));
+    expect(cut.map((part) => part.textContent)).toEqual(["S2E9 · Thu 24 Dec"]);
+    expect(kept.map((part) => part.textContent).join("")).toBe(" · 3 missing · Not monitored");
+    expect(cut.length + kept.length).toBe(row?.children.length);
+  });
+
+  it("keeps the end of the words it cuts", () => {
+    const row = line([{ cut: "Here and Now, Futility", end: "and 26 more" }]);
+
+    expect(row).toHaveTextContent(/^Here and Now, Futility and 26 more$/);
+    expect(screen.getByText("Here and Now, Futility")).toHaveClass("truncate");
+    expect(screen.getByText("and 26 more")).toHaveClass("shrink-0");
   });
 });
 

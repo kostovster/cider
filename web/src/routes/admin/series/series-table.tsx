@@ -3,13 +3,13 @@ import { ChevronDown } from "lucide-react";
 
 import type { SeriesView } from "@/lib/api";
 import { dotJoin, formatCount } from "@/lib/format";
-import { libraryChip, seriesChip } from "@/lib/status";
+import { libraryChip, notMonitored, seriesChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { HEAD_CELL, ROW_LINK, TABLE_CELL } from "@/components/blocks/library-list";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
-import { ListRow, RowThumb } from "@/components/blocks/list-row";
+import { ListRow, RowLine, RowThumb, type LinePart } from "@/components/blocks/list-row";
 import { StatusChip } from "@/components/primitives/status-chip";
 import {
   Table,
@@ -28,24 +28,13 @@ import {
   type SeriesSort,
 } from "@/routes/admin/series/series-list";
 
-function SeriesLine({ series, lead }: { series: SeriesView; lead: string }) {
+function seriesLine(series: SeriesView, lead: string): (LinePart | null)[] {
   const missing = series.missing_episodes;
-  return (
-    <>
-      {lead}
-      {missing > 0 ? (
-        <>
-          {" · "}
-          <StatusChip
-            status={libraryChip("missing", { word: `${formatCount(missing)} missing` })}
-            variant="word"
-            className="inline"
-          />
-        </>
-      ) : null}
-      {series.monitored ? null : " · Not monitored"}
-    </>
-  );
+  return [
+    { cut: lead },
+    missing > 0 ? libraryChip("missing", { word: `${formatCount(missing)} missing` }) : null,
+    notMonitored(series),
+  ];
 }
 
 function SeriesRow({
@@ -66,12 +55,9 @@ function SeriesRow({
             <Link to={titlePath("series", series.id)} className={cn(ROW_LINK, "block")}>
               {series.title}
             </Link>
-            <span className="block truncate text-small text-muted-foreground">
-              <SeriesLine
-                series={series}
-                lead={dotJoin([series.network || null, seasonsLabel(series)])}
-              />
-            </span>
+            <RowLine
+              parts={seriesLine(series, dotJoin([series.network || null, seasonsLabel(series)]))}
+            />
           </span>
         </span>
       </TableCell>
@@ -170,7 +156,7 @@ export function SeriesList({
           to={titlePath("series", row.id)}
           thumb={seriesThumb(row)}
           title={row.title}
-          meta={<SeriesLine series={row} lead={phoneLead(row, now)} />}
+          line={seriesLine(row, phoneLead(row, now))}
           status={seriesChip(row, { progress: progress.get(row.id) ?? null })}
         />
       ))}

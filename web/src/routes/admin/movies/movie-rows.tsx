@@ -1,9 +1,10 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ChevronDown, Search } from "lucide-react";
 
 import type { MovieView } from "@/lib/api";
 import {
+  dotJoin,
   formatBytes,
   formatCount,
   formatDayMonth,
@@ -12,13 +13,13 @@ import {
 } from "@/lib/format";
 import { outcomeAt, qualityTierLabel, releaseDayLine, releaseLine } from "@/lib/movieMeta";
 import { searchResultWord } from "@/lib/musicMeta";
-import { libraryChip, releaseDayChip } from "@/lib/status";
+import { libraryChip, notMonitored, releaseDayChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn, unreachable } from "@/lib/utils";
 import { XL_UP, type Layout } from "@/hooks/useLayout";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
-import { ListRow, RowThumb } from "@/components/blocks/list-row";
+import { ListRow, RowLine, RowThumb } from "@/components/blocks/list-row";
 import { GROUP_CELL, HEAD_CELL, ROW_LINK, TABLE_CELL } from "@/components/blocks/library-list";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import type { Thumb } from "@/components/primitives/artwork";
@@ -67,14 +68,8 @@ function fileLine(movie: MovieView, progress: number | undefined): string {
   }
 }
 
-function yearLine(movie: MovieView, ...rest: ReactNode[]): ReactNode {
-  const parts = [movie.year ?? null, ...rest].filter((part) => part !== null && part !== "");
-  return parts.map((part, i) => (
-    <Fragment key={i}>
-      {i === 0 ? null : " · "}
-      {part}
-    </Fragment>
-  ));
+function yearOf(movie: MovieView): string | null {
+  return movie.year ? String(movie.year) : null;
 }
 
 function TitleCell({ movie }: { movie: MovieView }) {
@@ -86,9 +81,7 @@ function TitleCell({ movie }: { movie: MovieView }) {
           <Link to={titlePath("movie", movie.id)} className={cn(ROW_LINK, "block")}>
             {movie.title}
           </Link>
-          <span className="block truncate text-small text-muted-foreground">
-            {yearLine(movie, movie.monitored ? null : "Not monitored")}
-          </span>
+          <RowLine parts={[yearOf(movie), notMonitored(movie)]} />
         </span>
       </span>
     </TableCell>
@@ -256,11 +249,7 @@ function MissingRow({ movie }: { movie: MovieView }) {
       to={titlePath("movie", movie.id)}
       thumb={movieThumb(movie)}
       title={movie.title}
-      meta={yearLine(
-        movie,
-        <StatusChip key="state" status={libraryChip("missing")} variant="word" />,
-        nextSearch(movie),
-      )}
+      line={[yearOf(movie), libraryChip("missing"), { cut: nextSearch(movie) }]}
       action={{
         label: "Search",
         icon: Search,
@@ -287,7 +276,7 @@ function PhoneRow({ movie, progress }: { movie: MovieView; progress: number | un
       to={titlePath("movie", movie.id)}
       thumb={movieThumb(movie)}
       title={movie.title}
-      meta={yearLine(movie, detail, movie.monitored ? null : "Not monitored")}
+      line={[{ cut: dotJoin([yearOf(movie), detail]) }, notMonitored(movie)]}
       status={
         gate ? releaseDayChip(gate) : libraryChip(movie.state, { progress: progress ?? null })
       }

@@ -191,7 +191,7 @@ describe("Movies list", () => {
     expect(horse).toHaveTextContent("2026 · Digital release");
     expect(within(horse).getByText(opensOn("Wild Horse Nine"))).toHaveClass("text-status-upcoming");
     const primetime = within(notOut).getByRole("link", { name: /Primetime/ });
-    expect(primetime).toHaveTextContent(`2026 · In cinemas${opensOn("Primetime")}`);
+    expect(primetime).toHaveTextContent(`Primetime${opensOn("Primetime")}2026 · In cinemas`);
     const backrooms = within(notOut).getByRole("link", { name: /Backrooms/ });
     expect(within(backrooms).getByText("No date")).toHaveClass("text-muted-foreground");
   });

@@ -3,15 +3,15 @@ import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
 
 import type { ArtistView } from "@/lib/api";
-import { dotJoin, formatCount } from "@/lib/format";
+import { formatCount } from "@/lib/format";
 import { groupByLetter, type IndexLetter } from "@/lib/letters";
 import { albumCountLabel } from "@/lib/musicMeta";
-import { artistChip, type ChipStatus } from "@/lib/status";
+import { artistChip, notMonitored, type ChipStatus } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { LetterSections } from "@/components/blocks/az-index";
-import { ListRow, RowThumb } from "@/components/blocks/list-row";
+import { ListRow, RowLine, RowThumb, type LinePart } from "@/components/blocks/list-row";
 import { StatusChip } from "@/components/primitives/status-chip";
 import {
   Table,
@@ -26,7 +26,6 @@ import { HEAD_CELL, ROW_LINK, TABLE_CELL } from "@/components/blocks/library-lis
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { artistThumb, missingLine } from "@/routes/admin/music/music-list";
 
-const NOT_MONITORED = "Not monitored";
 const COLUMN_COUNT = 3;
 
 // A `null` letter is one run of rows in the given order, with no letter row.
@@ -39,7 +38,7 @@ function ArtistRow({
 }: {
   artist: ArtistView;
   chip: ChipStatus | null;
-  line: string | null;
+  line: readonly (LinePart | null)[];
 }) {
   return (
     <TableRow className="relative">
@@ -50,9 +49,7 @@ function ArtistRow({
             <Link to={titlePath("artist", artist.id)} className={cn(ROW_LINK, "block")}>
               {artist.name}
             </Link>
-            {line === null ? null : (
-              <span className="block truncate text-small text-muted-foreground">{line}</span>
-            )}
+            <RowLine parts={line} />
           </span>
         </span>
       </TableCell>
@@ -79,7 +76,7 @@ function ArtistTable({
 }: {
   groups: Groups;
   chip: (artist: ArtistView) => ChipStatus | null;
-  line: (artist: ArtistView) => string | null;
+  line: (artist: ArtistView) => readonly (LinePart | null)[];
 }) {
   return (
     <div className={CARD_SURFACE}>
@@ -141,7 +138,7 @@ export function ArtistList({
       <ArtistTable
         groups={missingLens ? [{ letter: null, items: artists }] : byLetter()}
         chip={chip}
-        line={missingLens ? missingLine : (artist) => (artist.monitored ? null : NOT_MONITORED)}
+        line={missingLens ? missingLine : (artist) => [notMonitored(artist)]}
       />
     );
   }
@@ -154,13 +151,10 @@ export function ArtistList({
         to={titlePath("artist", artist.id)}
         thumb={artistThumb(artist)}
         title={artist.name}
-        meta={
+        line={
           missingLens
             ? missingLine(artist)
-            : dotJoin([
-                held === 0 ? "No albums" : albumCountLabel(held),
-                artist.monitored ? null : NOT_MONITORED,
-              ])
+            : [held === 0 ? "No albums" : albumCountLabel(held), notMonitored(artist)]
         }
         {...(status ? { status } : {})}
       />

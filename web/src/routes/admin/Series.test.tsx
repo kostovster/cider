@@ -106,13 +106,14 @@ describe("Series list", () => {
     renderSeries();
 
     const mobland = await screen.findByRole("link", { name: /MobLand/ });
-    expect(mobland).toHaveTextContent(/S2E9 · \w{3} \d{1,2} \w{3} · 3 missing4 of 20 episodes$/);
+    expect(mobland).toHaveTextContent(/S2E9 · \w{3} \d{1,2} \w{3} · 3 missing$/);
+    expect(mobland).toHaveTextContent(/^MobLand4 of 20 episodes/);
     expect(within(mobland).getByText("3 missing")).toHaveClass("text-status-missing");
     expect(screen.getByRole("link", { name: /Ahsoka/ })).toHaveTextContent(
-      /Disney\+ · 3 missing8 of 16 episodes$/,
+      /^Ahsoka8 of 16 episodesDisney\+ · 3 missing$/,
     );
     expect(screen.getByRole("link", { name: /Nameless/ })).toHaveTextContent(
-      /1 seasonNo episodes yet$/,
+      /^NamelessNo episodes yet1 season$/,
     );
   });
 
@@ -128,7 +129,7 @@ describe("Series list", () => {
 
       const title = await screen.findByText("Breaking Bad");
       const row = title.closest(layout === "phone" ? "a" : "tr") ?? document.body;
-      expect(within(row).getByText(line)).toBeInTheDocument();
+      expect(title.closest(layout === "phone" ? "a" : "td")).toHaveTextContent(line);
       expect(within(row).getByText("Complete")).toHaveClass("text-status-available");
     },
   );

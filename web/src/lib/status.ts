@@ -98,6 +98,13 @@ export function isMissing(item: { state: LibraryState; monitored: boolean }): bo
   return item.monitored && item.state === "missing";
 }
 
+const NOT_MONITORED = "Not monitored";
+
+/** What a list's small line says of a title that is not monitored, else `null`. */
+export function notMonitored({ monitored }: { monitored: boolean }): string | null {
+  return monitored ? null : NOT_MONITORED;
+}
+
 const COMPLETE = { word: "Complete" } as const;
 
 /**
@@ -228,7 +235,7 @@ export function episodeChip(
   episode: Pick<EpisodeView, "state" | "monitored" | "has_file">,
 ): ChipStatus {
   return !episode.has_file && !episode.monitored
-    ? chip("off", "Not monitored")
+    ? chip("off", NOT_MONITORED)
     : libraryChip(episode.state);
 }
 
