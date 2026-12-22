@@ -214,6 +214,16 @@
   --status-upcoming-soft: color-mix(in srgb, var(--status-upcoming-dot) 15%, transparent);
 }
 
+/* sonner's own light text is under AA on its tinted notices, so light notices take the
+ * status text. sonner adds its stylesheet after this one: the `:root` in front makes
+ * this rule win. */
+:root [data-sonner-toaster][data-theme="light"] {
+  --success-text: var(--status-available);
+  --error-text: var(--status-failed);
+  --warning-text: var(--status-missing);
+  --info-text: var(--status-upcoming);
+}
+
 /* Surface-ramp sRGB fallbacks. An engine that cannot parse oklch() drops
  * `background-color: var(--card)` at computed-value time (custom properties
  * are never parse-validated, so a same-property hex double declaration would
