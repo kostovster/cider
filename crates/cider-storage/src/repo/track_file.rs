@@ -580,8 +580,8 @@ impl<'a> TrackFileRepo<'a> {
     /// write what `asked` names, all of it or nothing. Another copy monitors
     /// the track's album.
     ///
-    /// Returns `false`, having written nothing, when no row matches all four:
-    /// it went, was replaced (ids are reused) or was re-linked since it was read.
+    /// Returns `false`, having written nothing, when no row matches all four;
+    /// an id alone does not name a file, since ids are reused.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure, or
