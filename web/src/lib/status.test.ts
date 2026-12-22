@@ -270,6 +270,16 @@ describe("seriesChip", () => {
       { tone: "available", word: "Complete" },
     ],
     [
+      "held whole, missing a special",
+      series({ state: "missing", downloaded_episodes: 39 }),
+      { tone: "available", word: "Complete" },
+    ],
+    [
+      "that lists only a special, missing",
+      series({ state: "missing", downloaded_episodes: 0, total_episodes: 0 }),
+      { tone: "off", word: "No episodes yet" },
+    ],
+    [
       "missing an episode",
       series({ state: "missing" }),
       { tone: "missing", word: "1 of 39 episodes" },

@@ -209,17 +209,18 @@ export function seriesChip(
   series: Pick<SeriesView, "state" | "monitored" | "downloaded_episodes" | "total_episodes">,
   { progress }: { progress: number | null },
 ): ChipStatus {
-  const holdsNone = series.downloaded_episodes === 0;
+  const { downloaded_episodes: held, total_episodes: total } = series;
   if (series.state === "downloading") {
     return libraryChip("downloading", { progress });
   }
-  if (holdsNone && series.total_episodes > 0 && series.monitored && series.state === "upcoming") {
+  if (held === 0 && total > 0 && series.monitored && series.state === "upcoming") {
     return libraryChip("upcoming");
   }
-  if (isMissing(series)) {
+  // A missing special leaves the held count whole, so it is no amber "Complete".
+  if (held < total && isMissing(series)) {
     return chip("missing", seriesHolding(series));
   }
-  return chip(holdsNone ? "off" : "available", seriesHolding(series));
+  return chip(held === 0 ? "off" : "available", seriesHolding(series));
 }
 
 /** The chip of an episode's file: Not monitored for an unmonitored episode with no file, else its served state. */
