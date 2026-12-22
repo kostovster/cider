@@ -167,8 +167,8 @@ function MovieHeader({
   const { items } = useQueueContext();
   const progress = downloadProgressByMovie(items ?? []).get(movie.id);
   const history = useMovieHistory(movie.id);
-  const fileWentAt = history.data?.find((row) => row.event === "deleted")?.created_at ?? null;
-  const state = movieSentence({ movie, acquisition, progress, fileWentAt });
+  const lostFile = history.data?.some((row) => row.event === "deleted") ?? false;
+  const state = movieSentence({ movie, acquisition, progress, lostFile });
   const gate = movie.release_gate;
   const cadenceSecs = facts.settings.data?.rss_min_recheck_secs;
   return (

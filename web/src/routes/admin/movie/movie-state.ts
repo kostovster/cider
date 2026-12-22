@@ -4,8 +4,8 @@ import type {
   MovieView,
   SearchResultView,
 } from "@/lib/api";
-import { dotJoin, formatDayMonth, formatNearTime, wholePercent } from "@/lib/format";
-import { outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
+import { dotJoin, formatDayMonth, formatNearTime, upperFirst, wholePercent } from "@/lib/format";
+import { nextSearchWords, outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
 import { searchResultSentence } from "@/lib/musicMeta";
 import { BEST_QUALITY, inCinemasSince, notMonitored } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
@@ -40,16 +40,12 @@ function lastSearched(movie: MovieView): string | null {
     : (movie.last_search_at ?? null);
 }
 
-// A search that ended in a grab, or that ran while the movie still held its file, says
-// nothing of the search for the copy it lacks now.
-function missingSentence(movie: MovieView, fileWentAt: string | null): string {
-  const searched = lastSearched(movie);
-  const heldThen =
-    fileWentAt !== null && (searched === null || Date.parse(searched) < Date.parse(fileWentAt));
-  if (heldThen || movie.last_outcome?.result.reason === "grabbed") {
-    return "Looking for another copy";
+// The server forgets how the last search ended when the movie's file goes.
+function missingSentence(movie: MovieView, lostFile: boolean): string {
+  if (movie.last_outcome) {
+    return outcomeSentence(movie.last_outcome.result);
   }
-  return movie.last_outcome ? outcomeSentence(movie.last_outcome.result) : "Not searched yet";
+  return lostFile ? "Looking for another copy" : "Not searched yet";
 }
 
 function searchedAt(rfc3339: string, nowMs: number): string {
@@ -62,11 +58,9 @@ function searchLine(movie: MovieView, nowMs: number): string | null {
   const searched = lastSearched(movie);
   const line = dotJoin([
     searched ? `Searched ${searchedAt(searched, nowMs)}` : null,
-    movie.next_search_at
-      ? `${searched ? "next" : "Next"} search ${formatNearTime(movie.next_search_at, nowMs)}`
-      : null,
+    movie.next_search_at ? nextSearchWords(movie.next_search_at, { nowMs }) : null,
   ]);
-  return line || null;
+  return line ? upperFirst(line) : null;
 }
 
 function heldBy(gates: readonly AcquisitionGate[], nowMs: number): MovieSentence | null {
@@ -90,27 +84,27 @@ function betterCopyLine(movie: MovieView, progress: number | undefined, nowMs: n
   }
   return dotJoin([
     "Looking for a better copy",
-    movie.next_search_at ? `next search ${formatNearTime(movie.next_search_at, nowMs)}` : null,
+    movie.next_search_at ? nextSearchWords(movie.next_search_at, { nowMs }) : null,
   ]);
 }
 
 /**
  * The movie's sentence from what is served: its state, the release it waits for, how its
  * last search ended and when the next runs, the better copy it is sought for, or what its
- * acquisition read says holds it; `progress` (0–1) is its running download's, `fileWentAt`
- * when its last file was deleted.
+ * acquisition read says holds it; `progress` (0–1) is its running download's, `lostFile`
+ * whether it held a file before.
  */
 export function movieSentence({
   movie,
   acquisition,
   progress,
-  fileWentAt = null,
+  lostFile = false,
   nowMs = Date.now(),
 }: {
   movie: MovieView;
   acquisition: AcquisitionStatusView | undefined;
   progress: number | undefined;
-  fileWentAt?: string | null;
+  lostFile?: boolean;
   nowMs?: number;
 }): MovieSentence {
   const unwatched = movie.best_quality_reached ? BEST_QUALITY : notMonitored(movie);
@@ -146,7 +140,7 @@ export function movieSentence({
         return held;
       }
       return {
-        sentence: inCinemas ?? missingSentence(movie, fileWentAt),
+        sentence: inCinemas ?? missingSentence(movie, lostFile),
         detail: searchLine(movie, nowMs),
       };
     }

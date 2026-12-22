@@ -145,66 +145,88 @@ describe("a movie only in cinemas", () => {
 
 describe("a missing movie that held a file", () => {
   const nowMs = new Date(2026, 11, 22, 11, 0).getTime();
+  // What its delete leaves: the loop's last search, and no word on how it ended.
   const lost = makeMovie({
     state: "missing",
     last_search_at: new Date(2026, 11, 18, 10, 12).toISOString(),
-    last_outcome: {
-      since: new Date(2026, 11, 18, 10, 12).toISOString(),
-      season_pack: false,
-      result: { reason: "no_results" },
-    },
+    last_outcome: null,
     next_search_at: new Date(2026, 11, 22, 14, 12).toISOString(),
     search_tier: "regular",
   });
-  const sentenceOf = (movie: MovieView, fileWentAt: string | null) =>
+  const sentenceOf = (movie: MovieView, lostFile = true) =>
     movieSentence({
       movie,
       acquisition: makeAcquisitionStatus(),
       progress: undefined,
-      fileWentAt,
+      lostFile,
       nowMs,
     });
-  const looking = {
-    sentence: "Looking for another copy",
-    detail: "Searched on 18 Dec · next search 14:12",
-  };
 
-  it("reads its last search's grab as a copy it no longer has", () => {
-    const grabbed: MovieView = {
-      ...lost,
-      last_outcome: {
-        since: new Date(2026, 11, 18, 10, 12).toISOString(),
-        season_pack: false,
-        result: { reason: "grabbed", candidates: 1, release_title: "Dune.2021.2160p.WEB-DL" },
-      },
-    };
-    expect(sentenceOf(grabbed, null)).toEqual(looking);
-  });
-
-  it("does not blame a search made while it still had the file", () => {
-    expect(sentenceOf(lost, new Date(2026, 11, 22, 10, 58).toISOString())).toEqual(looking);
-  });
-
-  it("says how the search since the delete ended", () => {
-    expect(sentenceOf(lost, new Date(2026, 11, 18, 10, 12).toISOString())).toEqual({
-      ...looking,
-      sentence: "Nothing found",
+  it("is looked for until a search of it has ended", () => {
+    expect(sentenceOf(lost)).toEqual({
+      sentence: "Looking for another copy",
+      detail: "Searched on 18 Dec · next search 14:12",
+    });
+    expect(sentenceOf({ ...lost, last_search_at: null })).toEqual({
+      sentence: "Looking for another copy",
+      detail: "Next search 14:12",
     });
   });
 
-  it("is looked for before any search of it is known", () => {
-    expect(
-      sentenceOf(
-        { ...lost, last_search_at: null, last_outcome: null },
-        new Date(2026, 11, 22, 10, 58).toISOString(),
-      ),
-    ).toEqual({ sentence: "Looking for another copy", detail: "Next search 14:12" });
+  it("says how that search ended, though the loop last searched before the delete", () => {
+    const ended: MovieView = {
+      ...lost,
+      last_outcome: {
+        since: new Date(2026, 11, 22, 10, 59).toISOString(),
+        season_pack: false,
+        result: { reason: "no_results" },
+      },
+    };
+    expect(sentenceOf(ended)).toEqual({
+      sentence: "Nothing found",
+      detail: "Searched today at 10:59 · next search 14:12",
+    });
   });
 
-  it("says no such thing while it is not monitored", () => {
+  it("says no such thing of a movie that never held one, or is not monitored", () => {
+    expect(sentenceOf({ ...lost, last_search_at: null }, false).sentence).toBe("Not searched yet");
+    expect(sentenceOf({ ...lost, monitored: false })).toEqual({
+      sentence: "No file",
+      detail: "Not monitored",
+    });
+  });
+});
+
+describe("a next search whose time has passed", () => {
+  const nowMs = new Date(2026, 11, 22, 19, 1).getTime();
+  const passed = new Date(2026, 11, 18, 15, 0).toISOString();
+  const detailOf = (movie: MovieView) =>
+    movieSentence({ movie, acquisition: makeAcquisitionStatus(), progress: undefined, nowMs })
+      .detail;
+
+  it("comes soon, never on a day gone by", () => {
+    const missing = makeMovie({
+      state: "missing",
+      last_search_at: null,
+      last_outcome: null,
+      next_search_at: passed,
+      search_tier: "regular",
+    });
+    expect(detailOf(missing)).toBe("Next search soon");
     expect(
-      sentenceOf({ ...lost, monitored: false }, new Date(2026, 11, 22, 10, 58).toISOString()),
-    ).toEqual({ sentence: "No file", detail: "Not monitored" });
+      detailOf({ ...missing, last_search_at: new Date(2026, 11, 22, 19, 0).toISOString() }),
+    ).toBe("Searched today at 19:00 · next search soon");
+  });
+
+  it("comes soon for a better copy too", () => {
+    const held = makeMovie({
+      state: "available",
+      quality: "WebDl1080p",
+      seeks_better_copy: true,
+      next_search_at: passed,
+      search_tier: "daily",
+    });
+    expect(detailOf(held)).toBe("Looking for a better copy · next search soon");
   });
 });
 

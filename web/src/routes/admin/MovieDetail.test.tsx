@@ -102,6 +102,8 @@ const HELD = {
 
 describe("MovieDetail header", () => {
   it("names the movie, its year, genre and profile, and says both releases found are blocklisted", async () => {
+    // Between the movie's search at 10:12 and its next at 14:12.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW).setHours(11, 0) });
     stubDesktop();
     serveMovie();
     renderMovie();
@@ -778,11 +780,7 @@ describe("MovieDetail sections", () => {
             state: "missing",
             quality: null,
             last_imported_at: null,
-            last_outcome: {
-              since: "2026-10-09T11:00:00Z",
-              season_pack: false,
-              result: { reason: "no_results" },
-            },
+            last_outcome: null,
           },
           acquisition: makeAcquisitionStatus(),
           history: [

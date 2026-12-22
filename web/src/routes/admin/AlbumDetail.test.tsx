@@ -14,6 +14,7 @@ import type {
   SetAlbumMonitoredRequest,
   TrackView,
 } from "@/lib/api";
+import { formatDayMonth } from "@/lib/format";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
@@ -26,7 +27,7 @@ import {
   makeSearchMissingView as tally,
   makeTrackView,
 } from "@/test/fixtures";
-import { cellTexts, renderMusicInShell, stubDesktop, stubWidth } from "@/test/music";
+import { cellTexts, htmlElement, renderMusicInShell, stubDesktop, stubWidth } from "@/test/music";
 import { Where } from "@/test/where";
 import { AlbumDetail } from "@/routes/admin/AlbumDetail";
 
@@ -593,6 +594,26 @@ describe("AlbumDetail history", () => {
 });
 
 describe("AlbumDetail last search", () => {
+  it("dates a search made by hand by its own end, not by the loop's last search", async () => {
+    const loopSearched = new Date(NOW.getTime() - 4 * 86_400_000).toISOString();
+    serveAlbum({
+      acquisition: {
+        ...MOCKUP.acquisition,
+        last_search_at: loopSearched,
+        last_outcome: {
+          since: new Date(NOW.getTime() - 3_600_000).toISOString(),
+          season_pack: false,
+          result: { reason: "no_results" },
+        },
+      },
+    });
+    renderAlbum();
+
+    await loaded();
+    const line = htmlElement((await screen.findByText("Searched · nothing found")).closest("li"));
+    expect(line).not.toHaveTextContent(formatDayMonth(loopSearched));
+  });
+
   it.each([
     ["desktop", 1440],
     ["phone", 390],
