@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use cider_common::redact::redact_url_for_display;
 use cider_common::settings_validation::{EgressPolicy, INDEXER_URL_LABEL};
 use cider_core::{Health, IndexerTimeout, TrackerKind};
-use cider_download::{CategoryWrites, DownloadError, build as build_download};
+use cider_download::{CategoryWrites, build as build_download};
 use cider_http::cache::CacheStatus;
 use cider_indexers::{Indexer, IndexerError, SearchRequest, build as build_tracker};
 use cider_storage::{
@@ -25,14 +25,12 @@ use crate::AdapterCache;
 use crate::orchestrator::{FailureKind, SearchContext, fanout_deadline};
 use crate::service;
 
-/// The outcome of a live `/test` probe, in a shape the REST layer renders
-/// directly without leaking adapter-internal error types.
+/// An indexer probe's health verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeOutcome {
-    /// The client was reachable and authenticated.
+    /// The indexer passed.
     Healthy,
-    /// The client was built but the probe failed (unreachable, auth, …).
-    /// Carries a human-readable reason for the operator surface.
+    /// It failed (unreachable, auth, …). Carries the reason for the operator.
     Unhealthy(String),
 }
 
@@ -327,66 +325,101 @@ fn probe_budget(
     fanout_deadline(timeout, context)
 }
 
+/// What probing a download client found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientProbe {
+    /// It passed.
+    Answers,
+    /// It failed, and cider cannot read its queue.
+    NoAnswer {
+        /// Why it failed, for the operator.
+        reason: String,
+    },
+    /// It failed, though cider reads its queue.
+    Faulty {
+        /// Why it failed, for the operator.
+        reason: String,
+    },
+}
+
+impl ClientProbe {
+    #[must_use]
+    pub const fn health(&self) -> Health {
+        match self {
+            Self::Answers => Health::Healthy,
+            Self::NoAnswer { .. } | Self::Faulty { .. } => Health::Unhealthy,
+        }
+    }
+
+    /// Why it failed, or `None` when it passed.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Answers => None,
+            Self::NoAnswer { reason } | Self::Faulty { reason } => Some(reason),
+        }
+    }
+
+    fn no_answer<T>(reason: &T) -> Self
+    where
+        T: Display + ?Sized,
+    {
+        Self::NoAnswer {
+            reason: redacted_reason(reason),
+        }
+    }
+}
+
 /// Probe the download client a stored record describes, built afresh, never cached.
 ///
-/// A URL `policy` refuses is [`ProbeOutcome::Unhealthy`] in the guard's words
+/// A URL `policy` refuses is [`ClientProbe::NoAnswer`] in the guard's words
 /// and never dialled.
 pub async fn probe_download_client(
-    record: &DownloadClientRecord,
-    policy: EgressPolicy,
-    writes: CategoryWrites,
-) -> ProbeOutcome {
-    match probe_client(record, policy, writes).await {
-        ClientProbe::Probed(outcome) => outcome,
-        ClientProbe::Offline(reason) => unhealthy(&reason),
-    }
-}
-
-/// Whether the download client a stored record describes answers its probe,
-/// built afresh and writing nothing. A client off the network it downloads
-/// from answers: it still serves its queue.
-///
-/// # Errors
-/// Returns the probe's reason when the client fails it.
-pub async fn download_client_answers(
-    record: &DownloadClientRecord,
-    policy: EgressPolicy,
-) -> Result<(), String> {
-    match probe_client(record, policy, CategoryWrites::Never).await {
-        ClientProbe::Probed(ProbeOutcome::Healthy) | ClientProbe::Offline(_) => Ok(()),
-        ClientProbe::Probed(ProbeOutcome::Unhealthy(reason)) => Err(reason),
-    }
-}
-
-enum ClientProbe {
-    Probed(ProbeOutcome),
-    Offline(String),
-}
-
-async fn probe_client(
     record: &DownloadClientRecord,
     policy: EgressPolicy,
     writes: CategoryWrites,
 ) -> ClientProbe {
     let mut config = match service::download_client_config(record, &policy) {
         Ok(config) => config,
-        Err(err) => return ClientProbe::Probed(unhealthy(&err)),
+        Err(err) => return ClientProbe::no_answer(&err),
     };
     config.category_writes = writes;
     let client = match build_download(record.kind, config) {
         Ok(client) => client,
-        Err(err) => return ClientProbe::Probed(unhealthy(&err)),
+        Err(err) => return ClientProbe::no_answer(&err),
     };
-    match within_budget(
-        fanout_deadline(None, SearchContext::ApiRequest),
-        client.health(),
-    )
-    .await
-    {
-        Ok(Ok(())) => ClientProbe::Probed(ProbeOutcome::Healthy),
-        Ok(Err(err @ DownloadError::Offline { .. })) => ClientProbe::Offline(err.to_string()),
-        Ok(Err(err)) => ClientProbe::Probed(unhealthy(&err)),
-        Err(timed_out) => ClientProbe::Probed(unhealthy(&timed_out)),
+    let budget = fanout_deadline(None, SearchContext::ApiRequest);
+    let deadline = Instant::now() + budget;
+    match within_budget(budget, client.health()).await {
+        Ok(Ok(())) => ClientProbe::Answers,
+        Ok(Err(err)) => {
+            // No error says whether the queue reads: an unreadable folder and a
+            // refused login are both a refusal. So it is read.
+            let left = deadline.saturating_duration_since(Instant::now());
+            if matches!(within_budget(left, client.queue()).await, Ok(Ok(_items))) {
+                ClientProbe::Faulty {
+                    reason: redacted_reason(&err),
+                }
+            } else {
+                ClientProbe::no_answer(&err)
+            }
+        }
+        Err(timed_out) => ClientProbe::no_answer(&timed_out),
+    }
+}
+
+/// Whether cider reads the queue of the download client a stored record
+/// describes, probed afresh and writing nothing.
+///
+/// # Errors
+/// Returns the probe's reason when it does not.
+pub async fn download_client_answers(
+    record: &DownloadClientRecord,
+    policy: EgressPolicy,
+) -> Result<(), String> {
+    match probe_download_client(record, policy, CategoryWrites::Never).await {
+        ClientProbe::Answers | ClientProbe::Faulty { .. } => Ok(()),
+        ClientProbe::NoAnswer { reason } => Err(reason),
     }
 }
 
@@ -418,8 +451,8 @@ mod test {
     use crate::service;
 
     use super::{
-        CategoryWrites, IndexerProbe, ProbeOutcome, StoredProbe, probe_download_client,
-        probe_indexer,
+        CategoryWrites, ClientProbe, IndexerProbe, ProbeOutcome, StoredProbe,
+        download_client_answers, probe_download_client, probe_indexer,
     };
 
     // Every probe fixture below is a wiremock server on `127.0.0.1`, which the fail-closed default policy refuses — these tests exercise the probe, not the guard, so they carry the operator's opt-in explicitly.
@@ -1324,7 +1357,7 @@ mod test {
             .await;
         let record = download_record(DownloadClientKind::Qbittorrent, &server.uri());
         assert_eq!(
-            ProbeOutcome::Healthy,
+            ClientProbe::Answers,
             probe_download_client(&record, permissive(), CategoryWrites::Never).await
         );
     }
@@ -1341,7 +1374,7 @@ mod test {
         let record = download_record(DownloadClientKind::Qbittorrent, &server.uri());
 
         assert_eq!(
-            ProbeOutcome::Healthy,
+            ClientProbe::Answers,
             probe_download_client(&record, permissive(), CategoryWrites::CreateWhenMissing).await,
             "a category map changes nothing for qBittorrent"
         );
@@ -1357,7 +1390,7 @@ mod test {
         let server = sabnzbd_without_the_category(1).await;
 
         assert_eq!(
-            ProbeOutcome::Healthy,
+            ClientProbe::Answers,
             probe_download_client(
                 &sabnzbd_record(&server.uri()),
                 permissive(),
@@ -1373,7 +1406,7 @@ mod test {
         let server = sabnzbd_without_the_category(0).await;
 
         assert_eq!(
-            ProbeOutcome::Healthy,
+            ClientProbe::Answers,
             probe_download_client(
                 &sabnzbd_record(&server.uri()),
                 permissive(),
@@ -1408,38 +1441,132 @@ mod test {
         };
 
         assert_eq!(
-            ProbeOutcome::Healthy,
+            ClientProbe::Answers,
             probe_download_client(&record, permissive(), CategoryWrites::Never).await,
             "the container's downloads directory is read where the mapping puts it on the host"
         );
     }
 
-    #[tokio::test]
-    async fn a_soulseek_probe_off_the_soulseek_network_is_unhealthy_naming_the_state() {
+    async fn slskd_reading(state: &str, transfers: ResponseTemplate) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v0/application"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "server": {"state": "Disconnecting", "isConnected": false, "isLoggedIn": false}
+                "server": {
+                    "state": state,
+                    "isConnected": state.starts_with("Connected"),
+                    "isLoggedIn": state.ends_with("LoggedIn"),
+                }
             })))
             .mount(&server)
             .await;
-        let downloads = tempfile::tempdir().expect("downloads directory");
-        let record = DownloadClientRecord {
+        Mock::given(method("GET"))
+            .and(path("/api/v0/transfers/downloads"))
+            .respond_with(transfers)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn slskd_record(url: &str, downloads_dir: &str) -> DownloadClientRecord {
+        DownloadClientRecord {
             auth_kind: DownloadClientAuthKind::ApiKey,
             password: Some("slskd-key".to_owned()),
-            downloads_dir: Some(downloads.path().display().to_string()),
-            ..download_record(DownloadClientKind::Soulseek, &server.uri())
-        };
+            downloads_dir: Some(downloads_dir.to_owned()),
+            ..download_record(DownloadClientKind::Soulseek, url)
+        }
+    }
+
+    fn no_transfers() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+    }
+
+    #[tokio::test]
+    async fn a_soulseek_probe_off_the_soulseek_network_is_a_fault_naming_the_state() {
+        let server = slskd_reading("Disconnecting", no_transfers()).await;
+        let downloads = tempfile::tempdir().expect("downloads directory");
+        let record = slskd_record(&server.uri(), &downloads.path().display().to_string());
 
         assert_eq!(
-            ProbeOutcome::Unhealthy(
-                "download client error: slskd is not logged in to the Soulseek network \
-                 (its server state is Disconnecting)"
+            ClientProbe::Faulty {
+                reason: "download client error: slskd is not logged in to the Soulseek network \
+                         (its server state is Disconnecting)"
                     .to_owned()
-            ),
+            },
             probe_download_client(&record, permissive(), CategoryWrites::Never).await,
-            "the /test verdict names the state, though the delete guard counts it as answering"
+            "the /test verdict names the state of an slskd whose queue still reads"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_probe_tells_no_answer_from_a_fault() {
+        let refused_login = MockServer::start().await;
+        Mock::given(matchers::any())
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&refused_login)
+            .await;
+        let too_old = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/app/webapiVersion"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("2.9.3"))
+            .mount(&too_old)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/torrents/info"))
+            .respond_with(no_transfers())
+            .mount(&too_old)
+            .await;
+        let logged_in = slskd_reading("Connected, LoggedIn", no_transfers()).await;
+        let refusing = slskd_reading("Connected, LoggedIn", ResponseTemplate::new(401)).await;
+        let nowhere = "/cider-probe-no-such-folder";
+        let cases = [
+            (
+                "nothing listens",
+                download_record(DownloadClientKind::Qbittorrent, "http://127.0.0.1:1"),
+                false,
+            ),
+            (
+                "the login is refused",
+                download_record(DownloadClientKind::Qbittorrent, &refused_login.uri()),
+                false,
+            ),
+            (
+                "the version is too old",
+                download_record(DownloadClientKind::Qbittorrent, &too_old.uri()),
+                true,
+            ),
+            (
+                "the downloads folder does not read",
+                slskd_record(&logged_in.uri(), nowhere),
+                true,
+            ),
+            (
+                "neither the folder nor the queue reads",
+                slskd_record(&refusing.uri(), nowhere),
+                false,
+            ),
+        ];
+
+        let mut told = Vec::new();
+        for (case, record, _answers) in &cases {
+            let probe = probe_download_client(record, permissive(), CategoryWrites::Never).await;
+            let answers = match probe {
+                ClientProbe::Answers => panic!("{case}: the probe must fail"),
+                ClientProbe::NoAnswer { .. } => false,
+                ClientProbe::Faulty { .. } => true,
+            };
+            let deletes_past = download_client_answers(record, permissive()).await.is_err();
+            told.push((*case, answers, deletes_past));
+        }
+
+        assert_eq!(
+            cases
+                .iter()
+                .map(|(case, _record, answers)| (*case, *answers, !answers))
+                .collect::<Vec<_>>(),
+            told,
+            "a failed Test is a fault only where the queue still reads, and only a client whose \
+             queue does not read is deleted past its open grabs"
         );
     }
 
@@ -1450,11 +1577,11 @@ mod test {
         // short-circuited before the client was built.
         let record = download_record(DownloadClientKind::Qbittorrent, "http://127.0.0.1:1");
         assert_eq!(
-            ProbeOutcome::Unhealthy(
-                "download-client url host must not be a loopback or private address unless \
-                 Allow local-network addresses is turned on in Settings → Network"
+            ClientProbe::NoAnswer {
+                reason: "download-client url host must not be a loopback or private address \
+                         unless Allow local-network addresses is turned on in Settings → Network"
                     .to_owned()
-            ),
+            },
             probe_download_client(&record, EgressPolicy::new(false), CategoryWrites::Never).await,
             "the probe reports the egress guard's own wording, not a dial failure",
         );

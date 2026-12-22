@@ -27,7 +27,7 @@ use crate::config_routes::view::{
     CreateDownloadClientRequest, DownloadClientView, PathMappingView, ProbeDownloadClientRequest,
     ProbeResult, UpdateDownloadClientRequest,
 };
-use crate::config_routes::{download_client_probe_health, render_probe};
+use crate::config_routes::{download_client_probe_health, render_client_probe};
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -178,10 +178,8 @@ async fn refuse_if_reachable(
                 "Enable it and wait"
             }
         ))),
-        // The probe stands in for reconcile's queue read, which cannot finish the
-        // grabs of a client it cannot reach, so the delete goes ahead. A transient
-        // probe failure, or a Soulseek client whose downloads dir is unreadable
-        // while slskd still serves its queue, is deleted past too.
+        // Reconcile cannot finish the grabs of a client whose queue it cannot
+        // read, so the delete goes ahead, past a passing failure too.
         Err(reason) => {
             tracing::warn!(
                 client = stored.id,
@@ -471,16 +469,16 @@ pub async fn test_download_client(
         .by_id(id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let outcome =
+    let probe =
         probe_download_client(&record, policy.egress(), CategoryWrites::CreateWhenMissing).await;
     storage
         .download_clients()
         .update_health(
             id,
-            &download_client_probe_health(&outcome, Timestamp::now().as_second()),
+            &download_client_probe_health(&probe, Timestamp::now().as_second()),
         )
         .await?;
-    Ok(render_probe(&outcome))
+    Ok(render_client_probe(&probe))
 }
 
 /// `POST /api/download-clients/test` — probe download-client settings before
@@ -515,7 +513,7 @@ pub async fn test_unsaved_download_client(
             target.stored.with_update(&target.update)
         }
     };
-    Ok(render_probe(
+    Ok(render_client_probe(
         &probe_download_client(&candidate, policy.egress(), CategoryWrites::Never).await,
     ))
 }
