@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -21,7 +21,7 @@ import {
 } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { hardlinkChip, rootFolderChip } from "@/lib/status";
+import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
@@ -103,7 +103,7 @@ function clientReason(check: RootFolderHardlinkView): string {
 }
 
 function copies(folder: RootFolderView): boolean {
-  return folder.hardlink.some((check) => check.state === "copies");
+  return folder.state === "ready" && folder.hardlink.some((check) => check.state === "copies");
 }
 
 function costSentence(folder: RootFolderView): string {
@@ -403,7 +403,7 @@ export function RootFoldersGroup() {
   );
 }
 
-function KeyValue({ label, value }: { label: string; value: string }) {
+function KeyValue({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 text-body-m">
       <span className="text-muted-foreground">{label}</span>
@@ -416,17 +416,20 @@ const PHONE_GROUP_HEADING =
   "flex min-h-6 items-center justify-between gap-3 text-small text-muted-foreground";
 
 function RootFacts({ folder }: { folder: RootFolderView }) {
+  const unusable = rootStateChip(folder.state);
   return (
     <div className={SETTINGS_CARD}>
+      {unusable === null ? null : (
+        <KeyValue label="Folder" value={<StatusChip status={unusable} />} />
+      )}
       <KeyValue label="Media type" value={MEDIA[folder.media_type].label} />
       <KeyValue
         label="Stored here"
         value={`${storedHere(folder)} · ${formatBytes(folder.size_bytes)}`}
       />
-      <KeyValue
-        label="Free space"
-        value={folder.free_bytes === null ? "Unknown" : formatBytes(folder.free_bytes)}
-      />
+      {folder.free_bytes === null ? null : (
+        <KeyValue label="Free space" value={formatBytes(folder.free_bytes)} />
+      )}
     </div>
   );
 }
@@ -443,25 +446,21 @@ function RootImports({ folder }: { folder: RootFolderView }) {
         {at === null ? null : <span className="text-caption">Checked {checkedText(at)}</span>}
       </div>
       <div className={SETTINGS_CARD}>
-        {folder.hardlink.length === 0 ? (
-          <p className="px-4 py-3 text-small text-muted-foreground">Not checked yet.</p>
-        ) : (
-          folder.hardlink.map((check) => (
-            <div key={check.client} className="flex items-start justify-between gap-4 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-body-m font-medium">{check.client}</p>
-                <p className="text-small wrap-anywhere text-muted-foreground first-letter:uppercase">
-                  {clientReason(check)}
-                </p>
-              </div>
-              <StatusChip
-                status={hardlinkChip(check.state, { short: true })}
-                variant="line"
-                className="mt-0.5 shrink-0 text-small"
-              />
+        {folder.hardlink.map((check) => (
+          <div key={check.client} className="flex items-start justify-between gap-4 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-body-m font-medium">{check.client}</p>
+              <p className="text-small wrap-anywhere text-muted-foreground first-letter:uppercase">
+                {clientReason(check)}
+              </p>
             </div>
-          ))
-        )}
+            <StatusChip
+              status={hardlinkChip(check.state, { short: true })}
+              variant="line"
+              className="mt-0.5 shrink-0 text-small"
+            />
+          </div>
+        ))}
         {copies(folder) ? (
           <div className="flex flex-col gap-3 px-4 py-3">
             <p className="text-small text-muted-foreground">{costSentence(folder)}</p>
@@ -531,7 +530,9 @@ function RootPage({ folder }: { folder: RootFolderView }) {
     <div className="flex flex-col gap-4">
       <PageHeader title={folder.path} mono back={{ label: "Library", to: LIBRARY_PATH }} />
       <RootFacts folder={folder} />
-      <RootImports folder={folder} />
+      {folder.state === "ready" && folder.hardlink.length > 0 ? (
+        <RootImports folder={folder} />
+      ) : null}
       <RootDelete folder={folder} onDeleted={() => setDeleted(true)} />
     </div>
   );

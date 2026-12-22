@@ -110,6 +110,24 @@ describe("RootFoldersGroup from lg", () => {
     expect(within(row).queryByRole("button", { name: "Accept copies" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["missing", "Not found"],
+    ["refused", "No access"],
+  ] as const)("says a %s root is %s, with nothing about copies", async (state, word) => {
+    const [, , music] = makeLibraryRoots();
+    if (music === undefined) throw new Error("no music root");
+    serveRoots([{ ...music, state, free_bytes: null }]);
+    renderWithProviders(<RootFoldersGroup />);
+
+    await screen.findByText("/music");
+    const row = rowOf("/music");
+    expect(within(row).getByText(word)).toBeInTheDocument();
+    expect(within(row).getByText("Music · 409 artists · 543 GB")).toBeInTheDocument();
+    expect(within(row).queryByText("Imports copy")).toBeNull();
+    expect(within(row).queryByText(/full copy/)).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Accept copies" })).toBeNull();
+  });
+
   it("accepts copies for a root that copies", async () => {
     const user = userEvent.setup();
     let roots = makeLibraryRoots();
@@ -320,6 +338,28 @@ describe("RootFolderPage", () => {
         "409 artists are stored here. Move them to another root folder or delete them first.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("leads with a root that is gone, leaving out its free space and how imports land", async () => {
+    const [, , music] = makeLibraryRoots();
+    if (music === undefined) throw new Error("no music root");
+    serveRoots([{ ...music, state: "missing", free_bytes: null }]);
+    renderRootPage(3);
+
+    expect((await screen.findByText("Folder")).parentElement).toHaveTextContent("FolderNot found");
+    expect(screen.getByText("409 artists · 543 GB")).toBeInTheDocument();
+    expect(screen.queryByText("Free space")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "How imports land" })).toBeNull();
+  });
+
+  it("says nothing of how imports land before a check covers the root", async () => {
+    serveRoots([{ ...MOVIE_ROOT, free_bytes: 1_000_000_000, hardlink_checked_at: 1_762_800_000 }]);
+    renderRootPage(1);
+
+    expect(await screen.findByText("Free space")).toBeInTheDocument();
+    expect(screen.queryByText("Folder")).toBeNull();
+    expect(screen.queryByText(/Checked/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "How imports land" })).toBeNull();
   });
 
   it("deletes a root nothing uses after a confirm and goes back to Library", async () => {
