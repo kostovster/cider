@@ -1467,6 +1467,13 @@ async fn handle_failed_import(
                 "movie import loop skipped a completed download whose movie was deleted",
             );
         }
+        (err @ ImportError::GrabEnded { .. }, _) => {
+            tracing::debug!(
+                external_id = %external_id,
+                error = %err,
+                "movie import loop skipped a completed download nothing waits for any more",
+            );
+        }
         (err, _) => {
             tracing::warn!(
                 external_id = %external_id,

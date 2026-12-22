@@ -287,6 +287,13 @@ async fn import_completed_with_client(
                     );
                 }
             }
+            Err(err @ (ImportError::GrabEnded { .. } | ImportError::SeriesNotFound { .. })) => {
+                tracing::debug!(
+                    external_id = %external_id,
+                    error = %err,
+                    "tv import loop skipped a completed download nothing waits for any more",
+                );
+            }
             Err(err) => {
                 tracing::warn!(
                     external_id = %external_id,

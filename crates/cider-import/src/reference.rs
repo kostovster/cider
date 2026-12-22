@@ -1,10 +1,10 @@
-//! A title's root folder and quality profile, and an album and its artist,
-//! looked up by id.
+//! A title and the grab behind its download, its root folder and quality profile,
+//! and an album and its artist, looked up by id.
 
 use std::path::PathBuf;
 
-use cider_core::{Album, Artist, MediaType, QualityProfile, RootFolder};
-use cider_storage::Storage;
+use cider_core::{Album, Artist, GrabTargetKind, MediaType, QualityProfile, RootFolder};
+use cider_storage::{GrabTarget, Storage};
 
 use crate::error::ImportError;
 
@@ -45,6 +45,45 @@ pub async fn require_quality_profile(
             kind: QUALITY_PROFILE,
             detail: format!("quality profile {id} is a {actual} profile, not a {media} profile"),
         })
+}
+
+/// Succeeds while `title` is in the library and the grab `grab_id` behind its
+/// download, when there is one, is open.
+///
+/// # Errors
+/// The title's own not-found [`ImportError`] once it is gone,
+/// [`ImportError::GrabEnded`] once the grab ended, or [`ImportError::Storage`] on
+/// a persistence failure.
+pub async fn require_awaited(
+    storage: &Storage,
+    title: GrabTarget,
+    grab_id: Option<i64>,
+) -> Result<(), ImportError> {
+    let id = title.id;
+    let (held, gone) = match title.kind {
+        GrabTargetKind::Movie => (
+            storage.movies().by_id(id).await?.is_some(),
+            ImportError::MovieNotFound { id },
+        ),
+        GrabTargetKind::Series => (
+            storage.series().by_id(id).await?.is_some(),
+            ImportError::SeriesNotFound { id },
+        ),
+        GrabTargetKind::Album => (
+            storage.albums().by_id(id).await?.is_some(),
+            ImportError::AlbumNotFound { id },
+        ),
+    };
+    let ended = match grab_id {
+        Some(id) => storage
+            .grab_history()
+            .by_id(id)
+            .await?
+            .is_none_or(|grab| grab.is_terminal())
+            .then_some(ImportError::GrabEnded { id }),
+        None => None,
+    };
+    (!held).then_some(gone).or(ended).map_or(Ok(()), Err)
 }
 
 /// The artist `album` belongs to.

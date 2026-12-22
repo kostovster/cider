@@ -62,6 +62,7 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::StudioAlbumsChanged { .. }
         | ImportError::NotAnUpgrade { .. }
         | ImportError::CutoffSatisfied { .. }
+        | ImportError::GrabEnded { .. }
         | ImportError::AlreadyDownloading => CiderError::Conflict(err.to_string()),
         // This crate may not name the provider's error type, so every provider
         // failure, an unknown TMDB id included, is one upstream 502.
