@@ -7,6 +7,7 @@
 //! `xtask deps:check` allowlist forbids the edge.
 
 use async_trait::async_trait;
+use cider_storage::GrabbedBy;
 
 use crate::error::ImportError;
 
@@ -51,6 +52,8 @@ pub struct GrabRequest {
     /// The name of the indexer that served the release, when known: it tells a
     /// Usenet release from a torrent and is recorded on the grab.
     pub indexer: Option<String>,
+    /// Who chose the release, recorded on the grab.
+    pub by: GrabbedBy,
 }
 
 /// The outbound grab the movies orchestrator drives through the

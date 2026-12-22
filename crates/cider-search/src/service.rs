@@ -53,8 +53,8 @@ use cider_indexers::{
 };
 use cider_storage::{
     AnswerCache, BlocklistSnapshot, CoveredFile, DownloadClientRecord, GrabRecord,
-    GrabRegistration, GrabTarget, IndexerRecord, IndexerSearchOutcome, NewGrab, SearchDial,
-    SearchOutcomeKind, SitOutChange, SourceCause, SourceNames, Storage, StorageError,
+    GrabRegistration, GrabTarget, GrabbedBy, IndexerRecord, IndexerSearchOutcome, NewGrab,
+    SearchDial, SearchOutcomeKind, SitOutChange, SourceCause, SourceNames, Storage, StorageError,
 };
 
 use crate::AdapterCache;
@@ -1186,6 +1186,8 @@ pub struct PushRequest<'release> {
     pub fetch_by_label: bool,
     /// The library title the grab is for, and which of its files download.
     pub target: PushTarget,
+    /// Who chose the release, recorded on the grab.
+    pub by: GrabbedBy,
     /// The operator's free-form hint, recorded verbatim.
     pub hint: Option<String>,
     /// The NZB the release's search read ([`ReleaseView::nzb`]), sent instead
@@ -2449,6 +2451,7 @@ impl<'a> SearchService<'a> {
                 link,
                 pack: FileSelection::Whole,
             }),
+            by: GrabbedBy::Cider,
             hint: target.and_then(|target| target.hint),
             nzb: None,
         };
@@ -2485,6 +2488,7 @@ impl<'a> SearchService<'a> {
                 },
                 ReleaseOrigin::PackFallback => PushTarget::AlbumPack { album_id },
             },
+            by: GrabbedBy::Operator,
             hint: None,
             nzb: None,
         };
@@ -2602,6 +2606,7 @@ impl<'a> SearchService<'a> {
             external_id: Some(handle.external_id),
             target: request.hint,
             media_target: link,
+            by: request.by,
             status: GrabStatus::Grabbed,
             grabbed_at: now_unix,
         };
@@ -4746,9 +4751,10 @@ mod test {
     use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
     use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
     use cider_storage::{
-        DownloadClientUpdate, GrabTarget, IndexerRecord, IndexerSearchOutcome, IndexerUpdate,
-        Judge, NewBlocklistEntry, NewDownloadClient, NewGrab, NewIndexer, ProbeReport,
-        ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, SourceNames, Storage,
+        DownloadClientUpdate, GrabTarget, GrabbedBy, IndexerRecord, IndexerSearchOutcome,
+        IndexerUpdate, Judge, NewBlocklistEntry, NewDownloadClient, NewGrab, NewIndexer,
+        ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, SourceNames,
+        Storage,
     };
     use cider_test_support::mocks::{self, FeedItem};
     use jiff::Timestamp;
@@ -7315,6 +7321,54 @@ mod test {
     }
 
     #[tokio::test]
+    async fn an_album_s_release_list_grab_is_the_operators_and_a_grab_naming_no_title_is_not() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let album_id = seed_album_two_tracks(&storage).await;
+        let server = qbit_add_mock().await;
+        with_qbit(&storage, &server).await;
+        let service = SearchService::new(&storage, dialling_cache());
+        let release = |release_id: &str| GrabRelease {
+            release_id: release_id.to_owned(),
+            title: "Pink Floyd - Animals".to_owned(),
+            download_url: "magnet:?xt=urn:btih:deadbeef".to_owned(),
+            indexer: None,
+        };
+
+        service
+            .grab_album(
+                &release("picked"),
+                album_id,
+                ReleaseOrigin::AlbumSearch,
+                100,
+            )
+            .await
+            .expect("the album's release list grabs");
+        service
+            .grab(&release("raw"), None, None, 200)
+            .await
+            .expect("the raw grab");
+
+        let mut chosen: Vec<(String, GrabbedBy)> = storage
+            .grab_history()
+            .list()
+            .await
+            .expect("the grabs read")
+            .into_iter()
+            .map(|grab| (grab.release_id, grab.by))
+            .collect();
+        chosen.sort_by(|left, right| left.0.cmp(&right.0));
+        assert_eq!(
+            vec![
+                ("picked".to_owned(), GrabbedBy::Operator),
+                ("raw".to_owned(), GrabbedBy::Cider),
+            ],
+            chosen,
+            "only a grab made for a title's release list is recorded as picked by hand",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
     async fn a_grab_hands_its_release_over_while_registering_it() {
         // An import loop snapshotting the queue while the client holds the
         // release but the grab row is not written yet defers its tick
@@ -7912,6 +7966,7 @@ mod test {
                         album_id,
                         track_id: track_2,
                     },
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: None,
                 },
@@ -8342,6 +8397,7 @@ mod test {
                             "Animals/01 - Track 1.flac".to_owned(),
                         )),
                     },
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: None,
                 },
@@ -8473,6 +8529,7 @@ mod test {
                             "Animals/01 - Track 1.flac".to_owned(),
                         )),
                     },
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: None,
                 },
@@ -8644,6 +8701,7 @@ mod test {
                         series_id,
                         episode_ids: episodes,
                     },
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: None,
                 },
@@ -9009,6 +9067,7 @@ mod test {
                     },
                     fetch_by_label: true,
                     target,
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb,
                 },
@@ -12776,6 +12835,7 @@ mod test {
                     release: &GrabRelease::from(release),
                     fetch_by_label: false,
                     target: super::PushTarget::Untargeted,
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: release.nzb.clone(),
                 },
@@ -14829,6 +14889,7 @@ mod test {
                     release: &item_release(download_url),
                     fetch_by_label: false,
                     target: super::PushTarget::TrackItem { album_id, track_id },
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: None,
                 },
@@ -14978,6 +15039,7 @@ mod test {
                         series_id,
                         episode_ids,
                     },
+                    by: GrabbedBy::Cider,
                     hint: None,
                     nzb: None,
                 },

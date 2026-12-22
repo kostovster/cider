@@ -30,9 +30,9 @@ use cider_search::{
     SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AliasWrite, EpisodeWithFile, GrabTarget, NewEpisode, NewSeason, NewSeasonWithEpisodes,
-    NewSeries, SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter, SeriesMetadataPatch,
-    SeriesUpdate, Storage,
+    AliasWrite, EpisodeWithFile, GrabTarget, GrabbedBy, NewEpisode, NewSeason,
+    NewSeasonWithEpisodes, NewSeries, SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter,
+    SeriesMetadataPatch, SeriesUpdate, Storage,
 };
 
 use super::TvCollaborators;
@@ -356,6 +356,7 @@ impl SeriesLibrary for TvCollaborators {
             &router,
             &series,
             release,
+            GrabbedBy::Operator,
             now,
             coverage,
         )
@@ -1786,8 +1787,8 @@ mod test {
         use cider_search::{AdapterCache, GrabRelease, IndexerFailureView, ReleaseSearchView};
         use cider_storage::test_util::{self, Placement, TestStorage, storage};
         use cider_storage::{
-            GrabTarget, NewEpisode, NewGrab, NewIndexer, NewQualityProfile, NewRootFolder,
-            NewSeason, NewSeries,
+            GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewIndexer, NewQualityProfile,
+            NewRootFolder, NewSeason, NewSeries,
         };
         use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
         use cider_test_support::mocks::{
@@ -2973,6 +2974,66 @@ mod test {
             collaborators.storage().close().await;
         }
 
+        #[tokio::test]
+        async fn a_release_list_grab_is_recorded_as_picked_and_a_search_missing_grab_is_not() {
+            const MAGNET: &str = "magnet:?xt=urn:btih:xmendeadbeef";
+            let release = GrabRelease {
+                release_id: "rid".to_owned(),
+                title: ROUTED_EPISODE_TITLE.to_owned(),
+                download_url: MAGNET.to_owned(),
+                indexer: None,
+            };
+            let mut chosen = Vec::new();
+            for picked in [true, false] {
+                let indexer =
+                    cider_test_support::mocks::tv_newznab_mock(ROUTED_EPISODE_TITLE, MAGNET).await;
+                let (collaborators, series_id, _dir) = seed(&indexer, true).await;
+                let qbit = cider_test_support::mocks::qbittorrent_mock(
+                    "cider",
+                    ROUTED_EPISODE_TITLE,
+                    "/dl",
+                )
+                .await;
+                seed_client(
+                    collaborators.storage(),
+                    DownloadClientKind::Qbittorrent,
+                    &qbit.uri(),
+                )
+                .await;
+
+                if picked {
+                    collaborators
+                        .grab(series_id, &release, Timestamp::now())
+                        .await
+                        .expect("the pick is grabbed");
+                } else {
+                    collaborators
+                        .search_missing(series_id, Timestamp::now())
+                        .await
+                        .expect("search-missing runs");
+                }
+
+                chosen.extend(
+                    collaborators
+                        .storage()
+                        .grab_history()
+                        .list()
+                        .await
+                        .expect("the grabs read")
+                        .into_iter()
+                        .map(|grab| grab.by),
+                );
+                collaborators.storage().close().await;
+            }
+
+            assert_eq!(
+                vec![GrabbedBy::Operator, GrabbedBy::Cider],
+                chosen,
+                "a pick from the series' release list is the operator's, a grab cider's search \
+                 made is not",
+            );
+        }
+
         // A manual series grab no enabled download client can take answers the
         // one 400 every grab route gives, never a 502 download failure.
         #[tokio::test]
@@ -3036,6 +3097,7 @@ mod test {
                         kind: GrabTargetKind::Series,
                         id: series_id,
                     }),
+                    by: GrabbedBy::Cider,
                     status: GrabStatus::Grabbed,
                     grabbed_at: 1,
                 })

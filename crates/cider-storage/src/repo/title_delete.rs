@@ -117,7 +117,7 @@ mod test {
     use cider_core::{GrabStatus, GrabTargetKind};
 
     use crate::repo::blocklist::NewBlocklistEntry;
-    use crate::repo::grab_history::{GrabTarget, NewGrab};
+    use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
     use crate::repo::grab_refusal::{NewGrabRefusal, Refusal};
     use crate::test_util::{TestStorage, seed_title, storage};
 
@@ -140,6 +140,7 @@ mod test {
                 external_id: Some("hash-matrix".to_owned()),
                 target: None,
                 media_target: movie,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: 100,
             })

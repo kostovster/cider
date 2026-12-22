@@ -188,7 +188,7 @@ mod test {
         // download. A progress observation on each must stamp that client's own
         // grab — neither snapshot may shadow the other's progress by keying on the
         // handle alone.
-        use cider_storage::NewGrab;
+        use cider_storage::{GrabbedBy, NewGrab};
         let TestStorage { storage, dir: _dir } = storage().await;
         let grab = |client: i64, release: &str| NewGrab {
             release_id: release.to_owned(),
@@ -198,6 +198,7 @@ mod test {
             external_id: Some("shared-hash".to_owned()),
             target: None,
             media_target: None,
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 10,
         };
@@ -316,6 +317,7 @@ mod test {
                 external_id: Some(HASH.to_owned()),
                 target: None,
                 media_target: None,
+                by: cider_storage::GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 10,
             })

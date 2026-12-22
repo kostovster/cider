@@ -22,7 +22,7 @@ use cider_core::{
 use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
 use cider_storage::test_util::{self, TestStorage, storage};
 use cider_storage::{
-    ActivitySubject, GrabTarget, NewDownloadClient, NewEpisode, NewGrab, NewMovie,
+    ActivitySubject, GrabTarget, GrabbedBy, NewDownloadClient, NewEpisode, NewGrab, NewMovie,
     NewQualityProfile, NewRequest, NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries,
     RequestDecision, SqliteSessionStore, Storage, TargetSearchOutcome,
 };
@@ -319,6 +319,7 @@ impl Harness {
                 external_id: Some(handle.to_owned()),
                 target: None,
                 media_target: Some(GrabTarget { kind, id }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: self.now.as_second(),
             })

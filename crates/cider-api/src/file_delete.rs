@@ -368,7 +368,7 @@ mod test {
     use axum::http::Uri;
     use cider_common::error::CiderError;
     use cider_core::{GrabStatus, GrabTargetKind};
-    use cider_storage::{GrabRecord, GrabTarget};
+    use cider_storage::{GrabRecord, GrabTarget, GrabbedBy};
     use jiff::Timestamp;
 
     use super::{DeleteFileParams, blocklist_origin, require_committed};
@@ -402,6 +402,7 @@ mod test {
                 kind: GrabTargetKind::Movie,
                 id: 1,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Imported,
             grabbed_at: 2,
             last_progress_at: None,

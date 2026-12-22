@@ -20,8 +20,8 @@ use cider_import::AdoptionLock;
 use cider_import::pipeline::{ImportOutcome, ImportPipeline, MatchHint};
 use cider_storage::test_util::{TestStorage, at, movie_file, storage};
 use cider_storage::{
-    GrabTarget, MovieUpdate, NewGrab, NewMovie, NewMovieFile, NewQualityProfile, NewRootFolder,
-    Storage,
+    GrabTarget, GrabbedBy, MovieUpdate, NewGrab, NewMovie, NewMovieFile, NewQualityProfile,
+    NewRootFolder, Storage,
 };
 use cider_test_support::{FakeDownloadClient, scan_fixture};
 
@@ -955,6 +955,7 @@ async fn a_claimed_file_naming_no_tier_takes_its_grabs_release_title_tier() {
                 kind: GrabTargetKind::Movie,
                 id: movie_id,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 1,
         })
@@ -1485,6 +1486,7 @@ async fn movie_grab(storage: &Storage, movie_id: i64, handle: &str) -> i64 {
                 kind: GrabTargetKind::Movie,
                 id: movie_id,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 1,
         })

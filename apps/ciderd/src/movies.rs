@@ -40,8 +40,8 @@ use cider_search::{
     ReleaseSearchView, ReleaseView, SearchService, SearchServiceError,
 };
 use cider_storage::{
-    ActivitySubject, ConsecutiveFailures, GrabTarget, MovieFilter, NewMovieHistory, RetryScope,
-    SearchEnd, Storage, TrackedMovie, WebhooksSettings,
+    ActivitySubject, ConsecutiveFailures, GrabTarget, GrabbedBy, MovieFilter, NewMovieHistory,
+    RetryScope, SearchEnd, Storage, TrackedMovie, WebhooksSettings,
 };
 use tokio::sync::Notify;
 
@@ -257,7 +257,8 @@ impl cider_api::MovieLibrary for MovieCollaborators {
         };
         acquire::shared::refuse_a_copy_downloading(&self.storage, &release.release_id, movie)
             .await?;
-        self.grab_routed(&self.clients(), id, release, now).await
+        self.grab_routed(&self.clients(), id, release, GrabbedBy::Operator, now)
+            .await
     }
 
     async fn refresh_movie(&self, id: i64, now: Timestamp) -> Result<Movie, ImportError> {
@@ -377,12 +378,13 @@ impl MovieCollaborators {
         router: &dyn ClientRouter,
         id: i64,
         release: &SearchResult,
+        by: GrabbedBy,
         now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
         let search = self.search_port(router);
         let handle = self
             .service(&self.metadata, &search)
-            .grab(id, release, now)
+            .grab(id, release, by, now)
             .await?;
         self.announce_grab(id, release).await;
         Ok(handle)
@@ -491,6 +493,7 @@ impl MovieSearchPort for SearchPortAdapter<'_> {
                         },
                         pack: FileSelection::Whole,
                     },
+                    by: request.by,
                     hint: None,
                     nzb: None,
                 },
@@ -1010,7 +1013,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         let chosen = to_search_result(release);
         acquire::run_detached(async move {
             collaborators
-                .grab_routed(clients.as_ref(), movie_id, &chosen, now)
+                .grab_routed(clients.as_ref(), movie_id, &chosen, GrabbedBy::Cider, now)
                 .await
                 .map(|_external_id| ())
         })
@@ -1888,8 +1891,8 @@ mod search_loop_test {
     use cider_search::ReleaseSearchView;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
-        BlocklistKind, ConsecutiveFailures, GrabTarget, MovieFilter, NewDownloadClient, NewGrab,
-        NewMovie, NewMovieFile, Storage,
+        BlocklistKind, ConsecutiveFailures, GrabTarget, GrabbedBy, MovieFilter, NewDownloadClient,
+        NewGrab, NewMovie, NewMovieFile, Storage,
     };
     use cider_test_support::FakeDownloadClient;
     use cider_test_support::file_grab_link::{FileTable, file_grab_links, forget_file_row};
@@ -2514,6 +2517,55 @@ mod search_loop_test {
             "the operator's list holds every copy of the movie, one ranked below its file too",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_release_list_grab_is_recorded_as_picked_and_a_loop_grab_is_not() {
+        use cider_api::MovieLibrary as _;
+
+        let mut chosen = Vec::new();
+        for picked in [true, false] {
+            let TestStorage { storage, dir: _db } = storage().await;
+            let movie_id = seed_four_k_movie(&storage, "/data/movies").await;
+            let _indexer = indexer_offering(&storage, &[(UHD_COPY, 80)]).await;
+            let _qbit = qbit_taking(&storage, UHD_COPY).await;
+            let collaborators = quiet_collaborators(&storage);
+
+            if picked {
+                let listed = collaborators
+                    .search(movie_id, at(10_000))
+                    .await
+                    .expect("the picker's search")
+                    .releases;
+                collaborators
+                    .grab(
+                        movie_id,
+                        &super::to_search_result(listed.first().expect("the copy is listed")),
+                        at(10_000),
+                    )
+                    .await
+                    .expect("the pick is grabbed");
+            } else {
+                movie_search_once(&collaborators, no_throttle(), || at(10_000)).await;
+            }
+
+            chosen.extend(
+                storage
+                    .grab_history()
+                    .list()
+                    .await
+                    .expect("grab history")
+                    .into_iter()
+                    .map(|grab| grab.by),
+            );
+            storage.close().await;
+        }
+
+        assert_eq!(
+            vec![GrabbedBy::Operator, GrabbedBy::Cider],
+            chosen,
+            "a pick from the movie's release list is the operator's, a grab of the loop is not",
+        );
     }
 
     async fn search_missing_now(storage: &Storage, movie_id: i64) -> SearchMissingSummary {
@@ -4132,7 +4184,7 @@ mod search_loop_test {
         };
 
         service
-            .grab(movie_id, &release, Timestamp::now())
+            .grab(movie_id, &release, GrabbedBy::Cider, Timestamp::now())
             .await
             .expect("grab");
         super::import_completed_with_client(&collaborators, client_id, &client)
@@ -4214,7 +4266,7 @@ mod search_loop_test {
         };
 
         service
-            .grab(movie_id, &release, Timestamp::now())
+            .grab(movie_id, &release, GrabbedBy::Operator, Timestamp::now())
             .await
             .expect("the operator's pick is grabbed");
         super::import_completed_with_client(&collaborators, client_id, &client)
@@ -4398,7 +4450,7 @@ mod search_loop_test {
         };
 
         cider_import::MovieService::new(&metadata, &storage, &port)
-            .grab(movie_id, &release, Timestamp::now())
+            .grab(movie_id, &release, GrabbedBy::Operator, Timestamp::now())
             .await
             .expect("the operator's pick is grabbed");
         super::import_completed_with_client(&removal_collaborators(&storage), client_id, &client)
@@ -6799,6 +6851,7 @@ mod test {
     #[tokio::test]
     async fn movie_grab_fetches_torrent_bytes_for_a_torrent_url() {
         use cider_import::{GrabRequest, MovieSearchPort};
+        use cider_storage::GrabbedBy;
         use cider_test_support::FakeDownloadClient;
 
         use crate::acquire::ClientList;
@@ -6830,6 +6883,7 @@ mod test {
             title: "Some.Movie.2024.1080p.WEB-DL".to_owned(),
             download_url: format!("{}/dl/movie.torrent", server.uri()),
             indexer: Some("primary".to_owned()),
+            by: GrabbedBy::Cider,
         };
 
         let handle = adapter.grab(&request, 100).await.expect("grab");

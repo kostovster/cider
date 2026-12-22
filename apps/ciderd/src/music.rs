@@ -48,8 +48,8 @@ use cider_search::{
     ReleaseView, SearchService, SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AlbumCounts, AlbumUpdate, ArtistUpdate, ArtistWrite, GrabTarget, NewAlbum, NewArtist,
-    NewTrackHistory, Storage, StorageError,
+    AlbumCounts, AlbumUpdate, ArtistUpdate, ArtistWrite, GrabTarget, GrabbedBy, NewAlbum,
+    NewArtist, NewTrackHistory, Storage, StorageError,
 };
 
 use crate::acquire::query::SearchCategories;
@@ -1414,6 +1414,7 @@ async fn push_music_release(
                 release: &GrabRelease::from(release),
                 fetch_by_label: false,
                 target,
+                by: GrabbedBy::Cider,
                 hint: None,
                 nzb: release.nzb.clone(),
             },

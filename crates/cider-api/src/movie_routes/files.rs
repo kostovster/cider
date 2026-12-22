@@ -135,7 +135,7 @@ mod test {
     };
     use cider_storage::test_util::{TestStorage, at, storage};
     use cider_storage::{
-        BlocklistEntry, BlocklistKind, GrabTarget, NewBlocklistEntry, NewGrab, NewMovie,
+        BlocklistEntry, BlocklistKind, GrabTarget, GrabbedBy, NewBlocklistEntry, NewGrab, NewMovie,
         NewRootFolder, Storage,
     };
     use cider_test_support::file_grab_link::FileTable;
@@ -822,6 +822,7 @@ mod test {
                     kind: GrabTargetKind::Movie,
                     id: movie_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: 2,
             })
@@ -866,6 +867,7 @@ mod test {
                     kind: GrabTargetKind::Movie,
                     id: movie_id,
                 }),
+                by: GrabbedBy::Cider,
                 status,
                 grabbed_at,
             })

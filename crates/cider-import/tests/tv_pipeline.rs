@@ -21,8 +21,8 @@ use cider_import::{AdoptionLock, ImportError};
 use cider_mediaserver::{JellyfinClient, JellyfinConfig, LibraryNotifier};
 use cider_storage::test_util::{TestStorage, at, episode_file, storage};
 use cider_storage::{
-    AliasWrite, GrabTarget, NewEpisode, NewGrab, NewQualityProfile, NewRootFolder, NewSeason,
-    NewSeries, Storage,
+    AliasWrite, GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewQualityProfile, NewRootFolder,
+    NewSeason, NewSeries, Storage,
 };
 use cider_test_support::{FakeDownloadClient, scan_fixture};
 
@@ -2277,6 +2277,7 @@ async fn series_grab(storage: &Storage, series_id: i64, handle: &str) -> i64 {
                 kind: GrabTargetKind::Series,
                 id: series_id,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 1,
         })

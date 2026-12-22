@@ -12,8 +12,8 @@ use cider_common::log_capture::LogCapture;
 use cider_core::{GrabStatus, GrabTargetKind, MediaType, QualityTier, TmdbId};
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
-    GrabTarget, NewEpisode, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewRootFolder,
-    NewSeason, NewTrack, NewTrackFile, Storage, StorageError,
+    GrabTarget, GrabbedBy, NewEpisode, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile,
+    NewRootFolder, NewSeason, NewTrack, NewTrackFile, Storage, StorageError,
 };
 
 #[tokio::test]
@@ -357,6 +357,7 @@ async fn imported_grab(storage: &Storage, target: GrabTarget, release_id: &str) 
             external_id: Some(format!("hash-{release_id}")),
             target: None,
             media_target: Some(target),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Imported,
             grabbed_at: 2,
         })
@@ -426,6 +427,7 @@ async fn grab(storage: &Storage, movie_id: i64, release_id: &str, status: GrabSt
                 kind: GrabTargetKind::Movie,
                 id: movie_id,
             }),
+            by: GrabbedBy::Cider,
             status,
             grabbed_at: 2,
         })

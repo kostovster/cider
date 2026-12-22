@@ -566,7 +566,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{DownloadClientUpdate, NewDownloadClient, PathMappingPair};
     use crate::error::StorageError;
-    use crate::repo::NewGrab;
+    use crate::repo::{GrabbedBy, NewGrab};
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, storage};
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, Health};
@@ -1235,6 +1235,7 @@ mod test {
                 external_id: Some(external_id.to_owned()),
                 target: None,
                 media_target: None,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 1,
             })

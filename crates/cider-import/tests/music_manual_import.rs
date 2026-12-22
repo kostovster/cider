@@ -21,7 +21,7 @@ use cider_import::music::{
 };
 use cider_import::{AdoptionLock, ImportError};
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
-use cider_storage::{NewGrab, NewTrackFile, Storage};
+use cider_storage::{GrabbedBy, NewGrab, NewTrackFile, Storage};
 use cider_test_support::media_files::{self, AudioTags};
 use cider_test_support::{FakeDownloadClient, FakeMusicMetadataProvider};
 
@@ -131,6 +131,7 @@ async fn library() -> Library {
                 kind: cider_core::GrabTargetKind::Album,
                 id: album_ids[0],
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Failed,
             grabbed_at: 10,
         })

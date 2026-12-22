@@ -11,7 +11,7 @@ use cider_core::{
 };
 use cider_storage::test_util;
 use cider_storage::{
-    IndexerSearchOutcome, IndexerUpdate, Judge, NewDownloadClient, NewGrab, NewIndexer,
+    GrabbedBy, IndexerSearchOutcome, IndexerUpdate, Judge, NewDownloadClient, NewGrab, NewIndexer,
     ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause,
 };
 use serde_json::{Value, json};
@@ -1179,6 +1179,7 @@ async fn record_grab(h: &AdminApi, indexer: Option<&str>, status: GrabStatus) {
             external_id: None,
             target: None,
             media_target: None,
+            by: GrabbedBy::Cider,
             status,
             grabbed_at: now(),
         })

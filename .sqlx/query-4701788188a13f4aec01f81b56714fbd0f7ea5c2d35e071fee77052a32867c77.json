@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   release_id,\n                   title,\n                   indexer AS \"indexer?: String\",\n                   download_client AS \"download_client!: i64\",\n                   external_id AS \"external_id?: String\",\n                   target AS \"target?: String\",\n                   movie_id AS \"movie_id?: i64\",\n                   series_id AS \"series_id?: i64\",\n                   album_id AS \"album_id?: i64\",\n                   status,\n                   grabbed_at AS \"grabbed_at!: i64\",\n                   last_progress_at AS \"last_progress_at?: i64\",\n                   last_waiting_at AS \"last_waiting_at?: i64\",\n                   failure_reason AS \"failure_reason?: String\"\n               FROM grab_history\n               WHERE id IN (\n                   SELECT grab_id FROM episode_history\n                   WHERE episode_id = ?1 AND grab_id IS NOT NULL\n               )\n               ORDER BY grabbed_at DESC, id DESC",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   release_id,\n                   title,\n                   indexer AS \"indexer?: String\",\n                   download_client AS \"download_client!: i64\",\n                   external_id AS \"external_id?: String\",\n                   target AS \"target?: String\",\n                   movie_id AS \"movie_id?: i64\",\n                   series_id AS \"series_id?: i64\",\n                   album_id AS \"album_id?: i64\",\n                   picked_by_hand AS \"picked_by_hand!: bool\",\n                   status,\n                   grabbed_at AS \"grabbed_at!: i64\",\n                   last_progress_at AS \"last_progress_at?: i64\",\n                   last_waiting_at AS \"last_waiting_at?: i64\",\n                   failure_reason AS \"failure_reason?: String\"\n               FROM grab_history\n               WHERE external_id = ?1\n               ORDER BY grabbed_at DESC, id DESC\n               LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -114,8 +114,19 @@
         }
       },
       {
-        "name": "status",
+        "name": "picked_by_hand!: bool",
         "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "picked_by_hand"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "grabbed_at!: i64",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +148,7 @@
       },
       {
         "name": "last_progress_at?: i64",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +159,7 @@
       },
       {
         "name": "last_waiting_at?: i64",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +170,7 @@
       },
       {
         "name": "failure_reason?: String",
-        "ordinal": 14,
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -185,10 +196,11 @@
       true,
       false,
       false,
+      false,
       true,
       true,
       true
     ]
   },
-  "hash": "4243db7804eb67cbff0cf37d01320917bcd2fd615233dc405e4bafa99ca730c6"
+  "hash": "4701788188a13f4aec01f81b56714fbd0f7ea5c2d35e071fee77052a32867c77"
 }

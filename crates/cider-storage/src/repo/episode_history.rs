@@ -517,7 +517,7 @@ mod test {
         NewEpisodeHistory,
     };
     use crate::repo::episode::NewEpisode;
-    use crate::repo::grab_history::{GrabTarget, NewGrab};
+    use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
     use crate::repo::quality_profile::NewQualityProfile;
     use crate::repo::root_folder::NewRootFolder;
     use crate::repo::season::NewSeason;
@@ -1031,6 +1031,7 @@ mod test {
                     kind: GrabTargetKind::Series,
                     id: series_id,
                 }),
+                by: GrabbedBy::Cider,
                 status,
                 grabbed_at: 100,
             })

@@ -994,7 +994,7 @@ mod test {
     use crate::repo::activity_event::CopySettled;
     use crate::repo::episode::NewEpisode;
     use crate::repo::episode_history::NewEpisodeHistory;
-    use crate::repo::grab_history::NewGrab;
+    use crate::repo::grab_history::{GrabbedBy, NewGrab};
     use crate::repo::quality_profile::NewQualityProfile;
     use crate::repo::root_folder::NewRootFolder;
     use crate::repo::season::NewSeason;
@@ -2070,6 +2070,7 @@ mod test {
                 external_id: Some("hash-landed".to_owned()),
                 target: None,
                 media_target: None,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: 50,
             })

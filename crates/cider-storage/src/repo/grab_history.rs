@@ -70,6 +70,15 @@ pub struct GrabTarget {
     pub id: i64,
 }
 
+/// Who chose the release a grab took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrabbedBy {
+    /// cider's own search, or a caller naming no library title.
+    Cider,
+    /// The operator, from the release list of a library title.
+    Operator,
+}
+
 /// One open grab reduced to its library target and download handle.
 /// Untargeted grabs (no `media_target`) are omitted.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -124,6 +133,8 @@ pub struct GrabRecord {
     /// Typed library target (movie / series / album row), or `None` for a grab
     /// from the raw search surface that has no library entity.
     pub media_target: Option<GrabTarget>,
+    /// Who chose the release.
+    pub by: GrabbedBy,
     /// Grab lifecycle status. A grab starts `grabbed` (its download is in
     /// flight) and is flipped terminal by the import/reconcile loops:
     /// `imported` once its files land, or `failed` when the reconciler retires a
@@ -180,6 +191,8 @@ pub struct NewGrab {
     pub target: Option<String>,
     /// Typed library target (movie / series / album row), or `None`.
     pub media_target: Option<GrabTarget>,
+    /// Who chose the release.
+    pub by: GrabbedBy,
     /// Initial grab lifecycle status — `grabbed` for a live grab (see
     /// [`GrabRecord::status`] for the terminal transitions).
     pub status: GrabStatus,
@@ -205,6 +218,7 @@ struct GrabRow {
     movie_id: Option<i64>,
     series_id: Option<i64>,
     album_id: Option<i64>,
+    picked_by_hand: bool,
     status: String,
     grabbed_at: i64,
     last_progress_at: Option<i64>,
@@ -235,6 +249,11 @@ impl GrabRow {
             external_id: self.external_id,
             target: self.target,
             media_target,
+            by: if self.picked_by_hand {
+                GrabbedBy::Operator
+            } else {
+                GrabbedBy::Cider
+            },
             status,
             grabbed_at: self.grabbed_at,
             last_progress_at: self.last_progress_at,
@@ -257,6 +276,7 @@ macro_rules! grab_row {
                    movie_id AS "movie_id?: i64",
                    series_id AS "series_id?: i64",
                    album_id AS "album_id?: i64",
+                   picked_by_hand AS "picked_by_hand!: bool",
                    status,
                    grabbed_at AS "grabbed_at!: i64",
                    last_progress_at AS "last_progress_at?: i64",
@@ -1477,10 +1497,10 @@ where
         GrabRow,
         r#"INSERT INTO grab_history
                    (release_id, title, indexer, indexer_id, download_client, external_id,
-                    target, movie_id, series_id, album_id, status, grabbed_at)
+                    target, movie_id, series_id, album_id, status, grabbed_at, picked_by_hand)
                VALUES (?1, ?2, ?3,
                        (SELECT MIN(id) FROM indexers WHERE name = ?3 HAVING COUNT(*) = 1),
-                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                RETURNING
                    "# + grab_row!(),
         grab.release_id,
@@ -1494,6 +1514,7 @@ where
         title.album,
         grab.status.as_str(),
         grab.grabbed_at,
+        matches!(grab.by, GrabbedBy::Operator),
     })
     .fetch_one(executor)
     .await?;
@@ -1549,7 +1570,9 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{GrabStatus, GrabTargetKind};
 
-    use super::{GrabRecord, GrabTarget, MatcherVersion, NewGrab, OpenGrabTarget, RetryScope};
+    use super::{
+        GrabRecord, GrabTarget, GrabbedBy, MatcherVersion, NewGrab, OpenGrabTarget, RetryScope,
+    };
     use crate::error::StorageError;
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, at, seed_title, storage};
@@ -1732,9 +1755,40 @@ mod test {
             external_id: Some("deadbeef".to_owned()),
             target: Some("movies".to_owned()),
             media_target: None,
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 100,
         }
+    }
+
+    #[tokio::test]
+    async fn a_grab_keeps_who_chose_its_release() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.grab_history();
+        let mut stored = Vec::new();
+        for by in [GrabbedBy::Operator, GrabbedBy::Cider] {
+            let id = repo
+                .insert(&NewGrab {
+                    by,
+                    ..sample("rid-1")
+                })
+                .await
+                .expect("insert")
+                .id;
+            stored.push(
+                repo.by_id(id)
+                    .await
+                    .expect("the grab reads")
+                    .expect("the grab is stored")
+                    .by,
+            );
+        }
+
+        assert_eq!(
+            vec![GrabbedBy::Operator, GrabbedBy::Cider],
+            stored,
+            "a pick from a release list reads back as the operator's, any other as cider's",
+        );
     }
 
     #[test]
@@ -1785,6 +1839,7 @@ mod test {
             external_id: Some("deadbeef".to_owned()),
             target: None,
             media_target: None,
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 100,
             last_progress_at: None,

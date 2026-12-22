@@ -1999,7 +1999,7 @@ async fn the_list_and_the_detail_count_the_aired_monitored_episodes_without_a_fi
 
 async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Value) {
     use cider_core::GrabTargetKind;
-    use cider_storage::{GrabTarget, NewEpisodeHistory, NewGrab};
+    use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab};
 
     let library = Arc::new(
         FakeSeriesLibrary::default()
@@ -2022,6 +2022,7 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
                 kind: GrabTargetKind::Series,
                 id: 1,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 200,
         })

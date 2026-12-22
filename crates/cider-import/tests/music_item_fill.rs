@@ -14,7 +14,7 @@ use cider_import::music::{
 };
 use cider_import::{AdoptionLock, ImportError};
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
-use cider_storage::{GrabTarget, NewAlbum, NewGrab, NewGrabTrack, NewTrack, Storage};
+use cider_storage::{GrabTarget, GrabbedBy, NewAlbum, NewGrab, NewGrabTrack, NewTrack, Storage};
 use cider_test_support::fake_music_metadata::MusicCall;
 use cider_test_support::{FakeDownloadClient, FakeFailure, FakeMusicMetadataProvider, media_files};
 use lofty::config::{ParseOptions, WriteOptions};
@@ -302,6 +302,7 @@ async fn item_grab(
                 kind: GrabTargetKind::Album,
                 id: library.album.id,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 1_000,
         })

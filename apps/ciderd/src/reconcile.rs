@@ -1084,8 +1084,9 @@ pub mod test {
     use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
     use cider_storage::{
         BlocklistEntry, ClientReportedError, ConsecutiveFailures, DownloadClientUpdate, GrabRecord,
-        GrabTarget, NewBlocklistEntry, NewDownloadClient, NewEpisode, NewEpisodeHistory, NewGrab,
-        NewMovie, NewQualityProfile, NewRootFolder, NewSeason, NewSeries, RetryScope, Storage,
+        GrabTarget, GrabbedBy, NewBlocklistEntry, NewDownloadClient, NewEpisode, NewEpisodeHistory,
+        NewGrab, NewMovie, NewQualityProfile, NewRootFolder, NewSeason, NewSeries, RetryScope,
+        Storage,
     };
     use cider_test_support::mocks::{
         NzbgetEdit, SabnzbdDelete, nzbget_capture, nzbget_client_row, nzbget_edits,
@@ -1132,6 +1133,7 @@ pub mod test {
             external_id: external_id.map(ToOwned::to_owned),
             target: None,
             media_target: None,
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at,
             last_progress_at,

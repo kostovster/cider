@@ -75,7 +75,7 @@ mod test {
     use cider_core::GrabStatus;
 
     use super::HeldDownload;
-    use crate::repo::grab_history::NewGrab;
+    use crate::repo::grab_history::{GrabbedBy, NewGrab};
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, hold_download, storage};
 
@@ -90,6 +90,7 @@ mod test {
                 external_id: Some(external_id.to_owned()),
                 target: None,
                 media_target: None,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Failed,
                 grabbed_at: 10,
             })
