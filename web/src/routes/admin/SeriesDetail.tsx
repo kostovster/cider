@@ -511,10 +511,11 @@ function useSeriesActions(series: SeriesView) {
     const total = series.total_episodes;
     await deleteTitle({
       name: series.title,
-      noun: "series",
+      kind: "series",
+      id: series.id,
       leaving: `${series.title}, its ${episodesLabel(total)} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteSeries(series.id, deleteFiles),
-      leave: { to: "/admin/series", titleKey: queryKeys.series(series.id), media: "tv" },
+      leaveFor: "/admin/series",
     });
   };
   return {

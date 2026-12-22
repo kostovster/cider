@@ -230,14 +230,11 @@ function useDeleteAlbum(detail: AlbumDetailView) {
   const handleDelete = async () => {
     await deleteTitle({
       name: album.title,
-      noun: "album",
+      kind: "album",
+      id: album.id,
       leaving: `${album.title}, its ${tracks} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteAlbum(album.id, deleteFiles),
-      leave: {
-        to: titlePath("artist", detail.artist_id),
-        titleKey: queryKeys.album(album.id),
-        media: "music",
-      },
+      leaveFor: titlePath("artist", detail.artist_id),
     });
   };
   return { handleDelete, dialog };

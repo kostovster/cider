@@ -273,10 +273,11 @@ function useDeleteMovie(movie: MovieView) {
   const handleDelete = async () => {
     await deleteTitle({
       name: movie.title,
-      noun: "movie",
+      kind: "movie",
+      id: movie.id,
       leaving: `${movie.title} and its history leave cider.`,
       remove: (fromDisk) => api.deleteMovie(movie.id, fromDisk),
-      leave: { to: "/admin/movies", titleKey: queryKeys.movie(movie.id), media: "movies" },
+      leaveFor: "/admin/movies",
     });
   };
   return { handleDelete, dialog };

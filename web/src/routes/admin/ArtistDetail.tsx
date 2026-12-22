@@ -120,10 +120,11 @@ function useDeleteArtist(detail: ArtistDetailView) {
     const releases = detail.albums.length;
     await deleteTitle({
       name: artist.name,
-      noun: "artist",
+      kind: "artist",
+      id: artist.id,
       leaving: `${artist.name}, ${releases === 1 ? "its release" : `its ${formatCount(releases)} releases`} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteArtist(artist.id, deleteFiles),
-      leave: { to: "/admin/artists", titleKey: queryKeys.artist(artist.id), media: "music" },
+      leaveFor: "/admin/artists",
     });
   };
   return { handleDelete, dialog };
