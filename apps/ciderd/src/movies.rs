@@ -280,12 +280,7 @@ impl cider_api::MovieLibrary for MovieCollaborators {
             return Ok(None);
         };
         let movie = tracked.movie;
-        // An unmonitored movie is never auto-grabbed: considered=0. A monitored
-        // movie runs through the shared engine's search-missing verb, which
-        // gates on the wanted predicate (file-less or below its cutoff, not
-        // in-flight) and reuses the loop's search + blocklist-aware pick + grab
-        // machinery — the same seam the background loop drives, so the manual
-        // trigger and the loop can no longer diverge on one arm.
+        // An unmonitored movie is never auto-grabbed: considered=0.
         if !movie.monitored {
             return Ok(Some(cider_api::SearchMissingSummary::default()));
         }
