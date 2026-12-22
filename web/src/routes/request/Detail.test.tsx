@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { http, HttpResponse } from "msw";
+import { Toaster } from "sonner";
 
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
@@ -10,20 +11,23 @@ import {
   apiError,
   makeEpisodesReady,
   makeMovieBrowseDetail,
+  makeRequestView,
   makeRookieDetail,
   makeSeriesBrowseDetail,
 } from "@/test/fixtures";
 import { MovieDetail, SeriesDetail } from "@/routes/request/Detail";
-import type { SeriesBrowseDetailView } from "@/lib/requestApi";
+import type { MovieBrowseDetailView, SeriesBrowseDetailView } from "@/lib/requestApi";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 
 function renderAt(path: string) {
   return renderWithProviders(
-    <Routes>
-      <Route path="/request/browse/movies/:tmdbId" element={<MovieDetail />} />
-      <Route path="/request/browse/series/:tvdbId" element={<SeriesDetail />} />
-      <Route path="/request/me" element={<div>My requests</div>} />
-    </Routes>,
+    <>
+      <Routes>
+        <Route path="/request/browse/movies/:tmdbId" element={<MovieDetail />} />
+        <Route path="/request/browse/series/:tvdbId" element={<SeriesDetail />} />
+      </Routes>
+      <Toaster />
+    </>,
     [path],
   );
 }
@@ -70,48 +74,196 @@ const seasonRows = () =>
     .map((row) => row.textContent);
 
 describe("MovieDetail", () => {
-  it("shows the facts, requests the movie, then opens My requests", async () => {
-    const user = userEvent.setup();
-    let posted: unknown = null;
+  // The movie's page, whose state follows what is asked and taken back.
+  function serveMovie() {
+    const requested = { state: "requested", requested_by_me: true, requestable: false } as const;
+    const seen = { mine: false, posted: [] as unknown[] };
     server.use(
       http.get("/api/request/browse/movies/693134", () =>
-        HttpResponse.json(makeMovieBrowseDetail()),
+        HttpResponse.json(makeMovieBrowseDetail(seen.mine ? requested : {})),
       ),
       http.post("/api/request/movies", async ({ request }) => {
-        posted = await request.json();
+        seen.posted.push(await request.json());
+        seen.mine = true;
         return HttpResponse.json(
-          { id: 1, kind: "movie", status: "pending", title: "Dune: Part Two", season_partial: [] },
+          makeRequestView({ id: 9, title: "Dune: Part Two", status: "approved", action: "cancel" }),
           { status: 201 },
         );
       }),
     );
+    return seen;
+  }
+
+  it("stays on the title and shows it as requested", async () => {
+    const user = userEvent.setup();
+    const seen = serveMovie();
     renderAt("/request/browse/movies/693134");
 
     expect(await screen.findByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
     expect(screen.getByText(/^Movie · 2024/)).toHaveTextContent(
-      "Movie · 2024 · 166 min · Science Fiction",
+      "Movie · 2024 · 2 h 46 min · Science Fiction",
     );
     await user.click(screen.getByRole("button", { name: "Request movie" }));
 
-    expect(await screen.findByText("My requests")).toBeInTheDocument();
-    expect(posted).toEqual({ tmdb_id: 693134 });
+    expect(await screen.findByText("Requested “Dune: Part Two”")).toBeInTheDocument();
+    expect(screen.getByText("You requested")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
+    expect(seen.posted).toEqual([{ tmdb_id: 693134 }]);
   });
 
-  it("shows a refused request under its button, with no toast", async () => {
+  it("takes the request back from the notice", async () => {
+    const user = userEvent.setup();
+    const seen = serveMovie();
+    server.use(
+      http.delete("/api/request/me/requests/9", () => {
+        seen.mine = false;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    await user.click(await screen.findByRole("button", { name: "Request movie" }));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText("Cancelled “Dune: Part Two”")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Request movie" })).toBeEnabled();
+  });
+
+  it("says why a request that something arrived for is not taken back", async () => {
+    const user = userEvent.setup();
+    const sentence = "Part of this has already arrived, so it can't be cancelled.";
+    serveMovie();
+    server.use(
+      http.delete("/api/request/me/requests/9", () => apiError(409, "conflict", sentence)),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    await user.click(await screen.findByRole("button", { name: "Request movie" }));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.getByText("You requested")).toBeInTheDocument();
+  });
+
+  it("shows the state after a 409, with no error", async () => {
+    const user = userEvent.setup();
+    let taken = false;
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(
+          makeMovieBrowseDetail(taken ? { state: "requested", requestable: false } : {}),
+        ),
+      ),
+      http.post("/api/request/movies", () => {
+        taken = true;
+        return apiError(409, "conflict", "Someone already requested this.");
+      }),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    await user.click(await screen.findByRole("button", { name: "Request movie" }));
+
+    expect(await screen.findByText("Requested")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
+
+  it("shows any other failure under the button, with no toast", async () => {
     const user = userEvent.setup();
     server.use(
       http.get("/api/request/browse/movies/693134", () =>
         HttpResponse.json(makeMovieBrowseDetail()),
       ),
-      http.post("/api/request/movies", () =>
-        apiError(409, "conflict", "Someone already requested this."),
-      ),
+      http.post("/api/request/movies", () => apiError(502, "upstream", "TMDB timed out.")),
     );
     renderAt("/request/browse/movies/693134");
 
     await user.click(await screen.findByRole("button", { name: "Request movie" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Someone already requested this.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("TMDB timed out.");
+    expect(screen.getByRole("button", { name: "Request movie" })).toBeEnabled();
     expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  });
+
+  it("follows a requested movie into its download", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let found = false;
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(
+          makeMovieBrowseDetail({
+            requestable: false,
+            ...(found
+              ? { state: "downloading", download_progress: 0.05 }
+              : { state: "requested", requested_by_me: true }),
+          }),
+        ),
+      ),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    expect(await screen.findByText("You requested")).toBeInTheDocument();
+    found = true;
+    await act(() => vi.advanceTimersByTimeAsync(5_500));
+    expect(await screen.findByText("Downloading 5%")).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      name: "one out in cinemas alone",
+      movie: {
+        only_in_cinemas_since: "2026-12-18T00:00:00Z",
+        next_release: { release: "digital", on: "2027-01-19T00:00:00Z" },
+      },
+      says: "In cinemas since 18 DecDigital release on 19 Jan",
+      button: true,
+    },
+    {
+      name: "one requested while out in cinemas alone",
+      movie: {
+        state: "requested",
+        requested_by_me: true,
+        requestable: false,
+        only_in_cinemas_since: "2026-12-18T00:00:00Z",
+        next_release: { release: "digital", on: "2027-01-19T00:00:00Z" },
+      },
+      says: "You requestedIn cinemas since 18 Dec · Digital release on 19 Jan",
+      button: false,
+    },
+    {
+      name: "one the library waits for",
+      movie: {
+        state: "in_library",
+        requestable: false,
+        next_release: { release: "cinema", on: "2027-06-30T00:00:00Z" },
+      },
+      says: "ComingCinema release on 30 Jun 2027",
+      button: false,
+    },
+    {
+      name: "one with no known date",
+      movie: { next_release: { release: null, on: null } },
+      says: "No release date yet",
+      button: true,
+    },
+  ] satisfies {
+    name: string;
+    movie: Partial<MovieBrowseDetailView>;
+    says: string;
+    button: boolean;
+  }[])("says where a movie stands and what comes next: $name", async ({ movie, says, button }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-22T12:00:00Z"));
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        HttpResponse.json(makeMovieBrowseDetail(movie)),
+      ),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    const line = await screen.findByText(/release date yet|release on/);
+    expect(line.parentElement?.textContent).toBe(says);
+    expect(screen.queryByRole("button", { name: "Request movie" }) !== null).toBe(button);
   });
 
   it("shows the state of a movie that cannot be requested, in place of the button", async () => {
@@ -222,8 +374,69 @@ describe("SeriesDetail", () => {
 
     await user.click(await screen.findByRole("button", { name: "Request series" }));
 
-    expect(await screen.findByText("My requests")).toBeInTheDocument();
+    expect(await screen.findByText("Requested “The Rookie”")).toBeInTheDocument();
     expect(posted).toEqual([{ tvdb_id: 204, season_partial: [] }]);
+  });
+
+  it("offers the seasons left once some were requested", async () => {
+    const user = userEvent.setup();
+    const seasons = (requested: boolean) => [
+      season(1, { episodes: makeEpisodesReady(10, 10) }),
+      season(2, { requested }),
+      season(3),
+    ];
+    let asked = false;
+    server.use(
+      http.get("/api/request/browse/series/371980", () =>
+        HttpResponse.json(
+          makeSeriesBrowseDetail({
+            state: "partial",
+            episodes: makeEpisodesReady(10, 30),
+            season_states: seasons(asked),
+          }),
+        ),
+      ),
+      http.post("/api/request/series", () => {
+        asked = true;
+        return HttpResponse.json(makeRequestView({ id: 9, kind: "series", title: "Severance" }), {
+          status: 201,
+        });
+      }),
+    );
+    renderAt("/request/browse/series/371980");
+
+    await user.click(await screen.findByRole("checkbox", { name: "Season 3" }));
+    await user.click(screen.getByRole("button", { name: "Request season 2" }));
+
+    expect(await screen.findByRole("button", { name: "Request season 3" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Season 2" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Season 3" })).toBeChecked();
+  });
+
+  it("drops a picked season someone else took meanwhile", async () => {
+    const user = userEvent.setup();
+    let taken = false;
+    server.use(
+      http.get("/api/request/browse/series/204", () =>
+        HttpResponse.json(
+          makeRookieDetail({
+            season_states: [season(1), season(2, { requested: taken }), season(3)],
+          }),
+        ),
+      ),
+      http.post("/api/request/series", () => {
+        taken = true;
+        return apiError(409, "conflict", "Already requested.");
+      }),
+    );
+    renderAt("/request/browse/series/204");
+
+    await user.click(await screen.findByRole("button", { name: "Choose seasons instead" }));
+    await user.click(screen.getByRole("checkbox", { name: "Season 3" }));
+    await user.click(screen.getByRole("button", { name: "Request 2 seasons" }));
+
+    expect(await screen.findByRole("button", { name: "Request season 1" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("chooses seasons instead, every regular one ticked and the specials not", async () => {
@@ -413,16 +626,16 @@ describe("SeriesDetail", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
-  it("shows a refused request under its button", async () => {
+  it("shows a failed request under its button", async () => {
     const user = userEvent.setup();
     server.use(
       http.get("/api/request/browse/series/204", () => HttpResponse.json(makeRookieDetail())),
-      http.post("/api/request/series", () => apiError(409, "conflict", "Already requested.")),
+      http.post("/api/request/series", () => apiError(502, "upstream", "TMDB timed out.")),
     );
     renderAt("/request/browse/series/204");
 
     await user.click(await screen.findByRole("button", { name: "Request series" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Already requested.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("TMDB timed out.");
   });
 
   it("words a one-season series and one with no season yet", async () => {

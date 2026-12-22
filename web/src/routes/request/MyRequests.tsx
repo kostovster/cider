@@ -4,7 +4,8 @@ import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAskAgain, useCancelRequest, useMyRequests } from "@/hooks/useRequestPortal";
-import { RequestApiError, type RequestView } from "@/lib/requestApi";
+import { useRequestedNotice } from "@/hooks/useRequestedNotice";
+import { cancelFailure, isConflict, requestFailure, type RequestView } from "@/lib/requestApi";
 import { requestPlace, type RequestPlace } from "@/lib/requestPlace";
 import { requestLine } from "@/lib/status";
 import { seasonsName } from "@/lib/seasons";
@@ -36,12 +37,6 @@ function titlePage(request: RequestView): string {
     : `/request/browse/movies/${String(request.tmdb_id)}`;
 }
 
-function failureOf(err: unknown, fallback: string): string {
-  return err instanceof RequestApiError ? err.message : fallback;
-}
-
-const CANCEL_FAILED = "The cancel did not go through.";
-const CONFLICT = 409;
 const ROW_BUTTON = "relative z-10 h-11 lg:h-8";
 
 interface RowActionProps {
@@ -51,18 +46,21 @@ interface RowActionProps {
 
 function CancelButton({ request, onFailure }: RowActionProps) {
   const cancel = useCancelRequest();
-  const handleCancel = () => {
+  // The re-read takes the row away before the cancel ends, and its toast must still show.
+  const handleCancel = async () => {
     onFailure(null);
-    cancel.mutate(request.id, {
-      onSuccess: () => toast.success(`Cancelled “${request.title}”`),
-      onError: (err: unknown) => onFailure(failureOf(err, CANCEL_FAILED)),
-    });
+    try {
+      await cancel.mutateAsync(request.id);
+      toast.success(`Cancelled “${request.title}”`);
+    } catch (err) {
+      onFailure(cancelFailure(err));
+    }
   };
   return (
     <Button
       variant="outline"
       className={ROW_BUTTON}
-      onClick={handleCancel}
+      onClick={() => void handleCancel()}
       disabled={cancel.isPending}
     >
       {cancel.isPending ? "Cancelling…" : "Cancel"}
@@ -72,40 +70,24 @@ function CancelButton({ request, onFailure }: RowActionProps) {
 
 function AskAgainButton({ request, onFailure }: RowActionProps) {
   const ask = useAskAgain();
-  const cancel = useCancelRequest();
-  // The new request takes this row's place in the list, so Undo outlives the row.
-  const undo = async ({ id, title }: RequestView) => {
-    try {
-      await cancel.mutateAsync(id);
-      toast.success(`Cancelled “${title}”`);
-    } catch (err) {
-      toast.error(failureOf(err, CANCEL_FAILED));
-    }
-  };
-  const handleAskAgain = () => {
+  const notify = useRequestedNotice();
+  // The new request takes this row's place in the list before the ask ends.
+  const handleAskAgain = async () => {
     onFailure(null);
-    ask.mutate(request, {
-      onSuccess: (created) =>
-        toast.success(
-          `Requested “${created.title}”`,
-          created.action === "cancel"
-            ? // Fire-and-forget is safe: undo reports every failure.
-              { action: { label: "Undo", onClick: () => void undo(created) } }
-            : {},
-        ),
-      onError: (err: unknown) => {
-        // A refusal says the title is not open to a request any more, which the row then shows.
-        if (!(err instanceof RequestApiError && err.status === CONFLICT)) {
-          onFailure(failureOf(err, "The request did not go through."));
-        }
-      },
-    });
+    try {
+      notify(await ask.mutateAsync(request));
+    } catch (err) {
+      // A refusal says the title is not open to a request any more, which the row then shows.
+      if (!isConflict(err)) {
+        onFailure(requestFailure(err));
+      }
+    }
   };
   return (
     <Button
       variant="outline"
       className={ROW_BUTTON}
-      onClick={handleAskAgain}
+      onClick={() => void handleAskAgain()}
       disabled={ask.isPending}
     >
       {ask.isPending ? "Asking…" : "Ask again"}
