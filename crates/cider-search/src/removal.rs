@@ -1,22 +1,36 @@
 use std::path::PathBuf;
 
-use cider_download::{DownloadClient, DownloadError, DownloadHandle, ProtectedPaths};
+use cider_download::{DownloadClient, DownloadHandle, ProtectedPaths};
 use cider_storage::Storage;
 
 use crate::service::SearchServiceError;
 
-const STILL_GRABBED: &str = "an open grab still waits on this download; its files were kept";
-
-/// Remove `handle`'s download from `client`, with its files when `delete_files`.
+/// Remove `handle`'s download from `client`, with its files when `delete_files`,
+/// once no open grab waits on it.
 ///
-/// A finished job's completed output goes too, never while an open grab names
-/// the download nor where it is, holds or lies inside a library root folder or
-/// cider's data directory.
+/// A finished job's completed output goes too, but never where it is, holds or
+/// lies inside a library root folder or cider's data directory.
 ///
 /// # Errors
-/// [`SearchServiceError::Storage`] on a failed read; [`SearchServiceError::Download`]
-/// when the client fails or a delete is refused, which keeps the download.
+/// [`SearchServiceError::StillGrabbed`] while an open grab names the download,
+/// [`SearchServiceError::Storage`] on a failed read, and
+/// [`SearchServiceError::Download`] when the client fails or a delete is refused;
+/// the download is kept then.
 pub async fn remove_from_client(
+    storage: &Storage,
+    client: &dyn DownloadClient,
+    handle: &DownloadHandle,
+    delete_files: bool,
+) -> Result<(), SearchServiceError> {
+    if still_grabbed(storage, handle).await? {
+        return Err(SearchServiceError::StillGrabbed);
+    }
+    remove_on_request(storage, client, handle, delete_files).await
+}
+
+/// As [`remove_from_client`], for the operator, who may stop a download a grab
+/// waits on; only a finished job's completed output waits for its import.
+pub async fn remove_on_request(
     storage: &Storage,
     client: &dyn DownloadClient,
     handle: &DownloadHandle,
@@ -43,9 +57,7 @@ async fn delete_finished_output(
     {
         None => Ok(()),
         Some(_output) if still_grabbed(storage, handle).await? => {
-            Err(SearchServiceError::Download(DownloadError::Rejected {
-                reason: STILL_GRABBED.to_owned(),
-            }))
+            Err(SearchServiceError::StillGrabbed)
         }
         Some(output) => output
             .delete(protected_paths(storage).await?)
@@ -92,15 +104,16 @@ mod test {
 
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind};
-    use cider_download::{DownloadClient, DownloadError, DownloadHandle};
+    use cider_download::{DownloadClient, DownloadHandle};
     use cider_storage::test_util::{self, TestStorage, storage};
     use cider_storage::{NewDownloadClient, NewGrab, PathMappingPair, Storage};
+    use cider_test_support::FakeDownloadClient;
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use wiremock::matchers::{method, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{STILL_GRABBED, remove_from_client};
+    use super::{remove_from_client, remove_on_request};
     use crate::service::SearchServiceError;
     use crate::{AdapterCache, cached_download_client};
 
@@ -247,12 +260,76 @@ mod test {
         let removed = remove_job(&storage, stored_client(&storage, id).await.as_ref()).await;
 
         assert!(
-            matches!(
-                &removed,
-                Err(SearchServiceError::Download(DownloadError::Rejected { reason }))
-                    if reason == STILL_GRABBED
-            ) && kept(&job.folder),
+            matches!(removed, Err(SearchServiceError::StillGrabbed)) && kept(&job.folder),
             "the removal is refused and the finished output kept: {removed:?}",
+        );
+        storage.close().await;
+    }
+
+    // A fake that finishes nothing stands for every kind: nothing is asked of a
+    // client whose download a grab waits on.
+    #[tokio::test]
+    async fn a_running_download_stays_until_no_open_grab_waits_on_it() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let client = FakeDownloadClient::new();
+        client.add_completed(JOB, "a pack", PathBuf::from("/downloads/a pack"));
+        let id = client.id().row();
+        for release in ["first", "second"] {
+            storage
+                .grab_history()
+                .insert(&NewGrab {
+                    download_client: id,
+                    external_id: Some(JOB.to_owned()),
+                    ..test_util::new_grab(release, "a pack", 100)
+                })
+                .await
+                .expect("a grab");
+        }
+        let grabs = storage.grab_history().open_grabs().await.expect("grabs");
+        let mut kept = Vec::new();
+        for grab in &grabs {
+            storage
+                .grab_history()
+                .fail_by_id(grab.id, "ended", 200)
+                .await
+                .expect("the grab ends");
+            let removed = remove_job(&storage, &client).await;
+            kept.push((
+                matches!(removed, Err(SearchServiceError::StillGrabbed)),
+                client.queue().await.expect("the queue").len(),
+            ));
+        }
+
+        assert_eq!(vec![(true, 1), (false, 0)], kept);
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_operator_stops_a_running_download_and_never_a_finished_one_still_to_import() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let running = FakeDownloadClient::new();
+        running.add_completed(JOB, "a pack", PathBuf::from("/downloads/a pack"));
+        seed_open_grab(&storage, running.id().row()).await;
+        let job = FinishedJob::listed().await;
+        job.client_row(&storage, "a first client").await;
+        let id = job.client_row(&storage, "SABnzbd").await;
+        seed_open_grab(&storage, id).await;
+        let finished = stored_client(&storage, id).await;
+        let mut answers = Vec::new();
+        for client in [&running as &dyn DownloadClient, finished.as_ref()] {
+            let handle = DownloadHandle {
+                client_id: client.id(),
+                external_id: JOB.to_owned(),
+            };
+            answers.push(remove_on_request(&storage, client, &handle, true).await);
+        }
+
+        assert!(
+            matches!(
+                answers.as_slice(),
+                [Ok(()), Err(SearchServiceError::StillGrabbed)]
+            ) && kept(&job.folder),
+            "{answers:?}",
         );
         storage.close().await;
     }
