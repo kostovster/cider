@@ -24,7 +24,7 @@ use crate::ws::MissingSetting;
 pub struct SetupStatusView {
     /// At least one root folder exists.
     pub has_root_folder: bool,
-    /// At least one download client is enabled and answering.
+    /// At least one download client is enabled and healthy.
     pub has_download_client: bool,
     /// At least one enabled indexer exists.
     pub has_indexer: bool,
@@ -113,7 +113,7 @@ impl SetupFacts {
         })
     }
 
-    // In the order an operator sets them up.
+    // In the order Home lists them.
     pub(crate) fn gaps(&self) -> Vec<SetupGapView> {
         let no_folder = self.root_media.is_empty();
         let video = self

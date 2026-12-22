@@ -9962,7 +9962,7 @@
             ]
           },
           "has_download_client": {
-            "description": "At least one download client is enabled and answering.",
+            "description": "At least one download client is enabled and healthy.",
             "type": "boolean"
           },
           "has_indexer": {
@@ -14541,7 +14541,7 @@
             "description": "Immediate sub-directory entries"
           },
           "400": {
-            "description": "Path is a file, not a directory"
+            "description": "Path is a file, or a folder cider may not open"
           },
           "403": {
             "description": "Path is outside every folder the picker lists, or in cider's own data folder"

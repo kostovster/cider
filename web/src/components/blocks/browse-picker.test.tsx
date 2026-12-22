@@ -111,6 +111,28 @@ describe("BrowsePicker", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("forbidden");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
+
+  it("says why a folder does not open, and keeps the way back", async () => {
+    server.use(
+      http.get("/api/fs/browse", ({ request }) =>
+        new URL(request.url).searchParams.get("path") === "/lost+found"
+          ? apiError(400, "bad_request", "cider has no access to this folder.")
+          : HttpResponse.json([
+              { name: "lost+found", path: "/lost+found" },
+              { name: "media", path: "/media" },
+            ]),
+      ),
+    );
+    const { user } = pick();
+
+    await user.click(await screen.findByRole("button", { name: "lost+found" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "cider has no access to this folder.",
+    );
+    await user.click(screen.getByRole("button", { name: "Up one folder" }));
+
+    expect(await screen.findByRole("button", { name: "media" })).toBeInTheDocument();
+  });
 });
 
 describe("BrowsePicker palette A contrast", () => {

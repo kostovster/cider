@@ -658,7 +658,7 @@ pub mod test {
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-    // Pinned because it is what the operator reads in the 400 and on the row's health pill, and the health loop dedupes on it verbatim.
+    // Pinned because it is what the operator reads in the 400 and on the client's row.
     const PRIVATE_HOST_REASON: &str = "download-client url host must not be a loopback or private \
                                        address unless Allow local-network addresses is turned \
                                        on in Settings → Network";

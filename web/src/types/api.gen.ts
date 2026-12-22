@@ -7905,7 +7905,7 @@ export interface components {
              *     cleared, so an emptied library does not resurrect the wizard.
              */
             completed_at?: number | null;
-            /** @description At least one download client is enabled and answering. */
+            /** @description At least one download client is enabled and healthy. */
             has_download_client: boolean;
             /** @description At least one enabled indexer exists. */
             has_indexer: boolean;
@@ -11296,7 +11296,7 @@ export interface operations {
                     "application/json": components["schemas"]["DirEntryView"][];
                 };
             };
-            /** @description Path is a file, not a directory */
+            /** @description Path is a file, or a folder cider may not open */
             400: {
                 headers: {
                     [name: string]: unknown;
