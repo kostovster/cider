@@ -3,11 +3,15 @@ import { Navigate } from "react-router";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Controller, useWatch, type Control } from "react-hook-form";
 import { z } from "zod";
-import { toast } from "sonner";
 import { ChevronRight, Eye, TriangleAlert } from "lucide-react";
 
 import { api } from "@/lib/api";
-import type { CleanupAccount, CleanupRunView, CleanupSettingsView } from "@/lib/api";
+import type {
+  CleanupAccount,
+  CleanupRunView,
+  CleanupSettingsView,
+  ManualCleanupRun,
+} from "@/lib/api";
 import {
   formatBytes,
   formatCount,
@@ -69,6 +73,21 @@ const QUORUM_RULE_CAPTIONS = {
   half: "The bar is half the ticked accounts, rounded up, and never fewer than 2 unless you tick only one.",
   any_two: "Any 2 of the ticked accounts are enough, or the one account when you tick only one.",
 } as const satisfies Record<QuorumRule, string>;
+
+const RUN_POLL_MS = 3_000;
+
+const RUN_WORDS = {
+  report: {
+    running: "A report is running",
+    next: "It shows under Last run once it is done.",
+    failed: "the report failed",
+  },
+  execute: {
+    running: "A cleanup is running",
+    next: "Its report shows under Last run once it is done.",
+    failed: "the cleanup failed",
+  },
+} as const;
 
 // The full report lists at most this many items; the rest are counted.
 const REPORT_CAP = 50;
@@ -350,7 +369,7 @@ function PhoneLastRun({ runs }: { runs: Runs }) {
   );
 }
 
-function SummaryLastRun({ runs }: { runs: Runs }) {
+function SummaryLastRun({ runs, report }: { runs: Runs; report: RunReport }) {
   const [open, setOpen] = useState(false);
   return (
     <SummaryRow label="Last run">
@@ -380,6 +399,7 @@ function SummaryLastRun({ runs }: { runs: Runs }) {
           </div>
         )}
       </WithLatestRun>
+      <RunStanding report={report} />
     </SummaryRow>
   );
 }
@@ -403,17 +423,100 @@ function useCleanupQueries() {
   return { settings, runs, accounts };
 }
 
+// The latest run started by hand, followed while it runs; its report is read once it ends.
+function useManualRun() {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: queryKeys.manualCleanupRun(),
+    queryFn: async ({ signal }) => {
+      const before = queryClient.getQueryData<ManualCleanupRun>(queryKeys.manualCleanupRun());
+      const run = await api.getManualCleanupRun(signal);
+      if (before?.state === "running" && run.state !== "running") {
+        // invalidateQueries never rejects; a failed refetch shows in that query's own error.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupRuns() });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupAccounts() });
+      }
+      return run;
+    },
+    refetchInterval: (query) => (query.state.data?.state === "running" ? RUN_POLL_MS : false),
+  });
+}
+
 function useRunReport() {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => api.runCleanup("report"),
-    onSuccess: () => {
-      // invalidateQueries never rejects; a failed refetch shows in that query's own error.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupRuns() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupAccounts() });
-      toast.success("Cleanup report ready");
+  const run = useManualRun();
+  const start = useMutation({
+    mutationFn: () => api.startCleanup("report"),
+    onSuccess: async (started) => {
+      // A read sent before the start would put its older answer over this one.
+      await queryClient.cancelQueries({ queryKey: queryKeys.manualCleanupRun() });
+      queryClient.setQueryData(queryKeys.manualCleanupRun(), started);
+    },
+    onError: () => {
+      // Fire-and-forget is safe: invalidateQueries never rejects.
+      void showRefusingRun();
     },
   });
+  // A run started elsewhere shows in place of the refusal it caused.
+  const showRefusingRun = async () => {
+    const queryKey = queryKeys.manualCleanupRun();
+    await queryClient.invalidateQueries({ queryKey });
+    if (queryClient.getQueryData<ManualCleanupRun>(queryKey)?.state === "running") {
+      start.reset();
+    }
+  };
+  return {
+    run,
+    isBusy: run.data?.state === "running" || start.isPending,
+    refusal: start.error,
+    start: () => start.mutate(),
+  };
+}
+
+type RunReport = ReturnType<typeof useRunReport>;
+
+function RunReportButton({ report, className }: { report: RunReport; className: string }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className={className}
+      disabled={report.isBusy}
+      onClick={report.start}
+    >
+      {report.isBusy ? "Running…" : "Run report now"}
+    </Button>
+  );
+}
+
+function RunRefusal({ report }: { report: RunReport }) {
+  return report.refusal === null ? null : (
+    <RowError error={report.refusal} fallback="The report could not run." />
+  );
+}
+
+function RunStanding({ report }: { report: RunReport }) {
+  const { data: run, isError, error } = report.run;
+  const nowMs = Date.now();
+  return (
+    <div>
+      <div role="status">
+        {run?.state === "running" ? (
+          <p className="mt-1 text-small text-muted-foreground">
+            {`${RUN_WORDS[run.mode].running}, started ${lowerFirst(formatUnixDayAt(run.since, nowMs))}. ${RUN_WORDS[run.mode].next}`}
+          </p>
+        ) : null}
+      </div>
+      {run?.state === "failed"
+        ? fieldError(
+            `${formatUnixDayAt(run.failed_at, nowMs)} · ${RUN_WORDS[run.mode].failed}: ${run.message}`,
+          )
+        : null}
+      {isError ? (
+        <RowError error={error} fallback="Couldn't check whether a report is running." />
+      ) : null}
+    </div>
+  );
 }
 
 type CleanupQueries = ReturnType<typeof useCleanupQueries>;
@@ -870,7 +973,15 @@ function countsSummary(settings: CleanupSettingsView): string {
     : `${formatCount(settings.watch_quorum)} of ${formatList(names)} must have watched`;
 }
 
-function CleanupSummary({ settings, runs }: { settings: CleanupSettingsView; runs: Runs }) {
+function CleanupSummary({
+  settings,
+  runs,
+  report,
+}: {
+  settings: CleanupSettingsView;
+  runs: Runs;
+  report: RunReport;
+}) {
   const mode = cleanupMode(settings);
   return (
     <>
@@ -891,7 +1002,7 @@ function CleanupSummary({ settings, runs }: { settings: CleanupSettingsView; run
       <SummaryRow label="Counts">
         <span className="text-body">{countsSummary(settings)}</span>
       </SummaryRow>
-      <SummaryLastRun runs={runs} />
+      <SummaryLastRun runs={runs} report={report} />
     </>
   );
 }
@@ -918,16 +1029,14 @@ export function CleanupCard() {
       drawn
       actions={<EditPaneButton pane={pane} toggle={toggle} title="cleanup" />}
     >
-      {runReport.isError ? (
-        <RowError error={runReport.error} fallback="The report could not run." />
-      ) : null}
+      <RunRefusal report={runReport} />
       {queries.settings.error ? (
         <RowError error={queries.settings.error} fallback="Couldn't load the cleanup policy." />
       ) : settings === undefined ? (
         <Skeleton aria-hidden className="h-56 w-full rounded-lg" />
       ) : (
         <div className={SETTINGS_CARD}>
-          <CleanupSummary settings={settings} runs={queries.runs} />
+          <CleanupSummary settings={settings} runs={queries.runs} report={runReport} />
           {pane.open ? (
             <div className="px-4 py-4">
               <CleanupForm
@@ -935,15 +1044,7 @@ export function CleanupCard() {
                 phone={false}
                 footer={
                   <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className={DESKTOP_ROW_ACTION}
-                      disabled={runReport.isPending}
-                      onClick={() => runReport.mutate()}
-                    >
-                      {runReport.isPending ? "Running…" : "Run report now"}
-                    </Button>
+                    <RunReportButton report={runReport} className={DESKTOP_ROW_ACTION} />
                     <span className="text-small text-muted-foreground">
                       Music is never deleted.
                     </span>
@@ -1003,17 +1104,11 @@ export function CleanupPage() {
         Deletes movies and episodes your household watched on Plex. Music is never deleted.
       </p>
       <CleanupForm edit={edit} phone />
-      <Button
-        variant="outline"
-        className="h-11 w-full text-body-m font-medium"
-        disabled={runReport.isPending}
-        onClick={() => runReport.mutate()}
-      >
-        {runReport.isPending ? "Running…" : "Run report now"}
-      </Button>
-      {runReport.isError ? (
-        <RowError error={runReport.error} fallback="The report could not run." />
-      ) : null}
+      <div>
+        <RunReportButton report={runReport} className="h-11 w-full text-body-m font-medium" />
+        <RunRefusal report={runReport} />
+        <RunStanding report={runReport} />
+      </div>
     </div>
   );
 }

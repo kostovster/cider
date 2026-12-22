@@ -34,6 +34,7 @@ export const queryKeys = {
   webhooks: () => ["webhooks"] as const,
   cleanupSettings: () => ["cleanup-settings"] as const,
   cleanupRuns: () => ["cleanup-runs"] as const,
+  manualCleanupRun: () => ["manual-cleanup-run"] as const,
   cleanupAccounts: () => ["cleanup-accounts"] as const,
   downloadSettings: () => ["download-settings"] as const,
   cutoffPreview: () => ["download-settings", "cutoff-preview"] as const,

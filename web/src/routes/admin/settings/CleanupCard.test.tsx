@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Link, Route, Routes } from "react-router";
 import { Toaster } from "sonner";
 import { z } from "zod";
 
-import type { CleanupReport, CleanupRunView, CleanupSettingsView } from "@/lib/api";
+import type {
+  CleanupReport,
+  CleanupRunView,
+  CleanupSettingsView,
+  ManualCleanupRun,
+} from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { makeCleanupPolicy, makeCleanupRuns } from "@/test/library";
 import { stubDesktop } from "@/test/music";
@@ -97,6 +102,7 @@ function stubReads(settings: CleanupSettingsView = SETTINGS, runs: CleanupRunVie
   server.use(
     http.get("/api/cleanup", () => HttpResponse.json(settings)),
     http.get("/api/cleanup/runs", () => HttpResponse.json(runs)),
+    http.get("/api/cleanup/run", () => HttpResponse.json({ state: "idle" })),
     http.get("/api/cleanup/accounts", () =>
       HttpResponse.json([
         { id: 1, name: "owner" },
@@ -116,6 +122,29 @@ const PLEX_NOT_CONNECTED =
 
 function plexNotConnected() {
   return apiError(409, "conflict", PLEX_NOT_CONNECTED);
+}
+
+const NOW_SECS = Math.floor(NOW.getTime() / 1000);
+const RUN_POLL_MS = 3_000;
+const REPORT_RUNNING =
+  "A report is running, started today at 18:00. It shows under Last run once it is done.";
+const ALREADY_RUNNING = "A cleanup is already running. Try again once it has ended.";
+
+// Serves the run's state from `run`, which a start sets to running, and records what was asked.
+function serveManualRun(run: ManualCleanupRun) {
+  const served = { run, reads: 0, modes: [] as (string | null)[] };
+  server.use(
+    http.get("/api/cleanup/run", () => {
+      served.reads += 1;
+      return HttpResponse.json(served.run);
+    }),
+    http.post("/api/cleanup/run", ({ request }) => {
+      served.modes.push(new URL(request.url).searchParams.get("mode"));
+      served.run = { state: "running", mode: "report", since: NOW_SECS };
+      return HttpResponse.json(served.run, { status: 202 });
+    }),
+  );
+  return served;
 }
 
 function capturePut(stored: CleanupSettingsView = SETTINGS) {
@@ -278,27 +307,188 @@ describe("CleanupCard from lg", () => {
     expect(screen.getByLabelText("guest")).not.toBeChecked();
   });
 
-  it("runs a report on demand and confirms it", async () => {
-    stubReads();
-    let ran = false;
-    server.use(
-      http.post("/api/cleanup/run", ({ request }) => {
-        ran = new URL(request.url).searchParams.get("mode") === "report";
-        return HttpResponse.json(report(0, 0));
-      }),
-    );
-    const user = userEvent.setup();
-    renderWithProviders(
-      <>
-        <CleanupCard />
-        <Toaster />
-      </>,
-      [OPEN],
-    );
+  describe("a report started by hand", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+    });
 
-    await user.click(await screen.findByRole("button", { name: "Run report now" }));
-    await waitFor(() => expect(ran).toBe(true));
-    expect(await screen.findByText("Cleanup report ready")).toBeInTheDocument();
+    const poll = () => act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS));
+
+    it("says it is running, then shows the report where the last run is", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "idle" });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<CleanupCard />, [OPEN]);
+      await screen.findByText("No run yet.");
+
+      await user.click(screen.getByRole("button", { name: "Run report now" }));
+
+      expect(await screen.findByText(REPORT_RUNNING)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Running…" })).toBeDisabled();
+      expect(manual.modes).toEqual(["report"]);
+
+      await poll();
+      expect(screen.getByText(REPORT_RUNNING)).toBeInTheDocument();
+
+      server.use(
+        http.get("/api/cleanup/runs", () =>
+          HttpResponse.json([{ ...run(1, "report", report(1, 0)), ran_at: NOW_SECS }]),
+        ),
+      );
+      manual.run = { state: "idle" };
+      await poll();
+
+      expect(
+        await screen.findByText("Today 18:00 · would delete 1 item · 1.0 GB"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(REPORT_RUNNING)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
+    });
+
+    it("shows a failure in the card, not as a toast", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "running", mode: "report", since: NOW_SECS });
+      renderWithProviders(
+        <>
+          <CleanupCard />
+          <Toaster />
+        </>,
+        [OPEN],
+      );
+      await screen.findByText(REPORT_RUNNING);
+
+      manual.run = {
+        state: "failed",
+        mode: "report",
+        failed_at: NOW_SECS,
+        message: "Plex took too long to answer.",
+      };
+      await poll();
+
+      const group = screen.getByRole("region", { name: "Watched-media cleanup" });
+      expect(await within(group).findByRole("alert")).toHaveTextContent(
+        "Today at 18:00 · the report failed: Plex took too long to answer.",
+      );
+      expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+      expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
+    });
+
+    it("shows a run already going when the page opens, the form closed", async () => {
+      stubReads();
+      serveManualRun({ state: "running", mode: "report", since: NOW_SECS });
+      renderWithProviders(<CleanupCard />);
+
+      expect(await screen.findByText(REPORT_RUNNING)).toBeInTheDocument();
+    });
+
+    it("never calls a run that deletes a report", async () => {
+      stubReads(DELETE_MODE);
+      const manual = serveManualRun({ state: "running", mode: "execute", since: NOW_SECS });
+      renderWithProviders(<CleanupCard />);
+
+      expect(
+        await screen.findByText(
+          "A cleanup is running, started today at 18:00. Its report shows under Last run once it is done.",
+        ),
+      ).toBeInTheDocument();
+
+      manual.run = {
+        state: "failed",
+        mode: "execute",
+        failed_at: NOW_SECS,
+        message: "Plex took too long to answer.",
+      };
+      await poll();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Today at 18:00 · the cleanup failed: Plex took too long to answer.",
+      );
+    });
+
+    it("reads the state again only while a run is going", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "idle" });
+      renderWithProviders(<CleanupCard />);
+      await screen.findByText("No run yet.");
+
+      await act(() => vi.advanceTimersByTimeAsync(10 * RUN_POLL_MS));
+
+      expect(manual.reads).toBe(1);
+    });
+
+    it("keeps a started run shown when a read from before the start answers after it", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "idle" });
+      const queryClient = testQueryClient();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<CleanupCard />, [OPEN], { queryClient });
+      await screen.findByText("No run yet.");
+      let answer: () => void = () => undefined;
+      server.use(
+        http.get(
+          "/api/cleanup/run",
+          () =>
+            new Promise<Response>((resolve) => {
+              answer = () => resolve(HttpResponse.json({ state: "idle" }));
+            }),
+          { once: true },
+        ),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.manualCleanupRun() });
+
+      await user.click(screen.getByRole("button", { name: "Run report now" }));
+      await screen.findByText(REPORT_RUNNING);
+      answer();
+      await poll();
+
+      expect(screen.getByText(REPORT_RUNNING)).toBeInTheDocument();
+      expect(manual.reads).toBe(2);
+    });
+
+    it("shows the run another tab started when the server refuses a second one", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "idle" });
+      server.use(
+        http.post("/api/cleanup/run", () => {
+          manual.run = { state: "running", mode: "report", since: NOW_SECS };
+          return apiError(409, "conflict", ALREADY_RUNNING);
+        }),
+      );
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await user.click(await screen.findByRole("button", { name: "Run report now" }));
+
+      expect(await screen.findByText(REPORT_RUNNING)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(ALREADY_RUNNING)).not.toBeInTheDocument());
+
+      manual.run = { state: "idle" };
+      await poll();
+
+      expect(await screen.findByRole("button", { name: "Run report now" })).toBeEnabled();
+      expect(screen.queryByText(ALREADY_RUNNING)).not.toBeInTheDocument();
+    });
+
+    it("says why a report cannot start while the scheduled run is going", async () => {
+      stubReads();
+      serveManualRun({ state: "idle" });
+      server.use(http.post("/api/cleanup/run", () => apiError(409, "conflict", ALREADY_RUNNING)));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<CleanupCard />, [OPEN]);
+
+      await user.click(await screen.findByRole("button", { name: "Run report now" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(ALREADY_RUNNING);
+    });
+
+    it("says when it cannot tell whether a report is running", async () => {
+      stubReads();
+      server.use(http.get("/api/cleanup/run", () => HttpResponse.error()));
+      renderWithProviders(<CleanupCard />);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Couldn't check whether a report is running.",
+      );
+    });
   });
 
   it("shows the server's sentence in the group when a report runs without Plex", async () => {
@@ -762,6 +952,36 @@ describe("CleanupPage below lg", () => {
     );
     expect(screen.getByText("Today at 05:00 · deleted nothing")).toBeInTheDocument();
     expect(screen.getByText("Nothing deleted in the last 20 days")).toBeInTheDocument();
+  });
+
+  it("says a report is running and then why it failed, beside its button", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+    stubReads();
+    const manual = serveManualRun({ state: "idle" });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderWithProviders(
+      <Routes>
+        <Route path="/admin/settings/library/cleanup" element={<CleanupPage />} />
+      </Routes>,
+      ["/admin/settings/library/cleanup"],
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Run report now" }));
+    expect(await screen.findByText(REPORT_RUNNING)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Running…" })).toBeDisabled();
+
+    manual.run = {
+      state: "failed",
+      mode: "report",
+      failed_at: NOW_SECS,
+      message: "Plex took too long to answer.",
+    };
+    await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Today at 18:00 · the report failed: Plex took too long to answer.",
+    );
+    expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
   });
 
   it("states the server's bar for the saved accounts, and asks for a save once they change", async () => {
