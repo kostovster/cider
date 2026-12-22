@@ -286,10 +286,9 @@ impl<'a> TvImportPipeline<'a> {
         self
     }
 
-    /// Import every video file of the finished download `client` lists as
-    /// `external_id`, the largest first, and return the per-file outcomes in
-    /// that order; `grab` is the series grab it came from, `None` when
-    /// untargeted.
+    /// Import every video of the finished download `client` lists as
+    /// `external_id`, largest first, and return their outcomes in that order;
+    /// `grab` is the series grab it came from, `None` when untargeted.
     ///
     /// # Errors
     /// [`ImportError::DownloadItemNotFound`] for an unknown id,
