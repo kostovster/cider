@@ -25,6 +25,7 @@ use utoipa::ToSchema;
 use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders;
 use crate::library_state::{self, LibraryStateView};
+use crate::music_routes::shelf;
 use crate::ws::{EventHub, HardlinkVerdict, MissingSetting, RootWalk, ScanRootView};
 
 const STUCK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 3);
@@ -38,7 +39,7 @@ const REVIEW_LABELS: i64 = 5;
 pub struct HomeView {
     /// The conditions that need the operator.
     pub attention: AttentionView,
-    /// The library's size.
+    /// What the library holds on disk.
     pub library: LibraryTotalsView,
     /// What the Settings item's health dot shows.
     pub settings_health: SettingsHealthView,
@@ -190,18 +191,21 @@ pub struct AlbumsMissingView {
     pub count: NonZeroUsize,
 }
 
-/// The library's size.
+/// What the library holds on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LibraryTotalsView {
-    /// Movies.
+    /// Movies with a file.
     pub movies: usize,
-    /// Series.
+    /// Series with a file on an episode of a regular season.
     #[schema(value_type = usize)]
     pub series: u64,
-    /// Artists.
+    /// Artists with an album counted below.
     pub artists: u64,
-    /// Albums.
+    /// Albums with a track on disk; an optional one counts only on an album
+    /// that has no other.
     pub albums: u64,
+    /// Whether cider knows a movie, series or artist, on disk or not.
+    pub has_titles: bool,
     /// Free bytes, counted once per store: root folders on one device, or whose
     /// filesystems report the same free bytes, share one; a root that cannot be
     /// read adds nothing.
@@ -324,7 +328,7 @@ pub async fn home(
     };
     Ok(Json(HomeView {
         attention,
-        library: library_totals(&storage, movies.len()).await?,
+        library: library_totals(&storage, &movies).await?,
         settings_health,
     }))
 }
@@ -589,43 +593,27 @@ async fn albums_missing(
     downloading: &HashSet<(GrabTargetKind, i64)>,
     now: Timestamp,
 ) -> Result<Option<AlbumsMissingView>, CiderError> {
-    let albums: Vec<cider_core::Album> = storage
-        .albums()
-        .list_all_with_artist()
-        .await?
-        .into_iter()
-        .map(|listed| listed.album)
-        .filter(|album| album.monitored)
-        .collect();
-    let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
-    let facets = storage.albums().list_track_facets_for_albums(&ids).await?;
-    let count = albums
+    let albums = downloading
         .iter()
-        .filter(|album| {
-            let album_facets = facets.get(&album.id).copied().unwrap_or_default();
-            let is_downloading = downloading.contains(&(GrabTargetKind::Album, album.id));
-            crate::music_routes::view::album_library_state(album, album_facets, is_downloading, now)
-                == LibraryState::Missing
-        })
+        .filter(|(kind, _)| *kind == GrabTargetKind::Album)
+        .map(|(_, id)| *id)
+        .collect();
+    let count = shelf::monitored(storage, &albums, now)
+        .await?
+        .iter()
+        .filter(|shelved| shelved.state == LibraryState::Missing)
         .count();
     Ok(NonZeroUsize::new(count).map(|count| AlbumsMissingView { count }))
 }
 
-struct MusicCounts {
-    artists: u64,
-    albums: u64,
-}
-
-async fn music_counts(storage: &Storage) -> Result<MusicCounts, CiderError> {
-    Ok(MusicCounts {
-        artists: storage.artists().count().await?,
-        albums: storage.albums().count().await?,
-    })
-}
-
-async fn library_totals(storage: &Storage, movies: usize) -> Result<LibraryTotalsView, CiderError> {
-    let series = storage.series().count().await?;
-    let music = music_counts(storage).await?;
+async fn library_totals(
+    storage: &Storage,
+    movies: &[cider_storage::TrackedMovie],
+) -> Result<LibraryTotalsView, CiderError> {
+    let music = storage.albums().shelf_totals().await?;
+    let has_titles = !movies.is_empty()
+        || storage.series().count().await? != 0
+        || storage.artists().count().await? != 0;
     let roots = storage
         .root_folders()
         .list()
@@ -634,10 +622,14 @@ async fn library_totals(storage: &Storage, movies: usize) -> Result<LibraryTotal
         .map(|root| root.path)
         .collect();
     Ok(LibraryTotalsView {
-        movies,
-        series,
+        movies: movies
+            .iter()
+            .filter(|tracked| tracked.last_imported_at.is_some())
+            .count(),
+        series: storage.episodes().series_holding_files().await?,
         artists: music.artists,
         albums: music.albums,
+        has_titles,
         free_bytes: free_bytes(roots).await?,
     })
 }

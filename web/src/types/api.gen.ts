@@ -4854,7 +4854,7 @@ export interface components {
         HomeView: {
             /** @description The conditions that need the operator. */
             attention: components["schemas"]["AttentionView"];
-            /** @description The library's size. */
+            /** @description What the library holds on disk. */
             library: components["schemas"]["LibraryTotalsView"];
             /** @description What the Settings item's health dot shows. */
             settings_health: components["schemas"]["SettingsHealthView"];
@@ -5108,16 +5108,17 @@ export interface components {
          * @enum {string}
          */
         LibraryState: "downloading" | "missing" | "upcoming" | "available";
-        /** @description The library's size. */
+        /** @description What the library holds on disk. */
         LibraryTotalsView: {
             /**
              * Format: int64
-             * @description Albums.
+             * @description Albums with a track on disk; an optional one counts only on an album
+             *     that has no other.
              */
             albums: number;
             /**
              * Format: int64
-             * @description Artists.
+             * @description Artists with an album counted below.
              */
             artists: number;
             /**
@@ -5127,9 +5128,11 @@ export interface components {
              *     read adds nothing.
              */
             free_bytes: number;
-            /** @description Movies. */
+            /** @description Whether cider knows a movie, series or artist, on disk or not. */
+            has_titles: boolean;
+            /** @description Movies with a file. */
             movies: number;
-            /** @description Series. */
+            /** @description Series with a file on an episode of a regular season. */
             series: number;
         };
         /** @description `429` body of a refused sign-in: the error envelope plus the wait. */

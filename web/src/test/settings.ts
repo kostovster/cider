@@ -54,7 +54,6 @@ export interface SettingsMockup {
 const ADDED = 1_762_000_000;
 const DAY_SECS = 86_400;
 const SESSION_DAYS = 30;
-const TB = 1_000_000_000_000;
 
 /** A username long enough to wrap or truncate wherever it shows. */
 export const LONG_USERNAME = "household-owner-with-a-long-name@family-media.example.org";
@@ -337,7 +336,6 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
   return {
     home: makeHomeView({
       attention: { ...HOME_MOCKUP_ATTENTION, source_sitting_out: [] },
-      library: { movies: 23, series: 43, artists: 409, albums: 2539, free_bytes: 11.3 * TB },
       settings_health: { failing_sources: 1, failing_clients: 0 },
     }),
     indexers: [

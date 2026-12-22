@@ -3884,7 +3884,7 @@
           },
           "library": {
             "$ref": "#/components/schemas/LibraryTotalsView",
-            "description": "The library's size."
+            "description": "What the library holds on disk."
           },
           "settings_health": {
             "$ref": "#/components/schemas/SettingsHealthView",
@@ -4298,16 +4298,16 @@
         "type": "string"
       },
       "LibraryTotalsView": {
-        "description": "The library's size.",
+        "description": "What the library holds on disk.",
         "properties": {
           "albums": {
-            "description": "Albums.",
+            "description": "Albums with a track on disk; an optional one counts only on an album\nthat has no other.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "artists": {
-            "description": "Artists.",
+            "description": "Artists with an album counted below.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -4318,13 +4318,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "has_titles": {
+            "description": "Whether cider knows a movie, series or artist, on disk or not.",
+            "type": "boolean"
+          },
           "movies": {
-            "description": "Movies.",
+            "description": "Movies with a file.",
             "minimum": 0,
             "type": "integer"
           },
           "series": {
-            "description": "Series.",
+            "description": "Series with a file on an episode of a regular season.",
             "minimum": 0,
             "type": "integer"
           }
@@ -4334,6 +4338,7 @@
           "series",
           "artists",
           "albums",
+          "has_titles",
           "free_bytes"
         ],
         "type": "object"

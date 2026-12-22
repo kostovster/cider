@@ -257,7 +257,14 @@ describe("Home's list", () => {
     serveHome({
       home: makeHomeView({
         attention: { ...makeHomeMockup().attention },
-        library: { movies: 0, series: 0, artists: 0, albums: 0, free_bytes: 0 },
+        library: {
+          movies: 0,
+          series: 0,
+          artists: 0,
+          albums: 0,
+          has_titles: false,
+          free_bytes: 0,
+        },
       }),
       calendar: { past: [], next: [], after: [] },
     });
@@ -268,6 +275,27 @@ describe("Home's list", () => {
     expect(screen.queryByRole("region", { name: "The next 4 weeks" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Show" })).toBeNull();
     expect(await needsYouRows()).toHaveLength(4);
+  });
+
+  it("keeps the list while titles are known and nothing is on disk", async () => {
+    stubDesktop();
+    serveHome({
+      home: makeHomeView({
+        library: {
+          movies: 0,
+          series: 0,
+          artists: 0,
+          albums: 0,
+          has_titles: true,
+          free_bytes: 0,
+        },
+      }),
+    });
+    renderHome();
+
+    expect(await within(await nextWeeks()).findByText("Wildwood")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "0 Movies" })).toBeInTheDocument();
+    expect(screen.queryByText("Welcome to cider")).toBeNull();
   });
 });
 

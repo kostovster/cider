@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { Film, PackageOpen, Tv } from "lucide-react";
 
-import { api, type HomeView } from "@/lib/api";
+import { api } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { arrivedCount } from "@/lib/upcoming";
@@ -41,10 +41,6 @@ export function Home() {
   );
 }
 
-function isEmptyLibrary(library: HomeView["library"]): boolean {
-  return library.movies === 0 && library.series === 0 && library.artists === 0;
-}
-
 function headerLine({
   layout,
   releases,
@@ -78,7 +74,7 @@ function HomeContent() {
   });
   const past = useCalendar(windows.past);
   const after = useCalendar(windows.after);
-  const empty = home.data !== undefined && isEmptyLibrary(home.data.library);
+  const empty = home.data !== undefined && !home.data.library.has_titles;
 
   const header = (
     <PageHeader

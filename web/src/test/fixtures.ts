@@ -1304,7 +1304,14 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
       movies_missing: null,
       albums_missing: null,
     },
-    library: { movies: 23, series: 43, artists: 409, albums: 2539, free_bytes: 11.3 * TERABYTE },
+    library: {
+      movies: 23,
+      series: 43,
+      artists: 409,
+      albums: 2539,
+      has_titles: true,
+      free_bytes: 11.3 * TERABYTE,
+    },
     settings_health: { failing_sources: 0, failing_clients: 0 },
     ...overrides,
   };

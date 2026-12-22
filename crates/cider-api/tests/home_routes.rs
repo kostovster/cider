@@ -184,6 +184,7 @@ async fn an_empty_library_needs_nothing() {
                     "series": 0,
                     "artists": 0,
                     "albums": 0,
+                    "has_titles": false,
                     "free_bytes": 0,
                 },
                 "settings_health": { "failing_sources": 0, "failing_clients": 0 },
@@ -700,16 +701,59 @@ async fn the_music_library_raises_its_missing_and_failed_rows() {
             StatusCode::OK,
             json!({ "count": 2 }),
             json!({ "albums_failed": 2, "albums_imported": 1 }),
-            json!({ "movies": 0, "series": 0, "artists": 1, "albums": 3, "free_bytes": 0 }),
         ),
         (
             status,
             body["attention"]["albums_missing"].clone(),
             body["attention"]["grabs_failed"].clone(),
-            body["library"].clone(),
         ),
-        "two albums miss a track, two album grabs failed and one imported in 30 days, and the library counts one \
-         artist and three albums",
+        "two albums miss a track, two album grabs failed and one imported in 30 days",
+    );
+}
+
+#[tokio::test]
+async fn home_counts_the_titles_on_disk_and_says_when_it_knows_others() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    seed_missing_movie(&h, "/movies").await;
+    seed_title(
+        &h.storage,
+        GrabTarget {
+            kind: GrabTargetKind::Series,
+            id: 1,
+        },
+    )
+    .await;
+    let library = async || h.get("/api/home", Some(&bearer)).await.1["library"].clone();
+    let nothing_on_disk = library().await;
+
+    h.storage
+        .movie_files()
+        .insert(&cider_storage::NewMovieFile {
+            movie_id: 1,
+            path: "/movies/Heat (1995)/Heat.mkv".to_owned(),
+            size_bytes: 1,
+            quality: cider_core::QualityTier::WebDl1080p,
+            added_at: Timestamp::from_second(1).expect("time"),
+            grab_id: None,
+        })
+        .await
+        .expect("movie file");
+    seed_music_library(&h).await;
+
+    assert_eq!(
+        (
+            json!({
+                "movies": 0, "series": 0, "artists": 0, "albums": 0,
+                "has_titles": true, "free_bytes": 0,
+            }),
+            json!({
+                "movies": 1, "series": 0, "artists": 1, "albums": 2,
+                "has_titles": true, "free_bytes": 0,
+            }),
+        ),
+        (nothing_on_disk, library().await),
+        "a title with no file counts in no total; of three albums the two with a file count",
     );
 }
 
