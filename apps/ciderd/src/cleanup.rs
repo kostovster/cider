@@ -1297,8 +1297,8 @@ mod tests {
         self, Placement, TestStorage, at, storage, store_raw_watch_accounts,
     };
     use cider_storage::{
-        CleanupSettings, NewEpisode, NewEpisodeHistory, NewMovie, NewMovieHistory, NewSeason,
-        NewSeries, Storage, WatchAccount,
+        CleanupSettings, CleanupSettingsUpdate, NewEpisode, NewEpisodeHistory, NewMovie,
+        NewMovieHistory, NewSeason, NewSeries, Storage, WatchAccount,
     };
     use jiff::civil::{self, Date, Time, Weekday};
     use jiff::tz::TimeZone;
@@ -4413,6 +4413,145 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_second_start_is_refused_while_a_started_run_lasts_and_not_after() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let Paced {
+            server,
+            mut asks,
+            release,
+        } = paced_plex().await;
+        let engine = engine_for(&storage, &server);
+        let started = engine
+            .start_run(CleanupRunMode::Report)
+            .await
+            .expect("the first run starts");
+        asks.recv().await.expect("the run asks Plex");
+
+        let refused = engine.start_run(CleanupRunMode::Report).await;
+        let running = engine.manual_run();
+        drop(release);
+        let first = ended(&engine).await;
+        let again = engine.start_run(CleanupRunMode::Report).await;
+
+        assert!(
+            matches!(refused, Err(CleanupError::AlreadyRunning)),
+            "one run at a time: {refused:?}",
+        );
+        assert_eq!(
+            (started, ManualCleanupRun::Idle),
+            (running, first),
+            "the refused start leaves the running run as it was",
+        );
+        assert!(again.is_ok(), "an ended run refuses no start: {again:?}");
+        ended(&engine).await;
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_start_is_refused_while_the_scheduled_run_lasts() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        store_policy(&storage, true).await;
+        let Paced {
+            server,
+            mut asks,
+            release,
+        } = paced_plex().await;
+        let engine = engine_for(&storage, &server);
+        let scheduled = fired(&engine);
+        asks.recv().await.expect("the scheduled run asks Plex");
+
+        let refused = engine.start_run(CleanupRunMode::Report).await;
+        let state = engine.manual_run();
+        drop(release);
+        scheduled.await.expect("the scheduled run ends");
+
+        assert!(
+            matches!(refused, Err(CleanupError::AlreadyRunning)),
+            "the scheduled run counts as a run: {refused:?}",
+        );
+        assert_eq!(
+            (ManualCleanupRun::Idle, vec!["execute".to_owned()]),
+            (state, recorded_modes(&storage, 1).await),
+            "the state is of runs started by hand, and only the scheduled run is recorded",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_scheduled_run_waits_for_a_started_report_and_then_runs() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        store_policy(&storage, true).await;
+        let Paced {
+            server,
+            mut asks,
+            release,
+        } = paced_plex().await;
+        let engine = engine_for(&storage, &server);
+        engine
+            .start_run(CleanupRunMode::Report)
+            .await
+            .expect("the report starts");
+        let mut asked = vec![asks.recv().await.expect("the report asks Plex")];
+
+        let scheduled = fired(&engine);
+        tokio::task::yield_now().await;
+        drop(release);
+        scheduled.await.expect("the scheduled run ends");
+
+        while let Ok(path) = asks.try_recv() {
+            asked.push(path);
+        }
+        let one_run = std::iter::once("/accounts")
+            .chain(std::iter::repeat_n(
+                "/status/sessions/history/all",
+                PLEX_CALLS - 1,
+            ))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (
+                one_run.repeat(2),
+                vec!["execute".to_owned(), "report".to_owned()]
+            ),
+            (
+                asked.iter().map(String::as_str).collect(),
+                recorded_modes(&storage, 2).await,
+            ),
+            "the scheduled run asks Plex nothing until the report has ended, and is not skipped",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_run_that_waited_cleans_nothing_once_the_policy_is_off() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        store_policy(&storage, true).await;
+        let Paced {
+            server,
+            mut asks,
+            release,
+        } = paced_plex().await;
+        let engine = engine_for(&storage, &server);
+        engine
+            .start_run(CleanupRunMode::Report)
+            .await
+            .expect("the report starts");
+        asks.recv().await.expect("the report asks Plex");
+
+        let scheduled = fired(&engine);
+        tokio::task::yield_now().await;
+        store_policy(&storage, false).await;
+        drop(release);
+        scheduled.await.expect("the scheduled run ends");
+
+        assert_eq!(
+            vec!["report".to_owned()],
+            recorded_modes(&storage, 1).await,
+            "the policy is the one stored when the run's turn comes",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
     async fn a_failed_run_keeps_its_mode_time_and_message_until_the_next_start() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let server = MockServer::start().await;
@@ -4573,6 +4712,11 @@ mod tests {
         )
     }
 
+    fn fired(engine: &CleanupEngine) -> tokio::task::JoinHandle<()> {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.fire().await })
+    }
+
     async fn ended(engine: &CleanupEngine) -> ManualCleanupRun {
         let ended = async {
             while matches!(engine.manual_run(), ManualCleanupRun::Running { .. }) {
@@ -4583,5 +4727,25 @@ mod tests {
             .await
             .expect("the run ends");
         engine.manual_run()
+    }
+
+    async fn store_policy(storage: &Storage, enabled: bool) {
+        storage
+            .cleanup_settings()
+            .put(
+                &CleanupSettingsUpdate {
+                    enabled,
+                    report_only: false,
+                    cadence: "daily".to_owned(),
+                    schedule_time: "05:00".to_owned(),
+                    weekday: None,
+                    margin_hours: 48,
+                    watch_accounts: Vec::new(),
+                    watch_quorum_rule: WatchQuorumRule::AtLeastHalf,
+                },
+                1,
+            )
+            .await
+            .expect("the policy is stored");
     }
 }
