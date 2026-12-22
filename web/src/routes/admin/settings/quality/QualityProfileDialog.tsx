@@ -38,7 +38,6 @@ export interface QualityProfileDialogProps {
   /** The existing profiles, which prefill a new one's policy. */
   profiles: readonly QualityProfileView[];
   onClose: () => void;
-  onCloseAutoFocus?: (e: Event) => void;
   /** Adds Delete to the footer; it closes the editor, then runs. */
   onDelete?: () => void;
 }
@@ -47,7 +46,6 @@ export function QualityProfileDialog({
   editing,
   profiles,
   onClose,
-  onCloseAutoFocus,
   onDelete,
 }: QualityProfileDialogProps) {
   const form = useForm<QualityProfileValues>({
@@ -114,7 +112,6 @@ export function QualityProfileDialog({
       submit={submit}
       className="sm:max-w-140"
       onClose={onClose}
-      onCloseAutoFocus={onCloseAutoFocus}
       onDelete={onDelete}
     >
       {editing === null ? (

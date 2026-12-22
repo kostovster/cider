@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
 import { Disc3, Film, Plus, Settings, SunMoon, type LucideIcon } from "lucide-react";
 
@@ -390,19 +390,6 @@ export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const layout = useLayout();
-  const triggerRef = useRef<HTMLElement | null>(null);
-
-  // Restore focus to the element that had it before the palette opened (the
-  // ⌘K trigger in the common case) — cmdk traps focus while open; this returns
-  // it on close per the a11y contract.
-  useEffect(() => {
-    if (open) {
-      const focused = document.activeElement;
-      triggerRef.current = focused instanceof HTMLElement ? focused : null;
-    } else {
-      triggerRef.current?.focus();
-    }
-  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

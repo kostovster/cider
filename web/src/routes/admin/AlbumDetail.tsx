@@ -45,7 +45,6 @@ import { ManualImportDialog } from "@/components/blocks/manual-import-dialog";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
-import { useReturnFocus } from "@/components/primitives/guarded-dialog";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import {
@@ -318,15 +317,10 @@ function useAlbumMutations(detail: AlbumDetailView) {
 
 function useManualImport(albumId: number) {
   const [importing, setImporting] = useState(false);
-  const returnFocus = useReturnFocus<HTMLButtonElement>();
   const dialog = importing ? (
-    <ManualImportDialog
-      albumId={albumId}
-      onClose={() => setImporting(false)}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-    />
+    <ManualImportDialog albumId={albumId} onClose={() => setImporting(false)} />
   ) : null;
-  return { handleOpen: () => setImporting(true), ref: returnFocus.ref, dialog };
+  return { handleOpen: () => setImporting(true), dialog };
 }
 
 function useAlbumActions(detail: AlbumDetailView) {
@@ -399,7 +393,6 @@ function AlbumActionRow({
       {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
       <FindReleasesButton phone={phone} leads={main === null} onFind={onFindReleases} />
       <HeaderButton
-        {...(phone ? {} : { ref: manualImport.ref })}
         phone={phone}
         icon={FolderInput}
         label="Manual import"

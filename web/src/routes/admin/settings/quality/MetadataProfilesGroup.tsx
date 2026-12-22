@@ -10,7 +10,6 @@ import { CANT_EDIT } from "@/lib/status";
 import { QueryBand } from "@/components/blocks/query-band";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
-import { useReturnFocus } from "@/components/primitives/guarded-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,7 +37,6 @@ function ProfileRow({
 }) {
   const layout = useLayout();
   const [editing, setEditing] = useState(false);
-  const editFocus = useReturnFocus<HTMLButtonElement>();
   const values = metadataProfileValues(profile);
   const deletion = useDeleteProfile({
     profile,
@@ -56,7 +54,6 @@ function ProfileRow({
   const menu = profile.seeded ? null : (
     <ProfileMenu
       label={`More for ${profile.name}`}
-      menuRef={deletion.menuRef}
       // Fire-and-forget is safe: remove catches every failure and shows it.
       onDelete={() => void deletion.remove()}
     />
@@ -87,7 +84,6 @@ function ProfileRow({
           actions={
             <>
               <Button
-                ref={editFocus.ref}
                 variant="outline"
                 className={DESKTOP_ROW_ACTION}
                 disabled={values === null}
@@ -105,12 +101,10 @@ function ProfileRow({
         <MetadataProfileDialog
           editing={{ id: profile.id, seeded: profile.seeded, values }}
           onClose={() => setEditing(false)}
-          {...(layout === "desktop"
-            ? { onCloseAutoFocus: editFocus.onCloseAutoFocus }
-            : profile.seeded
-              ? {}
-              : // Fire-and-forget is safe: remove catches every failure and shows it.
-                { onDelete: () => void deletion.remove() })}
+          {...(layout === "desktop" || profile.seeded
+            ? {}
+            : // Fire-and-forget is safe: remove catches every failure and shows it.
+              { onDelete: () => void deletion.remove() })}
         />
       ) : null}
       {deletion.dialog}

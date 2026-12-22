@@ -1,4 +1,3 @@
-import type { Ref } from "react";
 import { Ellipsis, type LucideIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -55,24 +54,16 @@ export function ResourceActionItems({ actions }: { actions: readonly ResourceRow
 export function ResourceRowMenu({
   actions,
   menuLabel,
-  menuTriggerRef,
   className,
 }: {
   actions: readonly ResourceRowAction[];
   menuLabel: string;
-  menuTriggerRef?: Ref<HTMLButtonElement> | undefined;
   className?: string;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          ref={menuTriggerRef}
-          variant="ghost"
-          size="icon"
-          aria-label={menuLabel}
-          className={className}
-        >
+        <Button variant="ghost" size="icon" aria-label={menuLabel} className={className}>
           <Ellipsis aria-hidden />
         </Button>
       </DropdownMenuTrigger>
