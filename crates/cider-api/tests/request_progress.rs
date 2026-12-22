@@ -697,6 +697,85 @@ async fn a_searched_movie_serves_its_last_search_and_the_requester_no_release_na
 }
 
 #[tokio::test]
+async fn an_approved_movie_only_in_cinemas_says_so_whatever_its_last_search_found() {
+    let h = harness().await;
+    let movie = h
+        .movie(
+            558,
+            Dates {
+                cinema: Some(-4),
+                digital: Some(40),
+            },
+        )
+        .await;
+    h.storage
+        .activity_events()
+        .record_search_outcome(
+            ActivitySubject::Movie(movie),
+            &TargetSearchOutcome::NoResults.into(),
+            h.days(-1),
+        )
+        .await
+        .expect("record the outcome");
+    let id = h
+        .request(movie_target(558), None, RequestStatus::Approved, 2)
+        .await;
+
+    let (_text, portal) = h.portal().await;
+    let served = vec![(
+        id,
+        json!({"kind": "in_cinemas", "since": rfc3339::print(h.days(-4))}),
+    )];
+    assert_eq!(
+        (served.clone(), served),
+        (h.admin_progress().await, progress_by_id(&portal)),
+        "the operator and the requester read the same",
+    );
+}
+
+#[tokio::test]
+async fn a_movie_only_in_cinemas_still_reads_searching_once_its_last_search_grabbed_a_release() {
+    let h = harness().await;
+    let movie = h
+        .movie(
+            559,
+            Dates {
+                cinema: Some(-4),
+                digital: None,
+            },
+        )
+        .await;
+    h.storage
+        .activity_events()
+        .record_search_outcome(
+            ActivitySubject::Movie(movie),
+            &TargetSearchOutcome::Grabbed {
+                candidates: 1,
+                release_title: "Movie.559.2026.1080p.WEB-DL".to_owned(),
+            }
+            .into(),
+            h.days(-1),
+        )
+        .await
+        .expect("record the outcome");
+    h.request(movie_target(559), None, RequestStatus::Approved, 2)
+        .await;
+
+    let (_text, portal) = h.portal().await;
+    assert_eq!(
+        ("searching", "searching"),
+        (
+            h.admin_progress().await[0].1["kind"]
+                .as_str()
+                .expect("a kind"),
+            progress_by_id(&portal)[0].1["kind"]
+                .as_str()
+                .expect("a kind"),
+        ),
+    );
+}
+
+#[tokio::test]
 async fn pending_declined_and_absent_titles_serve_no_status_line() {
     let h = harness().await;
     h.movie(

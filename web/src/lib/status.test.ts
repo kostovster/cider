@@ -30,6 +30,7 @@ import {
   isMissing,
   KEEPS_ITS_FILE,
   libraryChip,
+  movieChip,
   portalChip,
   portalSeasonChip,
   probeChip,
@@ -348,6 +349,21 @@ describe("episodeChip", () => {
     ],
   ] as const)("words %o as %o", (episode, expected) => {
     expect(word(episodeChip(episode))).toEqual(expected);
+  });
+});
+
+describe("movieChip", () => {
+  it("says In cinemas of a movie out there alone, else its served state", () => {
+    const since = "2026-12-18T00:00:00Z";
+    expect([
+      word(movieChip({ state: "missing", only_in_cinemas_since: since })),
+      word(movieChip({ state: "missing", only_in_cinemas_since: null })),
+      word(movieChip({ state: "downloading", only_in_cinemas_since: null }, { progress: 0.45 })),
+    ]).toEqual([
+      { tone: "upcoming", word: "In cinemas" },
+      { tone: "missing", word: "Missing" },
+      { tone: "downloading", word: "Downloading 45%" },
+    ]);
   });
 });
 
@@ -709,6 +725,7 @@ describe("requestLine", () => {
       lineOf({ kind: "waiting_for_release", release: null, on: null }, { year: 2029 }),
       lineOf({ kind: "waiting_to_air", on: "2027-01-08T00:00:00Z" }),
       lineOf({ kind: "waiting_to_air", on: null }),
+      lineOf({ kind: "in_cinemas", since: "2026-11-06T00:00:00Z" }),
     ]).toEqual([
       { tone: "downloading", word: "Downloading", condition: "downloading" },
       { tone: "downloading", word: "Partly downloaded", condition: "seasons" },
@@ -717,6 +734,7 @@ describe("requestLine", () => {
       { tone: "off", word: "Not released", condition: "not_released" },
       { tone: "upcoming", word: "Waiting", condition: "waiting_to_air" },
       { tone: "upcoming", word: "Waiting", condition: "waiting_to_air" },
+      { tone: "upcoming", word: "In cinemas", condition: "in_cinemas" },
     ]);
   });
 
@@ -911,6 +929,7 @@ describe("requestLine for the requester", () => {
       approved({ kind: "waiting_for_release", release: null, on: null }, 2029),
       approved({ kind: "waiting_to_air", on: "2027-01-08T00:00:00Z" }),
       approved({ kind: "waiting_to_air", on: null }),
+      approved({ kind: "in_cinemas", since: "2026-11-06T00:00:00Z" }),
       approved({ kind: "searching", last_search_at: twoDaysAgo, outcome: "grabbed" }),
       approved({ kind: "searching", last_search_at: twoDaysAgo, outcome: "search_error" }),
       approved({ kind: "searching", last_search_at: twoDaysAgo, outcome: null }),
@@ -924,6 +943,7 @@ describe("requestLine for the requester", () => {
       "Not released, expected 2029",
       "Waiting to air on 8 Jan",
       "Waiting to air, no date yet",
+      "In cinemas since 6 Nov",
       "Grabbed 2 days ago",
       "Search failed, searched 2 days ago",
       "Searched 2 days ago",

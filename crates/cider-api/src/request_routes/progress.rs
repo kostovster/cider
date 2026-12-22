@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
-use cider_core::{GrabTargetKind, Request, RequestStatus, RequestTarget};
+use cider_core::{GrabTargetKind, Movie, Request, RequestStatus, RequestTarget};
 use cider_requests::SeriesRequestDelivery;
 use cider_search::AdapterCache;
 use cider_storage::Storage;
@@ -36,6 +36,13 @@ pub struct WaitingForReleaseLine {
     /// When that release comes out (RFC3339); `null` with `release`.
     #[schema(required = true)]
     pub on: Option<String>,
+}
+
+/// A movie out in cinemas alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct InCinemasLine {
+    /// Its cinema date (RFC3339).
+    pub since: String,
 }
 
 /// A series none of whose requested seasons has aired.
@@ -74,6 +81,7 @@ pub struct AvailableLine {
 pub enum RequestProgressView {
     Downloading(DownloadingLine),
     WaitingForRelease(WaitingForReleaseLine),
+    InCinemas(InCinemasLine),
     WaitingToAir(WaitingToAirLine),
     /// A movie cider searches for.
     Searching {
@@ -95,6 +103,7 @@ pub enum RequestProgressView {
 pub enum PortalProgressView {
     Downloading(DownloadingLine),
     WaitingForRelease(WaitingForReleaseLine),
+    InCinemas(InCinemasLine),
     WaitingToAir(WaitingToAirLine),
     /// A movie cider searches for.
     Searching {
@@ -169,6 +178,7 @@ impl From<RequestProgressView> for PortalProgressView {
         match progress {
             RequestProgressView::Downloading(line) => Self::Downloading(line),
             RequestProgressView::WaitingForRelease(line) => Self::WaitingForRelease(line),
+            RequestProgressView::InCinemas(line) => Self::InCinemas(line),
             RequestProgressView::WaitingToAir(line) => Self::WaitingToAir(line),
             RequestProgressView::Searching {
                 last_search_at,
@@ -245,7 +255,7 @@ impl<'reads> ProgressReads<'reads> {
             (RequestStatus::Approved, Some(downloading)) => match request.target {
                 RequestTarget::Movie { tmdb_id } => {
                     match self.storage.movies().by_tmdb_id(tmdb_id).await? {
-                        Some(found) => self.movie(found.id, downloading).await.map(Some),
+                        Some(found) => self.movie(&found, downloading).await.map(Some),
                         None => Ok(None),
                     }
                 }
@@ -285,16 +295,17 @@ impl<'reads> ProgressReads<'reads> {
 
     async fn movie(
         &self,
-        id: i64,
+        movie: &Movie,
         downloading: &HashMap<(GrabTargetKind, i64), f32>,
     ) -> Result<RequestProgressView, CiderError> {
-        if let Some(&progress) = downloading.get(&(GrabTargetKind::Movie, id)) {
+        if let Some(&progress) = downloading.get(&(GrabTargetKind::Movie, movie.id)) {
             Ok(RequestProgressView::Downloading(DownloadingLine {
                 progress,
             }))
         } else {
             let status =
-                movie::movie_status(self.storage, self.clients, self.hub, id, self.now).await?;
+                movie::movie_status(self.storage, self.clients, self.hub, movie.id, self.now)
+                    .await?;
             let waiting = status.gates.into_iter().find_map(|gate| match gate {
                 AcquisitionGate::WaitingForRelease(ReleaseGateView {
                     release, opens_at, ..
@@ -306,10 +317,22 @@ impl<'reads> ProgressReads<'reads> {
                 )),
                 _ => None,
             });
-            Ok(waiting.unwrap_or_else(|| RequestProgressView::Searching {
-                last_search_at: status.last_search_at,
-                outcome: status.last_outcome.map(|outcome| outcome.result),
-            }))
+            let outcome = status.last_outcome.map(|outcome| outcome.result);
+            let only_in_cinemas = movie
+                .release_dates()
+                .only_in_cinemas_since(self.now)
+                .filter(|_since| !matches!(outcome, Some(SearchResultView::Grabbed { .. })))
+                .map(|since| {
+                    RequestProgressView::InCinemas(InCinemasLine {
+                        since: rfc3339::print(since),
+                    })
+                });
+            Ok(waiting
+                .or(only_in_cinemas)
+                .unwrap_or(RequestProgressView::Searching {
+                    last_search_at: status.last_search_at,
+                    outcome,
+                }))
         }
     }
 

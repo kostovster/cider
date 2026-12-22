@@ -37,6 +37,7 @@ const APPROVED_ORDER: readonly RequestCondition[] = [
   "downloading",
   "seasons",
   "waiting_to_air",
+  "in_cinemas",
   "waiting_for_release",
   "release_undated",
   "not_released",

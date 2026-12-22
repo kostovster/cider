@@ -4887,6 +4887,11 @@ export interface components {
             /** @description The operator's account details. */
             user: components["schemas"]["OperatorIdentity"];
         };
+        /** @description A movie out in cinemas alone. */
+        InCinemasLine: {
+            /** @description Its cinema date (RFC3339). */
+            since: string;
+        };
         /**
          * @description One indexer a release search got no answer from: it failed or timed out,
          *     so the search's result lacks its releases.
@@ -5845,6 +5850,9 @@ export interface components {
         }) | (components["schemas"]["WaitingForReleaseLine"] & {
             /** @enum {string} */
             kind: "waiting_for_release";
+        }) | (components["schemas"]["InCinemasLine"] & {
+            /** @enum {string} */
+            kind: "in_cinemas";
         }) | (components["schemas"]["WaitingToAirLine"] & {
             /** @enum {string} */
             kind: "waiting_to_air";
@@ -6304,6 +6312,9 @@ export interface components {
         }) | (components["schemas"]["WaitingForReleaseLine"] & {
             /** @enum {string} */
             kind: "waiting_for_release";
+        }) | (components["schemas"]["InCinemasLine"] & {
+            /** @enum {string} */
+            kind: "in_cinemas";
         }) | (components["schemas"]["WaitingToAirLine"] & {
             /** @enum {string} */
             kind: "waiting_to_air";

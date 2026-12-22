@@ -173,6 +173,32 @@ describe("Requests (R2-16)", () => {
     expect(screen.queryByText(/awaiting import/i)).not.toBeInTheDocument();
   });
 
+  it("says In cinemas of an approved movie out there alone, with no Search, ahead of the ones waiting", async () => {
+    stubDesktop();
+    const [waiting] = makeRequestsMockup(NOW).approved.filter((r) => r.title === "Wild Horse Nine");
+    serveRequests({
+      approved: [
+        waiting ?? makeAdminRequestView(),
+        makeAdminRequestView({
+          id: 31,
+          title: "Avengers: Doomsday",
+          status: "approved",
+          library_id: 131,
+          decided_at: Math.floor(NOW.getTime() / 1000) - 2 * 86_400,
+          progress: { kind: "in_cinemas", since: NOW.toISOString() },
+        }),
+      ],
+    });
+    renderRequests();
+
+    await screen.findByText("Avengers: Doomsday");
+    expect(rowTexts("Approved")).toEqual([
+      expect.stringMatching(/^Avengers: Doomsday.*In cinemasApproved 2 days ago$/),
+      expect.stringMatching(/^Wild Horse Nine/),
+    ]);
+    expect(within(section("Approved")).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("shows what an approved title is doing, as served, in place of Awaiting import", async () => {
     stubDesktop();
     serveRequests();

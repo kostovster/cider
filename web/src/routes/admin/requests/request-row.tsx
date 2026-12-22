@@ -121,6 +121,7 @@ function doneFraction(progress: AdminRequestView["progress"]): number | null {
     case "seasons":
       return progress.complete / progress.requested;
     case "waiting_for_release":
+    case "in_cinemas":
     case "waiting_to_air":
     case "searching":
     case "available":

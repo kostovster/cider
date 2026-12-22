@@ -3931,6 +3931,19 @@
           }
         ]
       },
+      "InCinemasLine": {
+        "description": "A movie out in cinemas alone.",
+        "properties": {
+          "since": {
+            "description": "Its cinema date (RFC3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "type": "object"
+      },
       "IndexerFailureView": {
         "description": "One indexer a release search got no answer from: it failed or timed out,\nso the search's result lacks its releases.",
         "properties": {
@@ -5872,6 +5885,27 @@
           {
             "allOf": [
               {
+                "$ref": "#/components/schemas/InCinemasLine"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "in_cinemas"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
                 "$ref": "#/components/schemas/WaitingToAirLine"
               },
               {
@@ -6807,6 +6841,27 @@
                   "kind": {
                     "enum": [
                       "waiting_for_release"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InCinemasLine"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "in_cinemas"
                     ],
                     "type": "string"
                   }

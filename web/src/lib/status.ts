@@ -245,6 +245,23 @@ export function episodeChip(
     : libraryChip(episode.state);
 }
 
+const IN_CINEMAS = { tone: "upcoming", word: "In cinemas" } as const satisfies Entry;
+
+/** The chip of a movie: In cinemas while it is out there alone, else its served state's. */
+export function movieChip(
+  movie: Pick<MovieView, "state" | "only_in_cinemas_since">,
+  { progress = null }: { progress?: number | null } = {},
+): ChipStatus {
+  return movie.only_in_cinemas_since === null
+    ? libraryChip(movie.state, { progress })
+    : chip(IN_CINEMAS.tone, IN_CINEMAS.word);
+}
+
+/** Since when a movie is out in cinemas alone: "In cinemas since 18 Dec". */
+export function inCinemasSince(since: string, nowMs: number = Date.now()): string {
+  return `${IN_CINEMAS.word} since ${formatDayMonth(since, nowMs)}`;
+}
+
 /**
  * The chip of a movie held for its release: the day searching starts on the
  * upcoming tone, or "No date" while no date is known.
@@ -619,6 +636,7 @@ export type RequestCondition =
   | "downloading"
   | "seasons"
   | "waiting_to_air"
+  | "in_cinemas"
   | "waiting_for_release"
   | "release_undated"
   | "not_released"
@@ -742,6 +760,12 @@ function reading({
       };
     case "waiting_for_release":
       return waitingReading({ progress, year, nowMs });
+    case "in_cinemas":
+      return {
+        ...IN_CINEMAS,
+        sentence: inCinemasSince(progress.since, nowMs),
+        condition: "in_cinemas",
+      };
     case "waiting_to_air":
       return toAirReading(progress, nowMs);
     case "searching":
