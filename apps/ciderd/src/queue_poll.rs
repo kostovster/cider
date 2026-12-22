@@ -3,15 +3,17 @@
 //!
 //! qBittorrent has no push API, so live queue updates are poll-backed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use cider_api::{ClientQueue, EventHub};
+use cider_core::{GrabTargetKind, MediaType};
 use cider_search::{AdapterCache, QueueItemView, SearchService, SearchServiceError};
-use cider_storage::{DownloadClientRecord, Storage, StorageError, UnreadRun};
+use cider_storage::{DownloadClientRecord, OpenDownload, Storage, StorageError, UnreadRun};
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::{AbortHandle, Id as TaskId, JoinError, JoinSet};
 
+use crate::library_publisher::{self, HubLibraryPublisher};
 use crate::music::DownloadKey;
 
 // qBittorrent's web UI refreshes on a similar cadence; 2s keeps the queue page responsive without hammering the client.
@@ -21,9 +23,10 @@ const NOT_ANSWERING_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
 /// Read each enabled download client's queue every two seconds, forever,
 /// whether or not a `/ws` client listens: stamp the progress of each moving
-/// download, publish the client's downloads, and store whether it answers. The
-/// clients are read side by side, so one that takes long holds up only its own
-/// next read.
+/// download, publish the client's downloads, tell open pages of each title
+/// whose download began, ended or left its client, and store whether the client
+/// answers. The clients are read side by side, so one that takes long holds up
+/// only its own next read.
 pub async fn run(storage: Storage, adapter_cache: AdapterCache, events: EventHub) {
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -46,6 +49,17 @@ struct Poll {
     events: EventHub,
     watched: HashMap<i64, Watched>,
     reads: JoinSet<Queue>,
+    // As they stood at the last tick; `None` before the first.
+    open: Option<BTreeSet<Download>>,
+}
+
+// An open grab of a title, and whether its client still has its download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Download {
+    grab: i64,
+    kind: GrabTargetKind,
+    title: i64,
+    on_client: bool,
 }
 
 // What the poll knows of one enabled client.
@@ -80,6 +94,7 @@ impl Poll {
             events,
             watched: HashMap::new(),
             reads: JoinSet::new(),
+            open: None,
         }
     }
 
@@ -100,6 +115,9 @@ impl Poll {
         });
         self.events
             .keep_clients(&enabled.iter().map(|record| record.id).collect());
+        if let Err(err) = self.tell_of_downloads(&enabled).await {
+            tracing::warn!(error = %err, "open downloads could not be read; retrying next tick");
+        }
         for record in enabled {
             let watched = self.watched.entry(record.id).or_insert_with(|| Watched {
                 record: record.clone(),
@@ -121,6 +139,76 @@ impl Poll {
                 });
             }
         }
+    }
+
+    // Tells open pages of each title a grab began or ended for since the last
+    // tick, whoever did it, and of one whose download its client stopped or
+    // began listing.
+    async fn tell_of_downloads(
+        &mut self,
+        enabled: &[DownloadClientRecord],
+    ) -> Result<(), StorageError> {
+        let open = self.open_downloads(enabled).await?;
+        let Some(before) = &self.open else {
+            self.open = Some(open);
+            return Ok(());
+        };
+        let moved = |kind| {
+            before
+                .symmetric_difference(&open)
+                .filter(move |download| download.kind == kind)
+                .map(|download| download.title)
+        };
+        let albums: Vec<i64> = moved(GrabTargetKind::Album).collect();
+        let artists = self.storage.albums().artists_for(&albums).await?;
+        let library = HubLibraryPublisher::new(self.events.clone());
+        for (media, ids) in [
+            (MediaType::Movies, moved(GrabTargetKind::Movie).collect()),
+            (MediaType::Tv, moved(GrabTargetKind::Series).collect()),
+            (MediaType::Music, artists.into_values().collect()),
+        ] {
+            library_publisher::publish_changed(&library, media, &ids);
+        }
+        self.open = Some(open);
+        Ok(())
+    }
+
+    async fn open_downloads(
+        &self,
+        enabled: &[DownloadClientRecord],
+    ) -> Result<BTreeSet<Download>, StorageError> {
+        let queues = self.events.client_queues();
+        let listed: BTreeSet<(i64, String)> = queues
+            .items()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| (item.client_id, item.id))
+            .collect();
+        let grabs = self.storage.grab_history().open_grabs().await?;
+        Ok(grabs
+            .into_iter()
+            .filter_map(|grab| {
+                let title = grab.media_target?;
+                let on_client = grab.external_id.is_some_and(|handle| {
+                    let download = OpenDownload {
+                        grab_id: grab.id,
+                        download_client: grab.download_client,
+                        external_id: handle,
+                    };
+                    enabled
+                        .iter()
+                        .any(|client| client.id == grab.download_client)
+                        && (queues.awaits(&download)
+                            || listed.contains(&(grab.download_client, download.external_id)))
+                });
+                Some(Download {
+                    grab: grab.id,
+                    kind: title.kind,
+                    title: title.id,
+                    on_client,
+                })
+            })
+            .collect())
     }
 
     async fn due(&self) -> Result<(Vec<DownloadClientRecord>, i64), StorageError> {
@@ -300,12 +388,15 @@ mod test {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use cider_api::EventHub;
+    use cider_api::ws::LibraryAction;
+    use cider_api::{EventHub, ServerEvent};
     use cider_common::settings_validation::EgressPolicy;
-    use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, Health};
+    use cider_core::{
+        DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind, Health,
+    };
     use cider_search::{AdapterCache, QueueItemView, QueueStateView};
-    use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{ClientVerdict, DownloadClientRecord, GrabbedBy, Storage};
+    use cider_storage::test_util::{TestStorage, seed_title, storage};
+    use cider_storage::{ClientVerdict, DownloadClientRecord, GrabTarget, GrabbedBy, Storage};
     use jiff::Timestamp;
 
     use crate::music::DownloadKey;
@@ -659,6 +750,131 @@ mod test {
             .await
             .expect("the grab is recorded")
             .id
+    }
+
+    // A qBittorrent that lists the download `hash` while `lists` is on.
+    async fn qbittorrent_listing(
+        hash: &'static str,
+        lists: &Arc<AtomicBool>,
+    ) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        let lists = Arc::clone(lists);
+        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
+            .respond_with(move |_request: &wiremock::Request| {
+                let item = serde_json::json!({
+                    "hash": hash, "name": "Moving", "category": "cider", "progress": 0.1,
+                    "state": "downloading", "size": 1000, "downloaded": 100, "dlspeed": 1,
+                    "eta": 60, "save_path": "/downloads", "content_path": "/downloads/Moving"
+                });
+                let listed = lists.load(Ordering::SeqCst).then_some(item);
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(listed.into_iter().collect::<Vec<_>>())
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    // The titles told since the last call, by library.
+    fn told(frames: &mut tokio::sync::broadcast::Receiver<ServerEvent>) -> Vec<(String, i64)> {
+        std::iter::from_fn(|| frames.try_recv().ok())
+            .filter_map(|event| match event {
+                ServerEvent::LibraryUpdate(change) => {
+                    assert_eq!(LibraryAction::Changed, change.action);
+                    Some((change.media_type, change.id))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn open_pages_are_told_of_a_title_when_its_download_begins_leaves_its_client_and_ends() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+        for (kind, media) in [
+            (GrabTargetKind::Movie, "movies"),
+            (GrabTargetKind::Series, "tv"),
+            (GrabTargetKind::Album, "music"),
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let target = GrabTarget { kind, id: 7 };
+            seed_title(&storage, target).await;
+            let page = match kind {
+                GrabTargetKind::Movie | GrabTargetKind::Series => 7,
+                GrabTargetKind::Album => storage
+                    .albums()
+                    .artists_for(&[7])
+                    .await
+                    .expect("the album's artist")[&7],
+            };
+            let lists = Arc::new(AtomicBool::new(true));
+            let server = qbittorrent_listing(HASH, &lists).await;
+            let client = store_qbittorrent(&storage, &server.uri()).await;
+            let mut poll = poll_of(&storage);
+            let mut frames = poll.events.subscribe();
+            tick(&mut poll, second(1_000)).await;
+
+            let before = told(&mut frames);
+            let grab = storage
+                .grab_history()
+                .insert(&cider_storage::NewGrab {
+                    download_client: client,
+                    external_id: Some(HASH.to_owned()),
+                    media_target: Some(target),
+                    ..cider_storage::test_util::new_grab("rid", "Moving", 10)
+                })
+                .await
+                .expect("the grab is recorded")
+                .id;
+            tick(&mut poll, second(1_002)).await;
+            let begun = told(&mut frames);
+            tick(&mut poll, second(1_004)).await;
+            let running = told(&mut frames);
+            lists.store(false, Ordering::SeqCst);
+            tick(&mut poll, second(1_006)).await;
+            tick(&mut poll, second(1_008)).await;
+            let left = told(&mut frames);
+            storage
+                .grab_history()
+                .mark_status(grab, GrabStatus::Failed, 1_009)
+                .await
+                .expect("the grab is retired");
+            tick(&mut poll, second(1_010)).await;
+            let ended = told(&mut frames);
+
+            let title = vec![(media.to_owned(), page)];
+            assert_eq!(
+                [Vec::new(), title.clone(), Vec::new(), title.clone(), title],
+                [before, begun, running, left, ended],
+                "once at each step, and never while it runs"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_already_running_at_the_start_is_told_to_no_one() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let target = GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id: 7,
+        };
+        seed_title(&storage, target).await;
+        storage
+            .grab_history()
+            .insert(&cider_storage::NewGrab {
+                media_target: Some(target),
+                ..cider_storage::test_util::new_grab("rid", "Moving", 10)
+            })
+            .await
+            .expect("the grab is recorded");
+        let mut poll = poll_of(&storage);
+        let mut frames = poll.events.subscribe();
+
+        for at in [1_000, 1_002] {
+            tick(&mut poll, second(at)).await;
+        }
+
+        assert_eq!(Vec::<(String, i64)>::new(), told(&mut frames));
     }
 
     #[tokio::test]
