@@ -8,9 +8,9 @@ license.workspace = true
 publish = false
 
 [features]
-# Test-only seams: `JellyfinClient::with_probe_deadline` and
-# `PlexClient::with_lookup_deadline` shorten a deadline so a stalled server is
-# observable. Never enable in a production build.
+# Test-only seam: `JellyfinClient::with_probe_deadline` shortens the Test
+# probe's deadline so a stalled server is observable. Never enable in a
+# production build.
 test-util = []
 
 [dependencies]

@@ -3,6 +3,7 @@
 
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
+use cider_http::retry::RetryPolicy;
 use cider_http::test_util;
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -19,26 +20,31 @@ pub fn listed(key: &str) -> PlexLookup {
 }
 
 pub fn client(server: &MockServer) -> PlexClient {
-    client_over(
-        server,
-        PlexSections {
-            movies: Some("1".to_owned()),
-            series: Some("2".to_owned()),
-            music: Some("7".to_owned()),
-        },
-    )
+    client_over(server, all_sections())
+}
+
+pub fn all_sections() -> PlexSections {
+    PlexSections {
+        movies: Some("1".to_owned()),
+        series: Some("2".to_owned()),
+        music: Some("7".to_owned()),
+    }
 }
 
 pub fn client_over(server: &MockServer, sections: PlexSections) -> PlexClient {
+    client_at(&server.uri(), sections, test_util::fast_retry(1))
+}
+
+pub fn client_at(uri: &str, sections: PlexSections, retry: RetryPolicy) -> PlexClient {
     PlexClient::create(
         PlexConfig::new(
-            BaseUrl::parse(&server.uri()).expect("server uri"),
+            BaseUrl::parse(uri).expect("server uri"),
             SecretString::new(TOKEN),
             sections,
             test_util::open_egress(),
         ),
         test_util::roomy_bucket(),
-        test_util::fast_retry(1),
+        retry,
     )
     .expect("client build")
 }

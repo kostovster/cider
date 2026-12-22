@@ -4,8 +4,6 @@
 //! parameter on every request. The token is a [`SecretString`]; it is never
 //! logged and never appears in a [`PlexError`].
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
@@ -228,7 +226,6 @@ pub struct PlexClient {
     config: PlexConfig,
     pub(crate) http: Client,
     runner: Runner,
-    lookup_deadline: Duration,
 }
 
 impl PlexClient {
@@ -254,19 +251,10 @@ impl PlexClient {
                 config,
                 http,
                 runner: Runner::new(limiter, retry_policy),
-                lookup_deadline: PLEX_LOOKUP_DEADLINE,
             })
             .map_err(|err| PlexError::Other {
                 source: Box::new(err),
             })
-    }
-
-    /// This client with `deadline` in place of [`PLEX_LOOKUP_DEADLINE`].
-    #[cfg(any(test, feature = "test-util"))]
-    #[must_use]
-    pub const fn with_lookup_deadline(mut self, deadline: Duration) -> Self {
-        self.lookup_deadline = deadline;
-        self
     }
 
     /// Run `op` under the client's rate limit and retry policy. The terminal
