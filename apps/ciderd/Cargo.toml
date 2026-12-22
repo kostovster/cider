@@ -54,6 +54,8 @@ url = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+# `AdminApi` for the cleanup's start through the real router and its request timeout.
+cider-api = { path = "../../crates/cider-api", features = ["test-util"] }
 cider-common = { path = "../../crates/cider-common", features = ["test-util"] }
 cider-download = { path = "../../crates/cider-download", features = ["test-util"] }
 cider-storage = { path = "../../crates/cider-storage", features = ["test-util"] }

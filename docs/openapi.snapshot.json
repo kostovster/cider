@@ -2349,7 +2349,7 @@
         "type": "object"
       },
       "CleanupReport": {
-        "description": "The outcome of one cleanup run.\n\nWhat was (or would be) cleaned, the accounts the sweep saw, and any abort\nreason. Persisted per run and returned by run-now so the report-only →\nexecute loop closes in the UI.",
+        "description": "The outcome of one cleanup run.\n\nWhat was (or would be) cleaned, the accounts the sweep saw, and any abort\nreason. Persisted per run.",
         "properties": {
           "accounts": {
             "description": "Every Plex account the sweep discovered (the watcher-rule picker reads\nthis to list who exists), empty on an aborted sweep.",
@@ -2373,7 +2373,7 @@
             "type": "array"
           },
           "reason": {
-            "description": "Failure cause when the sweep aborted before planning, else `None`.",
+            "description": "Why the run stopped with nothing planned, as one sentence for the\noperator, else `None`.",
             "type": [
               "string",
               "null"
@@ -2393,6 +2393,14 @@
           "skipped"
         ],
         "type": "object"
+      },
+      "CleanupRunMode": {
+        "description": "Whether a run only reports or deletes.",
+        "enum": [
+          "report",
+          "execute"
+        ],
+        "type": "string"
       },
       "CleanupRunView": {
         "description": "One persisted run — a report plus its row id, time, and mode.",
@@ -4341,6 +4349,83 @@
           "password"
         ],
         "type": "object"
+      },
+      "ManualCleanupRun": {
+        "description": "Where the latest cleanup run started by hand stands; a restart of cider\nforgets it.",
+        "oneOf": [
+          {
+            "description": "None was started, or the latest one ended and is among the recorded runs.",
+            "properties": {
+              "state": {
+                "enum": [
+                  "idle"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It is still running.",
+            "properties": {
+              "mode": {
+                "$ref": "#/components/schemas/CleanupRunMode",
+                "description": "Whether it deletes."
+              },
+              "since": {
+                "description": "When it started, Unix seconds.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "state": {
+                "enum": [
+                  "running"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode",
+              "since",
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It ended, and its report is not among the recorded runs.",
+            "properties": {
+              "ended_at": {
+                "description": "When it ended, Unix seconds.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "message": {
+                "description": "Why, as one sentence for the operator.",
+                "type": "string"
+              },
+              "mode": {
+                "$ref": "#/components/schemas/CleanupRunMode",
+                "description": "Whether it was to delete."
+              },
+              "state": {
+                "enum": [
+                  "unsaved"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode",
+              "ended_at",
+              "message",
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "ManualImportDownloadView": {
         "description": "A completed download of the album that a manual import can read.",
@@ -12601,6 +12686,30 @@
       }
     },
     "/api/cleanup/run": {
+      "get": {
+        "operationId": "get_cleanup_run",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualCleanupRun"
+                }
+              }
+            },
+            "description": "Idle, running or unsaved"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Read where the latest cleanup run started by hand stands.",
+        "tags": [
+          "cleanup"
+        ]
+      },
       "post": {
         "operationId": "run_cleanup",
         "parameters": [
@@ -12615,21 +12724,21 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CleanupReport"
+                  "$ref": "#/components/schemas/ManualCleanupRun"
                 }
               }
             },
-            "description": "The run report"
+            "description": "The run started; follow it with GET on this path"
           },
           "400": {
             "description": "Unsupported mode"
           },
           "409": {
-            "description": "Plex is not connected, or execute requested while the policy is disabled"
+            "description": "Plex is not connected, a cleanup is already running, or execute requested while the policy is disabled"
           }
         },
         "security": [
@@ -12637,7 +12746,7 @@
             "api_key": []
           }
         ],
-        "summary": "Run a cleanup sweep now. `?mode=report` (default) plans without touching\nanything; `?mode=execute` actually cleans. Records and returns the report.",
+        "summary": "Start a cleanup sweep. `?mode=report` (default) plans without touching\nanything; `?mode=execute` actually cleans. The run outlasts the request; its\nreport joins `GET /api/cleanup/runs` once it ends.",
         "tags": [
           "cleanup"
         ]

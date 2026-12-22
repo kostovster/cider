@@ -7,6 +7,7 @@ import type {
   CleanupSettingsView,
   HomeView,
   LibraryMediaView,
+  ManualCleanupRun,
   PlexSettingsView,
   RootFolderHardlinkView,
   RootFolderView,
@@ -21,6 +22,7 @@ export interface LibraryMockup {
   readonly scan: ScanStatusView;
   readonly cleanup: CleanupSettingsView;
   readonly runs: CleanupRunView[];
+  readonly manualRun: ManualCleanupRun;
   readonly accounts: CleanupAccount[];
   readonly browse: BrowseSettingsView;
   readonly plex: PlexSettingsView;
@@ -197,6 +199,7 @@ export function makeLibraryMockup(now: Date): LibraryMockup {
     scan: makeLastScan(),
     cleanup: makeCleanupPolicy(),
     runs: makeCleanupRuns(now),
+    manualRun: { state: "idle" },
     accounts: CLEANUP_ACCOUNTS,
     browse: { roots: ["/library/tv", "/library/movies", "/music", "/library/downloads"] },
     plex: { url: "http://127.0.0.1:32400", has_token: true },
@@ -213,6 +216,7 @@ export function libraryHandlers(mockup: LibraryMockup): RequestHandler[] {
     http.get("/api/library/scan", json(mockup.scan)),
     http.get("/api/cleanup", json(mockup.cleanup)),
     http.get("/api/cleanup/runs", json(mockup.runs)),
+    http.get("/api/cleanup/run", json(mockup.manualRun)),
     http.get("/api/cleanup/accounts", json(mockup.accounts)),
     http.get("/api/browse-settings", json(mockup.browse)),
     http.get("/api/plex-settings", json(mockup.plex)),

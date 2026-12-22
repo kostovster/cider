@@ -8,6 +8,7 @@
 use async_trait::async_trait;
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::WatchQuorumRule;
@@ -26,10 +27,10 @@ const SUPPORTED_CADENCES: &[&str] = &[CADENCE_DAILY, CADENCE_WEEKLY];
 
 const MODE_REPORT: &str = "report";
 const MODE_EXECUTE: &str = "execute";
-const SUPPORTED_MODES: &[&str] = &[MODE_REPORT, MODE_EXECUTE];
 
 const PLEX_NOT_CONNECTED: &str = "Watched-media cleanup needs a Plex server. \
                                   Connect one under Settings → Media servers.";
+const ALREADY_RUNNING: &str = "A cleanup is already running. Try again once it has ended.";
 
 /// One Plex account, as the watcher-rule picker and run reports carry it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -108,8 +109,7 @@ pub struct CleanupEpisode {
 /// The outcome of one cleanup run.
 ///
 /// What was (or would be) cleaned, the accounts the sweep saw, and any abort
-/// reason. Persisted per run and returned by run-now so the report-only →
-/// execute loop closes in the UI.
+/// reason. Persisted per run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CleanupReport {
     /// Movies removed (or planned).
@@ -121,7 +121,8 @@ pub struct CleanupReport {
     pub accounts: Vec<CleanupAccount>,
     /// Eligible watch groups skipped because they did not resolve safely.
     pub skipped: u32,
-    /// Failure cause when the sweep aborted before planning, else `None`.
+    /// Why the run stopped with nothing planned, as one sentence for the
+    /// operator, else `None`.
     pub reason: Option<String>,
 }
 
@@ -136,6 +137,42 @@ pub struct CleanupRunView {
     pub mode: String,
     /// The run's report.
     pub report: CleanupReport,
+}
+
+/// Whether a run only reports or deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupRunMode {
+    /// Plans and touches nothing.
+    Report,
+    /// Deletes what it plans.
+    Execute,
+}
+
+/// Where the latest cleanup run started by hand stands; a restart of cider
+/// forgets it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ManualCleanupRun {
+    /// None was started, or the latest one ended and is among the recorded runs.
+    #[default]
+    Idle,
+    /// It is still running.
+    Running {
+        /// Whether it deletes.
+        mode: CleanupRunMode,
+        /// When it started, Unix seconds.
+        since: i64,
+    },
+    /// It ended, and its report is not among the recorded runs.
+    Unsaved {
+        /// Whether it was to delete.
+        mode: CleanupRunMode,
+        /// When it ended, Unix seconds.
+        ended_at: i64,
+        /// Why, as one sentence for the operator.
+        message: String,
+    },
 }
 
 /// The cleanup policy as the UI reads it.
@@ -231,7 +268,9 @@ pub enum CleanupError {
     /// master switch also gates the manual destructive path (report runs stay
     /// allowed so the operator can preview before enabling).
     Disabled,
-    /// The sweep or account fetch failed.
+    /// Another run, a scheduled one included, has not ended yet.
+    AlreadyRunning,
+    /// The stored policy or the account list could not be read.
     Failed(String),
 }
 
@@ -242,6 +281,7 @@ impl From<CleanupError> for CiderError {
             CleanupError::Disabled => Self::Conflict(
                 "cleanup is disabled; enable the policy before an execute run".to_owned(),
             ),
+            CleanupError::AlreadyRunning => Self::Conflict(ALREADY_RUNNING.to_owned()),
             CleanupError::Failed(reason) => Self::Internal(reason),
         }
     }
@@ -259,14 +299,17 @@ pub trait CleanupPort: Send + Sync {
     /// [`CleanupError::Failed`] on a fetch failure.
     async fn plex_accounts(&self) -> Result<Vec<CleanupAccount>, CleanupError>;
 
-    /// Run one sweep now under the stored policy, overriding only the mode
-    /// (`execute` = actually delete). Persists a run row and returns the report.
+    /// Start one sweep under the stored policy, overriding only the mode, and
+    /// return it as [`ManualCleanupRun::Running`]; it goes on whatever happens
+    /// to the caller.
     ///
     /// # Errors
-    /// [`CleanupError::NotConfigured`] when Plex is unconfigured,
-    /// [`CleanupError::Disabled`] on an execute run against a disabled policy,
-    /// or [`CleanupError::Failed`] on a sweep failure.
-    async fn run_now(&self, execute: bool) -> Result<CleanupReport, CleanupError>;
+    /// Nothing starts without Plex, while any run lasts, on an execute run
+    /// against a disabled policy, or when the policy cannot be read.
+    async fn start_run(&self, mode: CleanupRunMode) -> Result<ManualCleanupRun, CleanupError>;
+
+    /// Where the latest run started by hand stands.
+    fn manual_run(&self) -> ManualCleanupRun;
 }
 
 /// A [`CleanupPort`] that reports Plex as unconfigured for every action.
@@ -279,8 +322,22 @@ impl CleanupPort for NullCleanup {
         Err(CleanupError::NotConfigured)
     }
 
-    async fn run_now(&self, _execute: bool) -> Result<CleanupReport, CleanupError> {
+    async fn start_run(&self, _mode: CleanupRunMode) -> Result<ManualCleanupRun, CleanupError> {
         Err(CleanupError::NotConfigured)
+    }
+
+    fn manual_run(&self) -> ManualCleanupRun {
+        ManualCleanupRun::Idle
+    }
+}
+
+fn parse_mode(mode: Option<&str>) -> Result<CleanupRunMode, CiderError> {
+    match mode {
+        None | Some(MODE_REPORT) => Ok(CleanupRunMode::Report),
+        Some(MODE_EXECUTE) => Ok(CleanupRunMode::Execute),
+        Some(other) => Err(CiderError::BadRequest(format!(
+            "mode must be one of {MODE_REPORT}, {MODE_EXECUTE}; got `{other}`"
+        ))),
     }
 }
 
@@ -432,32 +489,40 @@ pub async fn list_cleanup_runs(
     Ok(Json(runs))
 }
 
-/// Run a cleanup sweep now. `?mode=report` (default) plans without touching
-/// anything; `?mode=execute` actually cleans. Records and returns the report.
+/// Start a cleanup sweep. `?mode=report` (default) plans without touching
+/// anything; `?mode=execute` actually cleans. The run outlasts the request; its
+/// report joins `GET /api/cleanup/runs` once it ends.
 #[utoipa::path(
     post, path = "/api/cleanup/run", tag = "cleanup",
     params(RunParams),
     responses(
-        (status = 200, description = "The run report", body = CleanupReport),
+        (status = 202, description = "The run started; follow it with GET on this path", body = ManualCleanupRun),
         (status = 400, description = "Unsupported mode"),
-        (status = 409, description = "Plex is not connected, or execute requested while the policy is disabled"),
+        (status = 409, description = "Plex is not connected, a cleanup is already running, or execute requested while the policy is disabled"),
     ),
     security(("api_key" = []))
 )]
 pub async fn run_cleanup(
     State(cleanup): State<Arc<dyn CleanupPort>>,
     params: AppQuery<RunParams>,
-) -> Result<Json<CleanupReport>, CiderError> {
-    let params = params.into_inner();
-    let mode = params.mode.as_deref().unwrap_or(MODE_REPORT);
-    if !SUPPORTED_MODES.contains(&mode) {
-        return Err(CiderError::BadRequest(format!(
-            "mode must be one of {}; got `{mode}`",
-            SUPPORTED_MODES.join(", ")
-        )));
-    }
-    let report = cleanup.run_now(mode == MODE_EXECUTE).await?;
-    Ok(Json(report))
+) -> Result<(StatusCode, Json<ManualCleanupRun>), CiderError> {
+    let mode = parse_mode(params.into_inner().mode.as_deref())?;
+    let started = cleanup.start_run(mode).await?;
+    Ok((StatusCode::ACCEPTED, Json(started)))
+}
+
+/// Read where the latest cleanup run started by hand stands.
+#[utoipa::path(
+    get, path = "/api/cleanup/run", tag = "cleanup",
+    responses((status = 200, description = "Idle, running or unsaved", body = ManualCleanupRun)),
+    security(("api_key" = []))
+)]
+// allow-reason: axum handlers must be async even when the body is sync.
+#[allow(clippy::unused_async)]
+pub async fn get_cleanup_run(
+    State(cleanup): State<Arc<dyn CleanupPort>>,
+) -> Json<ManualCleanupRun> {
+    Json(cleanup.manual_run())
 }
 
 /// List the current Plex accounts for the watcher-rule picker.

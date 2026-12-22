@@ -50,6 +50,8 @@ export type CleanupSettingsView = Schemas["CleanupSettingsView"];
 type UpdateCleanupSettingsRequest = Schemas["UpdateCleanupSettingsRequest"];
 export type CleanupRunView = Schemas["CleanupRunView"];
 export type CleanupReport = Schemas["CleanupReport"];
+type CleanupRunMode = Schemas["CleanupRunMode"];
+export type ManualCleanupRun = Schemas["ManualCleanupRun"];
 export type CleanupAccount = Schemas["CleanupAccount"];
 export type DownloadSettingsView = Schemas["DownloadSettingsView"];
 type UpdateDownloadSettingsRequest = Schemas["UpdateDownloadSettingsRequest"];
@@ -840,8 +842,11 @@ export const api = {
   listCleanupRuns(signal?: AbortSignal): Promise<CleanupRunView[]> {
     return get<CleanupRunView[]>("/api/cleanup/runs", signal);
   },
-  runCleanup(mode: "report" | "execute"): Promise<CleanupReport> {
-    return post<CleanupReport>("/api/cleanup/run", undefined, { mode });
+  getManualCleanupRun(signal?: AbortSignal): Promise<ManualCleanupRun> {
+    return get<ManualCleanupRun>("/api/cleanup/run", signal);
+  },
+  startCleanup(mode: CleanupRunMode): Promise<ManualCleanupRun> {
+    return post<ManualCleanupRun>("/api/cleanup/run", undefined, { mode });
   },
   listCleanupAccounts(signal?: AbortSignal): Promise<CleanupAccount[]> {
     return get<CleanupAccount[]>("/api/cleanup/accounts", signal);

@@ -636,7 +636,10 @@ const PLEX_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZeroU3
     Some(cap) => cap,
     None => unreachable!(),
 };
-const PLEX_RATE_LIMIT_REFILL_SECS: u64 = 60;
+// A cleanup asks Plex once per 200 views of its whole watch history and once
+// per title enough accounts watched, so a window of a minute would hold a run
+// for minutes.
+const PLEX_RATE_LIMIT_REFILL_SECS: u64 = 1;
 
 /// Build a Jellyfin client from the overlaid settings row, or `None` when it
 /// is incomplete (no URL or no API key — Jellyfin is optional). Every request
@@ -689,8 +692,8 @@ pub fn media_servers(
     plex.into_iter().chain(jellyfin).collect()
 }
 
-// A refresh costs one listing plus one POST per matching library, so twice
-// Plex's 30 gives a refresh the same headroom.
+// A refresh costs one listing plus one POST per matching library, so 60 calls
+// allow 30 refreshes a minute.
 const JELLYFIN_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZeroU32::new(60) {
     Some(cap) => cap,
     None => unreachable!(),

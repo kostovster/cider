@@ -42,7 +42,7 @@ pub use artwork::ArtworkCache;
 pub use config_routes::browse_settings::{BrowseSettingsView, UpdateBrowseSettingsRequest};
 pub use config_routes::cleanup::{
     CleanupAccount, CleanupEpisode, CleanupError, CleanupMovie, CleanupPort, CleanupReport,
-    NullCleanup, WatchAccounts,
+    CleanupRunMode, ManualCleanupRun, NullCleanup, WatchAccounts,
 };
 pub use config_routes::download_settings::{DownloadSettingsView, UpdateDownloadSettingsRequest};
 pub use config_routes::indexer_settings::{IndexerSettingsView, UpdateIndexerSettingsRequest};
