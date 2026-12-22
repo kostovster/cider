@@ -16,7 +16,7 @@ import {
   type SeriesView,
 } from "@/lib/api";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
-import { dotJoin, formatBytes, formatCount, upperFirst, wholePercent } from "@/lib/format";
+import { dotJoin, formatBytes, wholePercent } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
@@ -34,11 +34,11 @@ import {
   episodesLabel,
   historyMeta,
   historyQualityLabel,
+  isWanted,
   missingSentence,
 } from "@/lib/seriesMeta";
-import { TONE_TEXT } from "@/lib/status";
+import { notMonitored, seriesHolding, TONE_TEXT } from "@/lib/status";
 import { EPISODE_PARAM } from "@/lib/titlePath";
-import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { useLayout, type Layout } from "@/hooks/useLayout";
@@ -72,7 +72,7 @@ import { useQueueContext } from "@/routes/admin/queueSocket";
 import { NewSeasonsCard } from "@/routes/admin/series/new-seasons";
 import { SeasonSection } from "@/routes/admin/series/season-section";
 
-/** The series page: its header, every season as a section (newest open), and its history. */
+/** The series page: its header, every season as a section (one open), and its history. */
 export function SeriesDetail() {
   return (
     <DetailRoute
@@ -120,11 +120,11 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
   const list = episodes.data ?? [];
   const linkedEpisodeId = Number(params.get(EPISODE_PARAM)) || null;
   const phone = layout === "phone";
-  const nextWords = series.next_airing ? nextAiringWords(series.next_airing, now) : null;
-  const missing = missingSentence({ series, seasons, episodes: list });
-  const downloading = downloadingWords(progress);
-  const sentence = joinParts([nextWords, missing, downloading]) ?? restingWords(series);
-  const phoneLead = joinParts([nextWords, downloading]) ?? (missing ? null : restingWords(series));
+  const toCome = toComeParts({
+    coming: comingWords(series, now),
+    missing: missingSentence({ series, seasons, episodes: list }),
+    progress,
+  });
   return (
     <ContentContainer>
       <DetailHeader
@@ -132,14 +132,8 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
         title={series.title}
         meta={<SeriesMeta series={series} profiles={profiles} phone={phone} />}
         state={{
-          sentence: <span className="font-medium">{sentence}</span>,
-          phone: (
-            <>
-              {phoneLead ? <span className="block font-medium">{phoneLead}</span> : null}
-              {missing ? <span className={cn("block", TONE_TEXT.missing)}>{missing}</span> : null}
-            </>
-          ),
-          ...(phone ? {} : { detail: <FilesLine series={series} owned={owned} /> }),
+          sentence: <HeldLine series={series} owned={owned} />,
+          detail: toCome.length > 0 ? toCome : null,
         }}
         actions={
           <SeriesActionRow series={series} actions={actions} phone={false} onFind={setTarget} />
@@ -178,24 +172,37 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
   );
 }
 
-function nextAiringWords(next: NonNullable<SeriesView["next_airing"]>, now: Date): string | null {
-  const day = airDay({ aired_at: next.at }, now);
-  return day ? `${episodeCode(next.season_number, next.episode_number)} airs ${day}` : null;
-}
-
-function downloadingWords(progress: number | undefined): string | null {
-  return progress === undefined ? null : `downloading ${wholePercent(progress)}%`;
-}
-
-function joinParts(parts: readonly (string | null)[]): string | null {
-  return upperFirst(dotJoin(parts)) || null;
-}
-
-function restingWords(series: SeriesView): string {
-  if (!series.monitored) {
-    return "Not monitored";
+function comingWords(series: SeriesView, now: Date): string | null {
+  const next = series.next_airing;
+  const day = next ? airDay({ aired_at: next.at }, now) : null;
+  if (next && day) {
+    return `${episodeCode(next.season_number, next.episode_number)} airs ${day}`;
   }
-  return series.status === "ended" ? "Ended, nothing missing" : "Nothing missing";
+  return series.announced_season === null
+    ? null
+    : `${seasonName(series.announced_season)} announced, no date yet`;
+}
+
+function toComeParts({
+  coming,
+  missing,
+  progress,
+}: {
+  coming: string | null;
+  missing: string | null;
+  progress: number | undefined;
+}): ReactNode[] {
+  return [
+    coming,
+    missing === null ? null : (
+      <span key="missing" className={TONE_TEXT.missing}>
+        {missing}
+      </span>
+    ),
+    progress === undefined ? null : `Downloading ${wholePercent(progress)}%`,
+  ]
+    .filter((part) => part !== null)
+    .flatMap((part, i) => (i === 0 ? [part] : [" · ", part]));
 }
 
 function SeriesMeta({
@@ -213,6 +220,7 @@ function SeriesMeta({
     series.network,
     phone ? null : broadcastWord(series.status),
     profile,
+    notMonitored(series),
   ]);
   if (!profiles.isError) {
     return known;
@@ -224,29 +232,26 @@ function SeriesMeta({
   );
 }
 
-function FilesLine({
+function HeldLine({
   series,
   owned,
 }: {
   series: SeriesView;
   owned: UseQueryResult<SeriesOwnedFilesView>;
 }) {
-  if (!owned.isError) {
-    return filesLine(series, owned.data?.size_bytes);
-  }
+  const size = owned.data?.size_bytes ?? 0;
+  const held = dotJoin([seriesHolding(series), size > 0 ? formatBytes(size) : null]);
   return (
     <>
-      {filesLine(series, undefined)} ·{" "}
-      <ReadFailed error={owned.error} fallback="Couldn't read the size of its files." />
+      <span className="font-medium">{held}</span>
+      {owned.isError ? (
+        <>
+          {" · "}
+          <ReadFailed error={owned.error} fallback="Couldn't read the size of its files." />
+        </>
+      ) : null}
     </>
   );
-}
-
-function filesLine(series: SeriesView, sizeBytes: number | undefined): string {
-  const files = `${formatCount(series.downloaded_episodes)} of ${episodesLabel(series.total_episodes)} have files`;
-  return sizeBytes === undefined || sizeBytes === 0
-    ? files
-    : `${files} · ${formatBytes(sizeBytes)}`;
 }
 
 function Seasons({
@@ -281,7 +286,7 @@ function Seasons({
     >
       {(data) => (
         <SeasonList
-          seriesId={series.id}
+          series={series}
           ordered={ordered}
           episodes={data}
           linkedEpisodeId={linkedEpisodeId}
@@ -295,7 +300,7 @@ function Seasons({
 }
 
 function SeasonList({
-  seriesId,
+  series,
   ordered,
   episodes,
   linkedEpisodeId,
@@ -303,7 +308,7 @@ function SeasonList({
   now,
   onSearch,
 }: {
-  seriesId: number;
+  series: SeriesView;
   ordered: readonly SeasonDetailView[];
   episodes: readonly EpisodeView[];
   linkedEpisodeId: number | null;
@@ -311,13 +316,13 @@ function SeasonList({
   now: Date;
   onSearch: (target: ReleaseTarget) => void;
 }) {
-  const openId = openSeasonId({ newestFirst: ordered, episodes, linkedEpisodeId });
+  const openId = openSeasonId({ series, newestFirst: ordered, episodes, linkedEpisodeId });
   return (
     <div className="flex flex-col gap-4">
       {ordered.map((season) => (
         <SeasonSection
           key={season.id}
-          seriesId={seriesId}
+          seriesId={series.id}
           season={season}
           episodes={seasonEpisodes(episodes, season.id)}
           defaultOpen={season.id === openId}
@@ -337,17 +342,30 @@ function seasonEpisodes(episodes: readonly EpisodeView[], seasonId: number): Epi
     .sort((a, b) => a.number - b.number);
 }
 
+// The season of a linked episode, else the one airing next, else the newest cider wants an
+// episode of, else the newest with a file, else the newest.
 function openSeasonId({
+  series,
   newestFirst,
   episodes,
   linkedEpisodeId,
 }: {
+  series: SeriesView;
   newestFirst: readonly SeasonDetailView[];
   episodes: readonly EpisodeView[];
   linkedEpisodeId: number | null;
 }): number | undefined {
   const linked = episodes.find((episode) => episode.id === linkedEpisodeId)?.season_id;
-  return linked ?? newestFirst[0]?.id;
+  if (linked !== undefined) {
+    return linked;
+  }
+  const wanted = new Set(episodes.filter(isWanted).map((episode) => episode.season_id));
+  const open =
+    newestFirst.find((season) => season.number === series.next_airing?.season_number) ??
+    newestFirst.find((season) => wanted.has(season.id)) ??
+    newestFirst.find((season) => season.downloaded_episodes > 0) ??
+    newestFirst[0];
+  return open?.id;
 }
 
 function pickerSubject(

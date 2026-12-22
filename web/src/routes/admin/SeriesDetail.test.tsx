@@ -68,10 +68,10 @@ function serveSeries({
   return calls;
 }
 
-function serveMissingWithoutAiring({ status }: { status: SeriesView["status"] }) {
+function serveMissing() {
   serveSeries({
     detail: makeSeriesDetailView({
-      series: makeSeriesView({ status, missing_episodes: 2, next_airing: null }),
+      series: makeSeriesView({ missing_episodes: 2 }),
       seasons: [makeSeasonDetailView({ id: 1, number: 1 })],
     }),
     episodes: [1, 2].map((n) =>
@@ -132,96 +132,110 @@ afterEach(() => {
 });
 
 describe("Series page", () => {
-  it("says when the next episode airs and what is missing, then the files and their size", async () => {
-    stubDesktop();
-    serveSeries();
-    renderAtRoute();
-
-    expect(await screen.findByRole("heading", { level: 1, name: "MobLand" })).toBeInTheDocument();
-    expect(
-      await screen.findByText(/^S2E9 airs \w{3} \d{1,2} \w{3} · 3 episodes of Season 1 missing$/),
-    ).toBeInTheDocument();
-    expect(await screen.findByText("4 of 20 episodes have files · 9.9 GB")).toBeInTheDocument();
-    expect(
-      await screen.findByText("2025 · Paramount+ · Continuing · HD English"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Series" })).toHaveAttribute("href", "/admin/series");
-  });
-
-  it("splits the sentence over two lines on the phone, the missing line in the missing colour", async () => {
-    serveSeries();
-    renderAtRoute();
-
-    expect(await screen.findByText(/^S2E9 airs /)).toBeInTheDocument();
-    expect(await screen.findByText("3 episodes of Season 1 missing")).toHaveClass(
-      "text-status-missing",
-    );
-    expect(screen.getByText("2025 · Paramount+ · HD English")).toBeInTheDocument();
-    expect(screen.queryByText(/episodes have files/)).toBeNull();
-  });
-
-  it.each([
-    { status: "continuing", words: "Nothing missing" },
-    { status: "ended", words: "Ended, nothing missing" },
-  ] as const)(
-    "never says $words on the phone above its missing line when no episode is announced",
-    async ({ status, words }) => {
-      serveMissingWithoutAiring({ status });
+  it.each(["phone", "desktop"] as const)(
+    "says what is on disk, then what airs and is missing, on the %s",
+    async (width) => {
+      if (width === "desktop") {
+        stubDesktop();
+      }
+      serveSeries();
       renderAtRoute();
 
-      expect(await screen.findByText("2 episodes of Season 1 missing")).toBeInTheDocument();
-      expect(screen.queryByText(words)).toBeNull();
+      expect(await screen.findByRole("heading", { level: 1, name: "MobLand" })).toBeInTheDocument();
+      const held = await screen.findByText("4 of 20 episodes · 9.9 GB");
+      const missing = await screen.findByText("3 episodes of Season 1 missing");
+      expect(missing).toHaveClass("text-status-missing");
+      expect(missing.parentElement).toHaveTextContent(
+        /^S2E9 airs \w{3} \d{1,2} \w{3} · 3 episodes of Season 1 missing$/,
+      );
+      expect(held.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(
+        await screen.findByText(
+          width === "desktop"
+            ? "2025 · Paramount+ · Continuing · HD English"
+            : "2025 · Paramount+ · HD English",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Series" })).toHaveAttribute("href", "/admin/series");
     },
   );
 
   it.each([
-    { series: { status: "ended" }, words: "Ended, nothing missing" },
-    { series: { monitored: false }, words: "Not monitored" },
-  ] as const)(
-    "says $words on the phone with nothing airing, missing or downloading",
-    async ({ series, words }) => {
-      serveSeries({
-        detail: makeSeriesDetailView({ series: makeSeriesView(series), seasons: [] }),
-        episodes: [],
-        history: [],
-      });
-      renderAtRoute();
-
-      expect(await screen.findByText(words)).toBeInTheDocument();
-    },
-  );
-
-  it("leads with the download in a capital when nothing airs or is missing", async () => {
-    stubDesktop();
+    { held: 40, total: 40, bytes: 28_200_000_000, words: "Complete · 28.2 GB" },
+    { held: 1, total: 39, bytes: 859_000_000, words: "1 of 39 episodes · 859 MB" },
+    { held: 0, total: 24, bytes: 0, words: "0 of 24 episodes" },
+    { held: 0, total: 0, bytes: 0, words: "No episodes yet" },
+  ])("says $words of a series holding $held of $total", async ({ held, total, bytes, words }) => {
     serveSeries({
-      detail: makeSeriesDetailView({ series: makeSeriesView(), seasons: [] }),
+      detail: makeSeriesDetailView({
+        series: makeSeriesView({
+          title: "Tulsa King",
+          downloaded_episodes: held,
+          total_episodes: total,
+        }),
+        seasons: [],
+      }),
+      episodes: [],
+      history: [],
+      owned: { count: held, size_bytes: bytes },
+    });
+    renderAtRoute();
+
+    const line = await screen.findByText(words);
+    const banner = screen.getByRole("banner");
+    expect(within(banner).queryByText(/missing|airs|announced|Downloading/)).toBeNull();
+    expect(banner).toContainElement(line);
+  });
+
+  it.each([
+    {
+      name: "an announced season with nothing dated",
+      series: { announced_season: 5 },
+      line: "Season 5 announced, no date yet",
+    },
+    {
+      name: "the dated episode over an announced season",
+      series: {
+        announced_season: 5,
+        next_airing: { at: "2099-11-13T12:00:00Z", season_number: 4, episode_number: 1 },
+      },
+      line: /^S4E1 airs /,
+    },
+  ])("names $name", async ({ series, line }) => {
+    serveSeries({
+      detail: makeSeriesDetailView({ series: makeSeriesView(series), seasons: [] }),
       episodes: [],
       history: [],
     });
-    await openWithDownloadAt40();
+    renderAtRoute();
 
-    expect(await screen.findByText("Downloading 40%")).toBeInTheDocument();
+    const coming = await screen.findByText(line);
+    expect(within(screen.getByRole("banner")).getByText(/announced|airs/)).toBe(coming);
   });
 
-  it("keeps the download on the phone's first line, beside the next airing", async () => {
-    serveSeries();
-    await openWithDownloadAt40();
+  it("says Not monitored in the muted line of facts", async () => {
+    serveSeries({
+      detail: makeSeriesDetailView({ series: makeSeriesView({ monitored: false }), seasons: [] }),
+      episodes: [],
+      history: [],
+    });
+    renderAtRoute();
 
     expect(
-      await screen.findByText(/^S2E9 airs \w{3} \d{1,2} \w{3} · downloading 40%$/),
+      await screen.findByText("2022 · Apple TV+ · HD English · Not monitored"),
     ).toBeInTheDocument();
-    expect(screen.getByText("3 episodes of Season 1 missing")).toBeInTheDocument();
   });
 
-  it("puts the download above the missing line on the phone when nothing is announced", async () => {
-    serveMissingWithoutAiring({ status: "continuing" });
+  it("ends what is to come with the running download", async () => {
+    serveMissing();
     await openWithDownloadAt40();
 
-    const download = await screen.findByText("Downloading 40%");
-    const missing = screen.getByText("2 episodes of Season 1 missing");
-    expect(
-      download.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    const missing = await screen.findByText("2 episodes of Season 1 missing");
+    await waitFor(() =>
+      expect(missing.parentElement).toHaveTextContent(
+        /^2 episodes of Season 1 missing · Downloading 40%$/,
+      ),
+    );
   });
 
   it.each([
@@ -236,7 +250,7 @@ describe("Series page", () => {
       mix: "every missing episode downloading",
       states: ["downloading", "downloading"],
       served: 0,
-      sentence: "Nothing missing",
+      sentence: null,
       wanted: [],
     },
   ] as const)(
@@ -256,8 +270,8 @@ describe("Series page", () => {
       });
       renderAtRoute();
 
-      expect(await screen.findByText(sentence)).toBeInTheDocument();
       await screen.findByRole("switch", { name: "Monitor season 1" });
+      expect(screen.queryByText(/^\d.* missing$/)?.textContent ?? null).toBe(sentence);
       expect(screen.queryAllByText(/^\d+ wanted$/).map((node) => node.textContent)).toEqual(wanted);
     },
   );
@@ -308,7 +322,82 @@ describe("Series page", () => {
     },
   );
 
-  it("draws every season as a section, newest first and open, the rest collapsed", async () => {
+  it.each([
+    {
+      name: "the season airing next",
+      series: { next_airing: { at: "2099-01-01T12:00:00Z", season_number: 2, episode_number: 9 } },
+      wanted: [3],
+      filed: [1],
+      path: "/admin/series/1",
+      open: "Season 2",
+    },
+    {
+      name: "else the newest with a missing episode",
+      series: {},
+      wanted: [1, 2],
+      filed: [3],
+      path: "/admin/series/1",
+      open: "Season 2",
+    },
+    {
+      name: "else the newest with a file",
+      series: {},
+      wanted: [],
+      filed: [1, 2],
+      path: "/admin/series/1",
+      open: "Season 2",
+    },
+    {
+      name: "else the newest",
+      series: {},
+      wanted: [],
+      filed: [],
+      path: "/admin/series/1",
+      open: "Season 4",
+    },
+    {
+      name: "a linked episode's season before any",
+      series: { next_airing: { at: "2099-01-01T12:00:00Z", season_number: 2, episode_number: 9 } },
+      wanted: [3],
+      filed: [2],
+      path: "/admin/series/1?episode=1",
+      open: "Season 1",
+    },
+  ])("opens $name", async ({ series, wanted, filed, path, open }) => {
+    const numbers = [1, 2, 3, 4];
+    serveSeries({
+      detail: makeSeriesDetailView({
+        series: makeSeriesView(series),
+        seasons: numbers.map((number) =>
+          makeSeasonDetailView({
+            id: number,
+            number,
+            downloaded_episodes: filed.includes(number) ? 1 : 0,
+          }),
+        ),
+      }),
+      episodes: numbers.map((number) =>
+        makeEpisodeView({
+          id: number,
+          season_id: number,
+          monitored: wanted.includes(number),
+          has_file: filed.includes(number),
+          state: filed.includes(number) ? "available" : "missing",
+        }),
+      ),
+      history: [],
+    });
+    renderAtRoute(path);
+
+    await screen.findByRole("switch", { name: "Monitor season 1" });
+    expect(
+      screen
+        .getAllByRole("button", { name: /, collapse$/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([`${open}, collapse`]);
+  });
+
+  it("draws every season as a section, newest first, the ones not opened collapsed", async () => {
     stubDesktop();
     serveSeries();
     renderAtRoute();
@@ -1001,9 +1090,7 @@ describe("Series page", () => {
 
     const files = await screen.findByText("the files are locked");
     expect(files).toHaveAttribute("role", "alert");
-    expect(files.parentElement).toHaveTextContent(
-      "4 of 20 episodes have files · the files are locked",
-    );
+    expect(files.parentElement).toHaveTextContent("4 of 20 episodes · the files are locked");
     const profiles = await screen.findByText("the profiles are locked");
     expect(profiles.parentElement).toHaveTextContent(
       "2025 · Paramount+ · Continuing · the profiles are locked",

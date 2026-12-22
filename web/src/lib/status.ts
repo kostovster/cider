@@ -218,7 +218,10 @@ export function albumStateChip(
 
 const EPISODES = { one: "episode", many: "episodes" } as const;
 
-function seriesHolding(series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">): string {
+/** How many of its episodes a series holds, the specials not counted: "Complete", "1 of 39 episodes". */
+export function seriesHolding(
+  series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">,
+): string {
   const { downloaded_episodes: held, total_episodes: total } = series;
   if (total === 0) {
     return "No episodes yet";

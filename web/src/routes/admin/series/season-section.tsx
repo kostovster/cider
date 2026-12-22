@@ -81,7 +81,9 @@ function SeasonSummary({
   const { counts, wanted, pack, note } = seasonSummary({ season, episodes, phone });
   const wantedWord =
     wanted > 0 ? (
-      <span className={cn("font-medium", TONE_TEXT.missing)}>{formatCount(wanted)} wanted</span>
+      <span className={cn("font-medium whitespace-nowrap", TONE_TEXT.missing)}>
+        {formatCount(wanted)} wanted
+      </span>
     ) : null;
   return (
     <>
