@@ -23,7 +23,7 @@ import {
 } from "@/test/fixtures";
 import { useUiStore } from "@/store";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
-import { CommandPaletteBody, CommandPalette } from "@/components/blocks/command-palette";
+import { CommandPaletteBody, CommandPalette } from "@/components/blocks/command-palette/palette";
 
 // Default: every backend returns empty so a test opts into the data it needs.
 function stubEmpty() {

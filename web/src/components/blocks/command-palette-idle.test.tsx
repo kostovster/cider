@@ -6,7 +6,7 @@ import { useUiStore } from "@/store";
 
 const chunk = vi.hoisted(() => ({ loads: 0 }));
 
-vi.mock("@/components/blocks/command-palette", () => {
+vi.mock("@/components/blocks/command-palette/palette", () => {
   chunk.loads += 1;
   return { CommandPalette: () => <p>The palette is mounted</p> };
 });
