@@ -11,6 +11,7 @@ use std::sync::atomic::{self, AtomicI64};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use cider_api::config_routes::root_folders::{self, RootFolderStateView};
 use cider_api::{
     EventHub, MissingSetting, RootWalk, ScanDeferral, ScanProgressPayload, ScanRootView,
 };
@@ -18,7 +19,7 @@ use cider_core::{MediaType, RootFolder};
 use cider_import::fs::FileOpError;
 use cider_metadata::MetadataError;
 use cider_storage::repo::{ReviewStatus, ScanEnd, ScanPhase, ScanProgress, ScanReviewItem};
-use cider_storage::{Storage, StorageError};
+use cider_storage::{RootFolderStats, Storage, StorageError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -764,6 +765,8 @@ impl LibraryScanEngine {
         }
 
         let roots = self.storage.root_folders().list().await?;
+        let stats = self.storage.root_folders().stats().await?;
+        let held = |root: &RootFolder| stats.get(&root.id).copied().unwrap_or_default();
         let cursor: ScanCursor = run.cursor.as_deref().map_or_else(ScanCursor::default, |raw| {
             serde_json::from_str(raw).unwrap_or_else(|err| {
                 tracing::warn!(
@@ -818,7 +821,8 @@ impl LibraryScanEngine {
                 // A restart forgets the progress of the roots this tick skips, so
                 // it is read again from the cursor once.
                 if progress[idx].total.is_none() {
-                    progress[idx] = skipped_root_progress(&position, root, &roots).await?;
+                    progress[idx] =
+                        skipped_root_progress(&position, root, held(root), &roots).await?;
                 }
                 continue;
             };
@@ -828,7 +832,18 @@ impl LibraryScanEngine {
             };
             current_root = Some(root.path.clone());
             let budget = SCAN_MAX_UNITS_PER_TICK - examined;
-            let page = page_root(root, &roots, after.clone(), budget).await?;
+            let Some(page) = page_root(root, held(root), &roots, after.clone(), budget).await?
+            else {
+                if progress[idx].walk != RootWalk::NotFound {
+                    tracing::warn!(
+                        root = root.path.as_str(),
+                        "[scan] a library root is not there or cannot be listed; the scan goes on without it",
+                    );
+                }
+                progress[idx] = not_found(root);
+                position.drained(root.id);
+                continue;
+            };
             let walked_before = page.total - page.left;
             let mut advanced = 0usize;
             let shown = &mut progress[idx];
@@ -1181,10 +1196,14 @@ impl LibraryScanEngine {
 async fn skipped_root_progress(
     cursor: &ScanCursor,
     root: &RootFolder,
+    held: RootFolderStats,
     roots: &[RootFolder],
 ) -> Result<ScanRootView, ScanError> {
     let waiting_after = cursor.waiting_after(root.id).map(Path::to_path_buf);
-    let page = page_root(root, roots, waiting_after.clone().unwrap_or_default(), 0).await?;
+    let resume = waiting_after.clone().unwrap_or_default();
+    let Some(page) = page_root(root, held, roots, resume, 0).await? else {
+        return Ok(not_found(root));
+    };
     let (walk, done) = match waiting_after {
         Some(_after) => (
             RootWalk::Waiting {
@@ -1203,17 +1222,33 @@ async fn skipped_root_progress(
     })
 }
 
+// A total, so no later tick reads the root again and takes a folder that came back for a scanned one.
+fn not_found(root: &RootFolder) -> ScanRootView {
+    ScanRootView {
+        path: root.path.clone(),
+        media_type: root.media_type.into(),
+        walk: RootWalk::NotFound,
+        done: 0,
+        total: Some(0),
+    }
+}
+
 // Page one root's match units on the blocking pool: the walk is `std::fs`, which must never run on the async runtime (blocking discipline).
+// `None` when the root is not there or cannot be listed; one cider may only read is walked.
 async fn page_root(
     root: &RootFolder,
+    held: RootFolderStats,
     roots: &[RootFolder],
     after: PathBuf,
     cap: usize,
-) -> Result<RootPage, ScanError> {
+) -> Result<Option<RootPage>, ScanError> {
     let walked = root.clone();
     let roots = roots.to_vec();
     cider_import::fs::blocking(Path::new(&root.path), move || {
-        Ok(walk_root_page(&walked, &roots, &after, cap))
+        let folder = Path::new(&walked.path);
+        let listed = root_folders::stored_state(folder, held) != RootFolderStateView::Missing
+            && std::fs::read_dir(folder).is_ok();
+        Ok(listed.then(|| walk_root_page(&walked, &roots, &after, cap)))
     })
     .await
     .map_err(ScanError::Walk)
@@ -1281,11 +1316,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use async_trait::async_trait;
-    use cider_core::{MediaType, RootFolder};
+    use cider_core::{MediaType, QualityTier, RootFolder};
     use cider_metadata::MetadataError;
     use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd, ScanPhase};
-    use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{NewRootFolder, Storage};
+    use cider_storage::test_util::{Placement, TestStorage, new_movie, storage};
+    use cider_storage::{NewMovieFile, NewRootFolder, Storage};
     use cider_test_support::FakeFailure;
     use tempfile::TempDir;
 
@@ -2105,6 +2140,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_root_that_is_gone_or_unmounted_is_named_and_the_others_are_scanned() {
+        let (engine, _dir, pipeline, hub) = engine_and_hub(Arc::new(FakePipeline::default())).await;
+        let library = TempDir::new().expect("tempdir");
+        let [gone, unmounted, movies] =
+            ["gone", "unmounted", "movies"].map(|name| library.path().join(name));
+        fs::create_dir(&unmounted).expect("a mount point");
+        write_movie_files(&movies, SCAN_MAX_UNITS_PER_TICK + 1);
+        add_root(&engine.storage, &gone, MediaType::Tv).await;
+        add_root(&engine.storage, &unmounted, MediaType::Movies).await;
+        record_movie_file(&engine, &unmounted.join("Heat (1995).mkv")).await;
+        add_root(&engine.storage, &movies, MediaType::Movies).await;
+        start_scan(&engine.storage).await;
+
+        engine.scan_tick(1_100).await.expect("first tick");
+        engine.scan_tick(1_200).await.expect("second tick");
+
+        let units = SCAN_MAX_UNITS_PER_TICK + 1;
+        assert_eq!(
+            (
+                ScanPhase::Completed,
+                units,
+                vec![
+                    (gone, RootWalk::NotFound, 0),
+                    (unmounted, RootWalk::NotFound, 0),
+                    (movies, RootWalk::Finished, units),
+                ],
+            ),
+            (
+                run_state(&engine).await,
+                pipeline.processed.load(Ordering::SeqCst),
+                hub.scan_roots()
+                    .into_iter()
+                    .map(|root| (PathBuf::from(root.path), root.walk, root.done))
+                    .collect::<Vec<_>>(),
+            ),
+            "a root with no folder, or an empty one the library records files in, holds up \
+             no other root and is not counted as scanned",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_root_waiting_for_a_setting_that_disappears_lets_the_run_end() {
+        let staged = two_root_scan(FakePipeline::unconfigured(&[MediaType::Movies]), 1, 1).await;
+        staged.engine.scan_tick(1_100).await.expect("first tick");
+        fs::remove_dir_all(staged.movies.path()).expect("the movies disk goes away");
+
+        staged
+            .engine
+            .scan_tick(1_100 + probe_interval())
+            .await
+            .expect("second tick");
+
+        assert_eq!(
+            (
+                ScanPhase::Completed,
+                vec![RootWalk::NotFound, RootWalk::Finished],
+            ),
+            (
+                run_state(&staged.engine).await,
+                staged
+                    .hub
+                    .scan_roots()
+                    .into_iter()
+                    .map(|root| root.walk)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+    }
+
+    #[tokio::test]
     async fn a_vanished_unit_stops_being_reported_as_waiting() {
         // The watched unit can leave the walk without ever reaching a
         // verdict — deleted off disk between ticks. A tick that finishes with no
@@ -2712,6 +2817,37 @@ mod tests {
             .find(|root| root.media_type == media)
             .expect("a root folder of that media type")
             .id
+    }
+
+    // A movie of the movies root, holding the file at `path`.
+    async fn record_movie_file(engine: &LibraryScanEngine, path: &Path) {
+        let storage = &engine.storage;
+        let placement = Placement {
+            root_folder_id: root_id(engine, MediaType::Movies).await,
+            quality_profile_id: storage
+                .quality_profiles()
+                .default_for(MediaType::Movies)
+                .await
+                .expect("profiles")
+                .expect("a seeded movies profile"),
+        };
+        let movie = storage
+            .movies()
+            .create(&new_movie(949, "Heat", placement))
+            .await
+            .expect("movie");
+        storage
+            .movie_files()
+            .insert(&NewMovieFile {
+                movie_id: movie.id,
+                path: path.to_string_lossy().into_owned(),
+                size_bytes: 1,
+                quality: QualityTier::Unknown,
+                added_at: Timestamp::now(),
+                grab_id: None,
+            })
+            .await
+            .expect("movie file");
     }
 
     async fn run_state(engine: &LibraryScanEngine) -> ScanPhase {

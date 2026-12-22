@@ -6604,6 +6604,9 @@ export interface components {
         } | {
             /** @enum {string} */
             phase: "finished";
+        } | {
+            /** @enum {string} */
+            phase: "not_found";
         };
         /** @description One root folder's scan progress. */
         ScanRootView: {

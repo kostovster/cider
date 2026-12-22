@@ -197,6 +197,8 @@ pub enum RootWalk {
     },
     /// The walk has been through every unit.
     Finished,
+    /// The walk went past it: it was not there, or cider could not list it.
+    NotFound,
 }
 
 /// One root folder's scan progress.

@@ -67,6 +67,62 @@ describe("ScanCard from lg", () => {
     expect(within(group()).queryByText("Adopted")).toBeNull();
   });
 
+  it.each([
+    [["/mnt/media/movies"], "/mnt/media/movies was not found, so it was not scanned."],
+    [
+      ["/mnt/media/movies", "/mnt/media/tv"],
+      "/mnt/media/movies and /mnt/media/tv were not found, so they were not scanned.",
+    ],
+  ])("says in red that a finished scan did not find %j", async (paths, reason) => {
+    const found = makeLibraryScanRunning(NOW).roots[2];
+    if (found === undefined) {
+      throw new Error("the running scan has a music root");
+    }
+    serve({
+      scan: {
+        ...makeLastScan(),
+        roots: [
+          { ...found, walk: { phase: "finished" } },
+          ...paths.map((path) => ({
+            path,
+            media_type: "movies" as const,
+            walk: { phase: "not_found" as const },
+            done: 0,
+            total: 0,
+          })),
+        ],
+      },
+    });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText(reason)).toHaveClass("text-status-failed");
+    expect(within(group()).getByText("Folder not found")).toBeInTheDocument();
+    expect(within(group()).queryByText("Completed")).toBeNull();
+  });
+
+  it("marks a folder the running scan did not find, with no bar and no count", async () => {
+    const running = makeLibraryScanRunning(NOW);
+    serve({
+      scan: {
+        ...running,
+        roots: [
+          {
+            path: "/mnt/media/movies",
+            media_type: "movies",
+            walk: { phase: "not_found" },
+            done: 0,
+            total: 0,
+          },
+        ],
+      },
+    });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText("Not found, skipped")).toBeInTheDocument();
+    expect(within(group()).queryByRole("progressbar")).toBeNull();
+    expect(within(group()).queryByText("0 of 0")).toBeNull();
+  });
+
   it("names the first folders that wait for review and leads to them through the one primary", async () => {
     serve();
     renderWithProviders(<ScanCard />);

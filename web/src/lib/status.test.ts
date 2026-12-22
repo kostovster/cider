@@ -5,6 +5,7 @@ import type {
   HardlinkStateView,
   LibraryState,
   RootFolderView,
+  ScanRootView,
   SearchResultView,
   TrackView,
 } from "@/lib/api";
@@ -423,11 +424,27 @@ describe("scanChip", () => {
     ["failed", { tone: "failed", word: "Failed" }],
     ["idle", { tone: "off", word: "Not run yet" }],
   ] as const)("maps the scan state %s", (state, expected) => {
-    expect(word(scanChip(state))).toEqual(expected);
+    expect(word(scanChip({ state, roots: [] }))).toEqual(expected);
   });
 
   it("throws on a state the server never serves", () => {
-    expect(() => scanChip("stalled")).toThrow("unknown scan state: stalled");
+    expect(() => scanChip({ state: "stalled", roots: [] })).toThrow("unknown scan state: stalled");
+  });
+
+  it("reads a completed scan that did not find a folder as that, in red", () => {
+    const gone: ScanRootView = {
+      path: "/movies",
+      media_type: "movies",
+      walk: { phase: "not_found" },
+      done: 0,
+      total: 0,
+    };
+    expect(
+      ["completed", "running"].map((state) => word(scanChip({ state, roots: [gone] }))),
+    ).toEqual([
+      { tone: "failed", word: "Folder not found" },
+      { tone: "downloading", word: "Running" },
+    ]);
   });
 });
 

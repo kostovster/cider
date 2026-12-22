@@ -13,6 +13,7 @@ import type {
   MovieView,
   RootFolderStateView,
   RootFolderView,
+  ScanStatusView,
   SearchResultView,
   SeriesView,
   SourceCauseView,
@@ -23,6 +24,7 @@ import {
   formatCount,
   formatCountOf,
   formatDayMonth,
+  formatList,
   formatUnixDayMonth,
   MS_PER_SECOND,
   upperFirst,
@@ -415,12 +417,30 @@ function isServedScanState(state: string): state is keyof typeof SCAN_STATE {
   return Object.hasOwn(SCAN_STATE, state);
 }
 
-/** The chip of a library scan's served lifecycle `state`. */
-export function scanChip(state: string): ChipStatus {
+type ScanEnd = Pick<ScanStatusView, "state" | "roots">;
+
+/** The sentence naming the folders a completed library scan did not find; `null` when it found each. */
+export function foldersNotFound({ state, roots }: ScanEnd): string | null {
+  const paths = roots.filter((root) => root.walk.phase === "not_found").map((root) => root.path);
+  if (state !== "completed" || paths.length === 0) {
+    return null;
+  }
+  const rest =
+    paths.length === 1
+      ? "was not found, so it was not scanned."
+      : "were not found, so they were not scanned.";
+  return `${formatList(paths)} ${rest}`;
+}
+
+/** The chip of a library scan: its served lifecycle state, or that it did not find a folder. */
+export function scanChip(scan: ScanEnd): ChipStatus {
+  const { state } = scan;
   if (!isServedScanState(state)) {
     throw new Error(`unknown scan state: ${state}`);
   }
-  return chip(SCAN_STATE[state].tone, SCAN_STATE[state].word);
+  return foldersNotFound(scan) === null
+    ? chip(SCAN_STATE[state].tone, SCAN_STATE[state].word)
+    : chip("failed", "Folder not found");
 }
 
 type RequestProgress =

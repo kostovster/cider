@@ -7566,6 +7566,21 @@
               "phase"
             ],
             "type": "object"
+          },
+          {
+            "description": "The walk went past it: it was not there, or cider could not list it.",
+            "properties": {
+              "phase": {
+                "enum": [
+                  "not_found"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase"
+            ],
+            "type": "object"
           }
         ]
       },

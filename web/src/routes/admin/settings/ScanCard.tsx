@@ -25,7 +25,7 @@ import {
   formatUnixWeekdayDay,
 } from "@/lib/format";
 import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
-import { scanChip } from "@/lib/status";
+import { foldersNotFound, scanChip } from "@/lib/status";
 import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const LIBRARY_PATH = settingsSection("library").path;
@@ -74,15 +74,17 @@ function waitingNames(pending: Pending): string {
 function LastScanRow({ view }: { view: ScanStatusView }) {
   const layout = useLayout();
   const ran = view.started_at != null;
+  const reason =
+    view.state === "failed"
+      ? `The scan failed: ${view.error ?? "no reason given"}`
+      : foldersNotFound(view);
   return (
     <SettingsRow
       leading={<RowTile icon={FolderSearch} />}
       title={lastScanTitle(view, layout)}
-      {...(ran ? { chip: scanChip(view.state) } : {})}
+      {...(ran ? { chip: scanChip(view) } : {})}
       detail={countsLine(view)}
-      {...(view.state === "failed"
-        ? { reason: `The scan failed: ${view.error ?? "no reason given"}` }
-        : {})}
+      reason={reason}
     />
   );
 }
@@ -217,11 +219,11 @@ function phoneScanLine(view: ScanStatusView | undefined): ReactNode {
     return "No scan yet";
   }
   if (view.state === "running") {
-    return <StatusChip status={scanChip(view.state)} variant="inline" />;
+    return <StatusChip status={scanChip(view)} variant="inline" />;
   }
   return (
     <>
-      <StatusChip status={scanChip(view.state)} variant="inline" />
+      <StatusChip status={scanChip(view)} variant="inline" />
       {view.needs_review > 0 ? ` · ${formatCount(view.needs_review)} to review` : null}
     </>
   );
