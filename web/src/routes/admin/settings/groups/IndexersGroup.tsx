@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 import { toast } from "sonner";
 import { Plus, Power, PowerOff, RadioTower, Rss, Trash2 } from "lucide-react";
@@ -35,6 +35,7 @@ import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
 import { useConnectionTests, useMenuTriggers } from "./connection-test";
@@ -108,13 +109,12 @@ function useOpenSoulseekOnAnchor(
  */
 export function IndexersGroup() {
   const layout = useLayout();
-  const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
   const menuTriggers = useMenuTriggers();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const indexers = useQuery(queries.indexers());
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.indexers() });
+  const refresh = useConnectionsChanged(queryKeys.indexers());
   const editor = useIndexerEditor({
     listed: indexers.data,
     guardId: (target) =>

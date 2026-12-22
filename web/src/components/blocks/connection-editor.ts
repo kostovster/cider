@@ -11,7 +11,7 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { errorMessage, isLocalNetworkRefusal, type ProbeResult as ProbeAnswer } from "@/lib/api";
 import { asksForHome, refusedAtHome, runProbe, type ProbeResult } from "@/lib/normalizeProbe";
-import { queryKeys } from "@/lib/queryKeys";
+import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 
@@ -255,7 +255,7 @@ function answered(result: ProbeResult | undefined): boolean {
 export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   options: ConnectionEditorOptions<V, T, N>,
 ): ConnectionEditor<V, T, N> {
-  const queryClient = useQueryClient();
+  const connectionsChanged = useConnectionsChanged(options.listKey);
   // The run in flight, so a probe the editor has since closed on cannot hold
   // "Testing…" up in the next one.
   const [testingRun, setTestingRun] = useState<TestRun | null>(null);
@@ -266,12 +266,10 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     setTestingRun(null);
   };
 
-  // runProbe and invalidateQueries never reject: a failure shows on the listed row.
+  // runProbe and connectionsChanged never reject: a failure shows on the listed row.
   const testCreated = async (created: T) => {
     await runProbe(() => options.probeStored(created));
-    for (const queryKey of [options.listKey, queryKeys.setupStatus(), queryKeys.home()]) {
-      void queryClient.invalidateQueries({ queryKey });
-    }
+    void connectionsChanged();
   };
   // Whether the values being added passed their Test, as the add that began it found.
   const passed = useRef(false);
@@ -281,6 +279,8 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
       void testCreated(created);
     } else if (options.healthByTestOnly) {
       await testCreated(created);
+    } else {
+      void connectionsChanged();
     }
   };
 
@@ -347,8 +347,7 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     }
     setTestingRun((current) => (current?.id === id ? null : current));
     if (asStored) {
-      // invalidateQueries never rejects; a failed refetch shows in the list's own error state.
-      void queryClient.invalidateQueries({ queryKey: options.listKey });
+      void connectionsChanged();
     }
     return stands ? result : undefined;
   };
