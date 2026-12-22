@@ -764,6 +764,7 @@ impl<'a> ImportPipeline<'a> {
                 grab_id: landing.grab_id,
             },
             replaced: &landing.replaced,
+            is_upgrade: landing.previous_quality.is_some(),
             detail: Some(import_detail(destination, landing.passed_over)),
             monitors_movie: landing.monitors_movie,
             settled: &settled,

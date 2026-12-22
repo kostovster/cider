@@ -593,7 +593,7 @@ impl<'a> TvImportPipeline<'a> {
                 grab_id: request.grab_id,
             },
             episode_ids: request.episode_ids,
-            replaced_episode_ids: &request.supersession.replaced_episode_ids,
+            upgraded_episode_ids: &request.supersession.upgraded_episode_ids,
             superseded: &request.supersession.superseded,
             unlinked: &request.supersession.unlinked,
             monitors_landed: request.monitors_landed,
@@ -926,7 +926,7 @@ struct LandRequest<'a> {
 
 impl LandRequest<'_> {
     fn is_upgrade(&self) -> bool {
-        !self.supersession.replaced_episode_ids.is_empty()
+        !self.supersession.upgraded_episode_ids.is_empty()
     }
 }
 
@@ -1039,7 +1039,7 @@ impl Arrival {
     fn supersession(self) -> Supersession {
         let replacing = video::Replacing::of(self.held, &self.profile);
         let previous_quality = replacing.previous_quality(&self.profile);
-        let replaced_episode_ids = replacing
+        let upgraded_episode_ids = replacing
             .replaced
             .iter()
             .flat_map(|held| held.episodes.intersection(&self.episodes).copied())
@@ -1051,7 +1051,7 @@ impl Arrival {
         Supersession {
             superseded: superseded.into_iter().map(|held| held.file).collect(),
             unlinked: unlinked.into_iter().map(|held| held.file).collect(),
-            replaced_episode_ids,
+            upgraded_episode_ids,
             previous_quality,
             beside: replacing.beside.into_iter().map(|held| held.file).collect(),
         }
@@ -1067,7 +1067,7 @@ impl Arrival {
 struct Supersession {
     superseded: Vec<EpisodeFile>,
     unlinked: Vec<EpisodeFile>,
-    replaced_episode_ids: BTreeSet<i64>,
+    upgraded_episode_ids: BTreeSet<i64>,
     previous_quality: Option<QualityTier>,
     beside: Vec<EpisodeFile>,
 }
@@ -1328,7 +1328,7 @@ mod test {
                 supersession: &Supersession {
                     superseded: vec![superseded.clone()],
                     unlinked: Vec::new(),
-                    replaced_episode_ids: BTreeSet::from([episode.id]),
+                    upgraded_episode_ids: BTreeSet::from([episode.id]),
                     previous_quality: None,
                     beside: Vec::new(),
                 },

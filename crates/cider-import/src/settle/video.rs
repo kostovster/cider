@@ -621,7 +621,7 @@ impl Title for EpisodeTitle<'_> {
     ) -> Result<bool, ImportError> {
         let replaced_ids: BTreeSet<i64> = claim.episode_ids.iter().copied().collect();
         let none = BTreeSet::new();
-        let import = |landing: &Landing, replaced_episode_ids| NewEpisodeImport {
+        let import = |landing: &Landing, upgraded_episode_ids| NewEpisodeImport {
             file: NewEpisodeFile {
                 path: landing.path.clone(),
                 size_bytes: landing.size_bytes,
@@ -631,7 +631,7 @@ impl Title for EpisodeTitle<'_> {
                 grab_id: None,
             },
             episode_ids: &claim.episode_ids,
-            replaced_episode_ids,
+            upgraded_episode_ids,
             superseded: &[],
             unlinked: &[],
             monitors_landed: true,
