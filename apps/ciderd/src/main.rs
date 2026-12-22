@@ -273,8 +273,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
 
     // The egress policy is one live cell for the whole process, seeded
     // from the webhooks row's `allow_private` and cloned — never
-    // re-derived — into the adapter cache, the router's write boundary and both
-    // health loops. `PUT /api/webhooks-settings` stores into
+    // re-derived — into the adapter cache, the router's write boundary and the
+    // indexer health loop. `PUT /api/webhooks-settings` stores into
     // it, so every one of those legs reads the new opt-in on its next read and
     // none of them can disagree with another.
     let egress = EgressPolicy::new(cfg.webhooks.allow_private);

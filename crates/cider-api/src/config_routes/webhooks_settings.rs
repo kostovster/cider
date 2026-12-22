@@ -124,7 +124,7 @@ pub async fn update_webhooks_settings(
     // Persist first, then swap: a failed write leaves the running process on the
     // policy its stored row still says it has. The swap reaches one cell every
     // dial / validation leg reads — the write boundary above, the runtime dial
-    // guards, both health loops, and the webhook
+    // guards, the indexer health loop, and the webhook
     // delivery bus through the rebuild below — so none of them can be left
     // enforcing the value the process booted with.
     policy.set_allow_private(stored.allow_private);
