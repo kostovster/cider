@@ -161,7 +161,7 @@ export function ArtistList({
 
   if (layout === "desktop") {
     const groups: Groups = byLetter
-      ? groupByLetter(artists, (a) => a.sort_name)
+      ? groupByLetter(artists, (a) => a.name)
       : [{ letter: null, items: artists }];
     return <ArtistTable groups={groups} chip={chip} />;
   }
@@ -175,7 +175,7 @@ export function ArtistList({
   return (
     <LetterSections
       label="Artists"
-      groups={groupByLetter(artists, (a) => a.sort_name)}
+      groups={groupByLetter(artists, (a) => a.name)}
       renderRow={renderRow}
     />
   );

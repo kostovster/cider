@@ -41,7 +41,7 @@ export function artistMatches(artist: ArtistView, needle: string): boolean {
 
 /** The artists by name, in index order. */
 export function sortArtists(artists: readonly ArtistView[]): ArtistView[] {
-  return [...artists].sort((a, b) => compareForIndex(a.sort_name, b.sort_name));
+  return [...artists].sort((a, b) => compareForIndex(a.name, b.name));
 }
 
 /** The artists with the most missing albums first, then by name. */
@@ -50,9 +50,7 @@ export function sortByMissing(
   missing: ReadonlyMap<number, number>,
 ): ArtistView[] {
   const count = (artist: ArtistView) => missing.get(artist.id) ?? 0;
-  return [...artists].sort(
-    (a, b) => count(b) - count(a) || compareForIndex(a.sort_name, b.sort_name),
-  );
+  return [...artists].sort((a, b) => count(b) - count(a) || compareForIndex(a.name, b.name));
 }
 
 /** How many albums each artist has missing, by artist id. */
