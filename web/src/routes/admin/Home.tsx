@@ -20,7 +20,7 @@ import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { Button } from "@/components/ui/button";
 import { LibraryPanel, NeedsYou } from "@/routes/admin/home/side-column";
 import { UpcomingList } from "@/routes/admin/home/upcoming-list";
-import { LENSES, MATCHES_ALL, useCalendar, windowsAt } from "@/routes/admin/home/upcoming-reads";
+import { LENSES, useCalendar, windowsAt } from "@/routes/admin/home/upcoming-reads";
 import { SETTINGS_ROOT } from "@/routes/admin/settings/sections";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
 
@@ -70,7 +70,6 @@ function HomeContent() {
     queryKey: queryKeys.calendarEntries(windows.next),
     queryFn: (signal) => api.calendar(windows.next, signal),
     lenses: LENSES,
-    matches: MATCHES_ALL,
   });
   const past = useCalendar(windows.past);
   const after = useCalendar(windows.after);

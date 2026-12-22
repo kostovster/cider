@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { BlocklistEntryView } from "@/lib/api";
-import { expiryDays, expiryLine, expires, matchesQuery, reasonLabel } from "@/lib/blocklist";
+import { blockedNames, expiryDays, expiryLine, expires, reasonLabel } from "@/lib/blocklist";
+import { nameQuery } from "@/lib/names";
 import { makeBlocklistMockup } from "@/test/settings";
 
 const NOW = new Date(2026, 10, 11, 12, 0);
@@ -86,12 +87,12 @@ describe("the filters", () => {
     ).toEqual([true, false, false]);
   });
 
-  it("search the target and the release, whatever their case", () => {
-    const blocked = entry({ title: "The.Creator.2023.1080P", target_title: "The Creator" });
-    expect(["creator", "1080p", "corner"].map((needle) => matchesQuery(blocked, needle))).toEqual([
-      true,
-      true,
-      false,
-    ]);
+  it("search the target and the release, whatever their dots and accents", () => {
+    const blocked = entry({ title: "Amelie.2001.1080P", target_title: "Le Fabuleux Destin" });
+    expect(
+      ["amélie 2001", "fabuleux", "destin 1080p", "corner"].map(
+        (typed) => nameQuery(typed)?.match(blockedNames(blocked)) != null,
+      ),
+    ).toEqual([true, true, true, false]);
   });
 });

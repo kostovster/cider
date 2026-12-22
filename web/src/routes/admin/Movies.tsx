@@ -18,7 +18,7 @@ import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
   MOVIE_LENSES,
   MOVIE_SORTS,
-  movieMatches,
+  movieNames,
   moviesSubtitle,
   sortMovies,
   type MovieSort,
@@ -56,7 +56,7 @@ export function Movies() {
     queryKey: queryKeys.movies({}),
     queryFn: (signal) => api.listMovies({}, signal),
     lenses: MOVIE_LENSES,
-    matches: movieMatches,
+    nameOf: movieNames,
   });
   const [sort, setSort] = useListSort(MOVIE_SORTS);
   const all = list.query.data;

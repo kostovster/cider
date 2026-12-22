@@ -6,7 +6,7 @@ import { ChevronLeft, Search, ShieldCheck } from "lucide-react";
 
 import { api } from "@/lib/api";
 import type { BlocklistEntryView } from "@/lib/api";
-import { expires, expiryLine, matchesQuery, reasonLabel } from "@/lib/blocklist";
+import { blockedNames, expires, expiryLine, reasonLabel, releaseName } from "@/lib/blocklist";
 import { formatCount, formatCountOf, formatUnixDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { runBulk } from "@/lib/runBulk";
@@ -46,10 +46,6 @@ const TARGET_ROUTE: Readonly<Record<string, string>> = {
   series: "/admin/series",
   album: "/admin/albums",
 };
-
-function releaseName(entry: BlocklistEntryView): string {
-  return entry.title ?? entry.release_id;
-}
 
 function targetName(entry: BlocklistEntryView): string {
   return entry.target_title ?? releaseName(entry);
@@ -324,7 +320,7 @@ export function Blocklist() {
     queryKey: queryKeys.blocklist(),
     queryFn: (signal) => api.listBlocklist(signal),
     lenses: LENSES,
-    matches: matchesQuery,
+    nameOf: blockedNames,
   });
   const page = usePage(`${list.lens}\n${list.search}`);
   const { unblocking, running, failure, handleUnblockAll, dialog } = useUnblocking();

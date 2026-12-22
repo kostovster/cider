@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { useQuery, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
+import { nameQuery, type SearchedName } from "@/lib/names";
 import type { LensChip } from "@/components/blocks/lens-chips";
 import { parseSort, type SortOption } from "@/components/blocks/library-list";
 
@@ -33,18 +34,19 @@ export interface LibraryList<T, V extends string> {
 /**
  * One library list loaded once and narrowed on the client: the lens (`?lens=`, the
  * first lens when absent or unknown) and the search text (`?q=`) live in the URL,
- * written with `replace` so neither adds a history entry.
+ * written with `replace` so neither adds a history entry. The search is over the names
+ * `nameOf` gives; a list without it has no search, and `?q=` narrows nothing.
  */
 export function useLibraryList<T, V extends string>({
   queryKey,
   queryFn,
   lenses,
-  matches,
+  nameOf,
 }: {
   queryKey: QueryKey;
   queryFn: (signal: AbortSignal) => Promise<T[]>;
   lenses: readonly [Lens<T, V>, ...Lens<T, V>[]];
-  matches: (item: T, needle: string) => boolean;
+  nameOf?: (item: T) => SearchedName;
 }): LibraryList<T, V> {
   const [params, setParams] = useSearchParams();
   const query = useQuery({ queryKey, queryFn: ({ signal }) => queryFn(signal) });
@@ -58,8 +60,8 @@ export function useLibraryList<T, V extends string>({
 
   const { data } = query;
   const { chips, visible } = useMemo(
-    () => narrow({ items: data, lenses, lens, search, matches }),
-    [data, search, lenses, lens, matches],
+    () => narrow({ items: data, lenses, lens, search, nameOf }),
+    [data, search, lenses, lens, nameOf],
   );
 
   return {
@@ -106,16 +108,18 @@ function narrow<T, V extends string>({
   lenses,
   lens,
   search,
-  matches,
+  nameOf,
 }: {
   items: readonly T[] | undefined;
   lenses: readonly Lens<T, V>[];
   lens: Lens<T, V>;
   search: string;
-  matches: (item: T, needle: string) => boolean;
+  nameOf: ((item: T) => SearchedName) | undefined;
 }): { chips: LensChip<V>[]; visible: T[] } {
-  const needle = search.trim().toLocaleLowerCase();
-  const found = (items ?? []).filter((item) => needle === "" || matches(item, needle));
+  const query = nameQuery(search);
+  const found = (items ?? []).filter(
+    (item) => query === null || nameOf === undefined || query.match(nameOf(item)) !== null,
+  );
   return {
     chips: lenses.map((l) => ({
       value: l.value,

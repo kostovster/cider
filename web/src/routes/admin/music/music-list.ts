@@ -2,6 +2,7 @@ import type { ArtistView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { compareForIndex } from "@/lib/letters";
 import { artistInitial, trackCountLabel } from "@/lib/musicMeta";
+import type { SearchedName } from "@/lib/names";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { LinePart } from "@/components/blocks/list-row";
 import type { Thumb } from "@/components/primitives/artwork";
@@ -27,8 +28,8 @@ export const ARTIST_LENSES: readonly [
   { value: "unmonitored", label: "Not monitored", keeps: (artist) => !artist.monitored },
 ];
 
-export function artistMatches(artist: ArtistView, needle: string): boolean {
-  return artist.name.toLocaleLowerCase().includes(needle);
+export function artistNames(artist: ArtistView): SearchedName {
+  return { title: artist.name };
 }
 
 /** The artists by name, in index order. */

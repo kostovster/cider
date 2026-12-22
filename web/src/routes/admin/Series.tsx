@@ -18,7 +18,7 @@ import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
   SERIES_LENSES,
   SERIES_SORTS,
-  seriesMatches,
+  seriesNames,
   seriesSubtitle,
   sortSeries,
 } from "@/routes/admin/series/series-list";
@@ -32,7 +32,7 @@ export function Series() {
     queryKey: queryKeys.seriesList({}),
     queryFn: (signal) => api.listSeries({}, signal),
     lenses: SERIES_LENSES,
-    matches: seriesMatches,
+    nameOf: seriesNames,
   });
   const [sort, setSort] = useListSort(SERIES_SORTS);
   const { items } = useQueueContext();
