@@ -61,7 +61,9 @@ function seriesCard(card: SeriesCardView): Card {
   };
 }
 
-const GRID = "grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
+// Two columns where enlarged text leaves three no room for a state's longest word.
+const GRID =
+  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
 
 function GridSkeleton() {
   return (
@@ -225,7 +227,7 @@ export function Browse() {
     );
   }
   return (
-    <div className="mx-auto w-full max-w-3xl lg:max-w-286">
+    <div className="@container mx-auto w-full max-w-3xl lg:max-w-286">
       {title}
       <div className="flex flex-col gap-3 lg:mb-8 lg:flex-row lg:items-center lg:gap-4">
         <SearchField value={draft} onChange={setDraft} />

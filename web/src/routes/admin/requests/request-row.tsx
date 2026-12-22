@@ -57,7 +57,8 @@ function Thumb({ request }: { request: AdminRequestView }) {
       thumb={kindThumb(request.kind === "series" ? "series" : "movie", request.poster_url ?? null)}
       size={POSTER_SIZE}
       lazy={false}
-      className="h-15 w-10 shrink-0 rounded-sm bg-secondary"
+      // In px, as its column is, so neither outgrows the other when the text grows.
+      className="h-[60px] w-[40px] shrink-0 rounded-sm bg-secondary"
       glyphClassName="size-4"
     />
   );

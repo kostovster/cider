@@ -162,7 +162,9 @@ function MoreLink({
       className={cn(
         "inline-flex items-center font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         // Out of a card the 44 px target overhangs its 20 px text line, as drawn.
-        inCard ? "w-full border-t border-border px-4 focus-visible:ring-inset" : "-my-3 min-h-11",
+        inCard
+          ? "w-full border-t border-border px-4 focus-visible:ring-inset"
+          : "-my-[12px] min-h-[44px]",
         MORE_TEXT[layout][inCard ? "card" : "line"],
       )}
     >

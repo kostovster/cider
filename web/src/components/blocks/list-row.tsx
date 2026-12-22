@@ -138,7 +138,7 @@ export function ListRow({ to, thumb, title, line, status, action, error }: ListR
               {status ? (
                 <StatusChip
                   status={status}
-                  className="shrink-0 @max-[20rem]:order-last @max-[20rem]:mt-1 @max-[20rem]:self-start"
+                  className="shrink-0 @max-[20rem]:order-last @max-[20rem]:mt-1 @max-[20rem]:h-auto @max-[20rem]:min-h-6 @max-[20rem]:max-w-full @max-[20rem]:self-start @max-[20rem]:py-0.5 @max-[20rem]:whitespace-normal"
                 />
               ) : null}
             </span>
