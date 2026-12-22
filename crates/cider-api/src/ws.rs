@@ -217,6 +217,15 @@ pub struct ScanRootView {
     pub total: Option<usize>,
 }
 
+/// A scan run's progress in the root folder it names, whatever id that has.
+#[derive(Debug, Clone)]
+pub struct ScanRootProgress {
+    /// The root folder.
+    pub folder: RootFolderKey,
+    /// Its progress as it is served.
+    pub view: ScanRootView,
+}
+
 /// Whether imports from one download client into one root folder hard-link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HardlinkVerdict {
@@ -403,11 +412,7 @@ impl EventHub {
 
     /// Record each root folder's progress in the scan run that started at
     /// `run_started_at`, replacing what was there.
-    pub fn set_scan_roots(
-        &self,
-        run_started_at: Option<i64>,
-        roots: Vec<(RootFolderKey, ScanRootView)>,
-    ) {
+    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
         let kept = RunRoots {
             run_started_at,
             roots,
@@ -438,8 +443,8 @@ impl EventHub {
                     let named = folder.key();
                     kept.roots
                         .iter()
-                        .find(|(key, _progress)| *key == named)
-                        .map(|(_key, progress)| progress.clone())
+                        .find(|root| root.folder == named)
+                        .map(|root| root.view.clone())
                 })
                 .collect()
         } else {
@@ -698,7 +703,7 @@ async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), (
 #[derive(Debug, Clone, Default)]
 struct RunRoots {
     run_started_at: Option<i64>,
-    roots: Vec<(RootFolderKey, ScanRootView)>,
+    roots: Vec<ScanRootProgress>,
 }
 
 #[cfg(test)]

@@ -1441,7 +1441,7 @@ async fn a_root_folder_that_disappeared_is_listed_and_a_ready_one_is_not() {
 
 #[tokio::test]
 async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
-    use cider_api::{LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
+    use cider_api::{LibraryMediaView, MissingSetting, RootWalk, ScanRootProgress, ScanRootView};
 
     let h = harness().await;
     let bearer = h.admin_bearer().await;
@@ -1455,9 +1455,9 @@ async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
         .expect("start a scan");
     h.hub.set_scan_roots(
         Some(started - 60),
-        vec![(
-            folder.key(),
-            ScanRootView {
+        vec![ScanRootProgress {
+            folder: folder.key(),
+            view: ScanRootView {
                 path: folder.path.clone(),
                 media_type: LibraryMediaView::Movies,
                 walk: RootWalk::Waiting {
@@ -1466,7 +1466,7 @@ async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
                 done: 0,
                 total: Some(3),
             },
-        )],
+        }],
     );
     let shown = async || {
         let (_, scan) = h.get("/api/library/scan", Some(&bearer)).await;

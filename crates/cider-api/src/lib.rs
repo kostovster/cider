@@ -87,5 +87,5 @@ pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
 pub use ws::{
     EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanDeferral, ScanProgressPayload, ScanRootView, ServerEvent,
+    ScanDeferral, ScanProgressPayload, ScanRootProgress, ScanRootView, ServerEvent,
 };
