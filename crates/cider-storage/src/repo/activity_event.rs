@@ -464,8 +464,8 @@ impl<'pool> ActivityEventRepo<'pool> {
         Ok(written)
     }
 
-    /// The stored search outcome of every subject of `kind` that has one, by
-    /// its row id.
+    /// The stored search outcome of each subject of `kind` among `ids` that has
+    /// one, by its row id.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a stored time out of range, an unknown
@@ -475,12 +475,15 @@ impl<'pool> ActivityEventRepo<'pool> {
     pub async fn search_outcomes(
         &self,
         kind: ActivitySubjectKind,
+        ids: &[i64],
     ) -> Result<HashMap<i64, StoredSearchOutcome>, StorageError> {
         let rows: Vec<(i64, i64, String, Option<String>)> = sqlx::query_as(
             "SELECT subject_id, at, reason, detail FROM activity_event
-              WHERE kind = 'search_outcome' AND subject_kind = ?1",
+              WHERE kind = 'search_outcome' AND subject_kind = ?1
+                AND subject_id IN (SELECT value FROM json_each(?2))",
         )
         .bind(kind.as_str())
+        .bind(serde_json::to_string(ids)?)
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter()
@@ -1277,14 +1280,19 @@ mod test {
         let events = storage.activity_events();
 
         let albums = events
-            .search_outcomes(ActivitySubjectKind::Album)
+            .search_outcomes(ActivitySubjectKind::Album, &[library.album, 9_999])
             .await
             .expect("the album outcomes read back");
         let movies = events
-            .search_outcomes(ActivitySubjectKind::Movie)
+            .search_outcomes(ActivitySubjectKind::Movie, &[library.movie])
             .await
             .expect("the movie outcomes read back");
+        let others = events
+            .search_outcomes(ActivitySubjectKind::Album, &[9_999])
+            .await
+            .expect("no outcome reads back");
 
+        assert!(others.is_empty(), "only the asked ids are answered for");
         assert_eq!(
             (
                 HashMap::from([(

@@ -18,6 +18,7 @@ use cider_core::{
 };
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
+use jiff::Timestamp;
 
 use crate::acquisition_routes::episode;
 use crate::calendar_routes::items;
@@ -30,7 +31,7 @@ use crate::library_state::{
 };
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
-use crate::series_routes::port::{SearchScope, SeriesLibrary};
+use crate::series_routes::port::{SearchScope, SeriesLibrary, SeriesWithCounts};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::series_routes::request::{
@@ -130,44 +131,64 @@ pub async fn list_series(
     let library = require(library)?;
     let filter = cider_storage::SeriesFilter::from(params);
     let series = library.list(&filter).await.map_err(map_import_error)?;
-    let now = time::now_whole_second();
-    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
     let handles = in_flight_handles(&storage, &clients, &hub).await;
     let downloading = downloading_targets(&storage, &handles).await?;
+    series_views(
+        &storage,
+        series,
+        &handles,
+        &downloading,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `series` as the series list serves it, in their order; `handles`
+/// holds the downloads in flight and `downloading` the targets they are for.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn series_views(
+    storage: &Storage,
+    series: Vec<SeriesWithCounts>,
+    handles: &HashMap<String, f32>,
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    now: Timestamp,
+) -> Result<Vec<SeriesView>, CiderError> {
+    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
     let mut downloading_episodes = HashSet::new();
-    for &(kind, series_id) in &downloading {
-        if kind == GrabTargetKind::Series {
+    for &series_id in &ids {
+        if downloading.contains(&(GrabTargetKind::Series, series_id)) {
             downloading_episodes
-                .extend(downloading_episode_ids(&storage, &handles, series_id).await?);
+                .extend(downloading_episode_ids(storage, handles, series_id).await?);
         }
     }
     let counts = storage
         .episodes()
         .monitored_counts_for_series(&ids, &downloading_episodes, now.as_second())
         .await?;
-    Ok(Json(
-        series
-            .into_iter()
-            .map(|row| {
-                let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
-                let state = series_list_state(counts.get(&row.series.id), is_downloading);
-                let missing_episodes = counts
-                    .get(&row.series.id)
-                    .map_or(0, |c| c.aired_missing_count);
-                SeriesView::with_counts(
-                    row.series,
-                    SeriesCounts {
-                        downloaded_episodes: row.downloaded_episodes,
-                        total_episodes: row.total_episodes,
-                        season_count: row.season_count,
-                        missing_episodes,
-                    },
-                    row.next_airing,
-                    state,
-                )
-            })
-            .collect(),
-    ))
+    Ok(series
+        .into_iter()
+        .map(|row| {
+            let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
+            let state = series_list_state(counts.get(&row.series.id), is_downloading);
+            let missing_episodes = counts
+                .get(&row.series.id)
+                .map_or(0, |c| c.aired_missing_count);
+            SeriesView::with_counts(
+                row.series,
+                SeriesCounts {
+                    downloaded_episodes: row.downloaded_episodes,
+                    total_episodes: row.total_episodes,
+                    season_count: row.season_count,
+                    missing_episodes,
+                },
+                row.next_airing,
+                state,
+            )
+        })
+        .collect())
 }
 
 /// `GET /api/series/lookup` — search TMDB for series candidates to add.
