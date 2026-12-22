@@ -4579,7 +4579,7 @@
         "type": "object"
       },
       "LibraryFlags": {
-        "description": "The library-state a browse card / detail carries: the canonical `MediaState`\nplus the two per-caller booleans the UI needs for wording and affordances.",
+        "description": "Where a title of a browse card or title page stands. All of it reads the\nsame for every caller but `requested_by_me`.",
         "properties": {
           "download_progress": {
             "description": "The highest completion fraction, in `0.0..=1.0`, of the in-flight\ndownloads (queued, downloading, paused or relocating) of the open grabs\nof this title's library row, whatever the title's `state`; absent when\nnone is in flight.",

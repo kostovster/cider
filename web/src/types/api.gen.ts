@@ -5433,8 +5433,8 @@ export interface components {
             since: string;
         };
         /**
-         * @description The library-state a browse card / detail carries: the canonical `MediaState`
-         *     plus the two per-caller booleans the UI needs for wording and affordances.
+         * @description Where a title of a browse card or title page stands. All of it reads the
+         *     same for every caller but `requested_by_me`.
          */
         LibraryFlags: {
             /**

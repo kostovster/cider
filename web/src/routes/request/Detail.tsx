@@ -169,7 +169,7 @@ function TitlePage({
   );
 }
 
-// A request is what the caller did, so it leads, and the cinema date goes under it.
+// A request, any member's, leads: it is why the title will come, whatever its cinema date.
 function MovieState({ movie }: { movie: MovieBrowseDetailView }) {
   const since = movie.only_in_cinemas_since;
   const requested = movie.state === "requested";
@@ -194,7 +194,6 @@ function MovieState({ movie }: { movie: MovieBrowseDetailView }) {
   );
 }
 
-// What can be watched leads, and a download goes on under it; with nothing ready, its state.
 function SeriesState({ series, closed }: { series: SeriesBrowseDetailView; closed: boolean }) {
   const ready = episodesReadyChip(series.episodes);
   const status = ready ?? (closed ? closedSeriesChip(series) : portalChip(series));

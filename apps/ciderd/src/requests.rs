@@ -689,7 +689,7 @@ impl cider_api::BrowseProvider for BrowseCollaborators {
     }
 }
 
-// The detailed cause is logged server-side, never returned to the (untrusted, any-signed-in-Plex-user) caller.
+// The detailed cause is logged server-side, never returned to the caller, who may be any signed-in account.
 const BROWSE_UPSTREAM_PUBLIC_MSG: &str = "metadata provider request failed";
 
 // A transport error can carry the api_key in its URL: log the detail, answer a fixed 502.
@@ -1095,7 +1095,7 @@ mod tests {
             .series()
             .create(&cider_storage::NewSeries {
                 year: Some(2002),
-                status: cider_core::SeriesStatus::Continuing,
+                status: SeriesStatus::Continuing,
                 added_at: Timestamp::now(),
                 ..test_util::new_series(
                     tvdb_id.get(),

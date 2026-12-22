@@ -1,6 +1,6 @@
 //! `/api/request/browse/*` — the request-portal discovery surface.
 //!
-//! A signed-in Plex user browses the metadata catalogue to find something to
+//! A signed-in account browses the metadata catalogue to find something to
 //! request: movie / series search, default discovery (trending) when no query is
 //! given, and a per-title detail view (a series detail carries its season list).
 //!
@@ -125,9 +125,10 @@ fn require_browse(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaState {
-    /// Everything monitored is imported (movie file; every episode has a file).
+    /// A movie with its file, or a series whose regular seasons hold a file for
+    /// every episode that has aired.
     Have,
-    /// Some but not all imported (a series with some episode files).
+    /// A series whose regular seasons hold some of those files.
     Partial,
     /// An open grab of this title's library row has its download in flight.
     Downloading,
@@ -154,8 +155,8 @@ impl From<Standing> for MediaState {
     }
 }
 
-/// The library-state a browse card / detail carries: the canonical `MediaState`
-/// plus the two per-caller booleans the UI needs for wording and affordances.
+/// Where a title of a browse card or title page stands. All of it reads the
+/// same for every caller but `requested_by_me`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct LibraryFlags {
     /// The canonical title-scoped state (global — identical for every user).
