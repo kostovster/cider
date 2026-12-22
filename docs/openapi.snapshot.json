@@ -4084,7 +4084,7 @@
         "type": "string"
       },
       "HistoryLineView": {
-        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one UTC day.",
+        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one of the server's local days.",
         "properties": {
           "album_id": {
             "format": "int64",

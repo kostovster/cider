@@ -10,6 +10,7 @@ use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Executor, QueryBuilder, Row as _, Sqlite};
 
+use super::activity_days::{self, DayOffset};
 use super::convert::{datetime_to_unix, unix_to_datetime};
 use super::failure_backoff::{ConsecutiveFailures, StoredStreak, TRACK_STREAK_END};
 use crate::error::StorageError;
@@ -138,7 +139,7 @@ pub struct OperatorDeletes {
 }
 
 /// One History line: an album's rows of one kind, release or file note, on one
-/// UTC day.
+/// local day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryLine {
     pub album_id: i64,
@@ -215,7 +216,7 @@ impl<'a> TrackHistoryRepo<'a> {
     }
 
     /// The `limit` newest [`HistoryLine`]s across `artist_id`'s albums, newest
-    /// first.
+    /// first, their days cut at `offset`.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
@@ -224,11 +225,14 @@ impl<'a> TrackHistoryRepo<'a> {
         &self,
         artist_id: i64,
         limit: u32,
+        offset: DayOffset,
     ) -> Result<Vec<HistoryLine>, StorageError> {
-        self.lines(LineScope::Artist(artist_id), limit).await
+        self.lines(LineScope::Artist(artist_id), limit, offset)
+            .await
     }
 
-    /// The `limit` newest [`HistoryLine`]s of `album_id`, newest first.
+    /// The `limit` newest [`HistoryLine`]s of `album_id`, newest first, their
+    /// days cut at `offset`.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
@@ -237,11 +241,17 @@ impl<'a> TrackHistoryRepo<'a> {
         &self,
         album_id: i64,
         limit: u32,
+        offset: DayOffset,
     ) -> Result<Vec<HistoryLine>, StorageError> {
-        self.lines(LineScope::Album(album_id), limit).await
+        self.lines(LineScope::Album(album_id), limit, offset).await
     }
 
-    async fn lines(&self, scope: LineScope, limit: u32) -> Result<Vec<HistoryLine>, StorageError> {
+    async fn lines(
+        &self,
+        scope: LineScope,
+        limit: u32,
+        offset: DayOffset,
+    ) -> Result<Vec<HistoryLine>, StorageError> {
         // An import or upgrade row's release_title is the landed file's path and
         // a file note names one file, so neither keys a line: such a line groups
         // by album, kind, note and day.
@@ -252,9 +262,10 @@ impl<'a> TrackHistoryRepo<'a> {
         builder.push_bind(TrackHistoryKind::Imported.as_str());
         builder.push(", ");
         builder.push_bind(TrackHistoryKind::Upgraded.as_str());
+        builder.push(") OR note IS NOT NULL THEN NULL ELSE release_title END AS release_name, ");
+        activity_days::push_day_of(&mut builder, "created_at", offset);
         builder.push(
-            ") OR note IS NOT NULL THEN NULL ELSE release_title END AS release_name, \
-                    date(created_at, 'unixepoch') AS day, \
+            " AS day, \
                     COUNT(DISTINCT track_id) AS track_count, \
                     MAX(created_at) AS at, MAX(id) AS newest \
              FROM (SELECT th.id, th.track_id, th.kind, th.release_title, th.created_at, \

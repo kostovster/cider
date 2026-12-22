@@ -4963,7 +4963,7 @@ export interface components {
         Health: "healthy" | "unhealthy";
         /**
          * @description One line of an artist's or album's History: an album's events of one kind and
-         *     release, or one file note, on one UTC day.
+         *     release, or one file note, on one of the server's local days.
          */
         HistoryLineView: {
             /** Format: int64 */

@@ -368,7 +368,7 @@ impl From<TrackHistory> for TrackHistoryView {
 }
 
 /// One line of an artist's or album's History: an album's events of one kind and
-/// release, or one file note, on one UTC day.
+/// release, or one file note, on one of the server's local days.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct HistoryLineView {
     pub album_id: i64,

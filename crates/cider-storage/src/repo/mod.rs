@@ -36,6 +36,7 @@ macro_rules! with_sql {
 pub(crate) use with_sql;
 
 pub mod activity;
+pub mod activity_days;
 pub mod activity_event;
 pub mod album;
 pub mod api_key;
@@ -105,6 +106,7 @@ pub use activity::{
     ActivityPage, ActivityRecord, ActivityRepo, Arrivals, ArrivedEpisodes, ArrivedMovie,
     ArrivedSeries,
 };
+pub use activity_days::DayOffset;
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
     CutoffSweep, SetAsideFile, StoredSearchOutcome,

@@ -7,6 +7,8 @@
 //! rejects a malformed timestamp with one message.
 
 use cider_common::error::CiderError;
+use cider_storage::repo::DayOffset;
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 const RFC3339_EXAMPLE: &str = "2026-07-01T00:00:00Z";
@@ -16,6 +18,13 @@ const RFC3339_EXAMPLE: &str = "2026-07-01T00:00:00Z";
 pub fn now_whole_second() -> Timestamp {
     let now = Timestamp::now();
     now - SignedDuration::from_nanos(i64::from(now.subsec_nanosecond()))
+}
+
+/// Where the server's local days are cut at `now`. A day on the other side of a
+/// clock change is cut an hour off.
+#[must_use]
+pub fn day_offset(now: Timestamp) -> DayOffset {
+    DayOffset::of(TimeZone::system().to_offset(now))
 }
 
 /// Parse an RFC3339 timestamp from a query parameter named `field`, or a `400`
