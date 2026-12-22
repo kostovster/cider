@@ -8,6 +8,7 @@ import { App } from "@/App";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { UnsavedChangesProvider } from "@/components/primitives/unsaved-changes";
 import { createAppQueryClient } from "@/lib/queryClient";
+import { notePageLoad } from "@/lib/restart";
 import { appRoutes } from "@/router";
 import "@/styles/globals.css";
 
@@ -27,6 +28,8 @@ const rootEl = document.getElementById("root");
 if (!rootEl) {
   throw new Error("missing #root element in index.html");
 }
+
+notePageLoad();
 
 createRoot(rootEl).render(
   <StrictMode>

@@ -3,6 +3,7 @@ import { AlertTriangle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { reloadIfRestarted } from "@/lib/restart";
 
 type ErrorBoundaryProps = {
   children: ReactNode;
@@ -27,6 +28,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error("Unhandled render error", error, info.componentStack);
+    // Safe to leave: it never rejects, and without a reload the page below stands.
+    void reloadIfRestarted();
   }
 
   // A re-render repeats a failure that lives in the loaded page (a chunk a deploy
