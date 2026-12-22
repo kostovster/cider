@@ -1000,9 +1000,9 @@ describe("AlbumDetail Listen in Plex", () => {
     {
       name: "no main button on the phone",
       album: { state: "available" as const, have_track_count: 5 },
-      row: ["Listen in Plex", "Find releases", "Manual import", "More album actions"],
+      row: ["Find releases", "Listen in Plex", "Manual import", "More album actions"],
     },
-  ])("stands before Find releases and Manual import with $name", async (page) => {
+  ])("stands before Manual import, and from lg before Find releases, with $name", async (page) => {
     if (page.desktop) {
       stubDesktop();
     }

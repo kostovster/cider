@@ -117,7 +117,7 @@ impl PlexClient {
                 None => Ok(PlexLookup::NotListed),
             }
         };
-        tokio::time::timeout(self.lookup_deadline, found)
+        tokio::time::timeout(PLEX_LOOKUP_DEADLINE, found)
             .await
             .unwrap_or(Err(PlexError::Unreachable {
                 source: HttpError::Timeout,
@@ -175,18 +175,20 @@ fn unusable(what: &str) -> PlexError {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use std::time::{Duration, Instant};
+    use std::net::TcpListener;
 
     use cider_core::{TmdbId, TvdbId};
     use cider_http::error::HttpError;
+    use cider_http::retry::DEFAULT_POLICY;
     use serde_json::json;
+    use tokio::time::Instant;
     use wiremock::matchers::{header, method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, MockServer};
 
     use crate::{PlexError, PlexSections};
 
     use super::super::mock::{self, answers, asked, client, listed, plex};
-    use super::{PlexItemLink, PlexLookup};
+    use super::{PLEX_LOOKUP_DEADLINE, PlexItemLink, PlexLookup};
 
     const MOVIES_1: &str = include_str!("../../tests/fixtures/plex/movies-1.json");
     const MOVIES_2: &str = include_str!("../../tests/fixtures/plex/movies-2.json");
@@ -346,19 +348,20 @@ mod test {
         assert!(!rendered.contains("127.0.0.1"), "{rendered}");
     }
 
-    // Real clock: a paused one would skip ahead through the stall.
-    #[tokio::test]
+    // The paused clock runs on to the next timer whenever the lookup waits for the server.
+    #[tokio::test(start_paused = true)]
     async fn a_hanging_plex_fails_the_lookup_at_its_deadline() {
-        let server = MockServer::builder().start().await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(2)))
-            .mount(&server)
-            .await;
-        let plex = client(&server).with_lookup_deadline(Duration::from_millis(50));
+        // Its backlog takes each connection, and nothing ever answers one.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let address = listener.local_addr().expect("its address");
+        let plex = mock::client_at(
+            &format!("http://{address}"),
+            mock::all_sections(),
+            DEFAULT_POLICY,
+        );
 
         let started = Instant::now();
         let failed = plex.find_movie(tmdb(1)).await;
-        let elapsed = started.elapsed();
 
         assert!(
             matches!(
@@ -369,10 +372,8 @@ mod test {
             ),
             "got {failed:?}",
         );
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "the lookup gave up at its deadline, not the server's: {elapsed:?}",
-        );
+        assert_eq!(PLEX_LOOKUP_DEADLINE, started.elapsed());
+        drop(listener);
     }
 
     fn tmdb(id: u32) -> TmdbId {

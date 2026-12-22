@@ -23,19 +23,25 @@ async fn each_kind_of_title_is_looked_for_by_what_names_it_in_plex() {
     for (uri, asked) in [
         (
             format!("/api/movies/{}/plex-link", ids.movie),
-            PlexTitle::Movie(tmdb()),
+            PlexTitle::Movie {
+                id: ids.movie,
+                tmdb_id: tmdb(),
+            },
         ),
         (
             format!("/api/series/{}/plex-link", ids.series),
-            PlexTitle::Series(tvdb()),
+            PlexTitle::Series {
+                id: ids.series,
+                tvdb_id: tvdb(),
+            },
         ),
         (
             format!("/api/artists/{}/plex-link", ids.artist),
-            PlexTitle::Artist(ids.artist),
+            PlexTitle::Artist { id: ids.artist },
         ),
         (
             format!("/api/albums/{}/plex-link", ids.album),
-            PlexTitle::Album(ids.album),
+            PlexTitle::Album { id: ids.album },
         ),
     ] {
         let answer = library.as_admin(&uri).await;
@@ -44,8 +50,20 @@ async fn each_kind_of_title_is_looked_for_by_what_names_it_in_plex() {
         assert_eq!(vec![asked], library.asked(), "{uri}");
     }
     for (uri, asked) in [
-        (portal_movie(), PlexTitle::Movie(tmdb())),
-        (portal_series(), PlexTitle::Series(tvdb())),
+        (
+            portal_movie(),
+            PlexTitle::Movie {
+                id: ids.movie,
+                tmdb_id: tmdb(),
+            },
+        ),
+        (
+            portal_series(),
+            PlexTitle::Series {
+                id: ids.series,
+                tvdb_id: tvdb(),
+            },
+        ),
     ] {
         let answer = library.as_member(&uri).await;
 
@@ -97,6 +115,7 @@ async fn a_title_with_nothing_on_disk_reads_as_an_unknown_one_and_plex_is_not_as
 #[tokio::test]
 async fn a_title_plex_does_not_open_says_why() {
     for (answer, body) in [
+        (Answer::NotListedYet, json!({ "kind": "not_listed_yet" })),
         (Answer::NotListed, json!({ "kind": "not_listed" })),
         (Answer::NotConnected, json!({ "kind": "not_connected" })),
     ] {
@@ -196,6 +215,7 @@ fn listed() -> Value {
 #[derive(Clone, Copy)]
 enum Answer {
     Listed,
+    NotListedYet,
     NotListed,
     NotConnected,
     Failed,
@@ -215,6 +235,7 @@ impl PlexLinks for FakePlex {
                 web_url: "https://web".to_owned(),
                 app_url: "plex://app".to_owned(),
             }),
+            Answer::NotListedYet => Ok(PlexLinkView::NotListedYet),
             Answer::NotListed => Ok(PlexLinkView::NotListed),
             Answer::NotConnected => Ok(PlexLinkView::NotConnected),
             Answer::Failed => Err(PlexLinkError::Plex("it refused the token".to_owned())),

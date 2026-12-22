@@ -8,8 +8,8 @@ import { requestApi } from "@/lib/requestApi";
 import { requestKeys } from "@/lib/requestQueryKeys";
 import type { TitleKind } from "@/lib/titlePath";
 
-/** How often, in milliseconds, Plex is asked again for a title on disk that it does not list yet. */
-export const PLEX_LISTS_POLL_MS = 30_000;
+// How often Plex is asked again for a title whose newest file it may still be scanning for.
+const PLEX_LISTS_POLL_MS = 30_000;
 
 interface PlexRead {
   queryKey: QueryKey;
@@ -27,7 +27,9 @@ function useListing(read: PlexRead, onDisk: boolean): PlexListing | null {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchInterval: ({ state }) =>
-      state.status === "success" && state.data?.kind === "not_listed" ? PLEX_LISTS_POLL_MS : false,
+      state.status === "success" && state.data?.kind === "not_listed_yet"
+        ? PLEX_LISTS_POLL_MS
+        : false,
   });
   return onDisk && isSuccess && data.kind === "listed" ? data : null;
 }

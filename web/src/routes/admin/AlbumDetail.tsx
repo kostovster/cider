@@ -33,7 +33,6 @@ import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
-  FindReleasesButton,
   HEADER_ACTION,
   HEADER_ICON,
   HeaderButton,
@@ -43,7 +42,7 @@ import {
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { ManualImportDialog } from "@/components/blocks/manual-import-dialog";
-import { PlexHeaderButton } from "@/components/blocks/plex-button";
+import { PlexAndReleases } from "@/components/blocks/plex-button";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -395,8 +394,13 @@ function AlbumActionRow({
   return (
     <>
       {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
-      <PlexHeaderButton phone={phone} kind="album" listing={plexListing} />
-      <FindReleasesButton phone={phone} leads={main === null} onFind={onFindReleases} />
+      <PlexAndReleases
+        phone={phone}
+        kind="album"
+        listing={plexListing}
+        leads={main === null}
+        onFind={onFindReleases}
+      />
       <HeaderButton
         phone={phone}
         icon={FolderInput}

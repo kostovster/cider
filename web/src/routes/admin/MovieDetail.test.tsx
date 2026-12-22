@@ -877,21 +877,24 @@ describe("MovieDetail Watch in Plex", () => {
     {
       layout: "phone" as const,
       searches: false,
-      row: ["Watch in Plex", "Find releases", "More movie actions"],
+      row: ["Find releases", "Watch in Plex", "More movie actions"],
     },
-  ])("stands before Find releases, $layout, searching: $searches", async (page) => {
-    if (page.layout === "desktop") {
-      stubDesktop();
-    }
-    serveMovie(held(page.searches ? {} : { next_search_at: null }));
-    servePlexLink(PATH, PLEX_LISTING);
-    renderMovie();
+  ])(
+    "stands before Find releases from lg and beside the menu below it, $layout, searching: $searches",
+    async (page) => {
+      if (page.layout === "desktop") {
+        stubDesktop();
+      }
+      serveMovie(held(page.searches ? {} : { next_search_at: null }));
+      servePlexLink(PATH, PLEX_LISTING);
+      renderMovie();
 
-    const link = await screen.findByRole("link", { name: "Watch in Plex" });
-    expect(link).toHaveAttribute("href", PLEX_LISTING.web_url);
-    expect(link).toHaveAttribute("data-variant", "outline");
-    expect(headerActions()).toEqual(page.row);
-  });
+      const link = await screen.findByRole("link", { name: "Watch in Plex" });
+      expect(link).toHaveAttribute("href", PLEX_LISTING.web_url);
+      expect(link).toHaveAttribute("data-variant", "outline");
+      expect(headerActions()).toEqual(page.row);
+    },
+  );
 
   it("comes when the first file lands and goes with the last one, with no reload", async () => {
     stubDesktop();

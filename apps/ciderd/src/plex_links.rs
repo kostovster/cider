@@ -8,6 +8,11 @@ use cider_api::{PlexLinkError, PlexLinkView, PlexLinks, PlexTitle};
 use cider_core::MediaType;
 use cider_mediaserver::{HeldAlbum, HeldArtist, PlexClient, PlexError, PlexLookup};
 use cider_storage::{Storage, StorageError};
+use jiff::{SignedDuration, Timestamp};
+
+/// How long Plex may take to scan a folder it was asked to refresh: until then
+/// it can list a title as it was before.
+pub const PLEX_SCAN_TIME: SignedDuration = SignedDuration::from_mins(10);
 
 const ALBUMS_TRIED: usize = 5;
 
@@ -20,6 +25,25 @@ pub struct LibraryInPlex {
 impl LibraryInPlex {
     pub const fn new(storage: Storage, plex: Option<Arc<PlexClient>>) -> Self {
         Self { storage, plex }
+    }
+
+    async fn unlisted(
+        &self,
+        title: PlexTitle,
+        now: Timestamp,
+    ) -> Result<PlexLinkView, PlexLinkError> {
+        let landed = self
+            .storage
+            .library_titles()
+            .newest_landing(title.kind(), title.id())
+            .await?;
+        Ok(
+            if landed.is_some_and(|landed| may_be_scanning(landed, now)) {
+                PlexLinkView::NotListedYet
+            } else {
+                PlexLinkView::NotListed
+            },
+        )
     }
 
     async fn album(&self, plex: &PlexClient, id: i64) -> Result<PlexLookup, PlexLinkError> {
@@ -64,20 +88,28 @@ impl PlexLinks for LibraryInPlex {
             return Ok(PlexLinkView::NotConnected);
         };
         let found = match title {
-            PlexTitle::Movie(id) => plex.find_movie(id).await.map_err(|err| failure(&err)),
-            PlexTitle::Series(id) => plex.find_series(id).await.map_err(|err| failure(&err)),
-            PlexTitle::Artist(id) => self.artist(plex, id).await,
-            PlexTitle::Album(id) => self.album(plex, id).await,
+            PlexTitle::Movie { tmdb_id, .. } => {
+                plex.find_movie(tmdb_id).await.map_err(|err| failure(&err))
+            }
+            PlexTitle::Series { tvdb_id, .. } => {
+                plex.find_series(tvdb_id).await.map_err(|err| failure(&err))
+            }
+            PlexTitle::Artist { id } => self.artist(plex, id).await,
+            PlexTitle::Album { id } => self.album(plex, id).await,
         }?;
-        Ok(match found {
-            PlexLookup::NoLibrary => PlexLinkView::NotConnected,
-            PlexLookup::NotListed => PlexLinkView::NotListed,
-            PlexLookup::Listed(link) => PlexLinkView::Listed {
+        match found {
+            PlexLookup::NoLibrary => Ok(PlexLinkView::NotConnected),
+            PlexLookup::NotListed => self.unlisted(title, Timestamp::now()).await,
+            PlexLookup::Listed(link) => Ok(PlexLinkView::Listed {
                 web_url: link.web_url(),
                 app_url: link.app_url(),
-            },
-        })
+            }),
+        }
     }
+}
+
+fn may_be_scanning(landed: Timestamp, now: Timestamp) -> bool {
+    now.duration_since(landed) < PLEX_SCAN_TIME
 }
 
 fn failure(err: &PlexError) -> PlexLinkError {
@@ -116,12 +148,14 @@ mod test {
     use cider_http::test_util;
     use cider_mediaserver::{PLEX_LOOKUP_DEADLINE, PlexClient, PlexConfig, PlexSections};
     use cider_storage::test_util::{self as store, Placement, TestStorage, at, storage};
-    use cider_storage::{NewAlbum, NewTrack, NewTrackFile, Storage};
+    use cider_storage::{NewAlbum, NewEpisode, NewSeason, NewTrack, NewTrackFile, Storage};
+    use cider_test_support::fault;
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::{Value, json};
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::LibraryInPlex;
+    use super::{LibraryInPlex, PLEX_SCAN_TIME, may_be_scanning};
 
     const TOKEN: &str = "plex-token-xyz";
 
@@ -129,7 +163,7 @@ mod test {
     async fn without_a_plex_client_or_a_library_of_its_kind_a_title_is_not_connected() {
         let TestStorage { storage, dir: _db } = storage().await;
         let server = plex().await;
-        let movie = PlexTitle::Movie(TmdbId::try_from(603_u32).expect("a TMDB id"));
+        let movie = movie_603(1);
 
         let without_plex = LibraryInPlex::new(storage.clone(), None);
         let without_library = over(&storage, &server, PlexSections::default());
@@ -162,14 +196,11 @@ mod test {
         .await;
         let links = over(&storage, &server, all_sections());
 
-        let movie = TmdbId::try_from(603_u32).expect("a TMDB id");
-        let series = TvdbId::try_from(603_u32).expect("a TVDB id");
-
         assert_eq!(
             (listed("101"), listed("201")),
             (
-                links.link(PlexTitle::Movie(movie)).await.expect("found"),
-                links.link(PlexTitle::Series(series)).await.expect("found"),
+                links.link(movie_603(1)).await.expect("found"),
+                links.link(series_603(1)).await.expect("found"),
             ),
         );
     }
@@ -179,7 +210,7 @@ mod test {
         let TestStorage { storage, dir: _db } = storage().await;
         let server = plex().await;
         let artist = artist(&storage).await;
-        let album = album(&storage, artist, "Animals", 2).await;
+        let album = album(&storage, artist, "Animals", 2, at(3)).await;
         found(&server, "Animals", &json!([{ "ratingKey": "401" }])).await;
         answers(
             &server,
@@ -189,7 +220,7 @@ mod test {
         .await;
 
         let found = over(&storage, &server, all_sections())
-            .link(PlexTitle::Album(album))
+            .link(PlexTitle::Album { id: album })
             .await;
 
         assert_eq!(listed("401"), found.expect("found"));
@@ -210,11 +241,11 @@ mod test {
             ("Five", 5),
             ("Four", 4),
         ] {
-            album(&storage, artist, title, files).await;
+            album(&storage, artist, title, files, at(3)).await;
         }
 
         let found = over(&storage, &server, all_sections())
-            .link(PlexTitle::Artist(artist))
+            .link(PlexTitle::Artist { id: artist })
             .await;
 
         assert_eq!(PlexLinkView::NotListed, found.expect("the lookup ends"));
@@ -233,11 +264,86 @@ mod test {
         assert_eq!(
             (PlexLinkView::NotListed, PlexLinkView::NotListed),
             (
-                links.link(PlexTitle::Artist(9)).await.expect("no failure"),
-                links.link(PlexTitle::Album(9)).await.expect("no failure"),
+                links
+                    .link(PlexTitle::Artist { id: 9 })
+                    .await
+                    .expect("no failure"),
+                links
+                    .link(PlexTitle::Album { id: 9 })
+                    .await
+                    .expect("no failure"),
             ),
         );
         assert_eq!(Vec::<String>::new(), searched(&server).await);
+    }
+
+    #[tokio::test]
+    async fn a_title_plex_does_not_list_is_awaited_only_while_plex_may_scan_its_newest_file() {
+        let minute = SignedDuration::from_mins(1);
+        for (since, expected) in [
+            (SignedDuration::ZERO, PlexLinkView::NotListedYet),
+            (PLEX_SCAN_TIME - minute, PlexLinkView::NotListedYet),
+            (PLEX_SCAN_TIME + minute, PlexLinkView::NotListed),
+        ] {
+            let TestStorage { storage, dir: _db } = storage().await;
+            let server = plex().await;
+            for section in ["1", "2"] {
+                let listing = format!("/library/sections/{section}/all");
+                answers(&server, &listing, &json!([])).await;
+            }
+            let landed = Timestamp::now() - since;
+            let artist = artist(&storage).await;
+            album(&storage, artist, "Meddle", 1, at(3)).await;
+            let album = album(&storage, artist, "Animals", 1, landed).await;
+            let links = over(&storage, &server, all_sections());
+
+            for title in [
+                movie_603(movie(&storage, landed).await),
+                series_603(series(&storage, landed).await),
+                PlexTitle::Artist { id: artist },
+                PlexTitle::Album { id: album },
+            ] {
+                assert_eq!(
+                    expected,
+                    links.link(title).await.expect("the lookup ends"),
+                    "{title:?}, landed {since} ago",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_scan_is_over_once_its_time_has_passed() {
+        let landed = at(1_000);
+        let second = SignedDuration::from_secs(1);
+
+        assert_eq!(
+            [true, false],
+            [PLEX_SCAN_TIME - second, PLEX_SCAN_TIME]
+                .map(|since| may_be_scanning(landed, landed + since)),
+        );
+    }
+
+    #[tokio::test]
+    async fn when_a_file_landed_is_read_only_for_a_title_plex_does_not_list() {
+        let TestStorage { storage, dir: _db } = storage().await;
+        let server = plex().await;
+        let film = json!([{ "ratingKey": "101", "Guid": [{ "id": "tmdb://603" }] }]);
+        answers(&server, "/library/sections/1/all", &film).await;
+        answers(&server, "/library/sections/2/all", &json!([])).await;
+        fault::drop_table(&storage, "movie_files").await;
+        fault::drop_table(&storage, "episode_files").await;
+        let links = over(&storage, &server, all_sections());
+
+        assert_eq!(
+            listed("101"),
+            links.link(movie_603(1)).await.expect("nothing to read"),
+        );
+        let unread = links.link(series_603(1)).await;
+        assert!(
+            matches!(unread, Err(PlexLinkError::Storage(_))),
+            "got {unread:?}",
+        );
     }
 
     #[tokio::test]
@@ -251,7 +357,7 @@ mod test {
             )
             .mount(&server)
             .await;
-        let movie = PlexTitle::Movie(TmdbId::try_from(603_u32).expect("a TMDB id"));
+        let movie = movie_603(1);
 
         let failed = over(&storage, &server, all_sections()).link(movie).await;
 
@@ -272,6 +378,16 @@ mod test {
             PLEX_LOOKUP_DEADLINE < api_request_timeout,
             "{PLEX_LOOKUP_DEADLINE:?} must stay under {api_request_timeout:?}",
         );
+    }
+
+    fn movie_603(id: i64) -> PlexTitle {
+        let tmdb_id = TmdbId::try_from(603_u32).expect("a TMDB id");
+        PlexTitle::Movie { id, tmdb_id }
+    }
+
+    fn series_603(id: i64) -> PlexTitle {
+        let tvdb_id = TvdbId::try_from(603_u32).expect("a TVDB id");
+        PlexTitle::Series { id, tvdb_id }
     }
 
     fn listed(key: &str) -> PlexLinkView {
@@ -375,6 +491,77 @@ mod test {
             .collect()
     }
 
+    async fn movie(storage: &Storage, landed: Timestamp) -> i64 {
+        let movies = Placement::on_seeded_profile(storage, MediaType::Movies, "/movies").await;
+        let movie = storage
+            .movies()
+            .create(&store::new_movie(603, "The Matrix", movies))
+            .await
+            .expect("movie")
+            .id;
+        storage
+            .movie_files()
+            .insert(&store::movie_file(
+                movie,
+                "/movies/1.mkv".to_owned(),
+                1,
+                QualityTier::BluRay1080p,
+                landed,
+            ))
+            .await
+            .expect("the file is recorded");
+        movie
+    }
+
+    async fn series(storage: &Storage, landed: Timestamp) -> i64 {
+        let tv = Placement::on_seeded_profile(storage, MediaType::Tv, "/tv").await;
+        let series_id = storage
+            .series()
+            .create(&store::new_series(603, "Orbit", tv))
+            .await
+            .expect("series")
+            .id;
+        let season = storage
+            .seasons()
+            .create(&NewSeason {
+                series_id,
+                number: 1,
+                monitored: true,
+            })
+            .await
+            .expect("season");
+        let episode = storage
+            .episodes()
+            .create(&NewEpisode {
+                series_id,
+                season_id: season.id,
+                number: 1,
+                absolute_number: None,
+                title: None,
+                aired_at: Some(at(1)),
+                monitored: true,
+            })
+            .await
+            .expect("episode");
+        let file = storage
+            .episode_files()
+            .create(&store::episode_file(
+                "/tv/1.mkv".to_owned(),
+                1,
+                None,
+                None,
+                landed,
+            ))
+            .await
+            .expect("the file is recorded");
+        storage
+            .episode_files()
+            .attach(file.id, &[episode.id])
+            .await
+            .expect("the file backs its episode");
+        series_id
+    }
+
     async fn artist(storage: &Storage) -> i64 {
         let music = Placement::on_seeded_profile(storage, MediaType::Music, "/music").await;
         let metadata = storage
@@ -391,7 +578,13 @@ mod test {
             .id
     }
 
-    async fn album(storage: &Storage, artist_id: i64, title: &str, files: u16) -> i64 {
+    async fn album(
+        storage: &Storage,
+        artist_id: i64,
+        title: &str,
+        files: u16,
+        landed: Timestamp,
+    ) -> i64 {
         let album = storage
             .albums()
             .create(&NewAlbum {
@@ -427,7 +620,7 @@ mod test {
                     size_bytes: 1,
                     quality: Some(QualityTier::Flac),
                     parsed: None,
-                    imported_at: at(3),
+                    imported_at: landed,
                     grab_id: None,
                 })
                 .await

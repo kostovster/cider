@@ -6321,7 +6321,22 @@
             "type": "object"
           },
           {
-            "description": "Plex does not list the title, as for a while after its import.",
+            "description": "Plex does not list the title yet: a file of it landed so lately that\nPlex may still scan for it, so ask again.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "not_listed_yet"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Plex does not list the title.",
             "properties": {
               "kind": {
                 "enum": [
