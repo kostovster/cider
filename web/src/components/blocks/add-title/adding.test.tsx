@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 
 import type { ArtistDetailView } from "@/lib/api";
 import {
@@ -271,6 +271,68 @@ describe("one tap, one add", () => {
     expect(sent).toHaveLength(1);
     // The one who started it is gone, so nothing is opened over what is on screen now.
     expect(at()).toHaveTextContent(/^\/admin\/movies$/);
+  });
+
+  it("offers a title just added to nobody, before its lookup is read anew", async () => {
+    stubLists();
+    let lookups = 0;
+    server.use(
+      http.get("/api/movies/lookup", async () => {
+        lookups += 1;
+        if (lookups > 1) {
+          await delay("infinite");
+        }
+        return HttpResponse.json([DUNE]);
+      }),
+    );
+    const sent = stubPost(
+      "/api/movies",
+      added({ id: 42, title: "Dune: Part Two", release_gate: null }),
+    );
+    const user = userEvent.setup();
+    openSearch("movie", "dune");
+    await user.click(await row(/Dune: Part Two/));
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/movies/42"));
+
+    act(() => useUiStore.getState().openAddModal("movie", "dune"));
+    await user.click(await row(/Dune: Part Two.*Already added/));
+
+    expect(at()).toHaveTextContent("/admin/movies/42");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("adds a second album of an artist just added to that artist", async () => {
+    stubLists();
+    const amnesiac = { ...OK_COMPUTER, mb_id: "amnesiac", title: "Amnesiac" };
+    let lookups = 0;
+    server.use(
+      http.get("/api/artists/lookup", () => HttpResponse.json([])),
+      http.get("/api/albums/lookup", async () => {
+        lookups += 1;
+        if (lookups > 1) {
+          await delay("infinite");
+        }
+        return HttpResponse.json([OK_COMPUTER, amnesiac]);
+      }),
+      http.get("/api/artists/9", () => HttpResponse.json(NEW_RADIOHEAD)),
+    );
+    const artists = stubPost("/api/artists", added(NEW_RADIOHEAD.artist));
+    const albums = stubPost(
+      "/api/artists/9/albums",
+      added(makeAlbum({ id: 33, artist_id: 9, title: "Amnesiac" })),
+    );
+    const user = userEvent.setup();
+    openSearch("artist", "radiohead");
+    await user.click(await row(/OK Computer/));
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/albums/31"));
+
+    act(() => useUiStore.getState().openAddModal("artist", "radiohead"));
+    expect(await row(/OK Computer.*Already added/)).toBeVisible();
+    await user.click(await row(/Amnesiac.*Add$/));
+
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/albums/33"));
+    expect(artists).toHaveLength(1);
+    expect(albums).toEqual([{ release_group_mb_id: "amnesiac" }]);
   });
 
   it("says a refusal in a notice once the dialog is closed", async () => {

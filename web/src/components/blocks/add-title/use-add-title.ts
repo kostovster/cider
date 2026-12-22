@@ -3,19 +3,20 @@ import { useNavigate } from "react-router";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { addQuestions, albumOf, obstacleTo, pickKey, pickKind, pickTitle } from "@/lib/addTitle";
+import { addQuestions, albumOf, obstacleTo, pickKey, pickTitle } from "@/lib/addTitle";
 import { ApiError, errorMessage } from "@/lib/api";
 import { TITLE_LIBRARY } from "@/lib/libraryMedia";
-import { queryKeys } from "@/lib/queryKeys";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { firstAnswers, type AddAnswers } from "@/components/blocks/add-title/answers";
+import { markInLibrary, type LibraryPlace } from "@/components/blocks/add-title/mark-in-library";
 import {
   inLibraryMeanwhile,
   readLists,
   sendAdd,
   type Added,
+  type Held,
 } from "@/components/blocks/add-title/send-add";
 import type { AddPick } from "@/store/add-title";
 
@@ -25,8 +26,8 @@ type Outcome =
   | { readonly kind: "asks" }
   | ({ readonly kind: "added" } & Added)
   // Its own request has said so in a notice.
-  | { readonly kind: "got"; readonly path: string }
-  | { readonly kind: "held"; readonly path: string; readonly where: string };
+  | { readonly kind: "got"; readonly place: LibraryPlace }
+  | ({ readonly kind: "held" } & Held);
 
 function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === CONFLICT;
@@ -64,11 +65,9 @@ export function useAddTitle(
   const send = async (answers: AddAnswers | null): Promise<Outcome> => {
     const album = albumOf(pick);
     if (album !== null && album.artist_id !== null) {
-      const { id } = await getAlbum.mutateAsync({
-        artistId: album.artist_id,
-        releaseGroup: album.mb_id,
-      });
-      return { kind: "got", path: titlePath("album", id) };
+      const artistId = album.artist_id;
+      const { id } = await getAlbum.mutateAsync({ artistId, releaseGroup: album.mb_id });
+      return { kind: "got", place: { kind: "album", id, artistId } };
     }
     if (answers !== null) {
       return { kind: "added", ...(await sendAdd(queryClient, { pick, answers })) };
@@ -103,7 +102,7 @@ export function useAddTitle(
         return;
       }
       void invalidateLibrary(queryClient, TITLE_LIBRARY[pick.kind]);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.lookups(pickKind(pick)) });
+      markInLibrary(queryClient, pick, outcome.place);
       if (outcome.kind === "added") {
         toast.success(outcome.notice);
       } else if (outcome.kind === "held") {
@@ -112,7 +111,7 @@ export function useAddTitle(
       }
       if (shown.current) {
         onAdded();
-        navigate(outcome.path);
+        navigate(titlePath(outcome.place.kind, outcome.place.id));
       }
     },
     onError: (error) => {

@@ -8,16 +8,16 @@ import { searchStartPhrase } from "@/lib/movieMeta";
 import { albumAddedNotice } from "@/lib/musicMeta";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { titlePath } from "@/lib/titlePath";
 import { unreachable } from "@/lib/utils";
 import type { AddAnswers } from "@/components/blocks/add-title/answers";
+import type { LibraryPlace } from "@/components/blocks/add-title/mark-in-library";
 import type { AddPick } from "@/store/add-title";
 
 const NO_SEASON: SeasonMonitorInput = "None";
 
-/** A title now in the library: its page, and what the notice says. */
+/** A title now in the library, and what the notice says. */
 export interface Added {
-  readonly path: string;
+  readonly place: LibraryPlace;
   readonly notice: string;
 }
 
@@ -62,8 +62,8 @@ async function newArtistsAlbum(
     // The add went through; the artist's page reads the same address and shows what failed.
   }
   return album === undefined
-    ? { path: titlePath("artist", artistId), notice: `Added “${title}”` }
-    : { path: titlePath("album", album.id), notice: albumAddedNotice(album) };
+    ? { place: { kind: "artist", id: artistId, artistId }, notice: `Added “${title}”` }
+    : { place: { kind: "album", id: album.id, artistId }, notice: albumAddedNotice(album) };
 }
 
 /** Adds a title of no artist the library holds; the server starts its search itself. */
@@ -83,7 +83,7 @@ export async function sendAdd(
         monitored: true,
       });
       return {
-        path: titlePath("movie", movie.id),
+        place: { kind: "movie", id: movie.id, artistId: null },
         notice: `Added “${movie.title}”, ${searchStartPhrase(movie)}`,
       };
     }
@@ -99,7 +99,7 @@ export async function sendAdd(
         monitored: answers.seasons !== NO_SEASON,
       });
       return {
-        path: titlePath("series", series.id),
+        place: { kind: "series", id: series.id, artistId: null },
         notice: searchedNow(series.title, series.monitored),
       };
     }
@@ -119,7 +119,7 @@ export async function sendAdd(
       });
       return album === null
         ? {
-            path: titlePath("artist", artist.id),
+            place: { kind: "artist", id: artist.id, artistId: artist.id },
             notice: searchedNow(artist.name, artist.monitored),
           }
         : newArtistsAlbum(queryClient, { artistId: artist.id, title: album.title });
@@ -129,7 +129,13 @@ export async function sendAdd(
   }
 }
 
-async function albumInLibrary(album: AlbumCandidateView) {
+/** A title the library already had, and where in words. */
+export interface Held {
+  readonly place: LibraryPlace;
+  readonly where: string;
+}
+
+async function albumInLibrary(album: AlbumCandidateView): Promise<Held | null> {
   const found = await api.lookupAlbums(`${album.artist_name ?? ""} ${album.title}`.trim());
   const artistId = found.find(({ mb_id }) => mb_id === album.mb_id)?.artist_id ?? null;
   if (artistId === null) {
@@ -138,13 +144,17 @@ async function albumInLibrary(album: AlbumCandidateView) {
   const { artist, albums } = await api.getArtist(artistId);
   const own = albums.find(({ mb_id }) => mb_id === album.mb_id);
   return {
-    path: own === undefined ? titlePath("artist", artistId) : titlePath("album", own.id),
+    // The artist who has it may be another than the pick names, so his id is not the pick's.
+    place:
+      own === undefined
+        ? { kind: "artist", id: artistId, artistId: null }
+        : { kind: "album", id: own.id, artistId: null },
     where: `in the library under ${artist.name}`,
   };
 }
 
 /** Where the library has the title an add was refused for, or `null` when it cannot tell. */
-export async function inLibraryMeanwhile(pick: AddPick) {
+export async function inLibraryMeanwhile(pick: AddPick): Promise<Held | null> {
   const album = albumOf(pick);
   if (album !== null) {
     return albumInLibrary(album);
@@ -159,5 +169,9 @@ export async function inLibraryMeanwhile(pick: AddPick) {
           pick.kind === title.kind &&
           title.tmdb_id === pick.candidate.tmdb_id,
     );
-  return own === undefined ? null : { path: titlePath(own.kind, own.id), where: "in the library" };
+  if (own === undefined) {
+    return null;
+  }
+  const artistId = own.kind === "artist" ? own.id : null;
+  return { place: { kind: own.kind, id: own.id, artistId }, where: "in the library" };
 }
