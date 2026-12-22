@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT season.id AS \"id!: i64\"\n             FROM (SELECT seasons.id, seasons.monitored,\n                          (SELECT max(event.id) FROM activity_event event\n                            WHERE event.subject_kind = 'season' AND event.subject_id = seasons.id\n                              AND event.kind = 'remonitored') AS switched_on\n                     FROM seasons) season\n             LEFT JOIN request_monitoring found\n               ON found.season_id = season.id AND found.request_id = ?1\n            WHERE season.id IN (SELECT value FROM json_each(?2)) AND season.monitored = 1\n              AND CASE WHEN found.request_id IS NULL THEN ?3 AND season.switched_on IS NULL\n                       ELSE found.switched_on_event_id = season.switched_on END",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ef7a2e179b88ed5efbaddb4cdf8e082380261b2a6fd65f6bbb610c502c822d59"
+}

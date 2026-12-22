@@ -289,6 +289,28 @@ impl<'reads> ProgressReads<'reads> {
         )
     }
 
+    /// Whether the requester can take `request` back: while it waits for a
+    /// decision, and once approved until something it asks for has arrived. A
+    /// failed read is logged and says no.
+    pub async fn can_be_taken_back(&self, request: &Request) -> bool {
+        match request.status {
+            RequestStatus::Pending => true,
+            RequestStatus::Approved => self
+                .storage
+                .requests()
+                .arrived(request)
+                .await
+                .map_or_else(
+                    |err| {
+                        tracing::warn!(request_id = request.id, error = %err, "failed to read whether anything of a request has arrived");
+                        false
+                    },
+                    |arrived| !arrived,
+                ),
+            RequestStatus::Declined | RequestStatus::Completed => false,
+        }
+    }
+
     async fn progress(&self, request: &Request) -> Result<Option<RequestProgressView>, CiderError> {
         let completed = match request.status {
             RequestStatus::Pending | RequestStatus::Declined => return Ok(None),
@@ -427,7 +449,7 @@ impl<'reads> ProgressReads<'reads> {
             .await?;
         Ok(wanted
             .into_iter()
-            .any(|number| cider_requests::asks_for(request.partial.as_ref(), number)))
+            .any(|number| cider_core::asks_for_season(request.partial.as_ref(), number)))
     }
 
     async fn delivery(

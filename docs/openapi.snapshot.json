@@ -17292,7 +17292,7 @@
     },
     "/api/request/me/requests/{id}": {
       "delete": {
-        "description": "`403` when the request belongs to another user (so a cross-user cancel is\nimpossible and a probe cannot mutate another user's row), `404` when absent,\n`409` naming the current status when the request is not `Pending` (an\napproved / declined / completed request cannot be cancelled this way). The\ndelete itself is guarded on status and owner, so an approval that lands\nafter the ownership check still wins.",
+        "description": "Until something it asks for has arrived: a title only this request added\nleaves the library, of any other title what the approval switched on goes\noff, and the downloads started for it leave their clients after the answer.",
         "operationId": "cancel_my_request",
         "parameters": [
           {
@@ -17308,7 +17308,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Request cancelled"
+            "description": "Request taken back"
           },
           "401": {
             "description": "No active request session"
@@ -17320,10 +17320,10 @@
             "description": "No such request"
           },
           "409": {
-            "description": "Request is not pending"
+            "description": "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed"
           }
         },
-        "summary": "`DELETE /api/request/me/requests/{id}` — cancel a pending own request.",
+        "summary": "`DELETE /api/request/me/requests/{id}` — take an own request back.",
         "tags": [
           "request-portal"
         ]

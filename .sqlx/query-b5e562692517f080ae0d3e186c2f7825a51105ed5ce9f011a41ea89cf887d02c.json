@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET status = ?2, failure_reason = ?3\n            WHERE movie_id = ?1 AND status = ?4 AND grabbed_at >= ?5\n              AND EXISTS (SELECT 1 FROM movies WHERE id = ?1 AND monitored = 0)\n           RETURNING id AS \"id!\", download_client AS \"download_client!\", external_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "download_client!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "download_client"
+          }
+        }
+      },
+      {
+        "name": "external_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "external_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b5e562692517f080ae0d3e186c2f7825a51105ed5ce9f011a41ea89cf887d02c"
+}

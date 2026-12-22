@@ -149,20 +149,7 @@ impl<'a> SeasonRepo<'a> {
         monitored: bool,
     ) -> Result<(), StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        sqlx::query!(
-            "UPDATE seasons SET monitored = ?2 WHERE id = ?1",
-            id,
-            monitored,
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query!(
-            "UPDATE episodes SET monitored = ?2 WHERE season_id = ?1",
-            id,
-            monitored,
-        )
-        .execute(&mut *tx)
-        .await?;
+        set_monitored_with_episodes(&mut tx, &[id], monitored).await?;
         tx.commit().await.map_err(StorageError::from)
     }
 
@@ -232,6 +219,36 @@ impl<'a> SeasonRepo<'a> {
             monitored: row.monitored,
         })
     }
+}
+
+/// Set `monitored` on each of the seasons `ids` and on its episodes, inside the
+/// caller's transaction.
+///
+/// # Errors
+/// [`StorageError::Json`] if the ids cannot be encoded, or
+/// [`StorageError::Query`] on a query failure.
+pub(super) async fn set_monitored_with_episodes(
+    conn: &mut SqliteConnection,
+    ids: &[i64],
+    monitored: bool,
+) -> Result<(), StorageError> {
+    let ids = serde_json::to_string(ids)?;
+    sqlx::query!(
+        "UPDATE seasons SET monitored = ?2 WHERE id IN (SELECT value FROM json_each(?1))",
+        ids,
+        monitored,
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        "UPDATE episodes SET monitored = ?2
+          WHERE season_id IN (SELECT value FROM json_each(?1))",
+        ids,
+        monitored,
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 // A season yet to start: a regular one none of whose episodes has aired by ?3,

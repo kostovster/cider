@@ -136,6 +136,11 @@ impl TvCollaborators {
         &self.notifiers
     }
 
+    /// The lock each file's import takes its turn on.
+    pub const fn adoptions(&self) -> &AdoptionLock {
+        &self.adoptions
+    }
+
     fn import_pipeline(&self) -> TvImportPipeline<'_> {
         TvImportPipeline::new(
             &self.storage,
@@ -163,7 +168,8 @@ impl TvCollaborators {
     }
 }
 
-const LOOP_KIND: &str = "tv";
+/// The TV loops' name, which an automatic grab claims its episodes under.
+pub const LOOP_KIND: &str = "tv";
 
 #[async_trait]
 impl import_loop::ImportLeg for Arc<TvCollaborators> {

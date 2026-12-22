@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use std::collections::HashMap;
 
 use cider_core::{GrabTargetKind, LanguageCode, Movie, QualityTier};
-use sqlx::{Executor, FromRow, QueryBuilder, Sqlite};
+use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
 use super::convert::{
     datetime_to_unix, i64_to_tmdb, i64_to_u16_opt, i64_to_u64, str_to_imdb_opt,
@@ -16,7 +16,7 @@ use super::convert::{
     unix_to_datetime, unix_to_datetime_opt, url_to_string_opt, write_error,
 };
 use super::grab_history::GrabTarget;
-use super::title_delete::{self, DeletedTitle};
+use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::where_builder::MovieFilter;
@@ -678,15 +678,8 @@ impl<'a> MovieRepo<'a> {
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
     pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
-        let deleted = DeletedTitle::One(GrabTarget {
-            kind: GrabTargetKind::Movie,
-            id,
-        });
         let mut tx = self.pool.begin_immediate().await?;
-        let retired = title_delete::retire_open(&mut tx, deleted).await?;
-        sqlx::query!("DELETE FROM movies WHERE id = ?1", id)
-            .execute(&mut *tx)
-            .await?;
+        let retired = delete_with(&mut tx, id).await?;
         tx.commit().await?;
         retired.log_left_on_client();
         Ok(())
@@ -776,6 +769,43 @@ impl<'a> MovieRepo<'a> {
             quality,
         })
     }
+}
+
+/// [`MovieRepo::delete`] inside the caller's transaction.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(super) async fn delete_with(
+    conn: &mut SqliteConnection,
+    id: i64,
+) -> Result<RetiredOpenGrabs, StorageError> {
+    let deleted = DeletedTitle::One(GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id,
+    });
+    let retired = title_delete::retire_open(&mut *conn, deleted).await?;
+    sqlx::query!("DELETE FROM movies WHERE id = ?1", id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(retired)
+}
+
+/// Monitor movie `id` while it holds no file; one holding a file keeps its flag.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(super) async fn monitor_fileless(
+    conn: &mut SqliteConnection,
+    id: i64,
+) -> Result<(), StorageError> {
+    sqlx::query!(
+        "UPDATE movies SET monitored = 1
+          WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM movie_files WHERE movie_id = ?1)",
+        id,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Set movie `id`'s monitored flag through `executor`; returns whether it

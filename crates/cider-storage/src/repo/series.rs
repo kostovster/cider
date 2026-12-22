@@ -7,10 +7,10 @@ use jiff::Timestamp;
 use std::collections::HashMap;
 
 use cider_core::{
-    GrabTargetKind, LanguageCode, SPECIALS_SEASON_NUMBER, Series, SeriesAlias, SeriesStatus,
-    SeriesTitleKey,
+    GrabTargetKind, LanguageCode, RequestTargetKind, SPECIALS_SEASON_NUMBER, Series, SeriesAlias,
+    SeriesStatus, SeriesTitleKey,
 };
-use sqlx::{Executor, FromRow, QueryBuilder, Sqlite};
+use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
 use super::convert::{
     datetime_to_unix, i64_to_tmdb_opt, i64_to_tvdb, i64_to_u16, i64_to_u16_opt, i64_to_u64,
@@ -20,7 +20,7 @@ use super::convert::{
 use super::episode::{self, NewEpisode};
 use super::grab_history::GrabTarget;
 use super::season::{self, NewSeason};
-use super::title_delete::{self, DeletedTitle};
+use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::where_builder::SeriesFilter;
@@ -660,42 +660,6 @@ impl<'a> SeriesRepo<'a> {
         tx.commit().await.map_err(StorageError::from)
     }
 
-    /// Monitor every regular season of series `id` with its episodes, and the
-    /// seasons it gains later. Returns whether those were not monitored before.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn monitor_whole_series(&self, id: i64) -> Result<bool, StorageError> {
-        let mut tx = self.pool.begin_immediate().await?;
-        let specials = i64::from(SPECIALS_SEASON_NUMBER);
-        let turned_on = sqlx::query!(
-            "UPDATE series SET monitors_new_seasons = 1
-              WHERE id = ?1 AND monitors_new_seasons = 0",
-            id,
-        )
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-            == 1;
-        sqlx::query!(
-            "UPDATE seasons SET monitored = 1 WHERE series_id = ?1 AND number <> ?2",
-            id,
-            specials,
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query!(
-            "UPDATE episodes SET monitored = 1
-              WHERE season_id IN (SELECT id FROM seasons WHERE series_id = ?1 AND number <> ?2)",
-            id,
-            specials,
-        )
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(turned_on)
-    }
-
     /// Take over what the provider says of series `id` at `now`, in one
     /// transaction: its metadata from `patch`, and its seasons and episodes from
     /// `children`, whose `monitored` flags are ignored. A stored row keeps its id
@@ -891,21 +855,8 @@ impl<'a> SeriesRepo<'a> {
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
     pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
-        let deleted = DeletedTitle::One(GrabTarget {
-            kind: GrabTargetKind::Series,
-            id,
-        });
         let mut tx = self.pool.begin_immediate().await?;
-        let retired = title_delete::retire_open(&mut tx, deleted).await?;
-        // `episode_files` rows carry no FK (one file may back several episodes), so the sweep runs first, while the link rows still exist.
-        sqlx::query(DELETE_OWNED_EPISODE_FILES)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM series WHERE id = ?1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let retired = delete_with(&mut tx, id).await?;
         tx.commit().await?;
         retired.log_left_on_client();
         Ok(())
@@ -1240,11 +1191,47 @@ async fn upsert_children(
     Ok(counts)
 }
 
+/// [`SeriesRepo::delete`] inside the caller's transaction.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(super) async fn delete_with(
+    conn: &mut SqliteConnection,
+    id: i64,
+) -> Result<RetiredOpenGrabs, StorageError> {
+    let deleted = DeletedTitle::One(GrabTarget {
+        kind: GrabTargetKind::Series,
+        id,
+    });
+    let retired = title_delete::retire_open(&mut *conn, deleted).await?;
+    // `episode_files` rows carry no FK (one file may back several episodes), so the sweep runs first, while the link rows still exist.
+    sqlx::query(DELETE_OWNED_EPISODE_FILES)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM series WHERE id = ?1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(retired)
+}
+
+// Set by hand, the switch is no request's any more, so taking one back leaves it.
 async fn set_new_seasons_switch_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     id: i64,
     monitored: bool,
 ) -> Result<bool, StorageError> {
+    let series = RequestTargetKind::Series.as_str();
+    sqlx::query!(
+        "UPDATE requests SET turned_on_new_seasons = 0
+          WHERE turned_on_new_seasons = 1 AND target_kind = ?2
+            AND target_tvdb_id = (SELECT tvdb_id FROM series WHERE id = ?1)",
+        id,
+        series,
+    )
+    .execute(&mut **tx)
+    .await?;
     sqlx::query!(
         "UPDATE series SET monitors_new_seasons = ?2 WHERE id = ?1",
         id,
@@ -3502,43 +3489,6 @@ mod test {
             (
                 off,
                 repo.monitors_new_seasons(series.id).await.expect("read")
-            ),
-        );
-    }
-
-    #[tokio::test]
-    async fn monitoring_a_whole_series_leaves_the_specials_and_says_whether_it_followed() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        let (root, profile) = fixtures(&storage).await;
-        let repo = storage.series();
-        let series = repo
-            .create_with_children(
-                &continuing(1, "Show", root, profile),
-                &started_dated_and_undated(false),
-            )
-            .await
-            .expect("create");
-
-        let first = repo.monitor_whole_series(series.id).await.expect("first");
-        let again = repo.monitor_whole_series(series.id).await.expect("again");
-
-        assert_eq!(
-            (
-                (true, false, Some(true)),
-                vec![
-                    (0, false, vec![false; 2]),
-                    (1, true, vec![true; 3]),
-                    (2, true, vec![true; 2]),
-                    (3, true, vec![true]),
-                ],
-            ),
-            (
-                (
-                    first,
-                    again,
-                    repo.monitors_new_seasons(series.id).await.expect("read"),
-                ),
-                season_flags(&storage, series.id).await,
             ),
         );
     }

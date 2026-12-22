@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::MediaType;
 use crate::identifiers::{TmdbId, TvdbId};
+use crate::{MediaType, SPECIALS_SEASON_NUMBER};
 
 /// Storage discriminator for a [`RequestTarget`].
 ///
@@ -169,6 +169,15 @@ impl fmt::Display for RequestStatus {
 pub struct SeasonPartial {
     /// The requested season numbers (0 for specials).
     pub season_numbers: BTreeSet<u16>,
+}
+
+/// Whether a request for `partial`'s seasons, or for the whole series when
+/// `None`, asks for season `number`: a whole-series one never for the specials.
+#[must_use]
+pub fn asks_for_season(partial: Option<&SeasonPartial>, number: u16) -> bool {
+    partial.map_or(number != SPECIALS_SEASON_NUMBER, |partial| {
+        partial.season_numbers.contains(&number)
+    })
 }
 
 /// A snapshot of a request target's display metadata, captured once at create

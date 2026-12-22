@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE movies SET monitored = 0\n          WHERE id = ?1 AND monitored = 1\n            AND (SELECT switched_on_event_id FROM request_monitoring\n                  WHERE movie_id = ?1 AND request_id = ?2)\n              = (SELECT max(event.id) FROM activity_event event\n                  WHERE event.subject_kind = 'movie' AND event.subject_id = ?1\n                    AND event.kind = 'remonitored')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5eb59a95f3a507a34ad011cfc99d3e0a2b35f6c86c4e7e92fba6d1aca5331185"
+}

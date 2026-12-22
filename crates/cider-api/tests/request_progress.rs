@@ -15,15 +15,15 @@ use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::auth::session::SessionStore as _;
 use cider_common::rfc3339;
 use cider_core::{
-    GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier,
-    RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
+    EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile,
+    QualityTier, RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
 };
 use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{self, TestStorage, storage};
 use cider_storage::{
-    ActivitySubject, GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewMovie, NewQualityProfile,
-    NewRequest, NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries, RequestDecision,
-    SqliteSessionStore, Storage, TargetSearchOutcome,
+    ActivitySubject, GrabTarget, GrabbedBy, NewEpisode, NewEpisodeHistory, NewGrab, NewMovie,
+    NewQualityProfile, NewRequest, NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries,
+    RequestDecision, SqliteSessionStore, Storage, TargetSearchOutcome,
 };
 use cider_test_support::fault;
 use jiff::{SignedDuration, Timestamp};
@@ -726,13 +726,78 @@ async fn a_gone_title_offers_ask_again_only_while_it_is_open_to_a_request() {
                 Value::Null,
                 again(),
                 json!("cancel"),
-                Value::Null,
+                json!("cancel"),
                 Value::Null,
             ])
             .collect::<Vec<_>>(),
         actions(&portal),
         "the third movie has another user's request; the last three are pending, approved and \
          declined",
+    );
+}
+
+#[tokio::test]
+async fn an_approved_request_can_be_cancelled_until_something_it_asks_for_arrives() {
+    let h = harness().await;
+    let out = Dates {
+        cinema: Some(-200),
+        digital: Some(-100),
+    };
+    let sought = h.movie(560, out).await;
+    let held = h.movie(561, out).await;
+    h.file_movie(held).await;
+    let decided = h.days(-3).as_second();
+    // Season 1 held an episode before the request; season 2 is nobody's.
+    let series = h
+        .series(5, &[(1, &[(-9, true), (-2, false)]), (2, &[(-2, false)])])
+        .await;
+    let mut requests = Vec::new();
+    for (target, seasons) in [
+        (movie_target(560), None),
+        (movie_target(561), None),
+        (series_target(5), Some([1_u16].as_slice())),
+        (series_target(5), Some([2_u16].as_slice())),
+    ] {
+        requests.push(
+            h.request(target, seasons, RequestStatus::Approved, decided)
+                .await,
+        );
+    }
+    h.open_grab(GrabTargetKind::Movie, sought, "hash").await;
+    h.queue(&[("hash", 0.5)]);
+    let before = h.portal().await.1;
+    let season_2 = h
+        .storage
+        .episodes()
+        .by_series(series)
+        .await
+        .expect("episodes")
+        .pop()
+        .expect("season 2's episode");
+    h.storage
+        .episode_history()
+        .record(&NewEpisodeHistory {
+            episode_id: season_2.id,
+            kind: EpisodeHistoryKind::Imported,
+            release_title: None,
+            quality: None,
+            error: None,
+            grab_id: None,
+            created_at: h.now,
+        })
+        .await
+        .expect("an import");
+    let after = h.portal().await.1;
+
+    let cancel = || json!("cancel");
+    let expect = |answers: [Value; 4]| requests.iter().copied().zip(answers).collect::<Vec<_>>();
+    assert_eq!(
+        (
+            expect([cancel(), Value::Null, cancel(), cancel()]),
+            expect([cancel(), Value::Null, cancel(), Value::Null]),
+        ),
+        (actions(&before), actions(&after)),
+        "a download still running is no arrival, nor is an episode held before the request",
     );
 }
 

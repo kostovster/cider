@@ -9,15 +9,19 @@ use async_trait::async_trait;
 
 use std::collections::BTreeSet;
 
-use cider_core::{RequestTarget, TargetSummary, TmdbId, TvdbId};
+use cider_core::{RequestTarget, SeasonPartial, TargetSummary, TmdbId, TvdbId};
 use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
-    AddedSeries, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
+    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, TitleHold,
 };
+use cider_storage::repo::ApprovedTitle;
 
 use super::ops::RequestOps;
 
-const FAKE_LIBRARY_ROW_ID: i64 = 1;
+const FAKE_LIBRARY_ROW: ApprovedTitle = ApprovedTitle {
+    id: 1,
+    added: false,
+};
 
 pub struct FakeRequestOps {
     inner: std::sync::Arc<FakeRequestInner>,
@@ -28,7 +32,7 @@ pub struct FakeRequestOps {
 pub struct FakeRequestInner {
     absent_movies: Mutex<BTreeSet<u32>>,
     movie_adds: Mutex<Vec<TmdbId>>,
-    series_adds: Mutex<Vec<(TvdbId, SeasonMonitor)>>,
+    series_adds: Mutex<Vec<(TvdbId, Option<SeasonPartial>)>>,
 }
 
 impl FakeRequestOps {
@@ -58,7 +62,7 @@ impl FakeRequestOps {
     }
 
     #[must_use]
-    pub fn series_adds(&self) -> Vec<(TvdbId, SeasonMonitor)> {
+    pub fn series_adds(&self) -> Vec<(TvdbId, Option<SeasonPartial>)> {
         self.inner
             .series_adds
             .lock()
@@ -107,29 +111,33 @@ impl RequestMetadata for FakeRequestInner {
 
 #[async_trait]
 impl RequestLibrary for FakeRequestInner {
-    async fn add_movie(&self, tmdb_id: TmdbId) -> Result<i64, LibraryError> {
+    async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError> {
         self.movie_adds
             .lock()
             .expect("movie_adds lock")
             .push(tmdb_id);
-        Ok(FAKE_LIBRARY_ROW_ID)
+        Ok(FAKE_LIBRARY_ROW)
     }
     async fn add_series(
         &self,
         tvdb_id: TvdbId,
-        monitor: &SeasonMonitor,
-    ) -> Result<AddedSeries, LibraryError> {
+        partial: Option<&SeasonPartial>,
+    ) -> Result<ApprovedTitle, LibraryError> {
         self.series_adds
             .lock()
             .expect("series_adds lock")
-            .push((tvdb_id, monitor.clone()));
-        Ok(AddedSeries {
-            id: FAKE_LIBRARY_ROW_ID,
-            turned_on_new_seasons: false,
-        })
+            .push((tvdb_id, partial.cloned()));
+        Ok(FAKE_LIBRARY_ROW)
+    }
+    async fn hold(&self, _target: RequestTarget) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+        Ok(Box::new(QuietTitle))
     }
     fn start_search(&self, _target: RequestTarget, _id: i64) {}
 }
+
+struct QuietTitle;
+
+impl TitleHold for QuietTitle {}
 
 impl RequestOps for FakeRequestOps {
     fn metadata(&self) -> &dyn RequestMetadata {

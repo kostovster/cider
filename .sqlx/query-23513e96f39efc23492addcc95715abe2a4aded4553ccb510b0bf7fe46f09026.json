@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE seasons SET monitored = 0 WHERE id IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "23513e96f39efc23492addcc95715abe2a4aded4553ccb510b0bf7fe46f09026"
+}

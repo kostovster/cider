@@ -130,6 +130,11 @@ impl MovieCollaborators {
         &self.notifiers
     }
 
+    /// The lock each file's import takes its turn on.
+    pub const fn adoptions(&self) -> &AdoptionLock {
+        &self.adoptions
+    }
+
     fn import_pipeline(&self) -> ImportPipeline<'_> {
         ImportPipeline::new(
             &self.storage,
@@ -806,7 +811,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
     type SubScope = MovieSub;
 
     fn loop_kind(&self) -> &'static str {
-        "movie"
+        LOOP_KIND
     }
 
     fn tick_cap(&self) -> Option<NonZeroUsize> {
@@ -1204,7 +1209,8 @@ async fn imported_movie_tmdbs(
     tmdbs
 }
 
-const LOOP_KIND: &str = "movie";
+/// The movie loops' name, which an automatic grab of a movie claims it under.
+pub const LOOP_KIND: &str = "movie";
 
 #[async_trait]
 impl import_loop::ImportLeg for Arc<MovieCollaborators> {

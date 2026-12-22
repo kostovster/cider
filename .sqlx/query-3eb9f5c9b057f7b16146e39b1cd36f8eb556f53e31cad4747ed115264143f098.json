@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE requests SET added_series_id = (SELECT id FROM series WHERE id = ?2)\n                  WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3eb9f5c9b057f7b16146e39b1cd36f8eb556f53e31cad4747ed115264143f098"
+}

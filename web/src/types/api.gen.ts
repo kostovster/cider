@@ -2170,13 +2170,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * `DELETE /api/request/me/requests/{id}` — cancel a pending own request.
-         * @description `403` when the request belongs to another user (so a cross-user cancel is
-         *     impossible and a probe cannot mutate another user's row), `404` when absent,
-         *     `409` naming the current status when the request is not `Pending` (an
-         *     approved / declined / completed request cannot be cancelled this way). The
-         *     delete itself is guarded on status and owner, so an approval that lands
-         *     after the ownership check still wins.
+         * `DELETE /api/request/me/requests/{id}` — take an own request back.
+         * @description Until something it asks for has arrived: a title only this request added
+         *     leaves the library, of any other title what the approval switched on goes
+         *     off, and the downloads started for it leave their clients after the answer.
          */
         delete: operations["cancel_my_request"];
         options?: never;
@@ -13485,7 +13482,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Request cancelled */
+            /** @description Request taken back */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -13513,7 +13510,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Request is not pending */
+            /** @description Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed */
             409: {
                 headers: {
                     [name: string]: unknown;

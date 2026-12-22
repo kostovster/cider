@@ -194,7 +194,10 @@ pub use quality_profile::{
     QualityProfileUpdate,
 };
 pub use reconcile_settings::{ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate};
-pub use request::{ActiveRequest, DecideOutcome, NewRequest, RequestDecision, RequestRepo};
+pub use request::{
+    ActiveRequest, ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, RequestRepo,
+    TakeBack, TakenBack, TitleChange,
+};
 pub use root_folder::{
     NewRootFolder, RootFolderDeletion, RootFolderRepo, RootFolderStats, RootFolderUse,
 };
@@ -219,6 +222,7 @@ pub use sit_out::{
 pub use soulseek_expectation::SoulseekExpectationRepo;
 #[cfg(feature = "crypto")]
 pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, SubscriberUpdate};
+pub use title_delete::LeftDownload;
 pub use track::{
     AlbumFileCounts, AlbumFill, EditionRewrite, EditionTrack, FileAdoption, KeptTrack, NewTrack,
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,

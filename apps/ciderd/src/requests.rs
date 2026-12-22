@@ -13,10 +13,12 @@ use cider_api::request_routes::browse::ResolvedSeries;
 use cider_api::search_missing;
 use cider_api::series_routes::handlers::SERIES_DISABLED;
 use cider_api::{
-    AddSeries, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor as ApiSeasonMonitor,
-    SeriesLibrary, SeriesSource,
+    AddSeries, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor, SeriesLibrary,
+    SeriesSource,
 };
-use cider_core::{MediaType, RequestTarget, SeriesStatus, TargetSummary, TmdbId, TvdbId};
+use cider_core::{
+    MediaType, RequestTarget, SeasonPartial, SeriesStatus, TargetSummary, TmdbId, TvdbId,
+};
 use cider_events::{EventBus, LibraryPublisher};
 use cider_import::{AddMovie, ImportError};
 use cider_metadata::tmdb::TmdbProvider;
@@ -25,16 +27,22 @@ use cider_metadata::{
     SeriesMetadataProviderExt as _,
 };
 use cider_requests::{
-    AddedSeries, ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary,
-    RequestMetadata, RequestService, SeasonMonitor,
+    ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata,
+    RequestService, TitleHold,
 };
-use cider_storage::{Storage, StorageError, WebhooksSettings};
+use cider_storage::repo::ApprovedTitle;
+use cider_storage::{GrabClaim, Storage, StorageError, WebhooksSettings};
 use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
+use tokio::sync::MutexGuard;
 
-use crate::movies::MovieCollaborators;
-use crate::tv::TvCollaborators;
+use crate::movies::{self, MovieCollaborators};
+use crate::tv::{self, TvCollaborators};
+
+// A grab's push or a file's landing is over in seconds; longer, and the requester
+// is asked to try again.
+const TITLE_HOLD_WAIT: Duration = Duration::from_secs(10);
 
 const NO_MOVIE_ROOT_FOLDER: &str =
     "movie library has no root folder: add one in Settings → Library";
@@ -88,18 +96,17 @@ impl RequestCollaborators {
             .ok_or(LibraryError::Unconfigured(SERIES_DISABLED))
     }
 
-    // A movie that is there without a file and switched off would never be
-    // searched, so an approval switches it on.
-    async fn reuse_movie(&self, tmdb_id: TmdbId) -> Result<Option<i64>, StorageError> {
-        let movies = self.storage.movies();
-        let Some(tracked) = movies.tracked_by_tmdb_id(tmdb_id).await? else {
-            return Ok(None);
-        };
-        let id = tracked.movie.id;
-        if tracked.last_imported_at.is_none() && !tracked.movie.monitored {
-            movies.set_monitored(id, true).await?;
-        }
-        Ok(Some(id))
+    async fn held_movie(&self, tmdb_id: TmdbId) -> Result<Option<ApprovedTitle>, StorageError> {
+        self.storage
+            .movies()
+            .by_tmdb_id(tmdb_id)
+            .await
+            .map(|movie| {
+                movie.map(|movie| ApprovedTitle {
+                    id: movie.id,
+                    added: false,
+                })
+            })
     }
 
     async fn series_id(&self, tvdb_id: TvdbId) -> Result<Option<i64>, StorageError> {
@@ -108,6 +115,17 @@ impl RequestCollaborators {
             .by_tvdb_id(tvdb_id)
             .await
             .map(|series| series.map(|s| s.id))
+    }
+
+    async fn episode_ids(&self, tvdb_id: TvdbId) -> Result<Vec<i64>, StorageError> {
+        let Some(series_id) = self.series_id(tvdb_id).await? else {
+            return Ok(Vec::new());
+        };
+        self.storage
+            .episodes()
+            .by_series(series_id)
+            .await
+            .map(|episodes| episodes.into_iter().map(|episode| episode.id).collect())
     }
 
     async fn first_unlisted(
@@ -161,14 +179,14 @@ impl RequestMetadata for RequestCollaborators {
 
 #[async_trait]
 impl RequestLibrary for RequestCollaborators {
-    async fn add_movie(&self, tmdb_id: TmdbId) -> Result<i64, LibraryError> {
+    async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError> {
         // An already-present movie IS the goal state — adding it again is
         // idempotent-OK, not a failure (the race where a title is imported by
         // another path before the approve lands). The pre-check skips the
         // wasted metadata fetch + duplicate insert when it is already tracked,
         // and hands back the existing row id.
-        if let Some(id) = self.reuse_movie(tmdb_id).await? {
-            return Ok(id);
+        if let Some(held) = self.held_movie(tmdb_id).await? {
+            return Ok(held);
         }
         let movies = self.movies()?;
         let root_folder_id = self
@@ -187,16 +205,19 @@ impl RequestLibrary for RequestCollaborators {
             tmdb_id,
             root_folder_id,
             quality_profile_id,
-            monitored: true,
+            monitored: false,
         };
         // The pre-check has a TOCTOU window under concurrent approves; a
         // duplicate that slips through surfaces as a typed `AlreadyExists`,
         // which is still the goal state, so re-read the existing id rather than
         // hard-failing on what is already the goal state.
         match movies.add(&request, Timestamp::now()).await {
-            Ok(movie) => Ok(movie.id),
+            Ok(movie) => Ok(ApprovedTitle {
+                id: movie.id,
+                added: true,
+            }),
             Err(err) if is_already_exists(&err) => {
-                self.reuse_movie(tmdb_id)
+                self.held_movie(tmdb_id)
                     .await?
                     .ok_or_else(|| LibraryError::Failed {
                         reason: "movie reported already-exists but is absent on re-read".to_owned(),
@@ -209,49 +230,47 @@ impl RequestLibrary for RequestCollaborators {
     async fn add_series(
         &self,
         tvdb_id: TvdbId,
-        monitor: &SeasonMonitor,
-    ) -> Result<AddedSeries, LibraryError> {
-        // The series is added monitoring no season, then what the request asks
-        // for is turned on (no add-wizard policy names either set). An
-        // already-present series is reused, so its seasons are turned on too.
+        partial: Option<&SeasonPartial>,
+    ) -> Result<ApprovedTitle, LibraryError> {
         let held = self.storage.series().by_tvdb_id(tvdb_id).await?;
-        let id = match &held {
-            Some(series) => series.id,
+        let title = match &held {
+            Some(series) => ApprovedTitle {
+                id: series.id,
+                added: false,
+            },
             None => self.add_new_series(tvdb_id).await?,
         };
         let tv = self.tv()?;
-        let turned_on_new_seasons = match monitor {
-            SeasonMonitor::WholeSeries => {
+        match partial {
+            None => {
                 // The next sync brings a running series the seasons it lacks,
                 // monitored; none reads an ended one.
                 if held.is_some_and(|series| matches!(series.status, SeriesStatus::Ended)) {
-                    tv.refresh_series(id, Timestamp::now())
+                    tv.refresh_series(title.id, Timestamp::now())
                         .await
                         .map_err(add_failure)?;
                 }
-                self.storage.series().monitor_whole_series(id).await?
             }
-            SeasonMonitor::Only { season_numbers } => {
-                if self.first_unlisted(id, season_numbers).await?.is_some() {
-                    tv.refresh_series(id, Timestamp::now())
+            Some(SeasonPartial { season_numbers }) => {
+                if self
+                    .first_unlisted(title.id, season_numbers)
+                    .await?
+                    .is_some()
+                {
+                    tv.refresh_series(title.id, Timestamp::now())
                         .await
                         .map_err(add_failure)?;
-                    if let Some(number) = self.first_unlisted(id, season_numbers).await? {
+                    if let Some(number) = self.first_unlisted(title.id, season_numbers).await? {
                         return Err(LibraryError::SeasonNotListed { number });
                     }
                 }
-                for &number in season_numbers {
-                    tv.set_season_monitored(id, number, true)
-                        .await
-                        .map_err(add_failure)?;
-                }
-                false
             }
-        };
-        Ok(AddedSeries {
-            id,
-            turned_on_new_seasons,
-        })
+        }
+        Ok(title)
+    }
+
+    async fn hold(&self, target: RequestTarget) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+        self.hold_within(target, TITLE_HOLD_WAIT).await
     }
 
     fn start_search(&self, target: RequestTarget, id: i64) {
@@ -261,12 +280,57 @@ impl RequestLibrary for RequestCollaborators {
     }
 }
 
+// `_imports` is `None` while the leg that imports the title is not configured.
+struct LibraryHold<'library> {
+    _grabs: GrabClaim<'library>,
+    _imports: Option<MutexGuard<'library, ()>>,
+}
+
+impl TitleHold for LibraryHold<'_> {}
+
 struct ApprovalSearch {
     media: MediaType,
     search: BoxFuture<'static, Result<Option<SearchMissingSummary>, ImportError>>,
 }
 
 impl RequestCollaborators {
+    async fn hold_within(
+        &self,
+        target: RequestTarget,
+        wait: Duration,
+    ) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+        let (kind, items, adoptions) = match target {
+            RequestTarget::Movie { tmdb_id } => (
+                movies::LOOP_KIND,
+                self.held_movie(tmdb_id)
+                    .await?
+                    .map(|movie| movie.id)
+                    .into_iter()
+                    .collect(),
+                self.movies.as_deref().map(MovieCollaborators::adoptions),
+            ),
+            RequestTarget::Series { tvdb_id, .. } => (
+                tv::LOOP_KIND,
+                self.episode_ids(tvdb_id).await?,
+                self.tv.as_deref().map(TvCollaborators::adoptions),
+            ),
+        };
+        tokio::time::timeout(wait, async {
+            let grabs = self.storage.claim_when_no_grab_runs(kind, &items).await;
+            let imports = match adoptions {
+                Some(adoptions) => Some(adoptions.turn().await),
+                None => None,
+            };
+            LibraryHold {
+                _grabs: grabs,
+                _imports: imports,
+            }
+        })
+        .await
+        .map(|held| -> Box<dyn TitleHold + '_> { Box::new(held) })
+        .map_err(|_elapsed| LibraryError::TitleBusy)
+    }
+
     fn service<'service>(&'service self, events: &'service EventBus) -> RequestService<'service> {
         RequestService::new(
             &self.storage,
@@ -299,7 +363,7 @@ impl RequestCollaborators {
     }
 
     // A duplicate that races past the pre-check surfaces as a typed `AlreadyExists`; re-read the existing id rather than hard-failing on what is already the goal state.
-    async fn add_new_series(&self, tvdb_id: TvdbId) -> Result<i64, LibraryError> {
+    async fn add_new_series(&self, tvdb_id: TvdbId) -> Result<ApprovedTitle, LibraryError> {
         let tv = self.tv()?;
         let root_folder_id = self
             .storage
@@ -318,18 +382,20 @@ impl RequestCollaborators {
             root_folder_id,
             quality_profile_id,
             monitored: true,
-            season_monitor: ApiSeasonMonitor::None,
+            season_monitor: SeasonMonitor::None,
         };
         match tv.add(&add, Timestamp::now()).await {
-            Ok(series) => Ok(series.id),
-            Err(err) if is_already_exists(&err) => {
-                self.series_id(tvdb_id)
-                    .await?
-                    .ok_or_else(|| LibraryError::Failed {
-                        reason: "series reported already-exists but is absent on re-read"
-                            .to_owned(),
-                    })
-            }
+            Ok(series) => Ok(ApprovedTitle {
+                id: series.id,
+                added: true,
+            }),
+            Err(err) if is_already_exists(&err) => self
+                .series_id(tvdb_id)
+                .await?
+                .map(|id| ApprovedTitle { id, added: false })
+                .ok_or_else(|| LibraryError::Failed {
+                    reason: "series reported already-exists but is absent on re-read".to_owned(),
+                }),
             Err(err) => Err(add_failure(err)),
         }
     }
@@ -635,7 +701,9 @@ mod tests {
         TvdbId,
     };
     use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
-    use cider_requests::{Approver, ImportedTarget, RequestError, RequestLibrary, SeasonMonitor};
+    use cider_requests::{
+        Approver, ImportedTarget, LibraryError, RequestError, RequestLibrary, TitleHold,
+    };
     use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, storage};
     use cider_storage::{
@@ -645,6 +713,7 @@ mod tests {
     use jiff::{SignedDuration, Timestamp};
     use std::collections::{BTreeSet, HashMap};
     use std::sync::Arc;
+    use std::time::Duration;
     use tempfile::TempDir;
 
     const TVDB: u32 = 318_970;
@@ -719,7 +788,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_movie_switches_a_fileless_unmonitored_movie_on() {
+    async fn an_approval_switches_a_fileless_unmonitored_movie_on() {
         let (collaborators, storage, _dir) = storage_only_collaborators().await;
         seed_movie(&storage, tmdb(10378)).await;
         let movies = storage.movies();
@@ -730,47 +799,104 @@ mod tests {
             .expect("movie present")
             .id;
         movies.set_monitored(id, false).await.expect("unmonitor");
+        let request_id = pending_movie_request(&storage, tmdb(10378)).await;
 
-        assert_eq!(
-            id,
-            collaborators
-                .add_movie(tmdb(10378))
-                .await
-                .expect("the movie is in the library"),
-        );
-        let monitored = || async {
+        collaborators
+            .service(&collaborators.events)
+            .approve_request(request_id, Approver::Operator, Timestamp::now())
+            .await
+            .expect("the approval commits");
+
+        assert!(
             movies
                 .by_id(id)
                 .await
                 .expect("read movie")
                 .expect("movie present")
                 .movie
-                .monitored
-        };
-        assert!(monitored().await, "a movie with no file is searched again");
-
-        storage
-            .movie_files()
-            .insert(&test_util::movie_file(
-                id,
-                "/data/movies/Fight Club.mkv".to_owned(),
-                1_000,
-                QualityTier::WebDl1080p,
-                Timestamp::now(),
-            ))
-            .await
-            .expect("movie file");
-        movies.set_monitored(id, false).await.expect("unmonitor");
-        collaborators
-            .add_movie(tmdb(10378))
-            .await
-            .expect("the movie is in the library");
-        assert!(!monitored().await, "a movie that holds its file stays off");
+                .monitored,
+            "a movie with no file is searched again",
+        );
         storage.close().await;
     }
 
+    async fn pending_movie_request(storage: &Storage, tmdb_id: TmdbId) -> i64 {
+        let user = storage
+            .users()
+            .create("sam", "!seed", Role::User, 1)
+            .await
+            .expect("user");
+        storage
+            .requests()
+            .create(&NewRequest {
+                requester_id: user.id,
+                target: RequestTarget::Movie { tmdb_id },
+                target_title: "Fight Club".to_owned(),
+                target_year: Some(1999),
+                target_poster_url: None,
+                partial: None,
+                created_at: 1,
+            })
+            .await
+            .expect("request")
+            .id
+    }
+
     #[tokio::test]
-    async fn add_movie_adds_the_requested_movie_monitored() {
+    async fn a_hold_gives_up_on_a_busy_title_and_keeps_grabs_and_imports_off_a_quiet_one() {
+        let server = MockServer::start().await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let collaborators = wired_collaborators(&storage, &server);
+        seed_movie(&storage, tmdb(550)).await;
+        let movie_id = storage
+            .movies()
+            .by_tmdb_id(tmdb(550))
+            .await
+            .expect("read movie")
+            .expect("movie present")
+            .id;
+        let target = RequestTarget::Movie { tmdb_id: tmdb(550) };
+        let adoptions = collaborators
+            .movies
+            .as_ref()
+            .expect("the movie leg is wired")
+            .adoptions()
+            .clone();
+        let claim = || storage.claim_grab(crate::movies::LOOP_KIND, &[movie_id]);
+        let busy = |held: Result<Box<dyn TitleHold + '_>, LibraryError>| {
+            matches!(held, Err(LibraryError::TitleBusy))
+        };
+        let grab = claim();
+        let while_grabbing = busy(collaborators.hold_within(target, Duration::ZERO).await);
+        drop(grab);
+        let import = adoptions.turn().await;
+        let while_importing = busy(collaborators.hold_within(target, Duration::ZERO).await);
+        drop(import);
+
+        let held = collaborators.hold(target).await.expect("nothing is busy");
+        let kept_off = (claim().is_none(), adoptions_are_taken(&adoptions).await);
+        drop(held);
+
+        assert_eq!(
+            (true, true, (true, true), (true, false)),
+            (
+                while_grabbing,
+                while_importing,
+                kept_off,
+                (claim().is_some(), adoptions_are_taken(&adoptions).await),
+            ),
+        );
+        storage.close().await;
+    }
+
+    async fn adoptions_are_taken(adoptions: &cider_import::AdoptionLock) -> bool {
+        tokio::time::timeout(Duration::ZERO, adoptions.turn())
+            .await
+            .is_err()
+    }
+
+    #[tokio::test]
+    async fn add_movie_adds_the_requested_movie_unmonitored() {
         use cider_events::{BusConfig, EventBus};
         use std::sync::Arc;
 
@@ -819,10 +945,11 @@ mod tests {
             Arc::new(cider_events::NoopLibraryPublisher),
         );
 
-        let id = collaborators
+        let title = collaborators
             .add_movie(tmdb(550))
             .await
             .expect("the approved movie is added");
+        let id = title.id;
 
         let stored = storage
             .movies()
@@ -846,7 +973,7 @@ mod tests {
             genres: Vec::new(),
             poster_url: None,
             backdrop_url: None,
-            monitored: true,
+            monitored: false,
             root_folder_id: root.id,
             quality_profile_id: profile_id,
             in_cinemas_at: None,
@@ -856,8 +983,9 @@ mod tests {
             last_search_at: None,
         };
         assert_eq!(
-            expected, stored,
-            "a requested movie is stored monitored under the default placement",
+            (true, expected),
+            (title.added, stored),
+            "a requested movie is stored under the default placement, for its approval to monitor",
         );
         storage.close().await;
     }
@@ -872,7 +1000,7 @@ mod tests {
         let tvdb = cider_core::TvdbId::try_from(81189u32).expect("tvdb");
         seed_series(&storage, tvdb).await;
         collaborators
-            .add_series(tvdb, &SeasonMonitor::WholeSeries)
+            .add_series(tvdb, None)
             .await
             .expect("an already-present series is idempotent-OK, not a hard error");
         storage.close().await;
@@ -1487,7 +1615,7 @@ mod tests {
         seed_series(&storage, held).await;
         let movie = tmdb(603);
         let series = TvdbId::try_from(81189u32).expect("81189 is a valid TVDB id");
-        let season_one = SeasonMonitor::Only {
+        let season_one = SeasonPartial {
             season_numbers: BTreeSet::from([1]),
         };
         let refusals = [
@@ -1525,7 +1653,7 @@ mod tests {
                 "series add",
                 RequestError::from(
                     collaborators
-                        .add_series(series, &SeasonMonitor::WholeSeries)
+                        .add_series(series, None)
                         .await
                         .expect_err("a dark tv leg cannot add"),
                 ),
@@ -1535,7 +1663,7 @@ mod tests {
                 "season monitor on a held series",
                 RequestError::from(
                     collaborators
-                        .add_series(held, &season_one)
+                        .add_series(held, Some(&season_one))
                         .await
                         .expect_err("a dark tv leg cannot monitor a season"),
                 ),
@@ -1579,7 +1707,7 @@ mod tests {
                 "series",
                 RequestError::from(
                     collaborators
-                        .add_series(series, &SeasonMonitor::WholeSeries)
+                        .add_series(series, None)
                         .await
                         .expect_err("a closed store cannot be read"),
                 ),
@@ -1711,7 +1839,7 @@ mod tests {
                 "series add without a root folder",
                 RequestError::from(
                     collaborators
-                        .add_series(series, &SeasonMonitor::WholeSeries)
+                        .add_series(series, None)
                         .await
                         .expect_err("a series add needs a tv root folder"),
                 ),
@@ -1751,7 +1879,7 @@ mod tests {
                 "series add without a quality profile",
                 RequestError::from(
                     collaborators
-                        .add_series(series, &SeasonMonitor::WholeSeries)
+                        .add_series(series, None)
                         .await
                         .expect_err("a series add needs a tv quality profile"),
                 ),
@@ -1807,7 +1935,7 @@ mod tests {
         let collaborators = wired_collaborators(&storage, &server);
         fault::fail_inserts(&storage, "movies").await;
         fault::drop_table(&storage, "seasons").await;
-        let season_one = SeasonMonitor::Only {
+        let season_one = SeasonPartial {
             season_numbers: BTreeSet::from([1]),
         };
 
@@ -1825,7 +1953,7 @@ mod tests {
                 "season monitor",
                 RequestError::from(
                     collaborators
-                        .add_series(held, &season_one)
+                        .add_series(held, Some(&season_one))
                         .await
                         .expect_err("the season read fails"),
                 ),
@@ -2244,15 +2372,21 @@ mod tests {
         request_status(harness, request_id).await
     }
 
+    async fn approve_series(harness: &Harness, partial: Option<&[u16]>) -> Request {
+        let request_id = pending_series_request(harness, partial).await;
+        harness
+            .collaborators
+            .service(&harness.collaborators.events)
+            .approve_request(request_id, Approver::Operator, Timestamp::now())
+            .await
+            .expect("the approval commits")
+    }
+
     #[tokio::test]
     async fn approving_a_whole_series_request_monitors_every_regular_season() {
         let harness = harness(seasons_fake(four_seasons())).await;
 
-        harness
-            .collaborators
-            .add_series(tvdb(), &SeasonMonitor::WholeSeries)
-            .await
-            .expect("add");
+        approve_series(&harness, None).await;
 
         assert_eq!(
             (BTreeSet::from([1, 2, 3]), true),
@@ -2277,11 +2411,7 @@ mod tests {
         )
         .await;
 
-        harness
-            .collaborators
-            .add_series(tvdb(), &SeasonMonitor::WholeSeries)
-            .await
-            .expect("add");
+        approve_series(&harness, None).await;
 
         assert_eq!(
             (BTreeSet::from([1, 2, 3]), true),
@@ -2291,23 +2421,19 @@ mod tests {
         harness.storage.close().await;
     }
 
-    async fn asked_twice(harness: &Harness, monitor: &SeasonMonitor) -> [(bool, Option<bool>); 2] {
-        let mut answers = [(false, None); 2];
-        for answer in &mut answers {
-            let added = harness
-                .collaborators
-                .add_series(tvdb(), monitor)
-                .await
-                .expect("add");
-            let switch = harness
-                .storage
-                .series()
-                .monitors_new_seasons(added.id)
-                .await
-                .expect("the switch");
-            *answer = (added.turned_on_new_seasons, switch);
-        }
-        answers
+    async fn follows_new_seasons(harness: &Harness) -> Option<bool> {
+        let series_id = harness
+            .collaborators
+            .series_id(tvdb())
+            .await
+            .expect("series read")
+            .expect("series stored");
+        harness
+            .storage
+            .series()
+            .monitors_new_seasons(series_id)
+            .await
+            .expect("the switch")
     }
 
     #[tokio::test]
@@ -2318,10 +2444,15 @@ mod tests {
                 store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
             }
 
+            let approved = approve_series(&harness, None).await;
+
             assert_eq!(
-                [(true, Some(true)), (false, Some(true))],
-                asked_twice(&harness, &SeasonMonitor::WholeSeries).await,
-                "the first request turns it on and says so, held before: {held}",
+                (true, Some(true)),
+                (
+                    approved.turned_on_new_seasons,
+                    follows_new_seasons(&harness).await
+                ),
+                "the request turns it on and says so, held before: {held}",
             );
             harness.storage.close().await;
         }
@@ -2329,18 +2460,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_for_one_season_leaves_new_seasons_alone() {
-        let season_one = SeasonMonitor::Only {
-            season_numbers: BTreeSet::from([1]),
-        };
         for held in [false, true] {
             let harness = harness(seasons_fake(four_seasons())).await;
             if held {
                 store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
             }
 
+            let approved = approve_series(&harness, Some(&[1])).await;
+
             assert_eq!(
-                [(false, Some(false)); 2],
-                asked_twice(&harness, &season_one).await,
+                (false, Some(false)),
+                (
+                    approved.turned_on_new_seasons,
+                    follows_new_seasons(&harness).await
+                ),
                 "a later season was not asked for, held before: {held}",
             );
             assert_eq!(BTreeSet::from([1]), monitoring(&harness).await.0);
@@ -2373,19 +2506,16 @@ mod tests {
         let harness = harness(seasons_fake(four_seasons())).await;
         store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
 
-        let added = harness
-            .collaborators
-            .add_series(
-                tvdb(),
-                &SeasonMonitor::Only {
-                    season_numbers: BTreeSet::from([1, 3]),
-                },
-            )
-            .await
-            .expect("the approval's add");
+        approve_series(&harness, Some(&[1, 3])).await;
         let after_the_approval = stored_seasons(&harness).await;
         let tv = harness.collaborators.tv.clone().expect("tv");
-        cider_api::SeriesLibrary::refresh_series(&*tv, added.id, Timestamp::now())
+        let series_id = harness
+            .collaborators
+            .series_id(tvdb())
+            .await
+            .expect("series read")
+            .expect("series stored");
+        cider_api::SeriesLibrary::refresh_series(&*tv, series_id, Timestamp::now())
             .await
             .expect("the next sync");
 
@@ -2462,11 +2592,7 @@ mod tests {
             .await
             .expect("the series ended");
 
-        harness
-            .collaborators
-            .add_series(tvdb_id, &SeasonMonitor::WholeSeries)
-            .await
-            .expect("the approval's add");
+        approve_series(&harness, None).await;
 
         assert_eq!(
             vec![(0, false), (1, true), (2, true), (3, true)],

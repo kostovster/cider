@@ -22,7 +22,10 @@ use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
 use cider_requests::RequestService;
+use cider_search::{AdapterCache, SearchService};
+use cider_storage::repo::LeftDownload;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
@@ -147,13 +150,16 @@ pub struct RequestView {
 impl RequestView {
     async fn read(request: Request, reads: &ProgressReads<'_>) -> Self {
         let progress = reads.of(&request).await.map(PortalProgressView::from);
-        let action = match (request.status, &progress) {
-            (RequestStatus::Pending, _) => Some(RequestActionView::Cancel),
-            (_, Some(PortalProgressView::Gone)) => reads
+        let action = if matches!(progress, Some(PortalProgressView::Gone)) {
+            reads
                 .admits_again(&request)
                 .await
-                .then_some(RequestActionView::AskAgain),
-            _ => None,
+                .then_some(RequestActionView::AskAgain)
+        } else {
+            reads
+                .can_be_taken_back(&request)
+                .await
+                .then_some(RequestActionView::Cancel)
         };
         Self::new(request, progress, action)
     }
@@ -388,59 +394,65 @@ pub async fn my_requests(
     Ok(Json(views))
 }
 
-/// `DELETE /api/request/me/requests/{id}` — cancel a pending own request.
+/// `DELETE /api/request/me/requests/{id}` — take an own request back.
 ///
-/// `403` when the request belongs to another user (so a cross-user cancel is
-/// impossible and a probe cannot mutate another user's row), `404` when absent,
-/// `409` naming the current status when the request is not `Pending` (an
-/// approved / declined / completed request cannot be cancelled this way). The
-/// delete itself is guarded on status and owner, so an approval that lands
-/// after the ownership check still wins.
+/// Until something it asks for has arrived: a title only this request added
+/// leaves the library, of any other title what the approval switched on goes
+/// off, and the downloads started for it leave their clients after the answer.
 #[utoipa::path(
     delete,
     path = "/api/request/me/requests/{id}",
     tag = "request-portal",
     params(("id" = i64, Path, description = "Request id")),
     responses(
-        (status = 204, description = "Request cancelled"),
+        (status = 204, description = "Request taken back"),
         (status = 401, description = "No active request session"),
         (status = 403, description = "Not the caller's request, or CSRF check failed"),
         (status = 404, description = "No such request"),
-        (status = 409, description = "Request is not pending")
+        (status = 409, description = "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed")
     )
 )]
 pub async fn cancel_my_request(
     State(storage): State<cider_storage::Storage>,
+    State(clients): State<AdapterCache>,
+    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
-    let request = storage
-        .requests()
-        .by_id(id)
-        .await?
-        .ok_or(CiderError::NotFound)?;
-    if request.requester_id != session.user_id {
-        return Err(CiderError::Forbidden);
+    let ops = require_request_ops(ops.as_ref())?;
+    let downloads = ops::request_service(&storage, &event_bus, ops)
+        .take_back(id, session.user_id)
+        .await?;
+    if !downloads.is_empty() {
+        tokio::spawn(remove_downloads(storage, clients, downloads).in_current_span());
     }
-    // The status guard lives in the DELETE itself, so an approval that commits
-    // after the read above is not lost to the cancel.
-    if storage
-        .requests()
-        .delete_pending(id, session.user_id)
-        .await?
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_downloads(
+    storage: cider_storage::Storage,
+    clients: AdapterCache,
+    downloads: Vec<LeftDownload>,
+) {
+    let service = SearchService::new(&storage, clients);
+    for LeftDownload {
+        download_client,
+        external_id,
+    } in downloads
     {
-        return Ok(StatusCode::NO_CONTENT);
+        if let Err(err) = service
+            .remove_on_client(download_client, &external_id, true)
+            .await
+        {
+            tracing::warn!(
+                download_client,
+                external_id,
+                error = %err,
+                "a request taken back retired its open grab; the download stays on its client, remove it there by hand",
+            );
+        }
     }
-    let current = storage
-        .requests()
-        .by_id(id)
-        .await?
-        .filter(|current| current.requester_id == session.user_id)
-        .ok_or(CiderError::NotFound)?;
-    Err(CiderError::Conflict(format!(
-        "only a pending request can be cancelled; this one is {}",
-        current.status
-    )))
 }
 
 #[cfg(test)]

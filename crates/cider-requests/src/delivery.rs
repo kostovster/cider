@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cider_core::{SPECIALS_SEASON_NUMBER, SeasonDelivery, SeasonPartial};
+use cider_core::{SeasonDelivery, SeasonPartial};
 
 /// How far the seasons a series request asks for have arrived.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,7 +20,7 @@ impl SeriesRequestDelivery {
         let requested = || {
             seasons
                 .iter()
-                .filter(|&(&number, _season)| asks_for(partial, number))
+                .filter(|&(&number, _season)| cider_core::asks_for_season(partial, number))
                 .map(|(_number, &season)| season)
         };
         Self {
@@ -49,15 +49,6 @@ impl SeriesRequestDelivery {
     pub const fn complete_seasons(self) -> u32 {
         self.complete_seasons
     }
-}
-
-/// Whether a request for `partial`'s seasons, or for the whole series when
-/// `None`, asks for season `number`: a whole-series one never for the specials.
-#[must_use]
-pub fn asks_for(partial: Option<&SeasonPartial>, number: u16) -> bool {
-    partial.map_or(number != SPECIALS_SEASON_NUMBER, |partial| {
-        partial.season_numbers.contains(&number)
-    })
 }
 
 #[cfg(test)]

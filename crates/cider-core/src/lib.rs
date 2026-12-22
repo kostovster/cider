@@ -89,6 +89,7 @@ pub use protocol::ReleaseProtocol;
 pub use quality::{BetterCopy, HeldStays, QualityProfile, QualityTier};
 pub use request::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TargetSummary,
+    asks_for_season,
 };
 pub use resolution::Resolution;
 pub use role::Role;
