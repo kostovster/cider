@@ -820,31 +820,53 @@ describe("the download-client pane's Test", () => {
     expect(screen.getByText("Unsaved: downloading.download-clients")).toBeInTheDocument();
   });
 
+  it.each([
+    ["password", CLIENT, "password", "Password"],
+    ["API key", SABNZBD_CLIENT, "API key", "API key"],
+  ])("asks for the %s again as soon as the address changes", async (_case, value, word, label) => {
+    const user = userEvent.setup();
+    const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
+    renderWithProviders(<Harness value={value} />);
+    const url = within(editor()).getByLabelText("Address");
+    const said = () =>
+      within(editor()).queryByText(`A new address needs the ${word} again.`) !== null;
+    expect(said()).toBe(false);
+
+    await user.type(url, "/");
+
+    expect(said()).toBe(true);
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    expect(await within(editor()).findByText("Required")).toBeInTheDocument();
+    expect(within(editor()).getByLabelText(label)).toHaveFocus();
+    expect(probed.body).toBeNull();
+
+    await user.type(url, "{Backspace}");
+
+    expect(said()).toBe(false);
+    await user.click(within(editor()).getByRole("button", { name: `Replace ${label}` }));
+    expect(within(editor()).queryByText("Required")).toBeNull();
+    expect(
+      within(editor()).getByPlaceholderText("Leave blank to keep current"),
+    ).toBeInTheDocument();
+  });
+
   it("probes a stored client with the unsaved edits and shows a refusal inline", async () => {
     const user = userEvent.setup();
-    const probed = captureProbe(() =>
-      apiError(400, "bad_request", "supply the download-client password when changing the URL"),
-    );
+    const probed = captureProbe(() => apiError(400, "bad_request", "unknown path mapping"));
     renderWithProviders(<Harness value={CLIENT} />);
 
-    const url = within(editor()).getByLabelText("Address");
-    await user.clear(url);
-    await user.type(url, "http://seedbox.example:8080");
+    await user.type(within(editor()).getByLabelText("Name"), " 2");
     await user.click(within(editor()).getByRole("button", { name: "Test" }));
 
-    expect(
-      await within(editor()).findByText(
-        "supply the download-client password when changing the URL",
-      ),
-    ).toBeInTheDocument();
+    expect(await within(editor()).findByText("unknown path mapping")).toBeInTheDocument();
     // The stored password is not re-sent: an untouched secret field is omitted,
     // exactly as a save would omit it.
     expect(probed.body).toEqual({
       mode: "existing",
       id: 1,
       changes: {
-        name: "qbit",
-        url: "http://seedbox.example:8080",
+        name: "qbit 2",
+        url: "http://192.168.1.20:8080",
         username: "admin",
         downloads_dir: null,
         path_mappings: [],

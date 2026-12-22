@@ -8,7 +8,10 @@ import {
   INDEXER_KINDS,
   indexerKind,
   indexerKindValues,
+  leavesStoredAddress,
   MEDIA_CATEGORIES,
+  secretAgain,
+  type IndexerFormValues,
 } from "@/components/blocks/connection-editor-schema";
 import {
   ConnectionEditorDialog,
@@ -42,6 +45,13 @@ import {
 } from "@/components/ui/select";
 
 const SLSKD_FORM = DOWNLOAD_CLIENT_FORMS.soulseek;
+
+const SECRET_WORDS: Readonly<Record<Exclude<IndexerFormValues["authKind"], "none">, string>> = {
+  api_key: "API key",
+  session_cookie: "cookie",
+  captcha_gated_cookie: "cookie",
+  form_login: "password",
+};
 
 // Newznab groups a thousand-block under its `N000` parent (2000 Movies, …).
 const NEWZNAB_GROUP_SIZE = 1000;
@@ -128,7 +138,12 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
   const asksSlskd = isSoulseek && stored === undefined;
   const isPublicSite = indexerKind(kind)?.isPublicSite ?? false;
   const asksWhere = stored !== undefined || !isPublicSite;
-  const hasSecret = stored !== undefined && stored.has_secret && authKind === currentAuthKind;
+  const storesSecret = stored !== undefined && stored.has_secret && authKind === currentAuthKind;
+  const moved = leavesStoredAddress({
+    url: form.watch("url"),
+    stored_url: form.watch("stored_url"),
+  });
+  const hasSecret = storesSecret && !moved;
 
   const handleKindChange = (next: string) => {
     const values = indexerKindValues(form.getValues(), next);
@@ -188,6 +203,11 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
             label="Address"
             placeholder={isSoulseek ? SLSKD_FORM.urlPlaceholder : "https://"}
             className="font-mono"
+            description={
+              storesSecret && moved && authKind !== "none"
+                ? secretAgain(SECRET_WORDS[authKind])
+                : undefined
+            }
           />
         </>
       ) : null}

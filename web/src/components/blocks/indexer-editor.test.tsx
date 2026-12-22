@@ -713,7 +713,7 @@ describe("slskd in the indexer pane", () => {
       http.post("/api/indexers/test", () =>
         HttpResponse.json({
           status: "unhealthy",
-          detail: "As a download client: the downloads directory cannot be read",
+          detail: "As a download client: cider can't find the folder /gone.",
         }),
       ),
     );
@@ -795,6 +795,33 @@ describe("the indexer pane's Test", () => {
         priority: 1,
         categories: ["2040"],
       },
+    });
+  });
+
+  it.each([
+    ["api_key", "API key", "API key", { kind: "api_key", key: "typed" }],
+    ["session_cookie", "cookie", "Session cookie", { kind: "session_cookie", cookie: "typed" }],
+    ["form_login", "password", "Password", { kind: "form_login", password: "typed" }],
+  ])("asks for a stored %s's secret again at a new address", async (auth, word, label, sent) => {
+    const user = userEvent.setup();
+    const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));
+    await renderOpen(user, { ...INDEXER, auth_kind: auth, has_secret: true });
+    const note = `A new address needs the ${word} again.`;
+    expect(within(editor()).queryByText(note)).toBeNull();
+
+    await user.type(within(editor()).getByLabelText("Address"), "/api");
+
+    expect(within(editor()).getByText(note)).toBeInTheDocument();
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+    expect(await within(editor()).findByText("Required")).toBeInTheDocument();
+    expect(probed.body).toBeNull();
+
+    await user.type(within(editor()).getByLabelText(label), "typed");
+    await user.click(within(editor()).getByRole("button", { name: "Test" }));
+
+    expect(await within(editor()).findByText("Answered")).toBeInTheDocument();
+    expect(probed.body).toMatchObject({
+      changes: { url: "https://nzb.example/api", auth: sent },
     });
   });
 

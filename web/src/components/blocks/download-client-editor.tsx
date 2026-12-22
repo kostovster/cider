@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import {
   DOWNLOAD_CLIENT_FORMS,
   DOWNLOAD_CLIENT_KIND_VALUES,
+  leavesStoredAddress,
+  secretAgain,
   toDownloadClientKind,
   type DownloadClientKind,
   type DownloadClientAuthKind,
@@ -155,7 +157,11 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
   const storedAuthKind = form.watch("stored_auth_kind");
   const kindForm = DOWNLOAD_CLIENT_FORMS[kind];
   const asksSlskd = kind === "soulseek" && stored === undefined;
-  const hasSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
+  const storesSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
+  const moved = leavesStoredAddress({
+    url: form.watch("url"),
+    stored_url: form.watch("stored_url"),
+  });
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -213,6 +219,11 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
         label="Address"
         placeholder={kindForm.urlPlaceholder}
         className="font-mono"
+        description={
+          storesSecret && moved
+            ? secretAgain(authKind === "api_key" ? "API key" : "password")
+            : undefined
+        }
       />
       {kindForm.auth.length > 1 ? (
         <FormField
@@ -258,7 +269,7 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
               fieldRef={field.ref}
               name="password"
               label={authKind === "api_key" ? "API key" : "Password"}
-              hasSecret={hasSecret}
+              hasSecret={storesSecret && !moved}
               value={field.value}
               onChange={field.onChange}
               error={fieldState.error?.message}

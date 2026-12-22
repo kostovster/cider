@@ -42,7 +42,7 @@ export function PaneSecret({
   fieldRef: Ref<HTMLInputElement>;
 }) {
   const [replacing, setReplacing] = useState(false);
-  if (hasSecret && !replacing && value === "" && error === undefined) {
+  if (hasSecret && !replacing && value === "") {
     return (
       <div className="flex flex-col gap-1.5">
         <span className="text-body font-medium">{label}</span>
@@ -71,7 +71,8 @@ export function PaneSecret({
         value={value}
         onChange={onChange}
       />
-      {error ? <p className="text-small text-destructive">{error}</p> : null}
+      {/* A stored secret is never missing: such an error is left from an address since typed back. */}
+      {error && !hasSecret ? <p className="text-small text-destructive">{error}</p> : null}
     </div>
   );
 }
