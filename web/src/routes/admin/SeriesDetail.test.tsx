@@ -1153,21 +1153,24 @@ describe("Series page Watch in Plex", () => {
     },
     { layout: "desktop", missing: 0, row: ["Watch in Plex", "Find releases", "More actions"] },
     { layout: "phone", missing: 3, row: ["Search missing", "Watch in Plex", "More actions"] },
-    { layout: "phone", missing: 0, row: ["Watch in Plex", "Find releases", "More actions"] },
-  ])("stands before Find releases, $layout, $missing missing", async (page) => {
-    if (page.layout === "desktop") {
-      stubDesktop();
-    }
-    const { series } = MOBLAND.detail;
-    serveSeries({
-      detail: { ...MOBLAND.detail, series: { ...series, missing_episodes: page.missing } },
-    });
-    servePlexLink("/api/series/1", PLEX_LISTING);
-    renderAtRoute();
+    { layout: "phone", missing: 0, row: ["Find releases", "Watch in Plex", "More actions"] },
+  ])(
+    "stands before Find releases from lg and beside the menu below it, $layout, $missing missing",
+    async (page) => {
+      if (page.layout === "desktop") {
+        stubDesktop();
+      }
+      const { series } = MOBLAND.detail;
+      serveSeries({
+        detail: { ...MOBLAND.detail, series: { ...series, missing_episodes: page.missing } },
+      });
+      servePlexLink("/api/series/1", PLEX_LISTING);
+      renderAtRoute();
 
-    await screen.findByRole("link", { name: "Watch in Plex" });
-    expect(headerActions()).toEqual(page.row);
-  });
+      await screen.findByRole("link", { name: "Watch in Plex" });
+      expect(headerActions()).toEqual(page.row);
+    },
+  );
 
   it("asks Plex nothing for a series with no episode on disk", async () => {
     const plex = servePlexLink("/api/series/1", PLEX_LISTING);

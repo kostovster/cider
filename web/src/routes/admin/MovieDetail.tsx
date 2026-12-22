@@ -41,7 +41,6 @@ import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
-  FindReleasesButton,
   HEADER_ICON,
   PHONE_HEADER_ICON,
   PrimaryAction,
@@ -49,7 +48,7 @@ import {
 } from "@/components/blocks/detail-header";
 import { HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
 import { MovieEditDialog } from "@/components/blocks/movie-edit-dialog";
-import { PlexHeaderButton } from "@/components/blocks/plex-button";
+import { PlexAndReleases } from "@/components/blocks/plex-button";
 import { QueryBand, type BandQuery } from "@/components/blocks/query-band";
 import { ReleasePickerDialog } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -377,8 +376,13 @@ function MovieActionRow({ actions, phone }: { actions: MovieActions; phone: bool
           onAct={() => search.mutate()}
         />
       ) : null}
-      <PlexHeaderButton phone={phone} kind="movie" listing={plexListing} />
-      <FindReleasesButton phone={phone} leads={!searchable} onFind={handleFindReleases} />
+      <PlexAndReleases
+        phone={phone}
+        kind="movie"
+        listing={plexListing}
+        leads={!searchable}
+        onFind={handleFindReleases}
+      />
       <MovieMenu actions={actions} phone={phone} />
     </>
   );

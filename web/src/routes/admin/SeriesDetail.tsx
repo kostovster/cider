@@ -49,7 +49,6 @@ import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
-  FindReleasesButton,
   HEADER_ICON,
   PHONE_HEADER_ICON,
   PrimaryAction,
@@ -57,7 +56,7 @@ import {
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { HISTORY_SHOWN, HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
-import { PlexHeaderButton } from "@/components/blocks/plex-button";
+import { PlexAndReleases } from "@/components/blocks/plex-button";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { SeriesAliasesDialog } from "@/components/blocks/series-aliases-dialog";
@@ -600,8 +599,13 @@ function SeriesActionRow({
           onAct={() => search.mutate()}
         />
       ) : null}
-      <PlexHeaderButton phone={phone} kind="series" listing={plexListing} />
-      <FindReleasesButton phone={phone} leads={!missing} onFind={handleFind} />
+      <PlexAndReleases
+        phone={phone}
+        kind="series"
+        listing={plexListing}
+        leads={!missing}
+        onFind={handleFind}
+      />
       <SeriesMenu
         className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
         actions={actions}
