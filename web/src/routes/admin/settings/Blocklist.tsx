@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronLeft, Search, ShieldCheck } from "lucide-react";
+import { Search, ShieldCheck } from "lucide-react";
 
 import { api } from "@/lib/api";
 import type { BlocklistEntryView } from "@/lib/api";
@@ -14,6 +14,7 @@ import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList, type Lens } from "@/hooks/useLibraryList";
 import { LensChips } from "@/components/blocks/lens-chips";
 import { QueryBand } from "@/components/blocks/query-band";
+import { BackLink } from "@/components/primitives/back-link";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { EmptyState } from "@/components/primitives/empty-state";
@@ -285,13 +286,9 @@ function BlocklistHeader({ layout }: { layout: Layout }) {
   }
   return (
     <header className="mb-2 flex flex-col">
-      <Link
-        to={BACK.to}
-        className="inline-flex h-5 w-fit items-center gap-1 rounded-sm text-small text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <ChevronLeft aria-hidden className="size-4" />
-        {BACK.label}
-      </Link>
+      <div className="flex">
+        <BackLink {...BACK} />
+      </div>
       <Heading level={2} className="mt-3">
         Blocklist
       </Heading>

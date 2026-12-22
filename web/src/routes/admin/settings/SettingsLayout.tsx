@@ -6,6 +6,7 @@ import { SettingsNav } from "@/components/blocks/settings-nav";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { Heading } from "@/components/primitives/heading";
 import { PageHeader } from "@/components/primitives/page-header";
+import { PageTitle } from "@/components/primitives/page-title";
 import { useUnsavedChanges } from "@/components/primitives/unsaved-changes";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useHome } from "@/hooks/useHome";
@@ -105,7 +106,13 @@ export function SettingsLayout() {
   // width crossing `lg` swaps only the chrome and never remounts the open section.
   return (
     <ContentContainer className={cn("flex flex-col", phone ? "gap-4" : "gap-6")}>
-      {phone ? <PhoneHeader place={place} slot={setSlot} /> : <Heading level={1}>Settings</Heading>}
+      {phone ? (
+        <PhoneHeader place={place} slot={setSlot} />
+      ) : (
+        <PageTitle {...(place.kind === "section" ? { tab: place.section.label } : {})}>
+          Settings
+        </PageTitle>
+      )}
       <div
         className={phone ? "contents" : "grid grid-cols-[200px_minmax(0,1fr)] items-start gap-8"}
       >
