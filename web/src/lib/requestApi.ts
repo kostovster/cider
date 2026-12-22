@@ -17,6 +17,8 @@ type ChangePasswordRequest = Schemas["ChangePasswordRequest"];
 
 const UNAUTHENTICATED = 401;
 const NO_CONTENT = 204;
+const SERVICE_UNAVAILABLE = 503;
+const UNAVAILABLE_CODE = "unavailable";
 
 /** Thrown on a 401 so the UI can route the guest back to the login screen. */
 export class RequestAuthError extends Error {
@@ -37,6 +39,15 @@ export class RequestApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+/** Whether `error` says the owner has not set up what the portal's titles come from. */
+export function isPortalOff(error: unknown): boolean {
+  return (
+    error instanceof RequestApiError &&
+    error.status === SERVICE_UNAVAILABLE &&
+    error.code === UNAVAILABLE_CODE
+  );
 }
 
 function buildUrl(path: string, query?: Record<string, string | undefined>): string {

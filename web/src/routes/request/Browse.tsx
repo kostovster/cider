@@ -6,12 +6,13 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useBrowseMovies, useBrowseSeries } from "@/hooks/useRequestPortal";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { inTurn } from "@/lib/names";
-import type { MovieCardView, SeriesCardView } from "@/lib/requestApi";
+import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
 import { Heading } from "@/components/primitives/heading";
 import { Segment } from "@/components/primitives/segment";
 import { ErrorState } from "@/components/primitives/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PortalOff } from "@/components/request/PortalOff";
 import { PosterFrame } from "@/components/request/PosterFrame";
 import type { PortalKind } from "@/lib/portalKind";
 
@@ -218,6 +219,16 @@ export function Browse() {
   const movies = useBrowseMovies(term, kind !== "series");
   const series = useBrowseSeries(term, kind !== "movies");
 
+  if (isPortalOff(movies.error) || isPortalOff(series.error)) {
+    return (
+      <div className="mx-auto w-full max-w-3xl">
+        <Heading level={1} className="sr-only">
+          Browse
+        </Heading>
+        <PortalOff />
+      </div>
+    );
+  }
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-286">
       <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">

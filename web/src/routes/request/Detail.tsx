@@ -10,6 +10,7 @@ import {
   useSeriesDetail,
 } from "@/hooks/useRequestPortal";
 import {
+  isPortalOff,
   RequestApiError,
   type MovieBrowseDetailView,
   type SeriesBrowseDetailView,
@@ -28,6 +29,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/primitives/error-state";
 import { StatusChip } from "@/components/primitives/status-chip";
+import { PortalOff } from "@/components/request/PortalOff";
 import { DownloadBar, Poster } from "@/components/request/PosterFrame";
 import { KIND_LABEL, type PortalKind } from "@/lib/portalKind";
 import { SPECIALS, seasonName } from "@/lib/seasons";
@@ -80,16 +82,21 @@ function DetailSkeleton() {
   );
 }
 
-function DetailError({ retry }: { retry: () => void }) {
+function DetailError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <div className="mx-auto w-full max-w-3xl">
       <BackLink />
-      <ErrorState
-        className="mt-4"
-        title="Could not load this title"
-        message="The title service did not answer. Try again in a moment."
-        onRetry={retry}
-      />
+      <div className="mt-4">
+        {isPortalOff(error) ? (
+          <PortalOff />
+        ) : (
+          <ErrorState
+            title="Could not load this title"
+            message="The title service did not answer. Try again in a moment."
+            onRetry={retry}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -289,7 +296,7 @@ export function MovieDetail() {
     return <DetailSkeleton />;
   }
   if (detail.error || detail.data === undefined) {
-    return <DetailError retry={() => void detail.refetch()} />;
+    return <DetailError error={detail.error} retry={() => void detail.refetch()} />;
   }
   return <MoviePage movie={detail.data} />;
 }
@@ -592,7 +599,7 @@ export function SeriesDetail() {
     return <DetailSkeleton />;
   }
   if (detail.error || detail.data === undefined) {
-    return <DetailError retry={() => void detail.refetch()} />;
+    return <DetailError error={detail.error} retry={() => void detail.refetch()} />;
   }
   return <SeriesPage series={detail.data} />;
 }

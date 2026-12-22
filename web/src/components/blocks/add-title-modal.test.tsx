@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { Toaster } from "sonner";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import type {
@@ -240,11 +241,12 @@ function ControlledModal({
   opening,
   detailPath,
 }: Pick<AddTitleModalProps, "opening"> & { detailPath: string }) {
+  const [open, setOpen] = useState(true);
   return (
     <Routes>
       <Route
         path="/admin/*"
-        element={<AddTitleModal opening={opening} open onOpenChange={() => {}} />}
+        element={<AddTitleModal opening={opening} open={open} onOpenChange={setOpen} />}
       />
       <Route path={detailPath} element={<div>Detail page</div>} />
     </Routes>
@@ -933,6 +935,38 @@ describe("AddTitleModal", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Radiohead")).toBeInTheDocument();
   });
+
+  it.each([
+    ["movie", "TMDB search", "/api/movies/lookup", "Movies need a TMDB key", "Add TMDB key"],
+    ["series", "TMDB search", "/api/series/lookup", "Series need a TMDB key", "Add TMDB key"],
+    [
+      "artist",
+      "MusicBrainz search",
+      "/api/artists/lookup",
+      "Music needs a contact email",
+      "Add MusicBrainz email",
+    ],
+  ] as const)(
+    "says what a library that is off needs in place of the %s results, and its link closes the dialog",
+    async (kind, field, route, title, action) => {
+      const user = userEvent.setup();
+      stubConfig();
+      const off = () => apiError(503, "unavailable", "library disabled");
+      server.use(http.get(route, off), http.get("/api/albums/lookup", off));
+
+      renderModal(kind);
+      await user.type(screen.getByLabelText(field), "alien");
+      await user.click(screen.getByRole("button", { name: "Search" }));
+
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      expect(screen.queryByText("library disabled")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      const link = screen.getByRole("link", { name: action });
+      expect(link).toHaveAttribute("href", "/admin/settings/plex#metadata");
+      await user.click(link);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    },
+  );
 
   it("blends artist and album candidates into one labelled list", async () => {
     const user = userEvent.setup();

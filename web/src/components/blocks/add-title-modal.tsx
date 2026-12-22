@@ -7,7 +7,7 @@ import { z } from "zod";
 import { ArrowLeft, ChevronRight, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
-import { api, ApiError, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage, isLibraryOff } from "@/lib/api";
 import type {
   AddArtistRequest,
   AddMovieRequest,
@@ -29,6 +29,7 @@ import { titlePath } from "@/lib/titlePath";
 import { cn, unreachable } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout, type Layout } from "@/hooks/useLayout";
+import { LibraryOff } from "@/components/blocks/library-off";
 import { RowThumb } from "@/components/blocks/list-row";
 import { Artwork, type Thumb } from "@/components/primitives/artwork";
 import { kindThumb } from "@/components/primitives/kind-thumb";
@@ -377,6 +378,11 @@ export function AddTitleModal({ opening, open, onOpenChange }: AddTitleModalProp
         draft={draft}
         onDraftChange={setDraft}
         onSubmit={handleSubmit}
+        off={
+          isLibraryOff(catalog.error) ? (
+            <LibraryOff media={mediaType} onLeave={() => onOpenChange(false)} />
+          ) : null
+        }
         hasQuery={query.length > 0}
         loading={catalog.loading}
         error={catalog.error}
@@ -441,6 +447,7 @@ function SearchStep({
   draft,
   onDraftChange,
   onSubmit,
+  off,
   hasQuery,
   loading,
   error,
@@ -450,6 +457,8 @@ function SearchStep({
   onSelect,
 }: {
   copy: KindCopy;
+  /** Shown in place of the results while the library is off. */
+  off: React.ReactNode;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: (event: React.SubmitEvent<HTMLFormElement>) => void;
@@ -484,15 +493,17 @@ function SearchStep({
       ) : null}
 
       <div className="max-h-[46vh] overflow-y-auto">
-        <SearchResults
-          copy={copy}
-          hasQuery={hasQuery}
-          loading={loading}
-          error={error}
-          picks={picks}
-          onRetry={onRetry}
-          onSelect={onSelect}
-        />
+        {off ?? (
+          <SearchResults
+            copy={copy}
+            hasQuery={hasQuery}
+            loading={loading}
+            error={error}
+            picks={picks}
+            onRetry={onRetry}
+            onSelect={onSelect}
+          />
+        )}
       </div>
     </div>
   );
