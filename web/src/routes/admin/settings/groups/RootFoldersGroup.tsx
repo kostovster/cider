@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useParams } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Ellipsis, Plus, Trash2 } from "lucide-react";
 
@@ -20,10 +20,10 @@ import {
   formatUnixDayMonth,
 } from "@/lib/format";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
 import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
+import { useRootFoldersChanged } from "@/hooks/useRootFoldersChanged";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
@@ -141,23 +141,18 @@ function checkedText(at: number): string {
 }
 
 function useAcceptCopies() {
-  const queryClient = useQueryClient();
+  const rootFoldersChanged = useRootFoldersChanged();
   return useMutation({
     mutationFn: (folder: RootFolderView) => api.acceptRootFolderCopies(folder.id),
     onSuccess: (_, folder) => {
       toast.success(`Copies accepted for ${folder.path}`);
     },
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.rootFolders() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.home() }),
-      ]);
-    },
+    onSettled: rootFoldersChanged,
   });
 }
 
 function useDeleteRootFolder() {
-  const queryClient = useQueryClient();
+  const rootFoldersChanged = useRootFoldersChanged();
   const { confirm, dialog } = useConfirmDialog();
   // False after a cancel, or a Close on a refused delete.
   const remove = async (
@@ -181,7 +176,7 @@ function useDeleteRootFolder() {
       return false;
     } finally {
       // A refused delete may still mean the list moved on, so refresh however it ends.
-      await queryClient.invalidateQueries({ queryKey: queryKeys.rootFolders() });
+      await rootFoldersChanged();
     }
   };
   return { remove, dialog };
@@ -352,7 +347,6 @@ function DesktopRoots({
 /** Settings › Library's root folders: each with how imports land in it, and Add root folder. */
 export function RootFoldersGroup() {
   const layout = useLayout();
-  const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const list = useQuery(queries.rootFolders());
@@ -403,12 +397,7 @@ export function RootFoldersGroup() {
           )
         }
       </QueryBand>
-      <AddRootFolderDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        // invalidateQueries never rejects; a failed refetch lands in list.error.
-        onAdded={() => void queryClient.invalidateQueries({ queryKey: queryKeys.rootFolders() })}
-      />
+      <AddRootFolderDialog open={addOpen} onOpenChange={setAddOpen} />
     </SettingsGroup>
   );
 }
@@ -582,9 +571,10 @@ export function AddRootFolderDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onAdded: () => void;
+  onAdded?: () => void;
   guardId?: GuardId;
 }) {
+  const rootFoldersChanged = useRootFoldersChanged();
   const [mediaType, setMediaType] = useState(DEFAULT_MEDIA_TYPE);
   const [path, setPath] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
@@ -611,7 +601,8 @@ export function AddRootFolderDialog({
     mutationFn: (body: CreateRootFolderRequest) => api.createRootFolder(body),
     onSuccess: () => {
       toast.success("Root folder added");
-      onAdded();
+      void rootFoldersChanged();
+      onAdded?.();
       close();
     },
   });
@@ -633,9 +624,6 @@ export function AddRootFolderDialog({
       {/* An add in flight holds the dialog open: a discard would not stop the request. */}
       <Dialog
         open={open}
-            <DialogDescription className="sr-only">
-              Choose what the folder holds and where it is on the server.
-            </DialogDescription>
         onOpenChange={(next) => {
           if (!create.isPending) {
             guard.onOpenChange(next);
@@ -645,6 +633,9 @@ export function AddRootFolderDialog({
         <DialogContent {...(create.isPending ? {} : guard.contentProps)}>
           <DialogHeader>
             <DialogTitle>Add root folder</DialogTitle>
+            <DialogDescription className="sr-only">
+              Choose what the folder holds and where it is on the server.
+            </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">

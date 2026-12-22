@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
 import { Toaster } from "sonner";
@@ -9,9 +9,11 @@ import type { RootFolderView } from "@/lib/api";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { EMPTY_ROOT_FOLDER, apiError } from "@/test/fixtures";
-import { makeLibraryRoots } from "@/test/library";
+import { makeLibraryMockup, makeLibraryRoots } from "@/test/library";
 import { stubDesktop } from "@/test/music";
 import { Where } from "@/test/where";
+import { useHome } from "@/hooks/useHome";
+import { useScanStatus } from "@/hooks/useLibraryScan";
 import { RootFolderPage, RootFoldersGroup } from "@/routes/admin/settings/groups/RootFoldersGroup";
 
 const MOVIE_ROOT: RootFolderView = {
@@ -237,6 +239,61 @@ describe("RootFoldersGroup from lg", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Add root folder" })).toHaveFocus(),
     );
+  });
+
+  it.each([
+    [
+      "deleted",
+      async (user: UserEvent) => {
+        await user.click(
+          await screen.findByRole("button", { name: "Actions for /mnt/media/movies" }),
+        );
+        await user.click(await screen.findByRole("menuitem", { name: "Delete root folder" }));
+        await user.click(await screen.findByRole("button", { name: "Delete" }));
+      },
+    ],
+    [
+      "added",
+      async (user: UserEvent) => {
+        await user.click(await screen.findByRole("button", { name: "Add root folder" }));
+        const dialog = await screen.findByRole("dialog", { name: "Add root folder" });
+        await user.type(within(dialog).getByLabelText("Path"), "/srv/tv");
+        await user.click(within(dialog).getByRole("button", { name: "Add" }));
+      },
+    ],
+  ])("reads Home and the last scan again once a root is %s", async (_change, change) => {
+    const user = userEvent.setup();
+    const reads = { home: 0, scan: 0 };
+    serveRoots([MOVIE_ROOT]);
+    serveFolders();
+    server.use(
+      http.get("/api/home", () => {
+        reads.home += 1;
+        return HttpResponse.json(makeLibraryMockup(NOW).home);
+      }),
+      http.get("/api/library/scan", () => {
+        reads.scan += 1;
+        return HttpResponse.json(makeLibraryMockup(NOW).scan);
+      }),
+      http.delete("/api/root-folders/1", () => new HttpResponse(null, { status: 204 })),
+      http.post("/api/root-folders", () => HttpResponse.json(MOVIE_ROOT)),
+    );
+    function Readers() {
+      useHome();
+      useScanStatus();
+      return null;
+    }
+    renderWithProviders(
+      <>
+        <Readers />
+        <RootFoldersGroup />
+      </>,
+    );
+    await waitFor(() => expect(reads).toEqual({ home: 1, scan: 1 }));
+
+    await change(user);
+
+    await waitFor(() => expect(reads).toEqual({ home: 2, scan: 2 }));
   });
 
   it("keeps an in-use refusal that arrives anyway inside the delete confirm", async () => {
@@ -478,7 +535,13 @@ describe("AddRootFolderDialog", () => {
     renderWithProviders(<RootFoldersGroup />);
     await user.click(await screen.findByRole("button", { name: "Add root folder" }));
     const addDialog = await screen.findByRole("dialog");
+    expect(addDialog).toHaveAccessibleDescription(
+      "Choose what the folder holds and where it is on the server.",
+    );
     await user.click(await within(addDialog).findByRole("button", { name: "Browse" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Choose a folder" }),
+    ).toHaveAccessibleDescription("Open a folder on the server, then use it.");
 
     await user.click(await screen.findByRole("button", { name: "mnt" }));
     await user.click(await screen.findByRole("button", { name: "Use this folder" }));
@@ -535,13 +598,7 @@ describe("AddRootFolderDialog", () => {
 
   // Opens the dialog, types a path and presses Add; the server answers `refusal`.
   async function addRefused(refusal: () => Response) {
-    expect(addDialog).toHaveAccessibleDescription(
-      "Choose what the folder holds and where it is on the server.",
-    );
     const user = userEvent.setup();
-    expect(
-      await screen.findByRole("dialog", { name: "Choose a folder" }),
-    ).toHaveAccessibleDescription("Open a folder on the server, then use it.");
     serveRoots([]);
     server.use(http.post("/api/root-folders", refusal));
     renderWithProviders(<RootFoldersGroup />);
