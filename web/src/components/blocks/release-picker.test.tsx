@@ -1042,6 +1042,8 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
   const FLUX = "MobLand.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX";
   const ETHEL = "MobLand.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-ETHEL";
 
+  const DOWNLOADING = "Downloading MobLand · season 1 packs";
+
   function renderSeasonWithToasts(queryClient = testQueryClient()) {
     renderWithProviders(
       <>
@@ -1057,7 +1059,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     );
   }
 
-  it("a Grab sends the grab at once and toasts it, with no dialog", async () => {
+  it("names the title, not the release, in the grab notice, with no dialog", async () => {
     const user = userEvent.setup();
     const grabbed = stubSeason();
     renderSeasonWithToasts();
@@ -1067,9 +1069,8 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     await user.click(within(picker).getByRole("button", { name: `Grab ${FLUX}` }));
 
     await waitFor(() => expect(grabbed).toEqual([expect.objectContaining({ release_id: "flux" })]));
-    expect(
-      await screen.findByText(`Grabbed “${FLUX}”, follow it under Downloading on Home`),
-    ).toBeInTheDocument();
+    const notice = (await screen.findByText(DOWNLOADING)).closest("li") ?? document.body;
+    expect(within(notice).getByRole("button", { name: "Show" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Grab/ })).toBeNull();
   });
 
@@ -1087,9 +1088,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
         expect.objectContaining({ release_id: "ethel", indexer: "The Pirate Bay" }),
       ]),
     );
-    expect(
-      await screen.findByText(`Grabbed “${ETHEL}”, follow it under Downloading on Home`),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(DOWNLOADING)).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Grab/ })).toBeNull();
     expect(within(ethel).getByText("Blocklisted")).toBeInTheDocument();
   });
@@ -1117,13 +1116,11 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
       );
       expect(within(picker).getAllByRole("alert")).toHaveLength(1);
       expect(grabbed).toHaveLength(1);
-      expect(screen.queryByText(/Grabbed/)).toBeNull();
+      expect(screen.queryByText(/Grabbed|Downloading/)).toBeNull();
 
       await user.click(within(flux).getByRole("button", { name: `Grab ${FLUX}` }));
 
-      expect(
-        await screen.findByText(`Grabbed “${FLUX}”, follow it under Downloading on Home`),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(DOWNLOADING)).toBeInTheDocument();
       expect(within(flux).queryByRole("alert")).toBeNull();
       expect(grabbed).toHaveLength(2);
     },
@@ -1268,7 +1265,7 @@ describe("ReleasePicker, the movie target", () => {
     renderWithProviders(
       <>
         <Toaster />
-        <ReleasePicker target={{ kind: "movie", id: 4 }} autoSearch />
+        <ReleasePicker target={{ kind: "movie", id: 4 }} subject="Wildwood · 2025" autoSearch />
       </>,
     );
     await screen.findByText("Wildwood.2025.1080p.WEB-DL");
@@ -1285,10 +1282,6 @@ describe("ReleasePicker, the movie target", () => {
       size_bytes: 4_000_000_000,
       seeders: 44,
     });
-    expect(
-      await screen.findByText(
-        "Grabbed “Wildwood.2025.1080p.WEB-DL”, follow it under Downloading on Home",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Downloading Wildwood · 2025")).toBeInTheDocument();
   });
 });
