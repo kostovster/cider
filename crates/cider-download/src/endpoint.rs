@@ -143,6 +143,7 @@ mod test {
                 HOME,
                 DownloadError::NoAnswer {
                     endpoint: ClientEndpoint::stored(DownloadClientKind::Nzbget, HOME),
+                    source: None,
                 },
                 "No answer from 192.168.1.20:8080. Is NZBGet running there?",
             ),

@@ -44,9 +44,9 @@ use cider_core::{
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
     CategoryWrites, ClientEndpoint, CopyFault, DownloadClient, DownloadClientConfig,
-    DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings,
-    PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
-    build as build_download,
+    DownloadClientExt as _, DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest,
+    FileSelection, PathMappings, PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind,
+    TransferFailures, WantedFiles, build as build_download,
 };
 use cider_indexers::{
     Grabbable, Indexer, IndexerCategory, IndexerError, IndexerId, Release, SearchRequest, Session,

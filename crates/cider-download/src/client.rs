@@ -562,8 +562,10 @@ pub enum DownloadError {
     /// seconds passed. Its text is the operator's sentence.
     #[error("{}", .endpoint.no_answer())]
     NoAnswer {
-        /// Where it was asked.
         endpoint: ClientEndpoint,
+        /// The transport's failure; `None` when the few seconds passed first.
+        #[source]
+        source: Option<Box<Self>>,
     },
     /// The client refused the request (duplicate, invalid file, …).
     #[error("download client rejected request: {reason}")]
@@ -729,21 +731,6 @@ pub trait DownloadClient: Send + Sync {
     /// Returns [`DownloadError`] on auth or transport failure.
     async fn queue(&self) -> Result<Vec<QueueItem>, DownloadError>;
 
-    /// [`Self::queue`] for a caller that somebody waits on.
-    ///
-    /// # Errors
-    /// [`DownloadError::NoAnswer`] when the client takes no connection or more
-    /// than a few seconds, else as [`Self::queue`].
-    async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError> {
-        let no_answer = || DownloadError::NoAnswer {
-            endpoint: self.endpoint(),
-        };
-        tokio::time::timeout(PROMPT_ANSWER, self.queue())
-            .await
-            .map_err(|_elapsed| no_answer())?
-            .map_err(|err| if err.is_silence() { no_answer() } else { err })
-    }
-
     /// Pause a tracked item.
     ///
     /// # Errors
@@ -803,6 +790,41 @@ pub trait DownloadClient: Send + Sync {
     /// The session the client keeps with the network it downloads from, or
     /// `None` for a client that keeps none.
     fn network_session(&self) -> Option<&dyn NetworkSession>;
+}
+
+/// What every [`DownloadClient`] answers alike.
+#[async_trait]
+pub trait DownloadClientExt: DownloadClient {
+    /// The client's current queue, for a caller that somebody waits on.
+    ///
+    /// # Errors
+    /// [`DownloadError::NoAnswer`] when the client takes no connection or more
+    /// than a few seconds, any other [`DownloadError`] when it answers with a
+    /// failure.
+    async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError>;
+}
+
+#[async_trait]
+impl<T> DownloadClientExt for T
+where
+    T: DownloadClient + ?Sized,
+{
+    async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError> {
+        let no_answer = |source| DownloadError::NoAnswer {
+            endpoint: self.endpoint(),
+            source,
+        };
+        tokio::time::timeout(PROMPT_ANSWER, self.queue())
+            .await
+            .map_err(|_elapsed| no_answer(None))?
+            .map_err(|err| {
+                if err.is_silence() {
+                    no_answer(Some(Box::new(err)))
+                } else {
+                    err
+                }
+            })
+    }
 }
 
 /// A download client's session with the network it downloads from.
@@ -868,14 +890,43 @@ fn selection_digest(release: &Url, wanted: &WantedFiles) -> String {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use cider_core::ReleaseUrlKind;
+    use cider_core::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
     use proptest::prelude::*;
     use url::Url;
 
     use super::{
-        CopyFault, DownloadClientId, DownloadError, DownloadHandle, FileSelection, JobName,
-        ReleaseUrl, WantedFiles, transfer_progress,
+        CopyFault, DownloadClientExt as _, DownloadClientId, DownloadError, DownloadHandle,
+        FileSelection, JobName, ReleaseUrl, WantedFiles, transfer_progress,
     };
+    use crate::factory::{DownloadClientConfig, build};
+
+    #[tokio::test]
+    async fn a_prompt_read_without_a_connection_keeps_why_none_was_made() {
+        let nowhere = Url::parse("http://127.0.0.1:1").expect("url");
+        let client = build(
+            DownloadClientKind::Qbittorrent,
+            DownloadClientConfig::for_test("off", nowhere, DownloadClientAuthKind::Subnet),
+        )
+        .expect("the client builds");
+
+        let err = client.prompt_queue().await.expect_err("nothing listens");
+
+        assert!(
+            matches!(
+                &err,
+                DownloadError::NoAnswer {
+                    source: Some(cause),
+                    ..
+                } if matches!(
+                    **cause,
+                    DownloadError::Unreachable {
+                        source: cider_http::Error::Connect(_)
+                    }
+                )
+            ),
+            "the refused connection is the source of the silence: {err:?}"
+        );
+    }
 
     #[test]
     fn each_release_reads_as_its_kind() {

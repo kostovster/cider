@@ -1,6 +1,6 @@
 use cider_api::music_routes::port::ManualImportDownload;
 use cider_core::{GrabStatus, GrabTargetKind};
-use cider_download::{DownloadClient, QueueItem, QueueState};
+use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueState};
 use cider_import::ImportError;
 use cider_import::music::{
     self as music_import, DownloadFile, FileMapping, MappedFile, MappedImport, MappedOutcome,
