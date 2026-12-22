@@ -132,7 +132,7 @@ fn watched<'record>(
         .filter_map(
             |record| match cider_search::cached_download_client(cache, record) {
                 Ok(client) => Some(Watched { record, client }),
-                // The egress loop marks a blocked client, and the routing log names an unbuildable one.
+                // The queue poll marks a client it cannot build or may not dial.
                 Err(err) => {
                     tracing::debug!(
                         download_client = %record.name,

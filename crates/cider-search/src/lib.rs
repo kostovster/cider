@@ -46,8 +46,8 @@ pub use scoring::{
 #[cfg(feature = "test-util")]
 pub use service::ReleaseViewParts;
 pub use service::{
-    AlbumCandidates, AlbumRequest, CandidatesFor, ClientQueues, ClientRouter, Diagnosed,
-    ErrorCause, FailedLeg, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
+    AlbumCandidates, AlbumRequest, CandidatesFor, ClientQueues, ClientRead, ClientRouter,
+    Diagnosed, ErrorCause, FailedLeg, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
     JudgedReleases, MediaTarget, PeerFolder, PushError, PushRequest, PushTarget, Pushed,
     QueueItemView, QueueSnapshot, QueueStateView, ReleaseOrigin, ReleaseSearchView, ReleaseView,
     RoutedClient, ScoreView, SearchService, SearchServiceError, SkippedSourceView, SourceCauseView,

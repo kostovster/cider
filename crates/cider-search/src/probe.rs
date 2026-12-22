@@ -160,7 +160,7 @@ fn judge_of(record: &IndexerRecord, by: Prober) -> Judge {
 }
 
 // A probe error routinely embeds the indexer/download URL — reqwest's transport-error `Display` formats the full URL, which for a private tracker carries the apikey in its query string.
-fn redacted_reason<T>(reason: &T) -> String
+pub fn redacted_reason<T>(reason: &T) -> String
 where
     T: Display + ?Sized,
 {
