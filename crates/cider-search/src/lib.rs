@@ -46,13 +46,13 @@ pub use scoring::{
 #[cfg(feature = "test-util")]
 pub use service::ReleaseViewParts;
 pub use service::{
-    AlbumCandidates, AlbumRequest, CandidatesFor, ClientQueues, ClientRead, ClientRouter,
-    Diagnosed, ErrorCause, FailedLeg, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
-    JudgedReleases, MediaTarget, PeerFolder, PushError, PushRequest, PushTarget, Pushed,
-    QueueItemView, QueueSnapshot, QueueStateView, ReleaseOrigin, ReleaseSearchView, ReleaseView,
-    RoutedClient, ScoreView, SearchService, SearchServiceError, SkippedSourceView, SourceCauseView,
-    StoredClients, TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor,
-    cached_download_client, classify_release_for_indexer, default_profile, joins_torrent_fan_out,
-    parse_release_url, peer_file_folder, peer_folder, rank_releases,
-    resolve_release_content_for_indexer, searched_for, unserviceable_release_message,
+    AlbumCandidates, AlbumRequest, CandidatesFor, ClientRouter, Diagnosed, ErrorCause, FailedLeg,
+    GrabAck, GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget,
+    PeerFolder, PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView,
+    ReleaseOrigin, ReleaseSearchView, ReleaseView, RoutedClient, ScoreView, SearchService,
+    SearchServiceError, SkippedSourceView, SourceCauseView, StoredClients, TargetedSearch,
+    TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor, cached_download_client,
+    classify_release_for_indexer, default_profile, joins_torrent_fan_out, parse_release_url,
+    peer_file_folder, peer_folder, rank_releases, resolve_release_content_for_indexer,
+    searched_for, unserviceable_release_message,
 };

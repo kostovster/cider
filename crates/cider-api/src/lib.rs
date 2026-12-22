@@ -9,6 +9,7 @@ pub mod auth;
 pub mod auth_routes;
 pub mod blocklist_routes;
 pub mod calendar_routes;
+mod client_queues;
 pub mod config_routes;
 pub mod cookies;
 pub mod credential_probe;
@@ -42,6 +43,7 @@ pub mod webhook_bus;
 pub mod ws;
 
 pub use artwork::ArtworkCache;
+pub use client_queues::{ClientQueue, ClientQueues};
 pub use config_routes::browse_settings::{BrowseSettingsView, UpdateBrowseSettingsRequest};
 pub use config_routes::cleanup::{
     CleanupAccount, CleanupEpisode, CleanupError, CleanupMovie, CleanupPort, CleanupReport,

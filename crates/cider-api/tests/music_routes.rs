@@ -12,7 +12,7 @@ use cider_api::music_routes::port::{
 };
 use cider_api::music_routes::test_fake::FakeArtistLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{EventHub, RouterDeps, ServerEvent, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, ServerEvent, build_router};
 use cider_common::rfc3339;
 use cider_core::{
     Album, AlbumCredit, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult,
@@ -22,7 +22,7 @@ use cider_core::{
 use cider_import::music::{DownloadFile, FileMapping, FoundBy, MappedOutcome, Placement};
 use cider_import::{AlbumRescanSummary, ImportError, RefusalReason};
 use cider_search::{
-    IndexerFailureView, QueueItemView, QueueSnapshot, QueueStateView, ReleaseOrigin, ReleaseView,
+    IndexerFailureView, QueueItemView, QueueStateView, ReleaseOrigin, ReleaseView,
     ReleaseViewParts, ScoreView,
 };
 use cider_storage::repo::track_history::{FileNote, HistoryLine};
@@ -3278,8 +3278,9 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
         })
         .await
         .expect("grab");
-    h.hub.publish_queue(
-        QueueSnapshot::Complete(vec![QueueItemView {
+    h.hub.publish_client_queue(
+        1,
+        ClientQueue::answering(vec![QueueItemView {
             id: "abc".to_owned(),
             client_id: 1,
             name: "Blu - Missing".to_owned(),
@@ -3300,7 +3301,6 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
             title: None,
             artist: None,
         }]),
-        h.storage.grab_mark(),
     );
     let mut frames = h.hub.subscribe();
 

@@ -5304,7 +5304,6 @@ mod test {
         let axum::Json(status) = cider_api::acquisition_routes::episode::episode_acquisition(
             axum::extract::State(storage.clone()),
             axum::extract::State(cider_api::EventHub::new()),
-            axum::extract::State(dialling_cache()),
             axum::extract::Path(id),
         )
         .await

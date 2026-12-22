@@ -11,20 +11,19 @@ use cider_api::request_routes::{
     PortalProgressView, RequestProgressView, SearchEndView, WaitingToAirLine,
 };
 use cider_api::test_util::seed_admin_key;
-use cider_api::{EventHub, RouterDeps, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::auth::session::SessionStore as _;
 use cider_common::rfc3339;
 use cider_core::{
-    DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind, MediaType,
-    ProfileLanguage, QualityProfile, QualityTier, RequestStatus, RequestTarget, Role,
-    SeasonPartial, SeriesStatus, TmdbId, TvdbId,
+    GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier,
+    RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
 };
-use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{self, TestStorage, storage};
 use cider_storage::{
-    ActivitySubject, GrabTarget, GrabbedBy, NewDownloadClient, NewEpisode, NewGrab, NewMovie,
-    NewQualityProfile, NewRequest, NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries,
-    RequestDecision, SqliteSessionStore, Storage, TargetSearchOutcome,
+    ActivitySubject, GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewMovie, NewQualityProfile,
+    NewRequest, NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries, RequestDecision,
+    SqliteSessionStore, Storage, TargetSearchOutcome,
 };
 use cider_test_support::fault;
 use jiff::{SignedDuration, Timestamp};
@@ -359,37 +358,13 @@ impl Harness {
             .expect("grab");
     }
 
-    async fn client_down(&self) {
-        self.storage
-            .download_clients()
-            .create(&NewDownloadClient {
-                downloads_dir: None,
-                name: "qbittorrent".to_owned(),
-                kind: DownloadClientKind::Qbittorrent,
-                url: "http://127.0.0.1:1".to_owned(),
-                auth_kind: DownloadClientAuthKind::Password,
-                username: Some("admin".to_owned()),
-                password: Some("secret".to_owned()),
-                path_mappings: Vec::new(),
-                enabled: true,
-                created_at: 1,
-            })
-            .await
-            .expect("download client");
+    fn client_down(&self) {
+        self.hub.publish_client_queue(2, ClientQueue::Unread);
     }
 
     fn queue(&self, downloads: &[(&str, f32)]) {
-        self.hub.publish_queue(
-            QueueSnapshot::Complete(queue_items(downloads)),
-            self.storage.grab_mark(),
-        );
-    }
-
-    fn queue_leaving_a_client_out(&self, downloads: &[(&str, f32)]) {
-        self.hub.publish_queue(
-            QueueSnapshot::Partial(queue_items(downloads)),
-            self.storage.grab_mark(),
-        );
+        self.hub
+            .publish_client_queue(1, ClientQueue::answering(queue_items(downloads)));
     }
 
     async fn get(&self, uri: &str, header: (&str, String)) -> (String, Value) {
@@ -620,7 +595,7 @@ async fn ready_episodes_are_served_while_the_queue_cannot_be_read() {
     let nothing_ready = h
         .request(series_target(3), None, RequestStatus::Approved, 2)
         .await;
-    h.client_down().await;
+    h.client_down();
 
     assert_eq!(
         vec![
@@ -1169,7 +1144,7 @@ async fn a_download_client_that_is_down_leaves_an_approved_row_without_a_status_
     let completed = h
         .request(movie_target(563), None, RequestStatus::Completed, 3)
         .await;
-    h.client_down().await;
+    h.client_down();
 
     assert_eq!(
         vec![
@@ -1203,13 +1178,13 @@ async fn an_approved_row_has_no_status_line_while_the_poll_leaves_a_client_out()
     let approved = h
         .request(movie_target(557), None, RequestStatus::Approved, 2)
         .await;
-    h.client_down().await;
-    h.queue_leaving_a_client_out(&[]);
+    h.queue(&[]);
+    h.client_down();
 
     assert_eq!(
         vec![(approved, Value::Null)],
         h.admin_progress().await,
-        "a queue snapshot that left the unreadable client out leaves the approved row's line \
+        "a client that does not answer beside one that does leaves the approved row's line \
          null, never not downloading",
     );
 }

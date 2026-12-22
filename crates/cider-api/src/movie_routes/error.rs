@@ -15,6 +15,9 @@ pub fn map_import_error(err: ImportError) -> CiderError {
     if let Some(message) = err.download_rejection() {
         return CiderError::Unprocessable(message);
     }
+    if let Some(message) = err.download_silence() {
+        return CiderError::NoAnswer(message);
+    }
     match err {
         ImportError::MovieNotFound { .. }
         | ImportError::MetadataNotFound { .. }
