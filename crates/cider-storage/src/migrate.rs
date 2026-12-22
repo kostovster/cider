@@ -9648,6 +9648,18 @@ mod test {
         .expect("the approvals read")
     }
 
+    // Each request's id, requester, external id, status and decision time.
+    async fn stored_requests(pool: &Pool) -> Vec<(i64, i64, i64, String, Option<i64>)> {
+        sqlx::query_as(
+            "SELECT id, request_user_id, coalesce(target_tmdb_id, target_tvdb_id), status,
+                    decided_at
+               FROM requests ORDER BY id",
+        )
+        .fetch_all(pool.read())
+        .await
+        .expect("the requests read")
+    }
+
     const APPROVALS_AT_THE_UPGRADE: [ApprovalRow; 5] = [
         (550, true, false, 1, 0, 0),
         (551, false, false, 0, 0, 0),
@@ -9725,18 +9737,77 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_request_for_chosen_seasons_starts_as_none_that_turned_new_seasons_on() {
+    async fn a_request_for_chosen_seasons_that_added_its_series_takes_it_back_out() {
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = approved_requests_pool(&dir).await;
         seed(
             &pool,
-            &["UPDATE requests SET season_partial = '[2]' WHERE target_tvdb_id = 81189"],
+            &[
+                "UPDATE requests SET season_partial = '[2]' WHERE target_tvdb_id = 81189",
+                "UPDATE seasons SET monitored = 0 WHERE number = 1
+                    AND series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+                "UPDATE episodes SET monitored = 0
+                  WHERE season_id = (SELECT seasons.id FROM seasons
+                                       JOIN series ON series.id = seasons.series_id
+                                      WHERE series.tvdb_id = 81189 AND seasons.number = 1)",
+            ],
         )
         .await;
 
         run(&pool).await.expect("the migration applies");
+        let recorded = approvals(&pool).await[2];
+        let (id, requester): (i64, i64) =
+            sqlx::query_as("SELECT id, request_user_id FROM requests WHERE target_tvdb_id = 81189")
+                .fetch_one(pool.read())
+                .await
+                .expect("the request");
+        crate::repo::RequestRepo::new(&pool)
+            .take_back(id, requester)
+            .await
+            .expect("the request is taken back");
 
-        assert_eq!((81189, true, false, 0, 1, 1), approvals(&pool).await[2]);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM series WHERE tvdb_id = 81189")
+            .fetch_one(pool.read())
+            .await
+            .expect("the series count");
+        assert_eq!(
+            ((81189, true, true, 0, 1, 1), 0),
+            (recorded, left),
+            "New seasons is the approval's too, so nothing keeps the series in the library",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn every_request_keeps_its_id_and_no_later_one_is_given_the_id_of_another() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        let kept = "SELECT id, coalesce(target_tmdb_id, target_tvdb_id) FROM requests ORDER BY id";
+        let before: Vec<(i64, i64)> = sqlx::query_as(kept)
+            .fetch_all(pool.read())
+            .await
+            .expect("the requests");
+        let newest = before.last().expect("a request").0;
+
+        run(&pool).await.expect("the migration applies");
+        let after: Vec<(i64, i64)> = sqlx::query_as(kept)
+            .fetch_all(pool.read())
+            .await
+            .expect("the requests");
+        sqlx::query("DELETE FROM requests WHERE id = ?1")
+            .bind(newest)
+            .execute(pool.write())
+            .await
+            .expect("the newest request goes");
+        let next: i64 = sqlx::query_scalar(
+            "INSERT INTO requests (request_user_id, target_kind, target_tmdb_id, status, created_at)
+             SELECT id, 'movie', 552, 'pending', 1 FROM users LIMIT 1 RETURNING id",
+        )
+        .fetch_one(pool.write())
+        .await
+        .expect("a new request");
+
+        assert_eq!((before, newest + 1), (after, next));
         pool.close().await;
     }
 
@@ -9748,6 +9819,7 @@ mod test {
             applied_versions(&pool).await,
             schema_objects(&pool).await,
             season_monitoring(&pool).await.0,
+            stored_requests(&pool).await,
         );
         run(&pool).await.expect("the migration applies");
 
@@ -9757,18 +9829,15 @@ mod test {
             applied_versions(&pool).await,
             schema_objects(&pool).await,
             season_monitoring(&pool).await.0,
+            stored_requests(&pool).await,
         );
-        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM requests")
-            .fetch_one(pool.read())
-            .await
-            .expect("the requests count");
         run(&pool).await.expect("the migration applies again");
 
         assert_eq!(
-            (before, 5, APPROVALS_AT_THE_UPGRADE.to_vec()),
-            (rolled_back, kept, approvals(&pool).await),
-            "the rollback leaves the versions, the schema, every flag and every request as they \
-             were, and a redeploy reads the same approvals again",
+            (before, APPROVALS_AT_THE_UPGRADE.to_vec()),
+            (rolled_back, approvals(&pool).await),
+            "the rollback leaves the versions, the schema, every flag and every request under its \
+             id as they were, and a redeploy reads the same approvals again",
         );
         pool.close().await;
     }

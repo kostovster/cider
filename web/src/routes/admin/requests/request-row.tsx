@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Search } from "lucide-react";
 
-import { api, type AdminRequestView } from "@/lib/api";
+import { api, isNotFound, type AdminRequestView } from "@/lib/api";
 import { dotJoin, formatAgo, wholePercent } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { seasonsName } from "@/lib/seasons";
@@ -218,8 +218,17 @@ function useInvalidate() {
   };
 }
 
-function useDecline(request: AdminRequestView, onDeclined: () => void) {
+function useAnswerGone(request: AdminRequestView) {
   const invalidate = useInvalidate();
+  return () => {
+    toast.info(`The request for ${request.title} no longer exists`);
+    invalidate("pending");
+  };
+}
+
+function useDecline(request: AdminRequestView, onClosed: () => void) {
+  const invalidate = useInvalidate();
+  const answerGone = useAnswerGone(request);
   return useMutation({
     mutationFn: (reason: string) => {
       const trimmed = reason.trim();
@@ -228,7 +237,13 @@ function useDecline(request: AdminRequestView, onDeclined: () => void) {
     onSuccess: () => {
       toast.success(`Declined ${request.title}`);
       invalidate("pending", "declined");
-      onDeclined();
+      onClosed();
+    },
+    onError: (error) => {
+      if (isNotFound(error)) {
+        answerGone();
+        onClosed();
+      }
     },
   });
 }
@@ -323,11 +338,17 @@ function DeclineConfirm({
 
 function useApprove(request: AdminRequestView) {
   const invalidate = useInvalidate();
+  const answerGone = useAnswerGone(request);
   return useMutation({
     mutationFn: () => api.approveRequest(request.id),
     onSuccess: () => {
       toast.success(`Approved ${request.title}`);
       invalidate("pending", "approved", "completed");
+    },
+    onError: (error) => {
+      if (isNotFound(error)) {
+        answerGone();
+      }
     },
   });
 }
@@ -351,7 +372,9 @@ export function WaitingRow({
       meta={<Meta request={request} requester={requester} asked layout={layout} />}
       says={asked === null ? null : <p className="text-small">{asked}</p>}
       error={
-        approve.isError ? <RowError error={approve.error} fallback="Couldn't approve." /> : null
+        approve.isError && !isNotFound(approve.error) ? (
+          <RowError error={approve.error} fallback="Couldn't approve." />
+        ) : null
       }
       actions={
         <>

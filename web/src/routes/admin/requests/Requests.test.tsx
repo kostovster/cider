@@ -568,6 +568,37 @@ describe("Requests (R2-16)", () => {
     expect(screen.queryByText("Approved The Altruists")).not.toBeInTheDocument();
   });
 
+  it.each([
+    { act: "Approve", path: "approve" },
+    { act: "Decline", path: "decline" },
+  ])("$act of a request that is gone says so and lets its row go", async ({ act, path }) => {
+    stubDesktop();
+    serveRequests();
+    server.use(
+      http.post(`/api/admin/requests/1/${path}`, () => {
+        // What the lists answer from then on, without that request.
+        serveRequests({ pending: [] });
+        return apiError(404, "not_found", "not found");
+      }),
+    );
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: `${act} The Altruists` }));
+    if (act === "Decline") {
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    }
+
+    expect(
+      await screen.findByText("The request for The Altruists no longer exists"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: `${act} The Altruists` })).toBeNull(),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("declines with a reason, and keeps a refused decline in its dialog", async () => {
     stubDesktop();
     const mockup = serveRequests();

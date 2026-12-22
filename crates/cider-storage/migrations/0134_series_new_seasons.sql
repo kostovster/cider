@@ -5,8 +5,8 @@
 -- shows. Until now a new season arrived monitored while any season of its series
 -- was, so exactly those series start with it on: nothing downloads that did not
 -- before, and no season or episode changes. An ended series keeps it for the day
--- it goes on. `requests.turned_on_new_seasons` is 1 for a request for a whole
--- series whose approval switched it on; no request stored by then did.
+-- it goes on. `requests.turned_on_new_seasons` is 1 for a request whose approval
+-- switched it on; which of the requests stored by then did, 0135 works out.
 --
 -- ROLLBACK: an older image does not read these columns. Restore the pre-upgrade
 -- snapshot, or, with ciderd stopped, run only this version's steps of

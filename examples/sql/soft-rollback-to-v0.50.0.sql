@@ -24,8 +24,12 @@ PRAGMA foreign_keys=OFF;
 BEGIN;
 -- 0135
 DROP TABLE request_monitoring;
-ALTER TABLE requests DROP COLUMN added_series_id;
-ALTER TABLE requests DROP COLUMN added_movie_id;
+CREATE TABLE requests_reusing_ids (id INTEGER PRIMARY KEY, request_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target_kind TEXT NOT NULL, target_tmdb_id INTEGER, target_tvdb_id INTEGER, status TEXT NOT NULL, season_partial TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL, decline_reason TEXT, target_title TEXT NOT NULL DEFAULT '', target_year INTEGER, target_poster_url TEXT, turned_on_new_seasons INTEGER NOT NULL DEFAULT 0 CHECK (turned_on_new_seasons IN (0, 1))) STRICT;
+INSERT INTO requests_reusing_ids SELECT id, request_user_id, target_kind, target_tmdb_id, target_tvdb_id, status, season_partial, created_at, decided_at, decided_by, decline_reason, target_title, target_year, target_poster_url, turned_on_new_seasons FROM requests;
+DROP TABLE requests;
+ALTER TABLE requests_reusing_ids RENAME TO requests;
+CREATE INDEX idx_requests_user_created ON requests (request_user_id, created_at);
+CREATE INDEX idx_requests_status_created ON requests (status, created_at);
 DELETE FROM _sqlx_migrations WHERE version = 135;
 -- 0134
 ALTER TABLE requests DROP COLUMN turned_on_new_seasons;

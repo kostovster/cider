@@ -1641,6 +1641,128 @@ mod test {
         );
     }
 
+    // While it adds the title, the requester cancels and somebody else asks for `next`.
+    struct OvertakenLibrary<'fixture> {
+        inner: &'fixture RecordingLibrary,
+        storage: &'fixture Storage,
+        request: Request,
+        next: NewRequest,
+    }
+
+    #[async_trait]
+    impl RequestLibrary for OvertakenLibrary<'_> {
+        async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError> {
+            let requests = self.storage.requests();
+            requests
+                .take_back(self.request.id, self.request.requester_id)
+                .await
+                .expect("the requester cancels");
+            requests
+                .create(&self.next)
+                .await
+                .expect("another member asks");
+            self.inner.add_movie(tmdb_id).await
+        }
+        async fn add_series(
+            &self,
+            tvdb_id: TvdbId,
+            partial: Option<&SeasonPartial>,
+        ) -> Result<ApprovedTitle, LibraryError> {
+            self.inner.add_series(tvdb_id, partial).await
+        }
+        async fn hold(
+            &self,
+            target: RequestTarget,
+        ) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+            self.inner.hold(target).await
+        }
+        fn start_search(&self, target: RequestTarget, id: i64) {
+            self.inner.start_search(target, id);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_approval_whose_request_is_cancelled_meanwhile_decides_no_other() {
+        let fx = Fixture::new().await;
+        let sam = fx.user(1, false).await;
+        let maria = fx.user(2, false).await;
+        // Held with nothing on, under the id the movie will have.
+        let series = fx.rows.series(tvdb()).await;
+        let season = fx
+            .storage
+            .seasons()
+            .create(&NewSeason {
+                series_id: series,
+                number: 1,
+                monitored: false,
+            })
+            .await
+            .expect("season");
+        let request = fx
+            .service()
+            .create_request(sam, movie_target(), None, &no_downloads(), at(100))
+            .await
+            .expect("request");
+        let library = OvertakenLibrary {
+            inner: &fx.library,
+            storage: &fx.storage,
+            request: request.clone(),
+            next: NewRequest {
+                requester_id: maria,
+                target: series_target(),
+                target_title: "The Wire".to_owned(),
+                target_year: None,
+                target_poster_url: None,
+                partial: None,
+                created_at: 150,
+            },
+        };
+        let service = RequestService::new(
+            &fx.storage,
+            &fx.events,
+            &fx.metadata,
+            &library,
+            &fx.publisher,
+        );
+
+        let err = service
+            .approve_request(request.id, Approver::Operator, at(200))
+            .await
+            .expect_err("the request is gone");
+
+        let marias = fx.storage.requests().history(maria, 5).await.expect("hers");
+        let movie = fx.rows.movie_id(tmdb()).await.expect("the movie was added");
+        assert_eq!(
+            (
+                true,
+                series,
+                vec![RequestStatus::Pending],
+                false,
+                Some(false)
+            ),
+            (
+                matches!(err, RequestError::RequestNotFound { id } if id == request.id),
+                movie,
+                marias.iter().map(|request| request.status).collect(),
+                fx.storage
+                    .seasons()
+                    .by_id(season.id)
+                    .await
+                    .expect("by_id")
+                    .expect("the season")
+                    .monitored,
+                fx.storage
+                    .series()
+                    .monitors_new_seasons(series)
+                    .await
+                    .expect("the switch"),
+            ),
+            "it answers as an unknown request, and neither the other request nor the series \
+             that has the movie's id is touched: {err:?}",
+        );
+        assert_eq!(Vec::<(RequestTarget, i64)>::new(), fx.library.searches());
+    }
+
     #[tokio::test]
     async fn an_approval_landing_during_the_add_refuses_the_second_approval() {
         let fx = Fixture::new().await;

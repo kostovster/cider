@@ -362,8 +362,6 @@ impl<'a> RequestRepo<'a> {
     /// Any [`StorageError`] of a read or write; nothing is written then.
     pub async fn take_back(&self, id: i64, requester_id: i64) -> Result<TakeBack, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        // Request ids are reused, so an id the caller owned a moment ago may name
-        // another user's request now.
         let own = by_id_with(&mut tx, id)
             .await?
             .filter(|request| request.requester_id == requester_id);
@@ -706,6 +704,44 @@ mod test {
         assert_eq!(RequestTarget::Movie { tmdb_id: tmdb() }, loaded.target);
         assert_eq!(RequestStatus::Pending, loaded.status);
         assert_eq!(user_id, loaded.requester_id);
+    }
+
+    #[tokio::test]
+    async fn the_id_of_a_cancelled_request_is_given_to_no_other_and_names_nothing() {
+        let (storage, _dir, user_id) = storage_with_user().await;
+        let repo = storage.requests();
+        let cancelled = repo.create(&movie_request(user_id)).await.expect("create");
+        repo.take_back(cancelled.id, user_id).await.expect("cancel");
+        let next = repo
+            .create(&series_request(user_id, None))
+            .await
+            .expect("create");
+        let decline = RequestDecision {
+            from: RequestStatus::Pending,
+            status: RequestStatus::Declined,
+            decided_at: 200,
+            decided_by: None,
+            decline_reason: None,
+        };
+        let title = ApprovedTitle { id: 1, added: true };
+
+        let answers = [
+            repo.approve(cancelled.id, title, 200, None).await,
+            repo.decide(cancelled.id, &decline).await,
+        ]
+        .map(|answer| answer.expect("the decision reads"));
+
+        assert_eq!(
+            (
+                [DecideOutcome::NotFound, DecideOutcome::NotFound],
+                Some(next.clone())
+            ),
+            (answers, repo.by_id(next.id).await.expect("by_id")),
+        );
+        assert!(
+            cancelled.id < next.id,
+            "the next request has an id of its own"
+        );
     }
 
     #[tokio::test]
