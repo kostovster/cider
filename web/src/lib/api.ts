@@ -270,6 +270,7 @@ const UNAUTHORIZED = 401;
 const NOT_FOUND = 404;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
+const LOCAL_NETWORK_REFUSED_CODE = "local_network_refused";
 const UPSTREAM_CODE = "upstream";
 
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
@@ -295,6 +296,11 @@ export function isLibraryOff(error: unknown): boolean {
     error.status === SERVICE_UNAVAILABLE &&
     error.code === UNAVAILABLE_CODE
   );
+}
+
+/** Whether `error` says that only the local-network switch keeps cider from the address. */
+export function isLocalNetworkRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.code === LOCAL_NETWORK_REFUSED_CODE;
 }
 
 type UnauthorizedHandler = () => void;

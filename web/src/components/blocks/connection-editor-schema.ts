@@ -10,16 +10,76 @@ import { z } from "zod";
 
 import type { AuthInput, AuthUpdate, DownloadClientView, IndexerView } from "@/lib/api";
 
-export const INDEXER_KINDS = [
-  { value: "newznab", label: "Usenet (Newznab)" },
-  { value: "torznab", label: "Torrent (Torznab)" },
-  { value: "the_pirate_bay", label: "The Pirate Bay" },
-  { value: "internet_archive", label: "Internet Archive" },
-  { value: "rutracker", label: "RuTracker" },
-  { value: "soulseek", label: "Soulseek (slskd)" },
+export type IndexerAuthKind = AuthInput["kind"];
+
+export interface IndexerKind {
+  readonly value: string;
+  readonly label: string;
+  /** What a new indexer of the kind starts with. */
+  readonly defaults: {
+    readonly name: string;
+    readonly url: string;
+    readonly authKind: IndexerAuthKind;
+  };
+  /** A public site at an address of its own: it takes no sign-in, and a new one asks for neither. */
+  readonly isPublicSite: boolean;
+}
+
+export const INDEXER_KINDS: readonly IndexerKind[] = [
+  {
+    value: "newznab",
+    label: "Usenet (Newznab)",
+    defaults: { name: "", url: "", authKind: "api_key" },
+    isPublicSite: false,
+  },
+  {
+    value: "torznab",
+    label: "Torrent (Torznab)",
+    defaults: { name: "", url: "", authKind: "api_key" },
+    isPublicSite: false,
+  },
+  {
+    value: "the_pirate_bay",
+    label: "The Pirate Bay",
+    defaults: { name: "The Pirate Bay", url: "https://apibay.org/", authKind: "none" },
+    isPublicSite: true,
+  },
+  {
+    value: "internet_archive",
+    label: "Internet Archive",
+    defaults: { name: "Internet Archive", url: "https://archive.org/", authKind: "none" },
+    isPublicSite: true,
+  },
+  {
+    value: "rutracker",
+    label: "RuTracker",
+    defaults: { name: "RuTracker", url: "https://rutracker.org/", authKind: "form_login" },
+    isPublicSite: false,
+  },
+  {
+    value: "soulseek",
+    label: "Soulseek (slskd)",
+    defaults: { name: "slskd", url: "", authKind: "api_key" },
+    isPublicSite: false,
+  },
 ];
 
-export type IndexerAuthKind = AuthInput["kind"];
+/** The kind a stored or picked `value` names; none before one is picked. */
+export function indexerKind(value: string): IndexerKind | undefined {
+  return INDEXER_KINDS.find((kind) => kind.value === value);
+}
+
+// The Newznab codes each media type writes: the children `IndexerCategory` models for that block, and deliberately NOT the `N000` group parent.
+// Children rather than the parent, because the tracker adapters translate by enum variant and a parent is `IndexerCategory::Other`, where apibay matches nothing and the indexer returns empty with no error.
+export const MEDIA_CATEGORIES: ReadonlyArray<{
+  readonly block: number;
+  readonly codes: readonly string[];
+  readonly label: string;
+}> = [
+  { block: 2, codes: ["2010", "2040", "2045", "2050"], label: "Movies" },
+  { block: 5, codes: ["5040", "5045", "5070"], label: "TV" },
+  { block: 3, codes: ["3010", "3040"], label: "Music" },
+];
 
 export const INDEXER_AUTH_KINDS: { value: IndexerAuthKind; label: string }[] = [
   { value: "none", label: "None" },
@@ -48,6 +108,8 @@ export type DownloadClientAuthKind = "subnet" | "password" | "api_key";
 /** What the download-client editor asks for, for one client kind. */
 export interface DownloadClientForm {
   label: string;
+  /** The program's own name, which a new client starts named by. */
+  product: string;
   /** Where a new client's credential is found, or `null` when the type says enough. */
   hint: string | null;
   urlPlaceholder: string;
@@ -60,29 +122,33 @@ export interface DownloadClientForm {
 export const DOWNLOAD_CLIENT_FORMS: Record<DownloadClientKind, DownloadClientForm> = {
   qbittorrent: {
     label: "qBittorrent",
+    product: "qBittorrent",
     hint: null,
-    urlPlaceholder: "http://127.0.0.1:8080",
+    urlPlaceholder: "http://192.168.1.20:8080",
     auth: ["subnet", "password"],
     downloadsDir: null,
   },
   sabnzbd: {
     label: "SABnzbd",
+    product: "SABnzbd",
     hint: "Copy its API key from Config → General in SABnzbd.",
-    urlPlaceholder: "http://127.0.0.1:8080",
+    urlPlaceholder: "http://192.168.1.20:8080",
     auth: ["api_key"],
     downloadsDir: null,
   },
   nzbget: {
     label: "NZBGet",
+    product: "NZBGet",
     hint: "Sign in with the control or restricted user from Settings → Security in NZBGet.",
-    urlPlaceholder: "http://127.0.0.1:6789",
+    urlPlaceholder: "http://192.168.1.20:6789",
     auth: ["password"],
     downloadsDir: null,
   },
   soulseek: {
     label: "Soulseek (slskd)",
+    product: "slskd",
     hint: null,
-    urlPlaceholder: "http://127.0.0.1:5030",
+    urlPlaceholder: "http://192.168.1.20:5030",
     auth: ["api_key"],
     downloadsDir: "Where slskd puts finished downloads.",
   },
@@ -124,6 +190,9 @@ export const indexerFormSchema = z
         message: "Soulseek requires an API key",
         path: ["authKind"],
       });
+    }
+    if (values.kind !== "soulseek" && values.categories.length === 0) {
+      ctx.addIssue({ code: "custom", message: "Tick at least one.", path: ["categories"] });
     }
     // On a same-kind edit, a blank secret means "keep the stored one" — skip
     // required-secret validation. On create OR a kind change, the new kind's
@@ -277,13 +346,40 @@ export function buildAuthUpdate(
   }
 }
 
+/**
+ * What picking `next` for a new indexer that was `previous` puts in its fields, credentials
+ * dropped. A name or address of the operator's own stays where the new kind has none to offer.
+ */
+export function indexerKindValues(
+  typed: IndexerFormValues,
+  next: string,
+): Pick<
+  IndexerFormValues,
+  "name" | "url" | "authKind" | "key" | "cookie" | "username" | "password"
+> {
+  const before = indexerKind(typed.kind)?.defaults ?? { name: "", url: "" };
+  const defaults = indexerKind(next)?.defaults ?? { name: "", url: "", authKind: "none" as const };
+  const offered = (field: "name" | "url") =>
+    defaults[field] !== "" || typed[field] === before[field] ? defaults[field] : typed[field];
+  return {
+    name: offered("name"),
+    url: offered("url"),
+    authKind: defaults.authKind,
+    key: "",
+    cookie: "",
+    username: "",
+    password: "",
+  };
+}
+
+/** Form values for a stored indexer, or a new one, searched for every media type. */
 export function indexerDefaults(value?: IndexerView): IndexerFormValues {
   return {
     name: value?.name ?? "",
     kind: value?.kind ?? "",
     url: value?.url ?? "",
     priority: String(value?.priority ?? 1),
-    categories: value?.categories ?? [],
+    categories: value?.categories ?? MEDIA_CATEGORIES.flatMap((media) => media.codes),
     editing: value !== undefined,
     authKind: toIndexerAuthKind(value?.auth_kind),
     currentAuthKind: value ? toIndexerAuthKind(value.auth_kind) : "",
@@ -303,7 +399,7 @@ export function downloadClientDefaults(
   const storedAuthKind = value ? toDownloadClientAuthKind(value.auth_kind) : undefined;
   return {
     kind,
-    name: value?.name ?? "",
+    name: value?.name ?? DOWNLOAD_CLIENT_FORMS[kind].product,
     url: value?.url ?? "",
     auth_kind: storedAuthKind ?? DOWNLOAD_CLIENT_FORMS[kind].auth[0],
     stored_auth_kind: storedAuthKind ?? "",

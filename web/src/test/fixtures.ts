@@ -80,8 +80,8 @@ export function makeSetupStatus(overrides: Partial<SetupStatusView> = {}): Setup
     has_root_folder: false,
     has_download_client: false,
     has_indexer: false,
-    has_metadata_provider: false,
-    has_titles: false,
+    has_tmdb_key: false,
+    has_musicbrainz_contact: false,
     completed_at: null,
     ...overrides,
   };
@@ -1352,6 +1352,7 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
     attention: {
       clients_not_answering: [],
       root_folders_unusable: [],
+      setup_gaps: [],
       source_sitting_out: [],
       review_pending: null,
       scan_waiting: null,
@@ -1375,10 +1376,11 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   };
 }
 
-// Every condition but a silent client, the scan and a lost root folder at once: four Needs you rows and three Library lines.
+// Every condition but a silent client, the scan, a lost root folder and a setup gap at once: four Needs you rows and three Library lines.
 export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
   clients_not_answering: [],
   root_folders_unusable: [],
+  setup_gaps: [],
   source_sitting_out: [
     {
       indexer_id: 4,

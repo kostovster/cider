@@ -241,6 +241,20 @@ describe("Browse", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("says once that requests are not set up while the owner has no TMDB key", async () => {
+    const off = () => apiError(503, "unavailable", "movie library disabled");
+    server.use(
+      http.get("/api/request/browse/movies", off),
+      http.get("/api/request/browse/series", off),
+    );
+    renderBrowse();
+
+    expect(await screen.findByText("Requests aren't set up yet")).toBeInTheDocument();
+    expect(screen.getByText("Ask whoever runs cider.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
   it("loads posters through the artwork proxy", async () => {
     server.use(
       http.get("/api/request/browse/movies", () =>

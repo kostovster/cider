@@ -576,8 +576,12 @@ describe("probeChip", () => {
       { tone: "failed", word: "Connection failed." },
     ],
     [
-      { ok: false, tone: "slowed", message: "Slowed down by the site." },
+      { ok: false, cause: "slowed", message: "Slowed down by the site." },
       { tone: "missing", word: "Slowed down by the site." },
+    ],
+    [
+      { ok: false, cause: "home-network", message: "Connection failed." },
+      { tone: "failed", word: "Connection failed." },
     ],
   ] as const)("puts the probe's message on its tone", (result, expected) => {
     expect(word(probeChip(result))).toEqual(expected);

@@ -1726,6 +1726,13 @@
               }
             ]
           },
+          "setup_gaps": {
+            "description": "What the installation lacks and cannot work without, but a setting\n`scan_waiting` already names.",
+            "items": {
+              "$ref": "#/components/schemas/SetupGapView"
+            },
+            "type": "array"
+          },
           "source_sitting_out": {
             "description": "Enabled indexers whose run of failures began six hours ago or more, while\nit holds, by indexer id; a source a rate limit slows down or a bot\nchallenge parks is never listed.",
             "items": {
@@ -1748,6 +1755,7 @@
         "required": [
           "clients_not_answering",
           "root_folders_unusable",
+          "setup_gaps",
           "source_sitting_out",
           "review_pending",
           "scan_waiting",
@@ -6615,8 +6623,7 @@
             ]
           },
           "status": {
-            "$ref": "#/components/schemas/ProbeStatus",
-            "description": "`\"healthy\"`, `\"unhealthy\"`, or for an indexer whose site answered with\na rate limit, `\"rate_limited\"`."
+            "$ref": "#/components/schemas/ProbeStatus"
           }
         },
         "required": [
@@ -6629,7 +6636,8 @@
         "enum": [
           "healthy",
           "unhealthy",
-          "rate_limited"
+          "rate_limited",
+          "local_network_refused"
         ],
         "type": "string"
       },
@@ -9809,8 +9817,19 @@
         ],
         "type": "object"
       },
+      "SetupGapView": {
+        "description": "Something an installation lacks and cannot work without.",
+        "enum": [
+          "root_folder",
+          "tmdb_api_key",
+          "musicbrainz_user_agent",
+          "download_client",
+          "indexer"
+        ],
+        "type": "string"
+      },
       "SetupStatusView": {
-        "description": "Onboarding progress as the first-run wizard reads it.\n\nThe flags are computed live from the current tables; `completed_at` is the\npersisted latch. Wizard visibility derives from `completed_at` (done when\nset) with the flags driving per-step done/pending state.",
+        "description": "Onboarding progress as the first-run wizard and Home's welcome read it.\n\nThe flags are computed live from the current tables; `completed_at` is the\npersisted latch. Wizard visibility derives from `completed_at` (done when\nset) with the flags driving per-step done/pending state.",
         "properties": {
           "completed_at": {
             "description": "When the operator finished or dismissed the wizard, Unix seconds, or\n`None` while it has never been completed. One-way: once set it is never\ncleared, so an emptied library does not resurrect the wizard.",
@@ -9828,16 +9847,16 @@
             "description": "At least one enabled indexer exists.",
             "type": "boolean"
           },
-          "has_metadata_provider": {
-            "description": "At least one metadata-provider key is configured.",
+          "has_musicbrainz_contact": {
+            "description": "A MusicBrainz contact is set, which music needs.",
             "type": "boolean"
           },
           "has_root_folder": {
             "description": "At least one root folder exists.",
             "type": "boolean"
           },
-          "has_titles": {
-            "description": "The library holds at least one title (a movie or a series).",
+          "has_tmdb_key": {
+            "description": "A TMDB API key is set, which movies and series need.",
             "type": "boolean"
           }
         },
@@ -9845,8 +9864,8 @@
           "has_root_folder",
           "has_download_client",
           "has_indexer",
-          "has_metadata_provider",
-          "has_titles"
+          "has_tmdb_key",
+          "has_musicbrainz_contact"
         ],
         "type": "object"
       },
@@ -13386,6 +13405,9 @@
           "201": {
             "description": "First admin created; session + CSRF cookies set"
           },
+          "400": {
+            "description": "The username or the password is empty"
+          },
           "403": {
             "description": "Bootstrap refused. When an admin already exists the JSON body carries the discriminator `code: \"admin_exists\"`; a missing or wrong one-time token returns the generic `code: \"forbidden\"` body with no discriminator."
           },
@@ -14055,7 +14077,7 @@
                 }
               }
             },
-            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled"
+            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled"
           },
           "404": {
             "description": "No such download client"
@@ -14639,7 +14661,7 @@
                 }
               }
             },
-            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled"
+            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled"
           },
           "404": {
             "description": "No such indexer"
@@ -16812,7 +16834,7 @@
             "description": "Removed"
           },
           "504": {
-            "description": "A download client did not answer within a few seconds"
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -16853,7 +16875,7 @@
             "description": "No such queue item"
           },
           "504": {
-            "description": "A download client did not answer within a few seconds"
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -16886,7 +16908,7 @@
             "description": "Paused"
           },
           "504": {
-            "description": "A download client did not answer within a few seconds"
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -16919,7 +16941,7 @@
             "description": "Resumed"
           },
           "504": {
-            "description": "A download client did not answer within a few seconds"
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -19037,7 +19059,7 @@
             "description": "The created account"
           },
           "400": {
-            "description": "The role was not `admin` or `user`"
+            "description": "The role was not `admin` or `user`, or the username or the password is empty"
           },
           "409": {
             "description": "The username already exists"
@@ -19140,7 +19162,7 @@
             "description": "The updated account"
           },
           "400": {
-            "description": "The role was not `admin` or `user`"
+            "description": "The role was not `admin` or `user`, or the username or the password is empty"
           },
           "404": {
             "description": "No account with that id"

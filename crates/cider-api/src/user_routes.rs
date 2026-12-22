@@ -207,7 +207,7 @@ pub async fn list_users(State(state): State<ApiState>) -> Response {
     request_body = CreateUserRequest,
     responses(
         (status = 201, description = "The created account", body = UserView),
-        (status = 400, description = "The role was not `admin` or `user`"),
+        (status = 400, description = "The role was not `admin` or `user`, or the username or the password is empty"),
         (status = 409, description = "The username already exists")
     ),
     security(("session_cookie" = []))
@@ -258,7 +258,7 @@ pub async fn create_user(
     request_body = UpdateUserRequest,
     responses(
         (status = 200, description = "The updated account", body = UserView),
-        (status = 400, description = "The role was not `admin` or `user`"),
+        (status = 400, description = "The role was not `admin` or `user`, or the username or the password is empty"),
         (status = 404, description = "No account with that id"),
         (status = 409, description = "The change would demote the only admin or an admin who owns API keys (the message names them; revoke them first), or the username is taken; nothing changed")
     ),

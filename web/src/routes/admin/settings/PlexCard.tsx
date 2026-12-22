@@ -15,6 +15,7 @@ import { StatusChip } from "@/components/primitives/status-chip";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { EditPaneRow, RowSection } from "@/components/blocks/edit-pane";
 import { useEditPane } from "@/components/blocks/edit-pane-state";
+import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
 import { ClearableSecretField } from "@/components/blocks/secret-field";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD } from "@/components/blocks/settings-row";
@@ -29,12 +30,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { runProbe } from "@/lib/normalizeProbe";
+import { runProbe, type ProbeResult } from "@/lib/normalizeProbe";
 import {
-  checkReason,
+  checkAsksForHome,
+  rowReason,
+  saveOrAsk,
   serverHost,
+  standingError,
   useConnectionCheck,
-  type Probed,
+  type ServerProbed,
 } from "@/routes/admin/settings/connection-check";
 import { CheckReason, KvRow, SavedPill } from "@/routes/admin/settings/connection-rows";
 import { RestartSaveBar, SettingsLoad } from "@/routes/admin/settings/restart-form";
@@ -90,21 +94,27 @@ const SECTION_FIELDS = [
 // Radix Select reserves the empty string, so "no library" needs its own value.
 const NO_SECTION = "none";
 
-interface PlexCheck extends Probed {
+interface PlexCheck extends ServerProbed {
   readonly sections: readonly PlexSectionView[] | null;
   readonly listError: string | null;
 }
 
+function failedCheck(result: ProbeResult, url: string): PlexCheck {
+  return { result, url, sections: null, listError: null };
+}
+
 async function checkPlex(body: UpdatePlexSettingsRequest): Promise<PlexCheck> {
+  const url = body.url ?? "";
   const result = await runProbe(() => api.testPlexSettings(body));
   if (!result.ok) {
-    return { result, sections: null, listError: null };
+    return failedCheck(result, url);
   }
   try {
-    return { result, sections: await api.plexSections(body), listError: null };
+    return { result, url, sections: await api.plexSections(body), listError: null };
   } catch (err) {
     return {
       result,
+      url,
       sections: null,
       listError: errorMessage(err, "The server's libraries could not be listed."),
     };
@@ -132,6 +142,16 @@ function sectionOptions(
         ? `Library ${current}, not on this server`
         : `${sectionName(elsewhere)}, a ${elsewhere.kind} library`;
   return [{ value: current, label }, ...options];
+}
+
+// A library with no choice made takes the server's when it has exactly one of the kind.
+function takeOnlyLibraries(form: PlexForm, sections: readonly PlexSectionView[]) {
+  for (const { name, kind } of SECTION_FIELDS) {
+    const [only, ...others] = sections.filter((section) => section.kind === kind);
+    if (only !== undefined && others.length === 0 && form.getValues(name) === "") {
+      form.setValue(name, only.key, { shouldDirty: true });
+    }
+  }
 }
 
 function savedLibraryNames(
@@ -253,7 +273,12 @@ function usePlexSettings({ guardId, onSaved, onSavingChange }: PlexSettingsOptio
       query: settingsQuery,
       toValues,
       fetchFresh: () => api.getPlexSettings(),
-      save: (values) => api.updatePlexSettings(buildBody(values)),
+      save: (values) =>
+        saveOrAsk(
+          () => api.updatePlexSettings(buildBody(values)),
+          // test never rejects: it only shows the verdict it is given.
+          (result) => void connection.test(() => Promise.resolve(failedCheck(result, values.url))),
+        ),
       invalidate: [queryKeys.plexSettings()],
       onSaved: () => {
         connection.reset();
@@ -266,7 +291,13 @@ function usePlexSettings({ guardId, onSaved, onSavingChange }: PlexSettingsOptio
     plexForm.discard();
     connection.reset();
   };
-  return { settingsQuery, settings, connection, plexForm, discard };
+  return {
+    settingsQuery,
+    settings,
+    connection,
+    plexForm: { ...plexForm, saveError: standingError(plexForm.saveError, connection.check) },
+    discard,
+  };
 }
 
 type PlexSettings = ReturnType<typeof usePlexSettings>;
@@ -275,6 +306,14 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
   const { form, isReady } = plex.plexForm;
   const { connection } = plex;
   const sections = connection.latest?.sections ?? null;
+  const testForm = async () => {
+    const check = await connection.test(() => checkPlex(buildBody(form.getValues())));
+    if (check?.sections && !settings.url) {
+      takeOnlyLibraries(form, check.sections);
+    }
+  };
+  // testForm never rejects: a failed probe is the verdict it shows.
+  const handleTest = () => void testForm();
   return (
     <>
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -304,8 +343,7 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
           variant="outline"
           className={`${DESKTOP_ROW_ACTION} max-lg:h-11`}
           disabled={connection.testing || !isReady}
-          // test never rejects: a failed probe is the verdict it shows.
-          onClick={() => void connection.test(() => checkPlex(buildBody(form.getValues())))}
+          onClick={handleTest}
         >
           {connection.testing ? "Testing…" : "Test"}
         </Button>
@@ -318,6 +356,9 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
           )}
         </span>
       </div>
+      {connection.latest && checkAsksForHome(connection.check) ? (
+        <HomeNetworkAsk url={connection.latest.url} onAllowed={handleTest} />
+      ) : null}
     </>
   );
 }
@@ -325,7 +366,6 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
 const LOAD_FAILED = "Couldn't load the Plex settings.";
 
 export interface PlexCardProps {
-  onSaved?: () => void;
   /** Called with `true` when a save starts and `false` when it settles, whatever the outcome. */
   onSavingChange?: (saving: boolean) => void;
   /** The unsaved-changes guard id; the settings page's `plex.plex-server` by default. */
@@ -336,8 +376,8 @@ export interface PlexCardProps {
  * Plex as the setup wizard shows it: the connection's status, then the form's
  * fields open. Saving restarts cider.
  */
-export function PlexCard({ onSaved, onSavingChange, guardId = "plex.plex-server" }: PlexCardProps) {
-  const plex = usePlexSettings({ guardId, onSaved, onSavingChange });
+export function PlexCard({ onSavingChange, guardId = "plex.plex-server" }: PlexCardProps) {
+  const plex = usePlexSettings({ guardId, onSavingChange });
   return (
     <SettingsGroup anchor="plex-server" title="Plex" drawn>
       <SettingsLoad
@@ -355,13 +395,18 @@ export function PlexCard({ onSaved, onSavingChange, guardId = "plex.plex-server"
             <div className={SETTINGS_CARD}>
               <div>
                 <KvRow label="Status">
-                  <StatusChip status={connectionChip(plex.connection.check, "server")} />
+                  <StatusChip
+                    status={connectionChip(plex.connection.check, "server")}
+                    className="h-auto min-h-6 whitespace-normal"
+                  />
                 </KvRow>
-                <CheckReason
-                  check={plex.connection.check}
-                  kind="server"
-                  className="-mt-1 px-4 pb-3"
-                />
+                {checkAsksForHome(plex.connection.check) ? null : (
+                  <CheckReason
+                    check={plex.connection.check}
+                    kind="server"
+                    className="-mt-1 px-4 pb-3"
+                  />
+                )}
               </div>
               <div className="flex flex-col gap-4 p-4">
                 <PlexFields plex={plex} settings={settings} />
@@ -413,7 +458,7 @@ export function PlexRow() {
                     ),
                     phoneFacts: host.name,
                   })}
-              reason={checkReason(plex.connection.check)}
+              reason={rowReason(plex.connection.check, pane)}
               editLabel={loaded.url ? "Edit" : "Connect"}
               pane={pane}
               isDirty={plex.plexForm.isDirty}

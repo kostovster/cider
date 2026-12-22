@@ -179,7 +179,7 @@ impl Poll {
                 let since = *watched.silent_since.get_or_insert(reading.started);
                 self.events
                     .publish_client_queue(client.id, ClientQueue::Unread);
-                note_silent(&self.storage, client, failure.client_failure(), since, now).await;
+                note_silent(&self.storage, client, &failure, since, now).await;
             }
         }
     }
@@ -221,14 +221,14 @@ async fn note_answered(storage: &Storage, client: &DownloadClientRecord, now: Ti
 async fn note_silent(
     storage: &Storage,
     client: &DownloadClientRecord,
-    reason: String,
+    failure: &SearchServiceError,
     since: Timestamp,
     now: Timestamp,
 ) {
     if client.unread_since.is_some() || now.duration_since(since) < NOT_ANSWERING_AFTER {
         tracing::debug!(
             download_client = %client.name,
-            error = %reason,
+            error = %failure,
             "a download client's queue could not be read"
         );
         return;
@@ -236,7 +236,7 @@ async fn note_silent(
     let run = UnreadRun {
         since: since.as_second(),
         checked_at: now.as_second(),
-        reason,
+        reason: failure.client_failure(client),
     };
     match storage
         .download_clients()

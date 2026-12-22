@@ -1,12 +1,13 @@
 //! Retry policies, rate-limit buckets and an egress guard for tests that build
 //! an outbound client.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use tokio::time;
 
-use crate::egress::EgressGuard;
+use crate::egress::{EgressGuard, EgressRefused};
 use crate::rate_limit::{BucketConfig, PerHostBucket};
 use crate::retry::RetryPolicy;
 
@@ -56,6 +57,13 @@ pub async fn has_a_token_left(bucket: &PerHostBucket, host: &str) -> bool {
     time::timeout(Duration::ZERO, bucket.acquire(host))
         .await
         .is_ok()
+}
+
+/// A guard's refusal of `127.0.0.1` worded `reason`.
+#[must_use]
+pub fn egress_refused(reason: &str) -> EgressRefused {
+    let address = IpAddr::from(Ipv4Addr::LOCALHOST);
+    EgressRefused::new(address.to_string(), address, reason.to_owned())
 }
 
 /// A guard permitting every address, loopback mock servers included.

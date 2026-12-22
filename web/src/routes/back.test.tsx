@@ -14,6 +14,8 @@ import {
   makeMovieBrowseDetail,
   makeMovieCard,
   makeRequestView,
+  makeScanIdle,
+  makeSetupStatus,
   makeTitleDay,
   makeWildwoodMockup,
 } from "@/test/fixtures";
@@ -207,6 +209,27 @@ describe("going back in the admin", () => {
 
     expect(address()).toBe("/admin/downloads?history=imported");
     expect(screen.getByRole("link", { name: movie.title })).toBeVisible();
+  });
+
+  it("returns from Scan review to the first-run guide, on the link that opened it", async () => {
+    serve({
+      "/api/setup/status": makeSetupStatus({ has_root_folder: true }),
+      "/api/library/scan": makeScanIdle(),
+      "/api/library/scan/review": { items: [], total: 0 },
+      "/api/root-folders": [],
+      "/api/download-clients": [],
+    });
+    const user = open("/admin");
+
+    await heading("Welcome to cider");
+    expect(document.title).toBe("Setup · cider");
+    await user.click(await screen.findByRole("link", { name: /^Review \d+/ }));
+    await heading("Scan review");
+    await user.click(screen.getByRole("link", { name: "Close" }));
+
+    await heading("Welcome to cider");
+    expect(document.title).toBe("Setup · cider");
+    expect(screen.getByRole("link", { name: /^Review \d+/ })).toHaveFocus();
   });
 });
 

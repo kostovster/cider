@@ -1,11 +1,12 @@
 import { QueryCache, QueryClient } from "@tanstack/react-query";
 
-import { ApiError } from "@/lib/api";
-import { RequestApiError, RequestAuthError } from "@/lib/requestApi";
+import { ApiError, isLibraryOff } from "@/lib/api";
+import { isPortalOff, RequestApiError, RequestAuthError } from "@/lib/requestApi";
 import { requestKeys } from "@/lib/requestQueryKeys";
 
-// A failed query is retried once. A 404 or a 409 never is: the resource does not exist, or is
-// in a settled state, so a retry only repeats the answer and holds the page on its skeleton longer.
+// A failed query is retried once. A 404, a 409 or a library that is off never is: the resource
+// does not exist, or is in a settled state, so a retry only repeats the answer and holds the page
+// on its skeleton longer.
 const QUERY_RETRIES = 1;
 const NOT_FOUND = 404;
 const CONFLICT = 409;
@@ -23,8 +24,10 @@ const UNREAD_KEPT_MS = 30 * 60 * 1000;
 // The admin client and the request portal each throw their own error type.
 function isSettled(error: unknown): boolean {
   return (
-    (error instanceof ApiError || error instanceof RequestApiError) &&
-    SETTLED_STATUSES.has(error.status)
+    isLibraryOff(error) ||
+    isPortalOff(error) ||
+    ((error instanceof ApiError || error instanceof RequestApiError) &&
+      SETTLED_STATUSES.has(error.status))
   );
 }
 

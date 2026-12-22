@@ -182,7 +182,7 @@ describe("ScanCard from lg", () => {
     expect(await screen.findByText("Mushroom Jazz and Home")).toBeInTheDocument();
   });
 
-  it("says the scan keeps the best copy of an album, and starts again from the group header", async () => {
+  it("says the scan deletes the lesser of two copies, and starts again from the group header", async () => {
     const user = userEvent.setup();
     let posted = false;
     serve();
@@ -199,7 +199,7 @@ describe("ScanCard from lg", () => {
 
     expect(
       await screen.findByText(
-        "Adds what is already on disk. Keeps the best copy of an album and deletes the others.",
+        "Adds what is already in your folders. Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other for good.",
       ),
     ).toBeInTheDocument();
     const again = await screen.findByRole("button", { name: "Scan again" });
@@ -258,15 +258,39 @@ describe("ScanCard from lg", () => {
       "42",
     );
     expect(screen.getByText("1,288")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "movie library disabled: set a TMDB API key in Settings → Media servers",
-    );
-    expect(screen.getByRole("link", { name: "Add TMDB key in Media servers" })).toHaveAttribute(
-      "href",
-      "/admin/settings/plex#metadata",
-    );
+    const key = screen.getByRole("link", { name: "Add TMDB key" });
+    expect(key).toHaveAttribute("href", "/admin/settings/plex#metadata");
+    expect(
+      key.compareDocumentPosition(screen.getByText("0 of 49")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText(/movie library disabled/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Deferred")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scan again" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Adopts what is already on disk/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Adds what is already in your folders/)).not.toBeInTheDocument();
+  });
+
+  it("counts nothing yet with no counter, and names the source that does not answer", async () => {
+    const waiting = { phase: "waiting", waiting_for: null } as const;
+    const root = (path: string, media_type: "movies" | "music") =>
+      ({ path, media_type, walk: waiting, done: 0, total: 3 }) as const;
+    serve({
+      scan: {
+        ...makeLibraryScanRunning(NOW),
+        total_seen: 0,
+        confident: 0,
+        needs_review: 0,
+        no_match: 0,
+        roots: [root("/movies", "movies"), root("/music", "music")],
+      },
+    });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText("Waiting for TMDB to answer")).toBeInTheDocument();
+    expect(screen.getByText("Waiting for MusicBrainz to answer")).toBeInTheDocument();
+    for (const label of ["Seen", "Adopted", "Sent to review", "No match"]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("link", { name: /^Add / })).not.toBeInTheDocument();
   });
 
   it("says a failed scan failed, with its reason", async () => {

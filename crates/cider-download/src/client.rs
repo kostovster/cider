@@ -19,6 +19,7 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use url::Url;
 
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::{FinishedOutput, KeptFiles};
 
 // Well inside the 30 s an API request has, and past what a busy client takes.
@@ -557,11 +558,12 @@ pub enum DownloadError {
         #[source]
         source: cider_http::Error,
     },
-    /// The client let a prompt read's few seconds pass.
-    #[error("{client} did not answer within {} seconds", PROMPT_ANSWER.as_secs())]
+    /// The client gave a prompt read no answer: no connection, or its few
+    /// seconds passed. Its text is the operator's sentence.
+    #[error("{}", .endpoint.no_answer())]
     NoAnswer {
-        /// The client's display name.
-        client: String,
+        /// Where it was asked.
+        endpoint: ClientEndpoint,
     },
     /// The client refused the request (duplicate, invalid file, …).
     #[error("download client rejected request: {reason}")]
@@ -613,6 +615,20 @@ pub enum DownloadError {
     },
 }
 
+/// Another program answers at the client's address: it does not know a page
+/// every client of the kind has. Held in a [`DownloadError::Other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("another program answers at this address")]
+pub struct WrongService;
+
+impl From<WrongService> for DownloadError {
+    fn from(other: WrongService) -> Self {
+        Self::Other {
+            source: Box::new(other),
+        }
+    }
+}
+
 /// Whose fault a [`DownloadError::CopyRefused`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyFault {
@@ -654,10 +670,20 @@ impl DownloadError {
     pub fn egress_refusal(&self) -> Option<&str> {
         match self {
             Self::Unreachable {
-                source: cider_http::Error::EgressRefused(reason),
-            } => Some(reason),
+                source: cider_http::Error::EgressRefused(refused),
+            } => Some(refused.reason()),
             _ => None,
         }
+    }
+
+    pub(crate) const fn is_silence(&self) -> bool {
+        matches!(
+            self,
+            Self::NoAnswer { .. }
+                | Self::Unreachable {
+                    source: cider_http::Error::Timeout | cider_http::Error::Connect(_),
+                }
+        )
     }
 
     /// `err` as a client failure: a 401 or 403 is [`Self::AuthFailed`], any
@@ -687,6 +713,9 @@ pub trait DownloadClient: Send + Sync {
     /// Operator-facing display name.
     fn name(&self) -> &str;
 
+    /// Where the client answers.
+    fn endpoint(&self) -> ClientEndpoint;
+
     /// Send a release to the client, returning a tracking handle.
     ///
     /// # Errors
@@ -703,16 +732,16 @@ pub trait DownloadClient: Send + Sync {
     /// [`Self::queue`] for a caller that somebody waits on.
     ///
     /// # Errors
-    /// [`DownloadError::NoAnswer`] when the client takes more than a few
-    /// seconds, else as [`Self::queue`].
+    /// [`DownloadError::NoAnswer`] when the client takes no connection or more
+    /// than a few seconds, else as [`Self::queue`].
     async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError> {
+        let no_answer = || DownloadError::NoAnswer {
+            endpoint: self.endpoint(),
+        };
         tokio::time::timeout(PROMPT_ANSWER, self.queue())
             .await
-            .unwrap_or_else(|_elapsed| {
-                Err(DownloadError::NoAnswer {
-                    client: self.name().to_owned(),
-                })
-            })
+            .map_err(|_elapsed| no_answer())?
+            .map_err(|err| if err.is_silence() { no_answer() } else { err })
     }
 
     /// Pause a tracked item.

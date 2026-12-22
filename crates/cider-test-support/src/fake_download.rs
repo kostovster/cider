@@ -16,12 +16,14 @@ use async_trait::async_trait;
 use bytes::Bytes;
 
 use cider_download::{
-    DownloadClient, DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection,
-    FinishedOutput, NetworkSession, QueueItem, QueueState, TransferFailures,
+    ClientEndpoint, DownloadClient, DownloadClientId, DownloadClientKind, DownloadError,
+    DownloadHandle, EnqueueRequest, FileSelection, FinishedOutput, NetworkSession, QueueItem,
+    QueueState, TransferFailures,
 };
 
 const CLIENT_ID: i64 = 1;
 const CLIENT_NAME: &str = "fake-qbit";
+const CLIENT_URL: &str = "http://fake-qbit.test:8080/";
 const DEFAULT_SAVE_PATH: &str = "/downloads";
 
 type Hook = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
@@ -359,6 +361,10 @@ impl DownloadClient for FakeDownloadClient {
 
     fn name(&self) -> &str {
         CLIENT_NAME
+    }
+
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::stored(DownloadClientKind::Qbittorrent, CLIENT_URL)
     }
 
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { MicVocal } from "lucide-react";
 
-import { api, type ArtistView } from "@/lib/api";
+import { api, isLibraryOff, type ArtistView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { downloadProgressByArtist } from "@/lib/queueProgress";
@@ -15,6 +15,7 @@ import {
   LibraryListState,
   ZeroResults,
 } from "@/components/blocks/library-controls";
+import { LibraryOffPage } from "@/components/blocks/library-off";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { ArtistList } from "@/routes/admin/music/artist-list";
@@ -136,6 +137,9 @@ export function Artists() {
   });
   const missingSearch = useMissingSearch();
 
+  if (isLibraryOff(artists.query.error)) {
+    return <LibraryOffPage media="music" />;
+  }
   return (
     <ContentContainer>
       <MusicHeader

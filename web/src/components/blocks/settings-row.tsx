@@ -19,13 +19,16 @@ export const SETTINGS_CARD = cn(
   "overflow-clip",
 );
 
-/** A row's 36 px icon tile, 32 px below `lg`; a failing row's tile is red. */
+/**
+ * A row's 36 px icon tile, 32 px below `lg`; a failing row's tile is red. A row too narrow for
+ * its words with enlarged text leaves it out.
+ */
 export function RowTile({ icon: Icon, failing = false }: { icon: LucideIcon; failing?: boolean }) {
   return (
     <span
       aria-hidden
       className={cn(
-        "grid size-[32px] shrink-0 place-items-center rounded-md lg:size-[36px]",
+        "grid size-[32px] shrink-0 place-items-center rounded-md lg:size-[36px] @max-[9rem]:hidden",
         failing ? "bg-status-failed-soft text-status-failed" : "bg-secondary text-foreground",
       )}
     >
@@ -108,7 +111,7 @@ export function SettingsRow({
     <>
       {leading}
       <span className="block min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2 @max-[20rem]:flex-wrap @max-[20rem]:gap-y-1">
           <span
             className={cn(
               "truncate text-body-m lg:text-body lg:font-medium",

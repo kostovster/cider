@@ -66,7 +66,7 @@ describe("Library section from lg", () => {
 
     expect(
       await within(scan).findByText(
-        "Adds what is already on disk. Keeps the best copy of an album and deletes the others.",
+        "Adds what is already in your folders. Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other for good.",
       ),
     ).toBeInTheDocument();
     expect(rowText(await within(scan).findByText("Last scan Mon 2 Nov, 17:47"))).toBe(

@@ -13,7 +13,7 @@
 //!
 //! What the guard cannot see is the request's own IP-literal host: the client
 //! dials a literal without resolving it. A caller whose base URL may be a
-//! literal checks it with [`EgressGuard::literal_block_reason`] per request when
+//! literal checks it with [`EgressGuard::literal_refusal`] per request when
 //! it must honour a live policy flip, and at build time otherwise.
 
 use std::error::Error as StdError;
@@ -24,6 +24,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use cider_common::egress::AddressClass;
 use cider_common::settings_validation::EgressPolicy;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::{Host, Url};
@@ -83,15 +84,21 @@ impl EgressGuard {
         (self.verdict)(ip)
     }
 
-    /// The reason this guard refuses `url` by its IP-literal host, or `None` —
+    /// This guard's refusal of `url` by its IP-literal host, or `None` —
     /// always `None` for a hostname, which is judged when it resolves.
     #[must_use]
-    pub fn literal_block_reason(&self, url: &Url) -> Option<String> {
-        match url.host()? {
-            Host::Ipv4(v4) => self.address_block_reason(IpAddr::V4(v4)),
-            Host::Ipv6(v6) => self.address_block_reason(IpAddr::V6(v6)),
-            Host::Domain(_) => None,
-        }
+    pub fn literal_refusal(&self, url: &Url) -> Option<EgressRefused> {
+        let address = match url.host()? {
+            Host::Ipv4(v4) => IpAddr::V4(v4),
+            Host::Ipv6(v6) => IpAddr::V6(v6),
+            Host::Domain(_) => return None,
+        };
+        self.refusal_of(url.host_str()?, address)
+    }
+
+    fn refusal_of(&self, host: &str, address: IpAddr) -> Option<EgressRefused> {
+        self.address_block_reason(address)
+            .map(|reason| EgressRefused::new(host.to_owned(), address, reason))
     }
 
     /// The `reqwest` resolver that applies this guard to every resolution.
@@ -109,18 +116,41 @@ impl fmt::Debug for EgressGuard {
 /// The guard's refusal of a resolved address or a redirect hop. Carried as the
 /// source of the `reqwest::Error` the request fails with; [`refusal`] finds it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct EgressRefused(String);
+#[error("{reason}")]
+pub struct EgressRefused {
+    host: String,
+    address: IpAddr,
+    reason: String,
+}
 
 impl EgressRefused {
-    pub(crate) const fn new(reason: String) -> Self {
-        Self(reason)
+    pub(crate) const fn new(host: String, address: IpAddr, reason: String) -> Self {
+        Self {
+            host,
+            address,
+            reason,
+        }
     }
 
     /// The guard's own wording for the refusal.
     #[must_use]
     pub fn reason(&self) -> &str {
-        &self.0
+        &self.reason
+    }
+
+    /// Whether the refused address is on this machine or the home network, one
+    /// the operator's local-network switch admits.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        AddressClass::of(self.address).is_local()
+    }
+
+    /// Whether it [is local](Self::is_local) and the host of `url` itself was
+    /// refused, rather than a host it redirected to.
+    #[must_use]
+    pub fn is_local_host_of(&self, url: &str) -> bool {
+        self.is_local()
+            && Url::parse(url).is_ok_and(|url| url.host_str() == Some(self.host.as_str()))
     }
 }
 
@@ -156,11 +186,14 @@ impl Resolve for GuardedResolver {
                     io::Error::other(format!("{} resolved to no address", name.as_str())).into(),
                 );
             }
-            if let Some(reason) = addresses
+            // A name behind both kinds of address is refused for the one no
+            // setting admits: `false` sorts first.
+            if let Some(refused) = addresses
                 .iter()
-                .find_map(|ip| guard.address_block_reason(*ip))
+                .filter_map(|ip| guard.refusal_of(name.as_str(), *ip))
+                .min_by_key(EgressRefused::is_local)
             {
-                return Err(EgressRefused::new(reason).into());
+                return Err(refused.into());
             }
             let resolved: Addrs = Box::new(addresses.into_iter().map(|ip| SocketAddr::new(ip, 0)));
             Ok(resolved)
@@ -222,9 +255,21 @@ mod test {
 
     fn refused_reason(err: &HttpError) -> &str {
         match err {
-            HttpError::EgressRefused(reason) => reason,
+            HttpError::EgressRefused(refused) => refused.reason(),
             other => panic!("expected an egress refusal, got {other:?}"),
         }
+    }
+
+    // What the guard says of a name resolving to `addresses`, found inside the
+    // adapters' error.
+    async fn refused_name(addresses: &[&str]) -> (HttpError, String) {
+        let url = format!("http://{PUBLIC_NAME}/x");
+        let err = client(policy_guard(false, addresses), RedirectPolicy::Limited)
+            .get(&url)
+            .send()
+            .await
+            .expect_err("a name at a blocked address is refused");
+        (HttpError::from(err), url)
     }
 
     fn client(guard: EgressGuard, redirect: RedirectPolicy) -> reqwest::Client {
@@ -352,6 +397,55 @@ mod test {
     }
 
     #[tokio::test]
+    async fn a_name_is_local_only_when_every_blocked_address_is() {
+        for (addresses, expected) in [
+            (&["127.0.0.1"][..], true),
+            (&["::1", "192.168.1.20"][..], true),
+            (&["93.184.216.34", "10.1.2.3"][..], true),
+            (&["::ffff:192.168.1.20"][..], true),
+            (&["169.254.169.254"][..], false),
+            (&["::ffff:169.254.169.254"][..], false),
+            (&["10.1.2.3", "169.254.169.254"][..], false),
+            (&["0.0.0.0"][..], false),
+        ] {
+            let (err, url) = refused_name(addresses).await;
+            let refused = refusal(&err).expect("the refusal is found inside the adapters' error");
+            assert_eq!(expected, refused.is_local_host_of(&url), "{addresses:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_local_address_a_host_redirects_to_is_not_its_own() {
+        let server = permitted_server().await;
+        let landing = untouchable_landing().await;
+        let start = format!("{}/start", server.uri());
+        for location in [
+            format!("http://127.0.0.1:{}/landing", landing.address().port()),
+            named_url(HOSTILE_NAME, &landing, "/landing"),
+        ] {
+            server.reset().await;
+            redirecting_to(&server, &location).await;
+            let guard = refusing_127_0_0_1().with_lookup(answering(HOSTILE_NAME, &["127.0.0.1"]));
+
+            let err = client(guard, RedirectPolicy::Limited)
+                .get(&start)
+                .send()
+                .await
+                .expect_err("the hop is refused");
+
+            let refused = refusal(&err).expect("the guard's refusal is the cause");
+            assert_eq!(
+                (false, true),
+                (
+                    refused.is_local_host_of(&start),
+                    refused.is_local_host_of(&location)
+                ),
+                "the hop's host is the refused one, not the one asked: {location}",
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_name_resolving_to_nothing_is_not_dialled() {
         let err = client(policy_guard(true, &[]), RedirectPolicy::Limited)
             .get(format!("http://{PUBLIC_NAME}/x"))
@@ -442,7 +536,7 @@ mod test {
     fn a_literal_is_judged_and_a_name_is_left_to_resolution() {
         let guard = policy_guard(false, &[]);
         let judged =
-            |raw: &str| guard.literal_block_reason(&Url::parse(raw).expect("a test URL parses"));
+            |raw: &str| guard.literal_refusal(&Url::parse(raw).expect("a test URL parses"));
         assert!(
             judged("http://10.0.0.5:32400/").is_some(),
             "an RFC1918 literal is refused without the opt-in"

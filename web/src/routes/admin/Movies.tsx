@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Film } from "lucide-react";
 
-import { api, type MovieView } from "@/lib/api";
+import { api, isLibraryOff, type MovieView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { downloadProgressByMovie } from "@/lib/queueProgress";
 import { useLayout, type Layout } from "@/hooks/useLayout";
@@ -13,6 +13,7 @@ import {
   LibraryListState,
   ZeroResults,
 } from "@/components/blocks/library-controls";
+import { LibraryOffPage } from "@/components/blocks/library-off";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
@@ -61,6 +62,9 @@ export function Movies() {
   const [sort, setSort] = useListSort(MOVIE_SORTS);
   const all = list.query.data;
 
+  if (isLibraryOff(list.query.error)) {
+    return <LibraryOffPage media="movies" />;
+  }
   return (
     <ContentContainer>
       <LibraryHeader

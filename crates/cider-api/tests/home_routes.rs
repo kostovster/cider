@@ -162,7 +162,7 @@ async fn seed_one_stuck_grab(h: &Harness) -> (i64, i64) {
 }
 
 #[tokio::test]
-async fn an_empty_library_needs_nothing() {
+async fn a_fresh_installation_needs_only_what_is_not_set_up() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
 
@@ -175,6 +175,7 @@ async fn an_empty_library_needs_nothing() {
                 "attention": {
                     "clients_not_answering": [],
                     "root_folders_unusable": [],
+                    "setup_gaps": ["root_folder", "tmdb_api_key", "download_client", "indexer"],
                     "source_sitting_out": [],
                     "review_pending": null,
                     "scan_waiting": null,
@@ -197,7 +198,7 @@ async fn an_empty_library_needs_nothing() {
             }),
         ),
         (status, body),
-        "an empty library holds no attention condition, nothing arrived and every total is zero",
+        "nothing holds but what is not set up, nothing arrived and every total is zero",
     );
 }
 
@@ -1474,6 +1475,7 @@ async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
             scan["state"].clone(),
             scan["roots"].as_array().map(Vec::len),
             home["attention"]["scan_waiting"].is_null(),
+            home["attention"]["setup_gaps"].clone(),
         )
     };
 
@@ -1491,10 +1493,21 @@ async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
 
     assert_eq!(
         [
-            (json!("running"), Some(1), false),
-            (json!("running"), Some(0), true),
+            (
+                json!("running"),
+                Some(1),
+                false,
+                json!(["download_client", "indexer"]),
+            ),
+            (
+                json!("running"),
+                Some(0),
+                true,
+                json!(["tmdb_api_key", "download_client", "indexer"]),
+            ),
         ],
         [first, shown().await],
+        "the key the scan waits for has the scan's row alone",
     );
 }
 

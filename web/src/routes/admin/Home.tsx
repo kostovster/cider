@@ -1,16 +1,19 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import type { UseQueryResult } from "@tanstack/react-query";
-import { Film, PackageOpen, Tv } from "lucide-react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { Film, MicVocal, PackageOpen, Tv, type LucideIcon } from "lucide-react";
 
-import { api } from "@/lib/api";
+import { api, type SetupStatusView } from "@/lib/api";
 import { arrivedTotal, narrowed } from "@/lib/arrived";
+import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
+import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { useHome } from "@/hooks/useHome";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList } from "@/hooks/useLibraryList";
 import { useUiStore } from "@/store";
+import type { AddTitleKind } from "@/store/add-title";
 import { CalendarFeedButton, CalendarFeedRow } from "@/components/blocks/calendar-feed-dialog";
 import { LensChips } from "@/components/blocks/lens-chips";
 import { SetupWizardGate } from "@/components/blocks/setup-wizard";
@@ -37,7 +40,7 @@ function HomePhoneActions() {
 /** The admin front door: what arrived, what is coming, what needs the operator, and the library's numbers. */
 export function Home() {
   return (
-    <SetupWizardGate>
+    <SetupWizardGate phoneActions={<HomePhoneActions />}>
       <HomeContent />
     </SetupWizardGate>
   );
@@ -167,26 +170,54 @@ function HomeContent() {
   );
 }
 
-function HomeWelcome() {
+const FIRST_TITLES = [
+  { kind: "movie", label: "Add a movie", icon: Film, needs: "has_tmdb_key" },
+  { kind: "series", label: "Add a series", icon: Tv, needs: "has_tmdb_key" },
+  { kind: "artist", label: "Add an artist", icon: MicVocal, needs: "has_musicbrainz_contact" },
+] as const satisfies readonly {
+  kind: AddTitleKind;
+  label: string;
+  icon: LucideIcon;
+  needs: keyof SetupStatusView;
+}[];
+
+// Only what can work now: the libraries whose key or email is set, else the key itself.
+function WelcomeActions({ setup }: { setup: SetupStatusView }) {
   const openAddModal = useUiStore((s) => s.openAddModal);
+  const ready = FIRST_TITLES.filter(({ needs }) => setup[needs]);
+  if (ready.length === 0) {
+    return (
+      <Button asChild className="max-lg:h-11">
+        <Link to={SETTING_ROUTE}>{SETTING_NAMES.tmdb_api_key.action}</Link>
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap justify-center gap-2">
+      {ready.map(({ kind, label, icon: Icon }, index) => (
+        <Button
+          key={kind}
+          variant={index === 0 ? "default" : "outline"}
+          className="max-lg:h-11"
+          onClick={() => openAddModal(kind)}
+        >
+          <Icon className="size-4" aria-hidden />
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function HomeWelcome() {
+  const setup = useQuery(queries.setupStatus()).data;
   return (
     <EmptyState
       icon={PackageOpen}
       variant="first-run"
       title="Welcome to cider"
-      description="Your library is empty. Add a movie or series to get started, and cider handles the rest."
-      action={
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button className="max-lg:h-11" onClick={() => openAddModal("movie")}>
-            <Film className="size-4" aria-hidden />
-            Add a movie
-          </Button>
-          <Button variant="outline" className="max-lg:h-11" onClick={() => openAddModal("series")}>
-            <Tv className="size-4" aria-hidden />
-            Add a series
-          </Button>
-        </div>
-      }
+      description="Your library is empty."
+      action={setup === undefined ? null : <WelcomeActions setup={setup} />}
     />
   );
 }

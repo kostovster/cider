@@ -1,5 +1,5 @@
 import { useId, useRef, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { ChevronDown, Download, Plus, Power, PowerOff, RadioTower, Trash2 } from "lucide-react";
 
@@ -39,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
 import { useConnectionTests, useMenuTriggers } from "./connection-test";
 
@@ -117,13 +118,12 @@ function clientDetail(client: DownloadClientView): ReactNode {
  */
 export function DownloadClientsGroup() {
   const layout = useLayout();
-  const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
   const menuTriggers = useMenuTriggers();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const clients = useQuery(queries.downloadClients());
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.downloadClients() });
+  const refresh = useConnectionsChanged(queryKeys.downloadClients());
   const editor = useDownloadClientEditor({
     guardId: "downloading.download-clients",
     listed: clients.data,

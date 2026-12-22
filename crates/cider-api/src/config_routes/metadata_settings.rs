@@ -116,10 +116,7 @@ pub async fn update_metadata_settings(
     let request = body.into_inner();
     let current = storage.metadata_settings().get().await?;
     let update = build_update(request, current);
-    probe
-        .probe_metadata(&update)
-        .await
-        .map_err(|err| CiderError::BadRequest(err.message().to_owned()))?;
+    probe.probe_metadata(&update).await?;
     let stored = storage
         .metadata_settings()
         .put(&update, Timestamp::now().as_second())

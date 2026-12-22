@@ -27,7 +27,7 @@ struct Hanging {
     api: AdminApi,
     hub: EventHub,
     client: i64,
-    _server: MockServer,
+    server: MockServer,
 }
 
 async fn beside_a_hanging_client() -> Hanging {
@@ -57,7 +57,7 @@ async fn beside_a_hanging_client() -> Hanging {
         api,
         hub,
         client,
-        _server: server,
+        server,
     }
 }
 
@@ -177,14 +177,10 @@ async fn a_read_that_decides_says_within_seconds_which_client_does_not_answer() 
         join_all(DECIDES.map(|(method, uri)| answered(&hanging.api, method, uri, REFUSED_WITHIN)))
             .await;
 
-    let refusal = (
-        StatusCode::GATEWAY_TIMEOUT,
-        serde_json::json!({
-            "code": "no_answer",
-            "message": "Hangs did not answer within 5 seconds",
-        }),
+    assert_eq!(
+        vec![Some(no_answer_from(&hanging.server.address().to_string())); DECIDES.len()],
+        answers
     );
-    assert_eq!(vec![Some(refusal); DECIDES.len()], answers);
     assert!(
         hanging
             .api
@@ -196,4 +192,30 @@ async fn a_read_that_decides_says_within_seconds_which_client_does_not_answer() 
             .is_some_and(|client| client.unread_since.is_none()),
         "a request that gave up is no verdict on the client"
     );
+}
+
+#[tokio::test]
+async fn a_client_that_takes_no_connection_is_refused_in_the_same_words() {
+    let api = AdminApi::over(|storage| RouterDeps {
+        adapter_cache: AdapterCache::with_policy(EgressPolicy::new(true)),
+        ..RouterDeps::for_tests(storage)
+    })
+    .await;
+    store_client(&api, "Off", "http://127.0.0.1:1").await;
+
+    let answer = answered(&api, "POST", "/api/queue/abc/pause", REFUSED_WITHIN).await;
+
+    assert_eq!(Some(no_answer_from("127.0.0.1:1")), answer);
+}
+
+// What a Test of the client says of the same silence.
+fn no_answer_from(address: &str) -> (StatusCode, Value) {
+    let message = format!(
+        "No answer from {address}. Is qBittorrent running there? If cider runs in Docker, use the \
+         server's network address."
+    );
+    (
+        StatusCode::GATEWAY_TIMEOUT,
+        serde_json::json!({ "code": "no_answer", "message": message }),
+    )
 }

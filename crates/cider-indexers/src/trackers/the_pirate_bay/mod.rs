@@ -216,10 +216,10 @@ mod test {
 
         match err {
             IndexerError::Unreachable {
-                source: HttpError::EgressRefused(reason),
+                source: HttpError::EgressRefused(refused),
             } => assert!(
-                reason.contains("link-local"),
-                "the refusal names the metadata rule: {reason}"
+                refused.reason().contains("link-local"),
+                "the refusal names the metadata rule: {refused}"
             ),
             other => panic!("expected an egress refusal, got {other:?}"),
         }

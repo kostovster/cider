@@ -5436,20 +5436,22 @@ mod test {
         .await
         .expect("both answer within seconds");
 
+        let silence = format!(
+            "No answer from {}. Is qBittorrent running there? If cider runs in Docker, use the \
+             server's network address.",
+            hanging.address(),
+        );
         assert_eq!(
-            (
-                vec![on_answering],
-                Some("download client: Hangs did not answer within 5 seconds"),
-            ),
+            (vec![on_answering], Some(silence)),
             (
                 listed
                     .expect("the downloads are listed")
                     .into_iter()
                     .map(|download| download.grab_id)
                     .collect::<Vec<_>>(),
-                refused.err().map(|err| err.to_string()).as_deref(),
+                refused.err().and_then(|err| err.download_silence()),
             ),
-            "the answering client's download is listed; the other's is refused by name",
+            "the answering client's download is listed; the other's is refused in a Test's words",
         );
         storage.close().await;
     }

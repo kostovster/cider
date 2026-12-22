@@ -15,13 +15,20 @@ async fn serve() -> AdminApi {
 async fn get_reports_incomplete_on_a_fresh_install() {
     let h = serve().await;
     let (status, body) = h.request("GET", "/api/setup/status", None).await;
-    assert_eq!(StatusCode::OK, status);
-    assert_eq!(json!(false), body["has_root_folder"]);
-    assert_eq!(json!(false), body["has_download_client"]);
-    assert_eq!(json!(false), body["has_indexer"]);
-    assert_eq!(json!(false), body["has_metadata_provider"]);
-    assert_eq!(json!(false), body["has_titles"]);
-    assert_eq!(json!(null), body["completed_at"], "wizard never completed");
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "has_root_folder": false,
+                "has_download_client": false,
+                "has_indexer": false,
+                "has_tmdb_key": false,
+                "has_musicbrainz_contact": false,
+                "completed_at": null,
+            }),
+        ),
+        (status, body),
+    );
     h.storage.close().await;
 }
 

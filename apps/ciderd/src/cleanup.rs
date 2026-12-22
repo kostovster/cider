@@ -4909,7 +4909,7 @@ mod tests {
             ),
             (
                 PlexError::EgressRefused {
-                    reason: SAID.to_owned(),
+                    source: http_test_util::egress_refused(SAID),
                 },
                 RunFailure::PlexUnread,
             ),

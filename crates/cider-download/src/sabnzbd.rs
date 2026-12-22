@@ -9,6 +9,7 @@ use bytes::Bytes;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::{SECRET_DISPLAY, SecretString};
 use cider_common::redact;
+use cider_core::DownloadClientKind;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use reqwest::multipart::{Form, Part};
@@ -20,8 +21,9 @@ use url::Url;
 
 use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, JobName, NetworkSession, QueueItem, QueueState,
+    DownloadHandle, EnqueueRequest, JobName, NetworkSession, QueueItem, QueueState, WrongService,
 };
+use crate::endpoint::ClientEndpoint;
 use crate::factory::CategoryWrites;
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
 use crate::http_client;
@@ -479,6 +481,10 @@ impl DownloadClient for SabnzbdClient {
         self.name.as_str()
     }
 
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(DownloadClientKind::Sabnzbd, &self.api_url)
+    }
+
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
         let upload = NzbUpload::of(request.release_url, &request.title, &request.files)?;
         self.ensure_category().await?;
@@ -733,6 +739,9 @@ fn map_http_error(err: HttpError) -> DownloadError {
         DownloadError::AuthFailed {
             reason: KEY_REFUSED.to_owned(),
         }
+    } else if err.status() == Some(StatusCode::NOT_FOUND) {
+        // Every call goes to the one page every SABnzbd has.
+        WrongService.into()
     } else {
         DownloadError::of_http(err)
     }
@@ -1281,7 +1290,7 @@ mod test {
             (
                 404,
                 "refused".to_owned(),
-                "download client rejected request: upstream 404 Not Found: refused".to_owned(),
+                "download client error: another program answers at this address".to_owned(),
             ),
             (
                 500,

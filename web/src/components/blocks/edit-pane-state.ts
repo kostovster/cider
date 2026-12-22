@@ -11,9 +11,12 @@ export interface EditPane {
   close: () => void;
 }
 
-/** An in-place edit pane's open state: opened by its row, or by a navigation to `#anchor`. */
-export function useEditPane(anchor: SettingsAnchor): EditPane {
-  const [open, setOpen] = useOpenOnAnchor(anchor);
+/**
+ * An in-place edit pane's open state: opened by its row, by a navigation to `#anchor`, or from
+ * the start with `startOpen`.
+ */
+export function useEditPane(anchor: SettingsAnchor, startOpen = false): EditPane {
+  const [open, setOpen] = useOpenOnAnchor(anchor, startOpen);
   return { open, openPane: () => setOpen(true), close: () => setOpen(false) };
 }
 

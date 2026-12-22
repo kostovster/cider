@@ -764,8 +764,8 @@ mod test {
         EpisodeFile, EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, QualityTier,
     };
     use cider_download::{
-        DownloadClient, DownloadClientId, DownloadClientKind, DownloadError, DownloadHandle,
-        EnqueueRequest, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl,
+        ClientEndpoint, DownloadClient, DownloadClientId, DownloadClientKind, DownloadError,
+        DownloadHandle, EnqueueRequest, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl,
     };
     use cider_events::{BusConfig, EventBus};
     use cider_import::tv::TvImportOutcome;
@@ -2896,6 +2896,9 @@ mod test {
         }
         fn name(&self) -> &str {
             self.inner.name()
+        }
+        fn endpoint(&self) -> ClientEndpoint {
+            self.inner.endpoint()
         }
         async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
             self.inner.enqueue(request).await

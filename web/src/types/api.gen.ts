@@ -3835,6 +3835,11 @@ export interface components {
             root_folders_unusable: components["schemas"]["UnusableRootFolderView"][];
             scan_waiting: null | components["schemas"]["ScanWaitingView"];
             /**
+             * @description What the installation lacks and cannot work without, but a setting
+             *     `scan_waiting` already names.
+             */
+            setup_gaps: components["schemas"]["SetupGapView"][];
+            /**
              * @description Enabled indexers whose run of failures began six hours ago or more, while
              *     it holds, by indexer id; a source a rate limit slows down or a bot
              *     challenge parks is never listed.
@@ -6168,17 +6173,13 @@ export interface components {
         ProbeResult: {
             /** @description Human-readable detail on a non-healthy probe, or `None`. */
             detail?: string | null;
-            /**
-             * @description `"healthy"`, `"unhealthy"`, or for an indexer whose site answered with
-             *     a rate limit, `"rate_limited"`.
-             */
             status: components["schemas"]["ProbeStatus"];
         };
         /**
          * @description A `/test` probe's verdict.
          * @enum {string}
          */
-        ProbeStatus: "healthy" | "unhealthy" | "rate_limited";
+        ProbeStatus: "healthy" | "unhealthy" | "rate_limited" | "local_network_refused";
         /**
          * @description What placed a file on the track proposed for it.
          * @enum {string}
@@ -7693,7 +7694,12 @@ export interface components {
             failing_sources: number;
         };
         /**
-         * @description Onboarding progress as the first-run wizard reads it.
+         * @description Something an installation lacks and cannot work without.
+         * @enum {string}
+         */
+        SetupGapView: "root_folder" | "tmdb_api_key" | "musicbrainz_user_agent" | "download_client" | "indexer";
+        /**
+         * @description Onboarding progress as the first-run wizard and Home's welcome read it.
          *
          *     The flags are computed live from the current tables; `completed_at` is the
          *     persisted latch. Wizard visibility derives from `completed_at` (done when
@@ -7711,12 +7717,12 @@ export interface components {
             has_download_client: boolean;
             /** @description At least one enabled indexer exists. */
             has_indexer: boolean;
-            /** @description At least one metadata-provider key is configured. */
-            has_metadata_provider: boolean;
+            /** @description A MusicBrainz contact is set, which music needs. */
+            has_musicbrainz_contact: boolean;
             /** @description At least one root folder exists. */
             has_root_folder: boolean;
-            /** @description The library holds at least one title (a movie or a series). */
-            has_titles: boolean;
+            /** @description A TMDB API key is set, which movies and series need. */
+            has_tmdb_key: boolean;
         };
         /** @description An enabled download client that does not answer. */
         SilentClientView: {
@@ -10262,6 +10268,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The username or the password is empty */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Bootstrap refused. When an admin already exists the JSON body carries the discriminator `code: "admin_exists"`; a missing or wrong one-time token returns the generic `code: "forbidden"` body with no discriminator. */
             403: {
                 headers: {
@@ -10790,7 +10803,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11264,7 +11277,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13031,7 +13044,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A download client did not answer within a few seconds */
+            /** @description A download client took no connection or did not answer within a few seconds */
             504: {
                 headers: {
                     [name: string]: unknown;
@@ -13062,7 +13075,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A download client did not answer within a few seconds */
+            /** @description A download client took no connection or did not answer within a few seconds */
             504: {
                 headers: {
                     [name: string]: unknown;
@@ -13090,7 +13103,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A download client did not answer within a few seconds */
+            /** @description A download client took no connection or did not answer within a few seconds */
             504: {
                 headers: {
                     [name: string]: unknown;
@@ -13118,7 +13131,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A download client did not answer within a few seconds */
+            /** @description A download client took no connection or did not answer within a few seconds */
             504: {
                 headers: {
                     [name: string]: unknown;
@@ -14965,7 +14978,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15039,7 +15052,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -11,7 +11,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
 use cider_core::MediaType;
 use cider_http::client::{Builder, RedirectPolicy};
-use cider_http::egress::EgressGuard;
+use cider_http::egress::{EgressGuard, EgressRefused};
 use cider_http::error::{self, HttpError};
 use cider_http::rate_limit::PerHostBucket;
 use cider_http::retry::RetryPolicy;
@@ -104,10 +104,11 @@ pub enum JellyfinError {
     #[error("the server is not a jellyfin server")]
     NotJellyfin,
     /// The egress guard refused the address; nothing was sent.
-    #[error("{reason}")]
+    #[error("{source}")]
     EgressRefused {
-        /// The guard's own wording.
-        reason: String,
+        /// The guard's refusal.
+        #[source]
+        source: EgressRefused,
     },
     /// The server could not be reached: transport failure, timeout, `5xx`, or
     /// [`JELLYFIN_PROBE_DEADLINE`] passed.
@@ -426,7 +427,7 @@ where
 
 fn map_http_error(err: HttpError, path: &str) -> JellyfinError {
     match err {
-        HttpError::EgressRefused(reason) => JellyfinError::EgressRefused { reason },
+        HttpError::EgressRefused(source) => JellyfinError::EgressRefused { source },
         HttpError::Decode(reason) => JellyfinError::Decode { reason },
         HttpError::BodyTooLarge { .. } => JellyfinError::Decode {
             reason: err.to_string(),
@@ -1514,8 +1515,8 @@ mod test {
     }
 
     fn is_loopback_refusal(err: &JellyfinError) -> bool {
-        matches!(err, JellyfinError::EgressRefused { reason }
-            if reason.contains("jellyfin url host must not be a loopback"))
+        matches!(err, JellyfinError::EgressRefused { source }
+            if source.reason().contains("jellyfin url host must not be a loopback"))
     }
 
     // A `status` response whose body repeats the bare key and the request's headers.

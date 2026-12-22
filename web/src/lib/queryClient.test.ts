@@ -107,6 +107,18 @@ describe("createAppQueryClient", () => {
     expect(queryFn).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the admin app", new ApiError(503, "unavailable", "movie library disabled")],
+    ["the request portal", new RequestApiError(503, "unavailable", "movie library disabled")],
+  ])("never retries a library that is off, in %s", async (_side, error) => {
+    const queryFn = vi.fn(() => Promise.reject(error));
+
+    await expect(createAppQueryClient().fetchQuery({ queryKey: ["probe"], queryFn })).rejects.toBe(
+      error,
+    );
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
   it("never retries a request-portal 404 either", async () => {
     const queryFn = vi.fn(() => Promise.reject(new RequestApiError(404, "not_found", "not found")));
 

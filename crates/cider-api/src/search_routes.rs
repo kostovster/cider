@@ -140,7 +140,7 @@ pub async fn list_queue(State(hub): State<EventHub>) -> Json<Vec<QueueItemView>>
     responses(
         (status = 200, description = "Queue item", body = QueueItemView),
         (status = 404, description = "No such queue item"),
-        (status = 504, description = "A download client did not answer within a few seconds")
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
     ),
     security(("api_key" = []))
 )]
@@ -168,7 +168,7 @@ pub async fn get_queue_item(
     params(("id" = String, Path, description = "Client-side handle id")),
     responses(
         (status = 204, description = "Paused"),
-        (status = 504, description = "A download client did not answer within a few seconds")
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
     ),
     security(("api_key" = []))
 )]
@@ -189,7 +189,7 @@ pub async fn pause_queue_item(
     params(("id" = String, Path, description = "Client-side handle id")),
     responses(
         (status = 204, description = "Resumed"),
-        (status = 504, description = "A download client did not answer within a few seconds")
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
     ),
     security(("api_key" = []))
 )]
@@ -213,7 +213,7 @@ pub async fn resume_queue_item(
     ),
     responses(
         (status = 204, description = "Removed"),
-        (status = 504, description = "A download client did not answer within a few seconds")
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
     ),
     security(("api_key" = []))
 )]

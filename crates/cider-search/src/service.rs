@@ -43,9 +43,9 @@ use cider_core::{
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
-    CategoryWrites, CopyFault, DownloadClient, DownloadClientConfig, DownloadClientId,
-    DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings, PeerFile,
-    QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
+    CategoryWrites, ClientEndpoint, CopyFault, DownloadClient, DownloadClientConfig,
+    DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings,
+    PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
     build as build_download,
 };
 use cider_indexers::{
@@ -265,12 +265,14 @@ impl SearchServiceError {
         }
     }
 
-    /// Why a download client could not be read, for the operator, in the words
-    /// a Test of it uses.
+    /// Why `client` could not be read, for the operator, in the words a Test
+    /// of it uses.
     #[must_use]
-    pub fn client_failure(&self) -> String {
+    pub fn client_failure(&self, client: &DownloadClientRecord) -> String {
         match self {
-            Self::Download(source) => probe::redacted_reason(source),
+            Self::Download(source) => {
+                ClientEndpoint::stored(client.kind, &client.url).failure(source)
+            }
             other => probe::redacted_reason(other),
         }
     }
@@ -3644,8 +3646,8 @@ async fn fetch_torrent(
             .map(Served::File)
             .map_err(|err| match err {
                 cider_indexers::IndexerError::Unreachable {
-                    source: HttpError::EgressRefused(reason),
-                } => SearchServiceError::ReleaseEgressBlocked(reason),
+                    source: HttpError::EgressRefused(refused),
+                } => SearchServiceError::ReleaseEgressBlocked(refused.reason().to_owned()),
                 cider_indexers::IndexerError::Unreachable { ref source }
                     if source
                         .status()
@@ -4635,7 +4637,9 @@ where
         // full URL — without this the credential would reach the grab-error log
         // / API envelope.
         .map_err(|err| match HttpError::from(err.without_url()) {
-            HttpError::EgressRefused(reason) => SearchServiceError::ReleaseEgressBlocked(reason),
+            HttpError::EgressRefused(refused) => {
+                SearchServiceError::ReleaseEgressBlocked(refused.reason().to_owned())
+            }
             other => SearchServiceError::Fetch(file.failure(url, &other.to_string())),
         })?;
     if !response.status().is_success() {
@@ -4709,8 +4713,9 @@ mod test {
         SoulseekMatch, TitledAlbum, TrackerKind,
     };
     use cider_download::{
-        CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
-        FinishedOutput, NetworkSession, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
+        ClientEndpoint, CopyFault, DownloadClient, DownloadClientId, DownloadHandle,
+        EnqueueRequest, FileSelection, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl,
+        ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
     use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
@@ -8564,6 +8569,10 @@ mod test {
 
         fn name(&self) -> &'static str {
             "refuses-the-selection"
+        }
+
+        fn endpoint(&self) -> ClientEndpoint {
+            ClientEndpoint::stored(DownloadClientKind::Qbittorrent, "http://qbit.test:8080/")
         }
 
         async fn enqueue(&self, _request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
@@ -14612,7 +14621,7 @@ mod test {
                     .client_queue(&client)
                     .await
                     .map(|items| items.into_iter().map(|item| item.id).collect())
-                    .map_err(|err| err.client_failure()),
+                    .map_err(|err| err.client_failure(&client)),
             );
         }
 
@@ -14621,7 +14630,7 @@ mod test {
                 reads.as_slice(),
                 [Err(address), Err(silent), Ok(queued)]
                     if address.starts_with("download-client url host")
-                        && silent.starts_with("download client ")
+                        && silent.contains(" answered with an error (")
                         && queued == &[QUEUED_HASH]
             ),
             "{reads:?}"
