@@ -242,13 +242,11 @@ function answered(result: ProbeResult | undefined): boolean {
 }
 
 /**
- * The indexer and download-client editors: a pane editor with Test. Test
- * probes exactly what Save would send (a stored connection with no edits as
- * saved, which records its health); a verdict speaks for the values it tested,
- * so an edit, a switch or a newer Test drops it. A new connection is tested
- * before it is added, unless its verdict already passed: a failure adds nothing
- * until the operator adds it anyway. A save refused because the address is on
- * the home network reads as a verdict too.
+ * The indexer and download-client editors: a pane editor with Test, which probes
+ * what Save would send. A verdict, or a save refused for the home network, speaks
+ * for the values it met, so an edit, a switch or a newer Test drops it. A new
+ * connection that did not pass a Test is tested before it is added; a failure
+ * adds nothing until the operator adds it anyway.
  */
 export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
   options: ConnectionEditorOptions<V, T, N>,

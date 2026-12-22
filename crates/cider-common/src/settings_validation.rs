@@ -255,39 +255,12 @@ pub fn validate_jellyfin_api_key(key: &str) -> Result<(), CiderError> {
 
 /// Reject a base URL that is not a safe `http(s)` egress target.
 ///
-/// Rejects a URL that is not a well-formed absolute `http(s)` URL with a host,
-/// or whose IP-literal host is a blocked egress target. `label` names the field
-/// in the rejection message (`"plex url"`, `"indexer url"`, …).
-///
-/// # Egress guard (SECURITY L1)
-/// For an IP-literal host, gated on the `webhooks_settings.allow_private`
-/// operator flag:
-/// - **link-local / cloud-metadata** (IPv4 `169.254.0.0/16`, IPv6 `fe80::/10`)
-///   are **always rejected** — no legitimate server lives there and the
-///   metadata endpoint is the classic SSRF target.
-/// - **unspecified / broadcast / multicast** (IPv4 `0.0.0.0/8`,
-///   `255.255.255.255`, `224.0.0.0/4`; IPv6 `::`, `ff00::/8`) are **always
-///   rejected** — no service answers on them, so a request naming one is either
-///   a probe or a mistake.
-/// - **loopback** (`127.0.0.0/8`, `::1`) and **private** (`10/8`, `172.16/12`,
-///   `192.168/16`, CGNAT `100.64/10`, ULA `fc00::/7`) are rejected **unless
-///   `allow_private` is set**.
-///   These services legitimately run on loopback / the LAN, so an operator who
-///   deploys them there opts in with the same flag the webhook egress uses; the
-///   default-deny keeps an SSRF probe off the internal network when the operator
-///   has not.
-///
-/// A hostname is judged here only when its answer is fixed by name: `localhost`
-/// and every name under it (RFC 6761), with trailing dots and case folded, are
-/// judged as the loopback address they always resolve to. Any other hostname
-/// passes — its addresses are unknown until DNS resolves, so they are judged at
-/// connect time by the HTTP client's egress guard (`cider_http::egress`).
+/// `label` names the field in the message. A hostname other than `localhost`
+/// passes: its addresses are judged when it resolves.
 ///
 /// # Errors
-/// [`CiderError::LocalNetworkRefused`] on a loopback / private IP host or a
-/// `localhost` name without `allow_private`; [`CiderError::BadRequest`] on a
-/// malformed URL, a non-`http(s)` scheme, a missing host, or an IP host no
-/// setting admits.
+/// [`CiderError::LocalNetworkRefused`] for a host only `allow_private` would
+/// admit; [`CiderError::BadRequest`] for any other refused one or a bad URL.
 pub fn validate_egress_url(url: &str, allow_private: bool, label: &str) -> Result<(), CiderError> {
     classify_egress_url(url, allow_private, label).map_err(CiderError::from)
 }
