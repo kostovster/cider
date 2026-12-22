@@ -321,11 +321,8 @@ impl<'a> EpisodeHistoryRepo<'a> {
         Ok(rows.into_iter().map(|row| row.episode_id).collect())
     }
 
-    /// The open-grab download handle per covered episode across `series_id`
-    /// (returned as [`EpisodeGrabCoverage`]): each episode whose `Grabbed` history
-    /// row links to an open (`grabbed`) grab, paired with that grab's
-    /// `external_id`. An episode
-    /// whose grab has gone terminal, or which has no open linked grab, is omitted.
+    /// Each episode of `series_id` an open grab covers, with that grab's download
+    /// handle; an episode no open grab covers is omitted.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or

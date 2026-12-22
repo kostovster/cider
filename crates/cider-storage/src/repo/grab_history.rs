@@ -406,11 +406,9 @@ impl<'a> GrabHistoryRepo<'a> {
         row.map(GrabRow::into_record).transpose()
     }
 
-    /// Every grab on download client `download_client`'s handle `external_id`,
-    /// in the order the download serves them: the open ones first, the last
-    /// made leading, then the ended ones, the one that ended last leading (of
-    /// several that ended in one second a failed one) and those whose end is not
-    /// dated behind.
+    /// Every grab on download client `download_client`'s handle `external_id`:
+    /// the open ones, newest first, then the ended ones, the last to end first
+    /// (in one second, a failed one) and an undated end last.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure, or

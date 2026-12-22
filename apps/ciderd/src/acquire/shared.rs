@@ -489,13 +489,11 @@ fn log_unheard_failure(err: &ImportError) {
     );
 }
 
-/// End `served`, the grab an import of the download `external_id` served, as
-/// `imported`, with each other open grab on the download that waits for nothing
-/// more: one of the same title everything of which holds a file, and one that
-/// names no title. Then await `fully_landed` either way, and remove the download
-/// with its files only when the write committed, `fully_landed` holds and no
-/// other grab waits on it. Answers whether the write committed; a failed one is
-/// logged.
+/// End `served`, the grab an import of `external_id` served, as `imported`,
+/// with each other open grab on the download that waits for nothing more, then
+/// remove the download with its files once `fully_landed` holds and no grab
+/// waits on it. Answers whether the grabs' end was written; a failure is logged
+/// and removes nothing.
 pub async fn finalize_imported<F>(
     storage: &Storage,
     loop_kind: &str,

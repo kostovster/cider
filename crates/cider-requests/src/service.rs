@@ -130,12 +130,10 @@ impl<'a> RequestService<'a> {
     /// in flight to its furthest completion fraction.
     ///
     /// # Errors
-    /// - [`RequestError::UnknownTarget`] when the target does not exist.
-    /// - [`RequestError::NotRequestable`] when its eligibility refuses the ask.
-    /// - [`LibraryError::SeasonNotListed`] when it names a season that neither
-    ///   the metadata provider nor the library lists; nothing is stored then.
-    /// - [`RequestError::Metadata`] / [`RequestError::Storage`] /
-    ///   [`RequestError::Library`] on a collaborator failure.
+    /// [`RequestError::UnknownTarget`] for a target nobody knows,
+    /// [`RequestError::NotRequestable`] for an ask its eligibility refuses,
+    /// [`LibraryError::SeasonNotListed`] for a season nobody lists, else a
+    /// collaborator's failure.
     pub async fn create_request(
         &self,
         requester_id: i64,
