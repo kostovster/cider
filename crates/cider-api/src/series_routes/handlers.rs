@@ -82,7 +82,7 @@ pub struct GrabAck {
     pub external_id: Option<String>,
 }
 
-// The route's scope segment (series / season / episode) only selects which search the operator grabbed from; the recorded grab always targets the series.
+// The recorded grab always targets the series; `episode_id` is the episode whose release list the operator grabbed from.
 async fn grab_for_series(
     library: Option<Arc<dyn SeriesLibrary>>,
     series_id: i64,
