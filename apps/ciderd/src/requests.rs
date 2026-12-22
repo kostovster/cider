@@ -3,7 +3,6 @@
 //!
 //! The composition root is the only place adapters get wired to API ports.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +15,7 @@ use cider_api::{
     AddSeries, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor as ApiSeasonMonitor,
     SeriesLibrary, SeriesSource,
 };
-use cider_core::{MediaType, RequestTarget, SPECIALS_SEASON_NUMBER, TargetSummary, TmdbId, TvdbId};
+use cider_core::{MediaType, RequestTarget, TargetSummary, TmdbId, TvdbId};
 use cider_events::{EventBus, LibraryPublisher};
 use cider_import::{AddMovie, ImportError};
 use cider_metadata::tmdb::TmdbProvider;
@@ -25,8 +24,8 @@ use cider_metadata::{
     SeriesMetadataProviderExt as _,
 };
 use cider_requests::{
-    ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata,
-    RequestService, SeasonMonitor,
+    AddedSeries, ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary,
+    RequestMetadata, RequestService, SeasonMonitor,
 };
 use cider_storage::{Storage, StorageError, WebhooksSettings};
 use futures_util::StreamExt as _;
@@ -194,35 +193,32 @@ impl RequestLibrary for RequestCollaborators {
         &self,
         tvdb_id: TvdbId,
         monitor: &SeasonMonitor,
-    ) -> Result<i64, LibraryError> {
-        // The series is added monitoring no season, then the request's seasons
-        // are turned on one by one (no add-wizard policy names either set). An
+    ) -> Result<AddedSeries, LibraryError> {
+        // The series is added monitoring no season, then what the request asks
+        // for is turned on (no add-wizard policy names either set). An
         // already-present series is reused, so its seasons are turned on too.
-        let series_id = match self.series_id(tvdb_id).await? {
+        let id = match self.series_id(tvdb_id).await? {
             Some(id) => id,
             None => self.add_new_series(tvdb_id).await?,
         };
-        let seasons: BTreeSet<u16> = match monitor {
-            SeasonMonitor::WholeSeries => self
-                .storage
-                .seasons()
-                .by_series(series_id)
-                .await?
-                .into_iter()
-                .map(|season| season.number)
-                .filter(|&number| number != SPECIALS_SEASON_NUMBER)
-                .collect(),
-            SeasonMonitor::Only { season_numbers } => season_numbers.clone(),
-        };
-        if !seasons.is_empty() {
-            let tv = self.tv()?;
-            for number in seasons {
-                tv.set_season_monitored(series_id, number, true)
-                    .await
-                    .map_err(add_failure)?;
+        let tv = self.tv()?;
+        let turned_on_new_seasons = match monitor {
+            // Every season is asked for, so one that came out unseen meanwhile
+            // may arrive monitored: nothing is refreshed before the switch.
+            SeasonMonitor::WholeSeries => self.storage.series().monitor_whole_series(id).await?,
+            SeasonMonitor::Only { season_numbers } => {
+                for &number in season_numbers {
+                    tv.set_season_monitored(id, number, true)
+                        .await
+                        .map_err(add_failure)?;
+                }
+                false
             }
-        }
-        Ok(series_id)
+        };
+        Ok(AddedSeries {
+            id,
+            turned_on_new_seasons,
+        })
     }
 
     fn start_search(&self, target: RequestTarget, id: i64) {
@@ -858,10 +854,11 @@ mod tests {
     #[tokio::test]
     async fn add_series_is_ok_when_the_series_is_already_in_the_library() {
         // The series twin: a whole-series request whose series is already
-        // present is idempotent-OK. A series with no season has nothing to
-        // turn on, so the existence pre-check returns Ok without the TV bundle
-        // (`tv: None`).
-        let (collaborators, storage, _dir) = storage_only_collaborators().await;
+        // present is idempotent-OK. The provider here knows no series, so the
+        // Ok proves that the duplicate never reaches the add.
+        let server = MockServer::start().await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let collaborators = wired_collaborators(&storage, &server);
         let tvdb = cider_core::TvdbId::try_from(81189u32).expect("tvdb");
         seed_series(&storage, tvdb).await;
         collaborators
@@ -2289,6 +2286,65 @@ mod tests {
             "the request turns on every regular season the library had not followed",
         );
         harness.storage.close().await;
+    }
+
+    // What `monitor` answers for the series twice in a row, and its switch after
+    // each.
+    async fn asked_twice(harness: &Harness, monitor: &SeasonMonitor) -> [(bool, Option<bool>); 2] {
+        let mut answers = [(false, None); 2];
+        for answer in &mut answers {
+            let added = harness
+                .collaborators
+                .add_series(tvdb(), monitor)
+                .await
+                .expect("add");
+            let switch = harness
+                .storage
+                .series()
+                .monitors_new_seasons(added.id)
+                .await
+                .expect("the switch");
+            *answer = (added.turned_on_new_seasons, switch);
+        }
+        answers
+    }
+
+    #[tokio::test]
+    async fn a_whole_series_request_turns_new_seasons_on() {
+        for held in [false, true] {
+            let harness = harness(seasons_fake(four_seasons())).await;
+            if held {
+                store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
+            }
+
+            assert_eq!(
+                [(true, Some(true)), (false, Some(true))],
+                asked_twice(&harness, &SeasonMonitor::WholeSeries).await,
+                "the first request turns it on and says so, held before: {held}",
+            );
+            harness.storage.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_for_one_season_leaves_new_seasons_alone() {
+        let season_one = SeasonMonitor::Only {
+            season_numbers: BTreeSet::from([1]),
+        };
+        for held in [false, true] {
+            let harness = harness(seasons_fake(four_seasons())).await;
+            if held {
+                store_series(&harness, &[(1, false, vec![days_ago(300)])]).await;
+            }
+
+            assert_eq!(
+                [(false, Some(false)); 2],
+                asked_twice(&harness, &season_one).await,
+                "a later season was not asked for, held before: {held}",
+            );
+            assert_eq!(BTreeSet::from([1]), monitoring(&harness).await.0);
+            harness.storage.close().await;
+        }
     }
 
     #[tokio::test]

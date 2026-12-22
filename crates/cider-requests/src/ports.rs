@@ -56,7 +56,8 @@ pub enum SeasonMonitor {
     /// Every regular season and its episodes, never the Specials; seasons the
     /// series gains later arrive monitored.
     WholeSeries,
-    /// Exactly these season numbers (a partial-series request).
+    /// Exactly these season numbers (a partial-series request); it changes
+    /// nothing about the seasons the series gains later.
     Only {
         /// The requested season numbers (0 for specials).
         season_numbers: std::collections::BTreeSet<u16>,
@@ -106,6 +107,15 @@ pub trait RequestMetadata: Send + Sync {
     ) -> Result<Option<TargetSummary>, MetadataLookupError>;
 }
 
+/// The library row an approved series request resolved to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddedSeries {
+    pub id: i64,
+    /// Whether the add turned the series' new seasons on; `false` when they
+    /// already were, and for a request for chosen seasons.
+    pub turned_on_new_seasons: bool,
+}
+
 /// Adds an approved request's target to the library and starts its search.
 #[async_trait]
 pub trait RequestLibrary: Send + Sync {
@@ -118,8 +128,8 @@ pub trait RequestLibrary: Send + Sync {
     async fn add_movie(&self, tmdb_id: TmdbId) -> Result<i64, LibraryError>;
 
     /// Add a series to the library, monitored, with `monitor` selecting which
-    /// seasons start monitored, and return the library row id it resolves to (a
-    /// new insert or the existing row for an idempotent re-add).
+    /// seasons start monitored, and return the library row it resolves to (a new
+    /// insert or the existing row for an idempotent re-add).
     ///
     /// # Errors
     /// Returns [`LibraryError`] when the add fails.
@@ -127,7 +137,7 @@ pub trait RequestLibrary: Send + Sync {
         &self,
         tvdb_id: TvdbId,
         monitor: &SeasonMonitor,
-    ) -> Result<i64, LibraryError>;
+    ) -> Result<AddedSeries, LibraryError>;
 
     /// Start the search-missing of the `target` title at library row `id`
     /// without waiting for it; a search that fails never fails the approval.

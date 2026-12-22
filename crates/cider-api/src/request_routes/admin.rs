@@ -322,6 +322,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         }
     }
 

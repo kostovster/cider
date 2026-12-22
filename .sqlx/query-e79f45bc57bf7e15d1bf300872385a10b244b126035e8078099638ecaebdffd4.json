@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   request_user_id AS \"request_user_id!: i64\",\n                   target_kind,\n                   target_tmdb_id AS \"target_tmdb_id?: i64\",\n                   target_tvdb_id AS \"target_tvdb_id?: i64\",\n                   target_title,\n                   target_year AS \"target_year?: i64\",\n                   target_poster_url AS \"target_poster_url?: String\",\n                   status,\n                   season_partial AS \"season_partial?: String\",\n                   created_at AS \"created_at!: i64\",\n                   decided_at AS \"decided_at?: i64\",\n                   decided_by AS \"decided_by?: i64\",\n                   decline_reason AS \"decline_reason?: String\"\n               FROM requests\n               WHERE status = ?1\n               ORDER BY created_at, id",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   request_user_id AS \"request_user_id!: i64\",\n                   target_kind,\n                   target_tmdb_id AS \"target_tmdb_id?: i64\",\n                   target_tvdb_id AS \"target_tvdb_id?: i64\",\n                   target_title,\n                   target_year AS \"target_year?: i64\",\n                   target_poster_url AS \"target_poster_url?: String\",\n                   status,\n                   season_partial AS \"season_partial?: String\",\n                   created_at AS \"created_at!: i64\",\n                   decided_at AS \"decided_at?: i64\",\n                   decided_by AS \"decided_by?: i64\",\n                   decline_reason AS \"decline_reason?: String\",\n                   turned_on_new_seasons AS \"turned_on_new_seasons!: bool\"\n               FROM requests WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -156,6 +156,17 @@
             "name": "decline_reason"
           }
         }
+      },
+      {
+        "name": "turned_on_new_seasons!: bool",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "turned_on_new_seasons"
+          }
+        }
       }
     ],
     "parameters": {
@@ -175,8 +186,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "facb34470cf20eed859a7bf26598526e373992d65b1f001e6859df83c8351c5a"
+  "hash": "e79f45bc57bf7e15d1bf300872385a10b244b126035e8078099638ecaebdffd4"
 }

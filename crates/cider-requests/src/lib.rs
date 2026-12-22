@@ -17,6 +17,6 @@ pub use delivery::{SeriesRequestDelivery, asks_for};
 pub use eligibility::{Eligibility, SeasonCoverage, Standing};
 pub use error::RequestError;
 pub use ports::{
-    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
+    AddedSeries, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
 };
 pub use service::{Approver, ImportedTarget, RemovedTargetsReconcile, RequestService};
