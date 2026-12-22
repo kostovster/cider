@@ -14,7 +14,7 @@ use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::MediaType;
 use cider_import::{ImportError, TitleLevel};
-use cider_storage::{GrabRecord, NewBlocklistEntry, Storage, StorageError};
+use cider_storage::{GrabRecord, NewBlocklistEntry, OnDelete, Storage, StorageError};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -186,7 +186,7 @@ pub(crate) async fn commit<Record>(
     record: Record,
 ) -> Result<DeleteFileOutcome, CiderError>
 where
-    Record: AsyncFnOnce(Timestamp, Option<&NewBlocklistEntry>) -> Result<bool, StorageError>,
+    Record: AsyncFnOnce(Timestamp, Option<OnDelete<'_>>) -> Result<bool, StorageError>,
 {
     let now = Timestamp::now();
     let blocklist_entry = blocklist_origin(params, origin.and_then(ReleaseOrigin::grab), now);
@@ -194,7 +194,7 @@ where
         remove_from_disk(storage, media, path).await?;
     }
     require_committed(
-        record(now, blocklist_entry.as_ref()).await,
+        record(now, blocklist_entry.as_ref().map(OnDelete::Blocklist)).await,
         file_id,
         path,
         params,

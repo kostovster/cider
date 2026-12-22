@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE episodes SET monitored = 1\n                 WHERE monitored = 0\n                   AND id IN (SELECT episode_id FROM episode_file_episodes\n                              WHERE episode_file_id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4da1dde919e634653c57f204204dd651ad52579f5cd701c2441a8b66159357d4"
+}
