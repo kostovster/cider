@@ -63,12 +63,16 @@ pub struct DownloadClientRecord {
     pub enabled: bool,
     /// Creation time, Unix seconds.
     pub created_at: i64,
-    /// Last health-probe time, Unix seconds, or `None` if never probed.
+    /// When the verdict below was last written, Unix seconds, or `None` before
+    /// the first.
     pub last_health_check_at: Option<i64>,
-    /// Last observed health, or `None` if never probed.
+    /// The last verdict, or `None` before cider first read the client.
     pub health: Option<Health>,
-    /// Last error observed during a probe, or `None`.
+    /// Why the client is unhealthy, or `None`.
     pub last_error: Option<String>,
+    /// Since when cider cannot read its queue, Unix seconds, or `None` while
+    /// it can. Set only on an unhealthy client.
+    pub unread_since: Option<i64>,
 }
 
 impl fmt::Debug for DownloadClientRecord {
@@ -88,6 +92,7 @@ impl fmt::Debug for DownloadClientRecord {
             .field("last_health_check_at", &self.last_health_check_at)
             .field("health", &self.health)
             .field("last_error", &self.last_error)
+            .field("unread_since", &self.unread_since)
             .finish()
     }
 }
@@ -127,14 +132,32 @@ impl DownloadClientRecord {
     }
 }
 
-/// A new health observation for [`DownloadClientRepo::update_health`].
+/// What a look at a download client found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DownloadClientHealth {
-    /// Time the probe ran, Unix seconds.
+pub enum ClientVerdict {
+    /// It answers as it should.
+    Healthy,
+    /// cider cannot read its queue.
+    Unread {
+        /// Why, for the operator.
+        reason: String,
+    },
+    /// It answers, with a fault that reading its queue does not show.
+    Faulty {
+        /// The fault, for the operator.
+        reason: String,
+    },
+}
+
+/// An unbroken run of failed reads of one client's queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadRun {
+    /// When the first of them failed, Unix seconds.
+    pub since: i64,
+    /// When the newest of them failed, Unix seconds.
     pub checked_at: i64,
-    pub health: Health,
-    /// Error string to record, or `None` on a healthy probe.
-    pub last_error: Option<String>,
+    /// Why the newest failed, for the operator.
+    pub reason: String,
 }
 
 /// Input to [`DownloadClientRepo::create`]. Carries the plaintext password;
@@ -239,6 +262,7 @@ struct DownloadClientRow {
     last_health_check_at: Option<i64>,
     health: Option<String>,
     last_error: Option<String>,
+    unread_since: Option<i64>,
 }
 
 // `DownloadClientRow`'s typed column list, spliced into its queries by `with_sql!`.
@@ -257,7 +281,8 @@ macro_rules! download_client_row {
                    downloads_dir AS "downloads_dir?: String",
                    last_health_check_at AS "last_health_check_at?: i64",
                    health AS "health?: String",
-                   last_error AS "last_error?: String""#
+                   last_error AS "last_error?: String",
+                   unread_since AS "unread_since?: i64""#
         ] $($rest)*)
     };
 }
@@ -466,27 +491,78 @@ impl<'a> DownloadClientRepo<'a> {
         tx.commit().await.map_err(StorageError::from)
     }
 
-    /// Record the outcome of a health probe.
+    /// Record what a Test, or the client itself, showed at `at`. An unread
+    /// client keeps when its silence began, or starts it at `at`.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
     pub async fn update_health(
         &self,
         id: i64,
-        health: &DownloadClientHealth,
+        verdict: &ClientVerdict,
+        at: i64,
     ) -> Result<(), StorageError> {
+        let (health, reason, unread) = match verdict {
+            ClientVerdict::Healthy => (Health::Healthy, None, false),
+            ClientVerdict::Unread { reason } => (Health::Unhealthy, Some(reason), true),
+            ClientVerdict::Faulty { reason } => (Health::Unhealthy, Some(reason), false),
+        };
         sqlx::query!(
             "UPDATE download_clients
-                SET last_health_check_at = ?2, health = ?3, last_error = ?4
+                SET last_health_check_at = ?2, health = ?3, last_error = ?4,
+                    unread_since = CASE WHEN ?5 THEN COALESCE(unread_since, ?2) END
               WHERE id = ?1",
             id,
-            health.checked_at,
-            health.health.as_str(),
-            health.last_error,
+            at,
+            health.as_str(),
+            reason,
+            unread,
         )
         .execute(self.pool.write())
         .await?;
         Ok(())
+    }
+
+    /// Record that cider cannot read an enabled client's queue; whether
+    /// anything was written, which an outage already recorded and a disabled
+    /// client leave undone.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn note_unread(&self, id: i64, run: &UnreadRun) -> Result<bool, StorageError> {
+        let written = sqlx::query!(
+            "UPDATE download_clients
+                SET last_health_check_at = ?2, health = ?3, last_error = ?4, unread_since = ?5
+              WHERE id = ?1 AND enabled AND unread_since IS NULL",
+            id,
+            run.checked_at,
+            Health::Unhealthy.as_str(),
+            run.reason,
+            run.since,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(0 < written.rows_affected())
+    }
+
+    /// Record that a client's queue was read at `at`, which ends an outage and
+    /// makes a client never read healthy; whether anything was written. A
+    /// fault only a Test finds stays.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn note_answered(&self, id: i64, at: i64) -> Result<bool, StorageError> {
+        let written = sqlx::query!(
+            "UPDATE download_clients
+                SET last_health_check_at = ?2, health = ?3, last_error = NULL, unread_since = NULL
+              WHERE id = ?1 AND (unread_since IS NOT NULL OR health IS NULL)",
+            id,
+            at,
+            Health::Healthy.as_str(),
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(0 < written.rows_affected())
     }
 
     fn decrypt_row(&self, row: DownloadClientRow) -> Result<DownloadClientRecord, StorageError> {
@@ -510,6 +586,7 @@ impl<'a> DownloadClientRepo<'a> {
                 .map(|word| Health::parse(&word).ok_or_else(|| unknown(row.id, "health", &word)))
                 .transpose()?,
             last_error: row.last_error,
+            unread_since: row.unread_since,
         })
     }
 }
@@ -564,7 +641,10 @@ fn decode_mappings(raw: &str) -> Result<Vec<PathMappingPair>, StorageError> {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use super::{DownloadClientUpdate, NewDownloadClient, PathMappingPair};
+    use super::{
+        ClientVerdict, DownloadClientRecord, DownloadClientUpdate, NewDownloadClient,
+        PathMappingPair, UnreadRun,
+    };
     use crate::error::StorageError;
     use crate::repo::{GrabbedBy, NewGrab};
     use crate::storage::Storage;
@@ -856,7 +936,6 @@ mod test {
 
     #[tokio::test]
     async fn enabled_returns_only_enabled_rows_lowest_id_first() {
-        use super::DownloadClientHealth;
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.download_clients();
         let first = repo.create(&sample("a")).await.expect("a");
@@ -869,11 +948,10 @@ mod test {
         let unhealthy = repo.create(&sample("c")).await.expect("c");
         repo.update_health(
             unhealthy.id,
-            &DownloadClientHealth {
-                checked_at: 5,
-                health: Health::Unhealthy,
-                last_error: Some("refused".to_owned()),
+            &ClientVerdict::Unread {
+                reason: "refused".to_owned(),
             },
+            5,
         )
         .await
         .expect("health");
@@ -1050,26 +1128,202 @@ mod test {
         assert_eq!(None, created.last_error);
     }
 
+    fn unread(reason: &str) -> ClientVerdict {
+        ClientVerdict::Unread {
+            reason: reason.to_owned(),
+        }
+    }
+
+    fn faulty(reason: &str) -> ClientVerdict {
+        ClientVerdict::Faulty {
+            reason: reason.to_owned(),
+        }
+    }
+
+    fn silent(since: i64, checked_at: i64) -> UnreadRun {
+        UnreadRun {
+            since,
+            checked_at,
+            reason: "no answer".to_owned(),
+        }
+    }
+
+    fn healthy_at(created: &DownloadClientRecord, at: i64) -> DownloadClientRecord {
+        DownloadClientRecord {
+            last_health_check_at: Some(at),
+            health: Some(Health::Healthy),
+            last_error: None,
+            unread_since: None,
+            ..created.clone()
+        }
+    }
+
+    fn unhealthy_at(
+        created: &DownloadClientRecord,
+        at: i64,
+        reason: &str,
+        unread_since: Option<i64>,
+    ) -> DownloadClientRecord {
+        DownloadClientRecord {
+            last_health_check_at: Some(at),
+            health: Some(Health::Unhealthy),
+            last_error: Some(reason.to_owned()),
+            unread_since,
+            ..created.clone()
+        }
+    }
+
     #[tokio::test]
-    async fn update_health_records_the_outcome() {
-        use super::DownloadClientHealth;
+    async fn an_unread_client_is_unhealthy_since_its_first_failed_read() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.download_clients();
-        let created = repo.create(&sample("h")).await.expect("create");
-        repo.update_health(
-            created.id,
-            &DownloadClientHealth {
-                checked_at: 4_242,
-                health: Health::Unhealthy,
-                last_error: Some("timeout".to_owned()),
-            },
-        )
-        .await
-        .expect("update health");
-        let loaded = repo.by_id(created.id).await.expect("by_id").expect("some");
-        assert_eq!(Some(4_242), loaded.last_health_check_at);
-        assert_eq!(Some(Health::Unhealthy), loaded.health);
-        assert_eq!(Some("timeout".to_owned()), loaded.last_error);
+        let created = repo.create(&sample("dead")).await.expect("create");
+
+        let first = repo.note_unread(created.id, &silent(100, 160)).await;
+        let again = repo.note_unread(created.id, &silent(162, 222)).await;
+
+        assert!(
+            matches!((&first, &again), (Ok(true), Ok(false))),
+            "an outage is written once: {first:?}, {again:?}"
+        );
+        assert_eq!(
+            Some(unhealthy_at(&created, 160, "no answer", Some(100))),
+            repo.by_id(created.id).await.expect("by_id"),
+            "the client is unhealthy since its first failed read"
+        );
+    }
+
+    #[tokio::test]
+    async fn answering_clears_an_unread_verdict_and_an_unprobed_one() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.download_clients();
+        let new = repo.create(&sample("new")).await.expect("create");
+        let back = repo.create(&sample("back")).await.expect("create");
+        repo.note_unread(back.id, &silent(100, 160))
+            .await
+            .expect("the outage is written");
+
+        let mut answered = Vec::new();
+        for client in [&new, &back, &new, &back] {
+            answered.push(
+                repo.note_answered(client.id, 200)
+                    .await
+                    .expect("the read is noted"),
+            );
+        }
+
+        assert_eq!(
+            (
+                vec![true, true, false, false],
+                vec![healthy_at(&new, 200), healthy_at(&back, 200)],
+            ),
+            (answered, repo.list().await.expect("list")),
+            "a new client and one that answers again are healthy; a healthy one is not \
+             written again"
+        );
+    }
+
+    #[tokio::test]
+    async fn answering_leaves_a_fault_a_test_found() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.download_clients();
+        let created = repo.create(&sample("offline")).await.expect("create");
+        repo.update_health(created.id, &faulty("off the network"), 100)
+            .await
+            .expect("the Test is stored");
+
+        let written = repo
+            .note_answered(created.id, 200)
+            .await
+            .expect("the read is noted");
+
+        assert_eq!(
+            (
+                false,
+                Some(unhealthy_at(&created, 100, "off the network", None))
+            ),
+            (written, repo.by_id(created.id).await.expect("by_id")),
+            "a readable queue does not disprove what a Test found"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_test_with_no_answer_keeps_when_the_silence_began() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.download_clients();
+        let tested_first = repo.create(&sample("tested first")).await.expect("create");
+        let silent_first = repo.create(&sample("silent first")).await.expect("create");
+        repo.note_unread(silent_first.id, &silent(100, 160))
+            .await
+            .expect("the outage is written");
+
+        for client in [&tested_first, &silent_first] {
+            repo.update_health(client.id, &unread("timed out"), 300)
+                .await
+                .expect("the Test is stored");
+        }
+
+        assert_eq!(
+            vec![
+                unhealthy_at(&tested_first, 300, "timed out", Some(300)),
+                unhealthy_at(&silent_first, 300, "timed out", Some(100)),
+            ],
+            repo.list().await.expect("list"),
+            "a Test starts a silence, and keeps the start of one under way"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_test_that_got_an_answer_ends_the_silence() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.download_clients();
+        let passed = repo.create(&sample("passed")).await.expect("create");
+        let faulted = repo.create(&sample("faulted")).await.expect("create");
+        for client in [&passed, &faulted] {
+            repo.note_unread(client.id, &silent(100, 160))
+                .await
+                .expect("the outage is written");
+        }
+
+        repo.update_health(passed.id, &ClientVerdict::Healthy, 300)
+            .await
+            .expect("the Test is stored");
+        repo.update_health(faulted.id, &faulty("too old"), 300)
+            .await
+            .expect("the Test is stored");
+
+        assert_eq!(
+            vec![
+                healthy_at(&passed, 300),
+                unhealthy_at(&faulted, 300, "too old", None),
+            ],
+            repo.list().await.expect("list"),
+            "either answer ends the silence"
+        );
+    }
+
+    #[tokio::test]
+    async fn noting_a_disabled_client_writes_nothing() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.download_clients();
+        let created = repo
+            .create(&NewDownloadClient {
+                enabled: false,
+                ..sample("off")
+            })
+            .await
+            .expect("create");
+
+        let written = repo
+            .note_unread(created.id, &silent(100, 160))
+            .await
+            .expect("the note runs");
+
+        assert_eq!(
+            (false, Some(created.clone())),
+            (written, repo.by_id(created.id).await.expect("by_id")),
+            "a client switched off meanwhile is no outage"
+        );
     }
 
     #[tokio::test]

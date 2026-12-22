@@ -26,14 +26,34 @@ export function HistoryLines({
   }
   return (
     <ul className="divide-y divide-border rounded-lg border border-border bg-card shadow-card">
-      {entries.map((entry) =>
-        phone && entry.album !== null ? (
+      {entries.map((entry) => {
+        if (entry.onOpen !== undefined) {
+          return <OpeningLine key={entry.key} entry={entry} onOpen={entry.onOpen} />;
+        }
+        return phone && entry.album !== null ? (
           <PhoneAlbumLine key={entry.key} entry={entry} album={entry.album} />
         ) : (
           <Line key={entry.key} entry={entry} />
-        ),
-      )}
+        );
+      })}
     </ul>
+  );
+}
+
+function OpeningLine({ entry, onOpen }: { entry: HistoryEntry; onOpen: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="group flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-body focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      >
+        <span className="min-w-0 flex-1 text-link group-hover:underline">{entry.text}</span>{" "}
+        <span className="shrink-0 text-muted-foreground tabular-nums">
+          {formatDayMonth(entry.at)}
+        </span>
+      </button>
+    </li>
   );
 }
 

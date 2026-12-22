@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE download_clients\n                SET last_health_check_at = ?2, health = ?3, last_error = NULL, unread_since = NULL\n              WHERE id = ?1 AND (unread_since IS NOT NULL OR health IS NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7f04790a29261f00b26cf8137a8ca1ee80f93f7eecb02e8524873f1f85b227b3"
+}

@@ -24,6 +24,7 @@ import {
   type MovieView,
   type QualityProfileView,
 } from "@/lib/api";
+import { failureLabel } from "@/lib/failure-reasons";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, fileName } from "@/lib/format";
 import { runtimeLabel, searchStartsNote } from "@/lib/movieMeta";
@@ -61,6 +62,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
   About,
+  BlockedReleasesRow,
   BlocklistedBand,
   Details,
   FileBand,
@@ -205,6 +207,7 @@ function MovieSections({
   details: BandQuery<MovieFacts>;
 }) {
   const phone = useLayout() === "phone";
+  const held = movie.last_imported_at != null;
   const facets = (
     <>
       <SectionHeading title="Release dates" spacing="video" />
@@ -219,11 +222,14 @@ function MovieSections({
         <SectionHeading title="File" spacing="video" />
         <FileBand movie={movie} />
         <QueryBand query={acquisition} fallbackMessage="Couldn't read what holds the movie back.">
-          {(status) => <BlocklistedBand movieId={movie.id} status={status} />}
+          {(status) => (held ? null : <BlocklistedBand movieId={movie.id} status={status} />)}
         </QueryBand>
         {phone ? facets : null}
         <SectionHeading title="History" spacing="video" />
         <MovieHistory movieId={movie.id} />
+        {held && acquisition.data ? (
+          <BlockedReleasesRow movie={movie} blocked={acquisition.data.blocklisted_total} />
+        ) : null}
         {movie.overview ? (
           <>
             <SectionHeading title="About" spacing="video" />
@@ -416,7 +422,7 @@ function historyEntry(row: MovieHistoryView): HistoryEntry {
         : event.names === "file"
           ? fileName(detail)
           : detail,
-    detail: event.names === "reason" ? detail : null,
+    detail: event.names === "reason" && detail !== null ? failureLabel(detail) : null,
     at: row.created_at,
   };
 }

@@ -130,8 +130,8 @@ pub use cleanup::{
 pub use cutoff::CutoffRepo;
 #[cfg(feature = "crypto")]
 pub use download_client::{
-    DownloadClientHealth, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
-    NewDownloadClient, PathMappingPair,
+    ClientVerdict, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
+    NewDownloadClient, PathMappingPair, UnreadRun,
 };
 pub use download_hold::{DownloadHoldRepo, HeldDownload};
 pub use download_settings::{DownloadSettings, DownloadSettingsRepo, DownloadSettingsUpdate};

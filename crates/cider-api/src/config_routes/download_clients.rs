@@ -22,12 +22,12 @@ use cider_storage::{
 };
 use jiff::Timestamp;
 
+use crate::config_routes::render_client_probe;
 use crate::config_routes::settings::{self, CredentialRequest, StoredCredential};
 use crate::config_routes::view::{
     CreateDownloadClientRequest, DownloadClientView, PathMappingView, ProbeDownloadClientRequest,
     ProbeResult, UpdateDownloadClientRequest,
 };
-use crate::config_routes::{download_client_probe_health, render_probe};
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -178,10 +178,8 @@ async fn refuse_if_reachable(
                 "Enable it and wait"
             }
         ))),
-        // The probe stands in for reconcile's queue read, which cannot finish the
-        // grabs of a client it cannot reach, so the delete goes ahead. A transient
-        // probe failure, or a Soulseek client whose downloads dir is unreadable
-        // while slskd still serves its queue, is deleted past too.
+        // Reconcile cannot finish the grabs of a client whose queue it cannot
+        // read, so the delete goes ahead, past a passing failure too.
         Err(reason) => {
             tracing::warn!(
                 client = stored.id,
@@ -257,6 +255,7 @@ fn unsaved_record(new: NewDownloadClient) -> DownloadClientRecord {
         last_health_check_at: None,
         health: None,
         last_error: None,
+        unread_since: None,
     }
 }
 
@@ -471,16 +470,13 @@ pub async fn test_download_client(
         .by_id(id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    let outcome =
+    let probe =
         probe_download_client(&record, policy.egress(), CategoryWrites::CreateWhenMissing).await;
     storage
         .download_clients()
-        .update_health(
-            id,
-            &download_client_probe_health(&outcome, Timestamp::now().as_second()),
-        )
+        .update_health(id, &probe.verdict(), Timestamp::now().as_second())
         .await?;
-    Ok(render_probe(&outcome))
+    Ok(render_client_probe(&probe))
 }
 
 /// `POST /api/download-clients/test` — probe download-client settings before
@@ -515,7 +511,7 @@ pub async fn test_unsaved_download_client(
             target.stored.with_update(&target.update)
         }
     };
-    Ok(render_probe(
+    Ok(render_client_probe(
         &probe_download_client(&candidate, policy.egress(), CategoryWrites::Never).await,
     ))
 }
@@ -545,8 +541,9 @@ mod test {
     use crate::ws::EventHub;
 
     use super::{
-        create_download_client, delete_download_client, test_download_client,
-        test_unsaved_download_client, update_download_client, validate_create,
+        create_download_client, delete_download_client, list_download_clients,
+        test_download_client, test_unsaved_download_client, update_download_client,
+        validate_create,
     };
 
     const CLIENT_NAME: &str = "qbit";
@@ -2041,6 +2038,41 @@ mod test {
             "the stored health must match the probe status returned on the wire",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_test_with_no_answer_says_since_when_and_a_passed_one_ends_it() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = seed_client(&storage, REFUSED_URL, true).await;
+        let qbittorrent = reachable_qbittorrent().await;
+        let test = async || {
+            let _verdict =
+                test_download_client(State(storage.clone()), State(allow_private()), Path(id))
+                    .await
+                    .expect("the Test runs");
+            let Json(listed) = list_download_clients(State(storage.clone()))
+                .await
+                .expect("the clients are listed");
+            listed.into_iter().next().expect("the one client")
+        };
+
+        let silent = test().await;
+        let moved = UpdateDownloadClientRequest {
+            url: Some(qbittorrent.uri()),
+            ..UpdateDownloadClientRequest::default()
+        };
+        patch(&storage, id, moved).await.expect("the URL is fixed");
+        let answering = test().await;
+
+        assert!(
+            silent.unread_since.is_some() && silent.unread_since == silent.last_health_check_at,
+            "the silence starts at the Test that met it: {silent:?}"
+        );
+        assert_eq!(
+            (None, None),
+            (answering.unread_since, answering.last_error),
+            "the passed Test ends it"
+        );
     }
 
     async fn create_download_client_status(body: &str) -> StatusCode {

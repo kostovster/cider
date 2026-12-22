@@ -3707,6 +3707,11 @@ export interface components {
         /** @description One field per attention condition; `null` or empty when it does not hold. */
         AttentionView: {
             albums_missing: null | components["schemas"]["AlbumsMissingView"];
+            /**
+             * @description Enabled download clients that do not answer, by client id: cider could
+             *     not read their queue for a minute, or a Test got no answer.
+             */
+            clients_not_answering: components["schemas"]["SilentClientView"][];
             grabs_failed: null | components["schemas"]["GrabsFailedView"];
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
@@ -3838,6 +3843,8 @@ export interface components {
             reason: string;
             /** @description Stable content-derived release identifier — the blocklist key. */
             release_id: string;
+            /** @description The artist of the album the target names; `null` for any other target. */
+            target_artist: string | null;
             /**
              * Format: int64
              * @description Library row id of that target, or `None` when there is no target.
@@ -4447,17 +4454,24 @@ export interface components {
             id: number;
             /** @description Backend discriminant (`qbittorrent`, `soulseek`, `sabnzbd` or `nzbget`). */
             kind: string;
-            /** @description Last error observed during a probe, or `None`. */
+            /** @description Why it is unhealthy, or `None`. */
             last_error?: string | null;
             /**
              * Format: int64
-             * @description Last health-probe time, Unix seconds, or `None` if never probed.
+             * @description When its health last changed or was last tested, Unix seconds, or `None`
+             *     before the first.
              */
             last_health_check_at?: number | null;
             /** @description Operator-chosen label. */
             name: string;
             /** @description Remote (container) → local (host) download-path mappings. */
             path_mappings: components["schemas"]["PathMappingView"][];
+            /**
+             * Format: int64
+             * @description Since when cider cannot read its queue, Unix seconds; `null` while it
+             *     can.
+             */
+            unread_since: number | null;
             /** @description Base URL of the client's Web API. */
             url: string;
             /** @description Username, or `None` when the authentication mode takes none. */
@@ -7564,7 +7578,7 @@ export interface components {
              *     cleared, so an emptied library does not resurrect the wizard.
              */
             completed_at?: number | null;
-            /** @description At least one download client is enabled and last probed healthy. */
+            /** @description At least one download client is enabled and answering. */
             has_download_client: boolean;
             /** @description At least one enabled indexer exists. */
             has_indexer: boolean;
@@ -7574,6 +7588,21 @@ export interface components {
             has_root_folder: boolean;
             /** @description The library holds at least one title (a movie or a series). */
             has_titles: boolean;
+        };
+        /** @description An enabled download client that does not answer. */
+        SilentClientView: {
+            /**
+             * Format: int64
+             * @description The client.
+             */
+            client_id: number;
+            /** @description Its name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description When the first unanswered read of its queue was made, Unix seconds.
+             */
+            since: number;
         };
         /**
          * @description An enabled indexer that has sat out the default searches for six hours or

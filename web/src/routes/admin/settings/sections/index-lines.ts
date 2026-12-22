@@ -83,10 +83,13 @@ export function downloadingLines({
   }
   const failing = enabled.filter(isUnhealthy);
   const healthy = enabled.filter((client) => client.health === HEALTHY);
+  const state = failing.every((client) => client.unread_since !== null)
+    ? "not answering"
+    : "failing";
   const lead =
     failing.length === 0
       ? undefined
-      : factChip("failed", `${formatList(failing.map((client) => client.name))} failing`);
+      : factChip("failed", `${formatList(failing.map((client) => client.name))} ${state}`);
   const withLead = (facts: string[]): HealthLine => (lead ? { lead, facts } : { facts });
   return {
     desktop: withLead(

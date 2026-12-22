@@ -79,12 +79,11 @@ pub use repo::{CalendarToken, CalendarTokenRepo, CalendarTokenView};
 
 #[cfg(feature = "crypto")]
 pub use repo::{
-    DownloadClientHealth, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
-    FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, JellyfinSettings,
-    JellyfinSettingsRepo, JellyfinSettingsUpdate, MetadataSettings, MetadataSettingsRepo,
-    MetadataSettingsUpdate, NewDownloadClient, NewIndexer, NewSubscriber, PathMappingPair,
-    PlexSettings, PlexSettingsRepo, PlexSettingsUpdate, SubscriberRecord, SubscriberRepo,
-    SubscriberUpdate,
+    ClientVerdict, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate, FormLoginUpdate,
+    IndexerRecord, IndexerRepo, IndexerUpdate, JellyfinSettings, JellyfinSettingsRepo,
+    JellyfinSettingsUpdate, MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate,
+    NewDownloadClient, NewIndexer, NewSubscriber, PathMappingPair, PlexSettings, PlexSettingsRepo,
+    PlexSettingsUpdate, SubscriberRecord, SubscriberRepo, SubscriberUpdate, UnreadRun,
 };
 
 pub use where_builder::{MovieFilter, SeriesFilter};

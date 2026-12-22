@@ -259,18 +259,23 @@ export function sitOutStanding(
   }
 }
 
-/** What a download client's line says after its host: its path mappings and its last check. */
+/** Since when an enabled download client does not answer ("since 07:56"), or `null` while it does. */
+export function clientSince(
+  client: Pick<DownloadClientView, "enabled" | "unread_since">,
+  nowMs: number = Date.now(),
+): string | null {
+  return client.enabled && client.unread_since !== null
+    ? `since ${atTime({ at: client.unread_since, nowMs })}`
+    : null;
+}
+
+/** What a download client's line says after its host: its path mappings, and since when it is silent. */
 export function clientFacts(client: DownloadClientView, nowMs: number = Date.now()): string[] {
-  const parts: string[] = [];
-  if (client.path_mappings.length > 0) {
-    parts.push(
-      formatCountOf(client.path_mappings.length, { one: "path mapping", many: "path mappings" }),
-    );
-  }
-  if (client.last_health_check_at != null) {
-    parts.push(`checked ${lowerFirst(formatAgo(client.last_health_check_at, nowMs))}`);
-  }
-  return parts;
+  const mappings = client.path_mappings.length;
+  return [
+    mappings > 0 ? formatCountOf(mappings, { one: "path mapping", many: "path mappings" }) : null,
+    clientSince(client, nowMs),
+  ].filter((part) => part !== null);
 }
 
 /** A download-client protocol and the clients that speak it, in the Add client menu's order. */

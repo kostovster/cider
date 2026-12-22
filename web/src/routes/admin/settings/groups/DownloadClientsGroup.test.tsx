@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
@@ -22,6 +22,7 @@ const CLIENT: DownloadClientView = {
   kind: "qbittorrent",
   name: "qbit",
   path_mappings: [],
+  unread_since: null,
   url: "http://192.0.2.20:8080",
   username: "admin",
 };
@@ -36,6 +37,7 @@ const SOULSEEK_CLIENT: DownloadClientView = {
   kind: "soulseek",
   name: "slskd",
   path_mappings: [],
+  unread_since: null,
   url: "http://127.0.0.1:5030",
   username: null,
 };
@@ -107,6 +109,7 @@ async function chooseRowAction(user: UserEvent, name: string, action: string): P
 
 describe("DownloadClientsGroup", () => {
   beforeEach(() => stubDesktop());
+  afterEach(() => vi.useRealTimers());
 
   it("probes a download client from its row", async () => {
     const user = userEvent.setup();
@@ -168,8 +171,58 @@ describe("DownloadClientsGroup", () => {
 
     expect(screen.getByText("Healthy")).toBeInTheDocument();
     expect(screen.getByText("Unhealthy")).toBeInTheDocument();
-    // A client that has never been probed reads as unknown, never a faked status.
-    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    // A client cider has not read yet reads as being checked, never a faked status.
+    expect(screen.getByText("Checking")).toBeInTheDocument();
+  });
+
+  it("turns a new client from Checking to its state by reading it again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const backend = serveClients([{ ...CLIENT, health: null }]);
+    renderWithProviders(<DownloadClientsGroup />);
+    expect(await screen.findByText("Checking")).toBeInTheDocument();
+
+    backend.rows = backend.rows.map((row) => ({ ...row, health: "healthy" }));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(await screen.findByText("Healthy")).toBeInTheDocument();
+
+    backend.rows = backend.rows.map((row) => ({
+      ...row,
+      health: "unhealthy",
+      last_error: "download client unreachable: connection refused",
+      unread_since: 1_700_000_000,
+    }));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByText("Healthy")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(57_000));
+    expect(await screen.findByText("Not answering")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["desktop", 1440, "192.0.2.20:8080 · since 07:56"],
+    ["phone", 390, "Not answering · since 07:56"],
+  ])("says since when a client is silent and why, on the %s", async (_layout, width, line) => {
+    stubWidth(width);
+    const since = new Date();
+    since.setHours(7, 56, 0, 0);
+    listAll({
+      clients: [
+        {
+          ...CLIENT,
+          health: "unhealthy",
+          last_error: "download client unreachable: connection refused",
+          unread_since: since.getTime() / 1000,
+        },
+      ],
+    });
+
+    renderWithProviders(<DownloadClientsGroup />);
+    await screen.findByText("qbit");
+
+    expect(row("qbit")).toHaveTextContent(line);
+    expect(within(row("qbit")).getByText("Not answering")).toBeInTheDocument();
+    expect(
+      within(row("qbit")).getByText("download client unreachable: connection refused"),
+    ).toHaveClass("text-status-failed");
   });
 
   it("shows an unhealthy client's stored last error under its row", async () => {
@@ -417,17 +470,16 @@ describe("DownloadClientsGroup", () => {
     expect(screen.getByRole("menuitem", { name: "SABnzbd" })).not.toHaveAttribute("data-disabled");
   });
 
-  it("says when each client was last checked", async () => {
+  it("says where each client is and never when it was last checked", async () => {
     listAll({ clients: makeSettingsMockup(new Date()).clients });
 
     renderWithProviders(<DownloadClientsGroup />);
     await screen.findByText("qBittorrent");
 
     expect(screen.getByRole("heading", { name: "Download clients 2" })).toBeInTheDocument();
-    expect(row("qBittorrent")).toHaveTextContent(
-      "localhost:8082 · 1 path mapping · checked 2 min ago",
-    );
-    expect(row("slskd")).toHaveTextContent("Soulseek · 127.0.0.1:5030 · checked 2 min ago");
+    expect(row("qBittorrent")).toHaveTextContent("localhost:8082 · 1 path mapping");
+    expect(row("slskd")).toHaveTextContent("Soulseek · 127.0.0.1:5030");
+    expect(screen.queryByText(/checked/)).toBeNull();
   });
 
   it("disables a client after the confirm and shows the Disabled chip", async () => {
@@ -633,7 +685,7 @@ describe("DownloadClientsGroup", () => {
     );
 
     renderWithProviders(<DownloadClientsGroup />);
-    await screen.findByText("Unknown");
+    await screen.findByText("Checking");
 
     await chooseRowAction(user, "qbit", "Test");
 

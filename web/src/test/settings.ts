@@ -107,6 +107,7 @@ function client(
     path_mappings: [],
     created_at: ADDED,
     health: "healthy",
+    unread_since: null,
     ...use,
   };
 }
@@ -186,6 +187,7 @@ export function makeSessionsMockup(now: Date): SessionView[] {
 }
 
 interface Blocked {
+  readonly artist?: string;
   readonly target: string;
   readonly release: string;
   readonly daysAgo: number;
@@ -212,14 +214,16 @@ const BLOCKED_GROUPS: readonly BlockedGroup[] = [
     targetKind: "album",
     count: 102,
     drawn: [
-      { target: "Underground Vibes", release: "Underground Vibes", daysAgo: 1 },
+      { artist: "DJ Cam", target: "Underground Vibes", release: "Underground Vibes", daysAgo: 1 },
       {
+        artist: "Klute",
         target: "The Draft",
         release: "2013 The Draft (Web, Commercial Suicide, SUICIDECD014)",
         daysAgo: 1,
       },
       { target: "0% Anxiety", release: "0% Anxiety (2023)", daysAgo: 9 },
       {
+        artist: "The Chameleon",
         target: "Links / Just Close Your Eyes",
         release: "GLR014_The_Chameleon-Links-Just_Close_Your_Eyes_and_Listen",
         daysAgo: 9,
@@ -234,8 +238,14 @@ const BLOCKED_GROUPS: readonly BlockedGroup[] = [
     count: 61,
     drawn: [
       { target: "My Life at 33", release: "My Life At 33", daysAgo: 5 },
-      { target: "Every Word", release: "[SDE385] Furney - Every Word [2025]", daysAgo: 10 },
       {
+        artist: "Furney",
+        target: "Every Word",
+        release: "[SDE385] Furney - Every Word [2025]",
+        daysAgo: 10,
+      },
+      {
+        artist: "High Contrast",
         target: "The Agony & The Ecstasy",
         release: "[NHS204DD] High Contrast - The Agony & The Ecstasy",
         daysAgo: 12,
@@ -324,6 +334,7 @@ export function makeBlocklistMockup(now: Date): BlocklistEntryView[] {
         target_kind: group.targetKind,
         target_id: id,
         target_title: target,
+        target_artist: group.targetKind === "album" ? (drawn?.artist ?? "Various Artists") : null,
       };
     }),
   );
@@ -371,11 +382,9 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
         auth_kind: "subnet",
         has_password: false,
         path_mappings: [{ remote: "/downloads", local: "/library/downloads" }],
-        last_health_check_at: nowSecs - 2 * 60,
       }),
       client(2, "slskd", "soulseek", "http://127.0.0.1:5030", {
         downloads_dir: "/library/soulseek",
-        last_health_check_at: nowSecs - 2 * 60,
       }),
     ],
     blocklist: makeBlocklistMockup(now),

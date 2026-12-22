@@ -6,7 +6,8 @@ import { ChevronLeft, Search, ShieldCheck } from "lucide-react";
 
 import { api } from "@/lib/api";
 import type { BlocklistEntryView } from "@/lib/api";
-import { blockedNames, expires, expiryLine, reasonLabel, releaseName } from "@/lib/blocklist";
+import { blockedNames, expires, expiryLine, releaseName, targetName } from "@/lib/blocklist";
+import { failureLabel } from "@/lib/failure-reasons";
 import { formatCount, formatCountOf, formatUnixDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { runBulk } from "@/lib/runBulk";
@@ -47,10 +48,6 @@ const TARGET_ROUTE: Readonly<Record<string, string>> = {
   album: "/admin/albums",
 };
 
-function targetName(entry: BlocklistEntryView): string {
-  return entry.target_title ?? releaseName(entry);
-}
-
 function targetLink(entry: BlocklistEntryView): string | null {
   const route = entry.target_kind ? TARGET_ROUTE[entry.target_kind] : undefined;
   return route && entry.target_id != null && entry.target_title
@@ -75,13 +72,15 @@ interface Unblocking {
 function Target({ entry }: { entry: BlocklistEntryView }) {
   const to = targetLink(entry);
   return to === null ? (
-    <span className="block truncate text-body font-medium">{targetName(entry)}</span>
+    <span className="block truncate text-body font-medium">
+      {targetName(entry) ?? releaseName(entry)}
+    </span>
   ) : (
     <Link
       to={to}
       className="block truncate rounded-sm text-body font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
     >
-      {targetName(entry)}
+      {targetName(entry) ?? releaseName(entry)}
     </Link>
   );
 }
@@ -133,7 +132,7 @@ function DesktopRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocki
           </p>
         </div>
         <div className="min-w-0 text-small">
-          <p>{reasonLabel(entry.reason)}</p>
+          <p>{failureLabel(entry.reason)}</p>
           {entry.indexer == null ? null : (
             <p className="truncate text-muted-foreground">{entry.indexer}</p>
           )}
@@ -155,12 +154,14 @@ function PhoneRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking
     <li className="border-b border-border last:border-b-0">
       <div className="flex min-h-19 items-center gap-2 py-2.5 pr-1 pl-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-body-m font-medium">{targetName(entry)}</p>
+          <p className="truncate text-body-m font-medium">
+            {targetName(entry) ?? releaseName(entry)}
+          </p>
           <p className="truncate font-mono text-caption text-muted-foreground">
             {releaseName(entry)}
           </p>
           <p className="text-small text-muted-foreground">
-            {reasonLabel(entry.reason)} · {fate(entry, "phone")}
+            {failureLabel(entry.reason)} · {fate(entry, "phone")}
           </p>
         </div>
         <UnblockButton entry={entry} unblocking={unblocking} layout="phone" />

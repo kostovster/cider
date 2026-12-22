@@ -15,6 +15,7 @@ import {
   type SeriesRefreshView,
   type SeriesView,
 } from "@/lib/api";
+import { failureLabel } from "@/lib/failure-reasons";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, formatBytes, formatCount, upperFirst, wholePercent } from "@/lib/format";
 import { queries } from "@/lib/queries";
@@ -445,7 +446,11 @@ function historyEntry(
     iconClassName: meta.className,
     title: episode?.title && !phone ? `${heading} · ${episode.title}` : heading,
     release: phone ? null : (row.release_title ?? null),
-    detail: phone ? null : (row.error ?? historyQualityLabel(row.quality)),
+    detail: phone
+      ? null
+      : row.error == null
+        ? historyQualityLabel(row.quality)
+        : failureLabel(row.error),
     at: row.created_at,
   };
 }
