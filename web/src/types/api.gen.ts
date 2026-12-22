@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/activity/days` — what arrived or failed, one row per title and day. */
+        get: operations["listActivityDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/requests": {
         parameters: {
             query?: never;
@@ -4427,6 +4444,11 @@ export interface components {
             /** @description The non-secret lookup prefix. */
             prefix: string;
         };
+        /**
+         * @description How a day ended for a title.
+         * @enum {string}
+         */
+        DayOutcomeView: "imported" | "upgraded" | "looking" | "got_nothing" | "arrived_later";
         /** @description Body of `POST /api/admin/requests/{id}/decline`. */
         DeclineRequestBody: {
             /**
@@ -7802,6 +7824,63 @@ export interface components {
             /** @description `"delivered"`, `"rejected"`, or `"exhausted"`. */
             outcome: string;
         };
+        /** @description One library title on one of the server's local days. */
+        TitleDayView: {
+            /** @description The album's artist. */
+            artist: string | null;
+            /**
+             * Format: int32
+             * @description The copies that failed: all of the day's when nothing arrived, else those
+             *     before the last arrival.
+             */
+            copies: number;
+            /**
+             * Format: int32
+             * @description How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.
+             */
+            count: number;
+            /** @description The day, `YYYY-MM-DD`. */
+            day: string;
+            /**
+             * Format: int64
+             * @description The episode, when the day was about exactly one.
+             */
+            episodeId: number | null;
+            /**
+             * Format: int64
+             * @description The episode number, for one episode.
+             */
+            episodeNumber: number | null;
+            /** @description The episode's title, for one episode that has a non-empty one. */
+            episodeTitle: string | null;
+            /** @description The row's unique position; also the cursor that pages past it. */
+            key: string;
+            /** @description The library of the title. */
+            mediaType: components["schemas"]["ActivityMediaView"];
+            /** @description How the day ended. */
+            outcome: components["schemas"]["DayOutcomeView"];
+            /** @description Why they failed, newest first; empty on a day something arrived. */
+            reasons: components["schemas"]["TriedReasonView"][];
+            /**
+             * Format: int64
+             * @description The season, for one episode or several of one season.
+             */
+            seasonNumber: number | null;
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description The movie, series or album id.
+             */
+            titleId: number;
+        };
+        /** @description One newest-first page of the activity timeline by title and day. */
+        TitleDaysPage: {
+            /** @description Up to `limit` rows, newest first. */
+            items: components["schemas"]["TitleDayView"][];
+            /** @description Pass back as `cursor` for the next, older page; `null` on the last page. */
+            nextCursor: string | null;
+        };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
         TrackFileAggregateView: {
             /** @description The most recent import time (RFC3339), when any file exists. */
@@ -7923,6 +8002,16 @@ export interface components {
             state: components["schemas"]["TrackState"];
             /** @description Track title. */
             title: string;
+        };
+        /** @description Copies of a title that failed for one reason. */
+        TriedReasonView: {
+            /**
+             * Format: int32
+             * @description How many copies.
+             */
+            copies: number;
+            /** @description The reason (download-client text, sanitised on write). */
+            reason: string;
         };
         /**
          * @description Why an album adoption left a file of its unit unrecorded.
@@ -8462,6 +8551,47 @@ export interface operations {
                 };
             };
             /** @description A malformed cursor, or a media or kind the timeline does not serve */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listActivityDays: {
+        parameters: {
+            query?: {
+                /** @description A previous page's nextCursor; returns older rows */
+                cursor?: string;
+                /** @description Page size, clamped to 1..=50 (default 25) */
+                limit?: number;
+                /** @description Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed) */
+                show?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One newest-first page of titles by day. A failure of a title the library no longer holds is not listed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDaysPage"];
+                };
+            };
+            /** @description A malformed cursor, or a show the read does not serve */
             400: {
                 headers: {
                     [name: string]: unknown;

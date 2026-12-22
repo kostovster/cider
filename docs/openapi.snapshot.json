@@ -3077,6 +3077,17 @@
         ],
         "type": "object"
       },
+      "DayOutcomeView": {
+        "description": "How a day ended for a title.",
+        "enum": [
+          "imported",
+          "upgraded",
+          "looking",
+          "got_nothing",
+          "arrived_later"
+        ],
+        "type": "string"
+      },
       "DeclineRequestBody": {
         "description": "Body of `POST /api/admin/requests/{id}/decline`.",
         "properties": {
@@ -10099,6 +10110,134 @@
         ],
         "type": "object"
       },
+      "TitleDayView": {
+        "description": "One library title on one of the server's local days.",
+        "properties": {
+          "artist": {
+            "description": "The album's artist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copies": {
+            "description": "The copies that failed: all of the day's when nothing arrived, else those\nbefore the last arrival.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "count": {
+            "description": "How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "day": {
+            "description": "The day, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "episodeId": {
+            "description": "The episode, when the day was about exactly one.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeNumber": {
+            "description": "The episode number, for one episode.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeTitle": {
+            "description": "The episode's title, for one episode that has a non-empty one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "The row's unique position; also the cursor that pages past it.",
+            "type": "string"
+          },
+          "mediaType": {
+            "$ref": "#/components/schemas/ActivityMediaView",
+            "description": "The library of the title."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DayOutcomeView",
+            "description": "How the day ended."
+          },
+          "reasons": {
+            "description": "Why they failed, newest first; empty on a day something arrived.",
+            "items": {
+              "$ref": "#/components/schemas/TriedReasonView"
+            },
+            "type": "array"
+          },
+          "seasonNumber": {
+            "description": "The season, for one episode or several of one season.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "titleId": {
+            "description": "The movie, series or album id.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "day",
+          "mediaType",
+          "titleId",
+          "title",
+          "artist",
+          "episodeId",
+          "seasonNumber",
+          "episodeNumber",
+          "episodeTitle",
+          "outcome",
+          "count",
+          "copies",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "TitleDaysPage": {
+        "description": "One newest-first page of the activity timeline by title and day.",
+        "properties": {
+          "items": {
+            "description": "Up to `limit` rows, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/TitleDayView"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back as `cursor` for the next, older page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "TrackFileAggregateView": {
         "description": "Read view of the files backing an album — one roll-up, not per-file rows.",
         "properties": {
@@ -10297,6 +10436,26 @@
           "title",
           "has_file",
           "state"
+        ],
+        "type": "object"
+      },
+      "TriedReasonView": {
+        "description": "Copies of a title that failed for one reason.",
+        "properties": {
+          "copies": {
+            "description": "How many copies.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "The reason (download-client text, sanitised on write).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "copies"
         ],
         "type": "object"
       },
@@ -11254,6 +11413,68 @@
           }
         ],
         "summary": "`GET /api/activity` — one newest-first page of the activity timeline.",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/days": {
+      "get": {
+        "operationId": "listActivityDays",
+        "parameters": [
+          {
+            "description": "A previous page's nextCursor; returns older rows",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, clamped to 1..=50 (default 25)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDaysPage"
+                }
+              }
+            },
+            "description": "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed"
+          },
+          "400": {
+            "description": "A malformed cursor, or a show the read does not serve"
+          },
+          "401": {
+            "description": "The request is unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/activity/days` — what arrived or failed, one row per title and day.",
         "tags": [
           "activity"
         ]

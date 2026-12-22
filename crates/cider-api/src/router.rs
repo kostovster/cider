@@ -25,7 +25,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 use crate::acquisition_routes::album::album_acquisition;
 use crate::acquisition_routes::episode::episode_acquisition;
 use crate::acquisition_routes::movie::movie_acquisition;
-use crate::activity_routes::list_activity;
+use crate::activity_routes::{list_activity, list_activity_days};
 use crate::artwork::ArtworkCache;
 use crate::auth_routes::{
     self, bootstrap, bootstrap_status, change_my_password, login, logout, require_admin,
@@ -281,6 +281,7 @@ const ROUTE_WEBHOOK_TEST: &str = "/api/webhooks/{id}/test";
 const ROUTE_WEBHOOK_RECENT: &str = "/api/webhooks/{id}/recent";
 
 const ROUTE_ACTIVITY: &str = "/api/activity";
+const ROUTE_ACTIVITY_DAYS: &str = "/api/activity/days";
 const ROUTE_BLOCKLIST: &str = "/api/blocklist";
 const ROUTE_BLOCKLIST_BY_RELEASE: &str = "/api/blocklist/{release_id}";
 
@@ -671,6 +672,7 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_WEBHOOK_TEST, post(test_webhook))
         .route(ROUTE_WEBHOOK_RECENT, get(recent_webhook))
         .route(ROUTE_ACTIVITY, get(list_activity))
+        .route(ROUTE_ACTIVITY_DAYS, get(list_activity_days))
         .route(ROUTE_BLOCKLIST, get(list_blocklist))
         .route(
             ROUTE_BLOCKLIST_BY_RELEASE,
