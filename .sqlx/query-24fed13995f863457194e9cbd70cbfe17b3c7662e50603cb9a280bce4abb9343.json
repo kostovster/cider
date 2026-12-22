@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history\n               SET finished_at = ?4,\n                   (status, failure_reason) = (\n                       SELECT CASE WHEN another THEN ?5 ELSE ?6 END,\n                              CASE WHEN another THEN ?7 ELSE failure_reason END\n                       FROM (SELECT ?8 AND ((movie_id IS NOT NULL AND movie_id IS NOT ?9)\n                                         OR (series_id IS NOT NULL AND series_id IS NOT ?10)\n                                         OR (album_id IS NOT NULL AND album_id IS NOT ?11)) AS another)\n                   )\n               WHERE download_client = ?1 AND external_id = ?2 AND status = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "24fed13995f863457194e9cbd70cbfe17b3c7662e50603cb9a280bce4abb9343"
+}

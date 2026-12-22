@@ -2590,7 +2590,7 @@ mod test {
         insert_open_album_grab(&storage, album_id, "hash-open").await;
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "hash-open", 1_000)
+            .mark_imported_by_client_handle(1, "hash-open", None, 1_000)
             .await
             .expect("flip imported");
         assert!(

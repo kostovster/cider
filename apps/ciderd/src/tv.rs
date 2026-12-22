@@ -241,7 +241,6 @@ async fn import_completed_with_client(
                 log_outcomes(&external_id, &outcomes);
                 retire_after_import(
                     collaborators,
-                    download_client_id,
                     download_client,
                     &external_id,
                     &outcomes,
@@ -498,7 +497,6 @@ fn refused_by_library(
 
 async fn retire_after_import(
     collaborators: &Arc<TvCollaborators>,
-    download_client_id: i64,
     download_client: &dyn cider_download::DownloadClient,
     external_id: &str,
     outcomes: &[TvImportOutcome],
@@ -512,7 +510,7 @@ async fn retire_after_import(
             // the miss.
             let fully_landed = record_pack_gap_failures(
                 &collaborators.storage,
-                download_client_id,
+                claimed,
                 external_id,
                 outcomes,
                 now,
@@ -521,8 +519,8 @@ async fn retire_after_import(
                 &collaborators.storage,
                 LOOP_KIND,
                 download_client,
-                download_client_id,
                 external_id,
+                claimed.and_then(|claimed| claimed.record.media_target),
                 now,
                 fully_landed,
             )
@@ -629,33 +627,21 @@ fn holds_its_file(outcome: &TvImportOutcome) -> bool {
 // Returns whether the grab **fully landed**, computed from the same covered-vs-satisfied pass so the gate and the gap-failure writes can never disagree.
 async fn record_pack_gap_failures(
     storage: &Storage,
-    download_client_id: i64,
+    claimed: Option<&ClaimedSeriesGrab>,
     external_id: &str,
     outcomes: &[TvImportOutcome],
     now: Timestamp,
 ) -> bool {
-    let grab = match storage
-        .grab_history()
-        .by_client_handle(download_client_id, external_id)
-        .await
-    {
-        Ok(Some(grab)) => grab,
-        Ok(None) => return false,
-        Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "tv import loop could not resolve the grab for gap failures");
-            return false;
-        }
-    };
-    let covered = match storage
-        .episode_history()
-        .episode_ids_for_grab(grab.id)
-        .await
-    {
-        Ok(ids) => ids,
-        Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "tv import loop could not read grab coverage for gap failures");
-            return false;
-        }
+    // An untargeted download covers no episode cider knows of.
+    let Some(ClaimedSeriesGrab {
+        record: grab,
+        scope: SeriesGrab {
+            covered_episode_ids: covered,
+            ..
+        },
+    }) = claimed
+    else {
+        return false;
     };
     // A byte-identical skip names no episode, so its episodes pass by the
     // has-file check below instead.
@@ -665,7 +651,7 @@ async fn record_pack_gap_failures(
         .copied()
         .collect();
     let mut fully_landed = !covered.is_empty();
-    for episode_id in covered {
+    for &episode_id in covered {
         if landed.contains(&episode_id) {
             continue;
         }
@@ -780,7 +766,7 @@ fn log_outcomes(external_id: &str, outcomes: &[TvImportOutcome]) {
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-    use super::{Storage, TvCollaborators, import_completed_with_client, record_pack_gap_failures};
+    use super::{Storage, TvCollaborators, import_completed_with_client};
     use async_trait::async_trait;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
@@ -882,8 +868,7 @@ mod test {
         let (ep_a, ep_b) = (episodes[0], episodes[1]);
         seed_pack_grab(&storage, series_id, &episodes).await;
         // The import landed episode A only.
-        record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(400))
-            .await;
+        record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(400)).await;
 
         assert_eq!(
             0,
@@ -933,7 +918,7 @@ mod test {
                 path: "/data/tv/Series/S01E02.mkv".to_owned(),
             },
         ];
-        record_pack_gap_failures(&storage, 1, "hash-pack", &outcomes, at(400)).await;
+        record_pack_gaps(&storage, &outcomes, at(400)).await;
 
         assert_eq!(
             0,
@@ -967,10 +952,8 @@ mod test {
         let (ep_a, ep_b) = (episodes[0], episodes[1]);
         seed_pack_grab(&storage, series_id, &episodes).await;
 
-        record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(400))
-            .await;
-        record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(900))
-            .await;
+        record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(400)).await;
+        record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(900)).await;
 
         assert_eq!(
             0,
@@ -1007,10 +990,8 @@ mod test {
             let (series_id, episodes) = seed_series_rooted(&storage, "/data/tv", 2).await;
             let (ep_a, ep_b) = (episodes[0], episodes[1]);
             seed_pack_grab(&storage, series_id, &episodes).await;
-            record_pack_gap_failures(
+            record_pack_gaps(
                 &storage,
-                1,
-                "hash-pack",
                 &[imported_outcome(ep_a), imported_outcome(ep_b)],
                 at(400),
             )
@@ -1023,13 +1004,27 @@ mod test {
             let (series_id, episodes) = seed_series_rooted(&storage, "/data/tv", 2).await;
             let ep_a = episodes[0];
             seed_pack_grab(&storage, series_id, &episodes).await;
-            record_pack_gap_failures(&storage, 1, "hash-pack", &[imported_outcome(ep_a)], at(400))
-                .await
+            record_pack_gaps(&storage, &[imported_outcome(ep_a)], at(400)).await
         };
         assert!(
             !partial,
             "a partial pack (one episode missing) is not fully landed"
         );
+    }
+
+    // Over the pack grab `seed_pack_grab` left open.
+    async fn record_pack_gaps(
+        storage: &Storage,
+        outcomes: &[TvImportOutcome],
+        now: Timestamp,
+    ) -> bool {
+        let super::DownloadClaim::Import(claimed) =
+            super::claim_download(storage, 1, "hash-pack").await
+        else {
+            panic!("the pack grab is open");
+        };
+        super::record_pack_gap_failures(storage, claimed.as_deref(), "hash-pack", outcomes, now)
+            .await
     }
 
     async fn seed_series_rooted(storage: &Storage, root_path: &str, count: u16) -> (i64, Vec<i64>) {
@@ -1175,6 +1170,45 @@ mod test {
             "the grab still flips to imported",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_pack_goes_to_its_open_grab_once_a_newer_one_was_taken_back() {
+        let pack = stage_pack(true).await;
+        let repo = pack.storage.grab_history();
+        let older = repo
+            .by_external_id("hash-pack")
+            .await
+            .expect("the grab reads")
+            .expect("the pack's grab");
+        let newer = repo
+            .insert(&NewGrab {
+                external_id: Some("hash-pack".to_owned()),
+                media_target: older.media_target,
+                ..test_util::new_grab("rid-again", "Series.S01.1080p", 200)
+            })
+            .await
+            .expect("the newer grab");
+        repo.fail_by_id(newer.id, "its request was taken back", 300)
+            .await
+            .expect("the newer grab ends");
+
+        import_completed_with_client(&pack.collaborators, 1, &pack.client)
+            .await
+            .expect("import tick");
+
+        let older = repo
+            .by_id(older.id)
+            .await
+            .expect("the grab reads")
+            .expect("the pack's grab");
+        assert_eq!(
+            (GrabStatus::Imported, 1),
+            (older.status, pack.client.removed().len()),
+            "the download is imported for the grab that waits on it, and leaves by what that \
+             grab covered",
+        );
+        pack.storage.close().await;
     }
 
     #[tokio::test]

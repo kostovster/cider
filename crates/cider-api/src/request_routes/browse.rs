@@ -1741,7 +1741,7 @@ mod test {
         open_grab(&storage, "h", movie_id).await;
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "h", 3)
+            .mark_imported_by_client_handle(1, "h", None, 3)
             .await
             .expect("close the grab");
         hub.publish_client_queue(

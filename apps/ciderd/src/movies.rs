@@ -1306,8 +1306,10 @@ async fn import_completed_with_client(
                         &collaborators.storage,
                         LOOP_KIND,
                         download_client,
-                        download_client_id,
                         &external_id,
+                        claimed
+                            .as_deref()
+                            .and_then(|claimed| claimed.record.media_target),
                         now,
                         std::future::ready(claimed.is_some()),
                     )
@@ -1332,7 +1334,6 @@ async fn import_completed_with_client(
                 handle_failed_import(
                     &collaborators.storage,
                     download_client,
-                    download_client_id,
                     claimed.as_deref(),
                     &external_id,
                     err,
@@ -1377,7 +1378,6 @@ fn landed_movie_ids(outcomes: &[ImportOutcome]) -> std::collections::BTreeSet<i6
 async fn end_no_better_grab(
     storage: &Storage,
     client: &dyn DownloadClient,
-    client_id: i64,
     claimed: &ClaimedGrab,
     candidate: QualityTier,
     external_id: &str,
@@ -1407,8 +1407,8 @@ async fn end_no_better_grab(
         storage,
         LOOP_KIND,
         client,
-        client_id,
         external_id,
+        claimed.record.media_target,
         now,
         std::future::ready(true),
     )
@@ -1420,7 +1420,6 @@ async fn end_no_better_grab(
 async fn handle_failed_import(
     storage: &Storage,
     client: &dyn DownloadClient,
-    client_id: i64,
     claimed: Option<&ClaimedGrab>,
     external_id: &str,
     err: ImportError,
@@ -1432,16 +1431,7 @@ async fn handle_failed_import(
             | ImportError::CutoffSatisfied { candidate, .. },
             Some(claimed),
         ) => {
-            end_no_better_grab(
-                storage,
-                client,
-                client_id,
-                claimed,
-                candidate,
-                external_id,
-                now,
-            )
-            .await;
+            end_no_better_grab(storage, client, claimed, candidate, external_id, now).await;
         }
         (err @ ImportError::NoMediaFile { .. }, Some(claimed)) => {
             let content = UnusableContent::NoVideoFile;
@@ -3251,7 +3241,7 @@ mod search_loop_test {
         insert_open_movie_grab(&storage, id, "hash-open").await;
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "hash-open", 300)
+            .mark_imported_by_client_handle(1, "hash-open", None, 300)
             .await
             .expect("flip imported");
         assert_eq!(
@@ -3409,6 +3399,48 @@ mod search_loop_test {
                     .count(),
             ),
             "a grab that registers during the queue read voids it: the grab stays open and nothing lands",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_download_goes_to_its_open_grab_once_a_newer_one_was_taken_back() {
+        let (client, storage, _dirs) = stage_completed_movie().await;
+        let other = GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id: 900,
+        };
+        test_util::seed_title(&storage, other).await;
+        let newer = storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some("hash-movie".to_owned()),
+                media_target: Some(other),
+                ..test_util::new_grab("rid-other", "Test Movie 2024", 200)
+            })
+            .await
+            .expect("the newer grab");
+        storage
+            .grab_history()
+            .fail_by_id(newer.id, "its request was taken back", 300)
+            .await
+            .expect("the newer grab ends");
+
+        super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+            .await
+            .expect("import tick");
+
+        let older = storage
+            .grab_history()
+            .list()
+            .await
+            .expect("the grabs")
+            .into_iter()
+            .find(|grab| grab.id != newer.id)
+            .expect("the older grab");
+        assert_eq!(
+            (GrabStatus::Imported, 1),
+            (older.status, client.removed().len()),
         );
         storage.close().await;
     }
@@ -4530,7 +4562,6 @@ mod search_loop_test {
         super::handle_failed_import(
             &storage,
             &FakeDownloadClient::new(),
-            1,
             Some(&claimed),
             "hash-gone",
             cider_import::ImportError::MovieNotFound { id: movie_id },
@@ -4607,7 +4638,6 @@ mod search_loop_test {
         super::handle_failed_import(
             &storage,
             &FakeDownloadClient::new(),
-            1,
             Some(&claimed),
             "hash-stale",
             cider_import::ImportError::MovieNotFound { id: movie_id },

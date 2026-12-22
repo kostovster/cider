@@ -451,15 +451,16 @@ fn log_unheard_failure(err: &ImportError) {
     );
 }
 
-/// Flip every open grab on the `(download_client_id, external_id)` pair to `imported`,
-/// await `fully_landed` either way, then remove the download with its files only when
-/// both hold. Answers whether the flip committed; a failed flip is logged.
+/// End every open grab on `client`'s download `external_id`, imported for `title`: as
+/// `imported`, one of another title as `failed`. Await `fully_landed` either way, then
+/// remove the download with its files only when both hold. Answers whether the flip
+/// committed; a failed flip is logged.
 pub async fn finalize_imported<F>(
     storage: &Storage,
     loop_kind: &str,
     client: &dyn DownloadClient,
-    download_client_id: i64,
     external_id: &str,
+    title: Option<GrabTarget>,
     now: Timestamp,
     fully_landed: F,
 ) -> bool
@@ -468,7 +469,7 @@ where
 {
     let flipped = storage
         .grab_history()
-        .mark_imported_by_client_handle(download_client_id, external_id, now.as_second())
+        .mark_imported_by_client_handle(client.id().row(), external_id, title, now.as_second())
         .await;
     if let Err(err) = &flipped {
         tracing::warn!(

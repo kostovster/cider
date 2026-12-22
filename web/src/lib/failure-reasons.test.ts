@@ -191,6 +191,14 @@ const REASONS: readonly (readonly [
     "their files were deleted before the import",
     "the last one's files were deleted before the import",
   ],
+  [
+    "its download was imported for another title",
+    "Went to another title",
+    "it went to another title",
+    "they went to another title",
+    "they went to another title",
+    "the last one went to another title",
+  ],
   ...[
     "download client reported an error: unregistered torrent",
     "download client reported an error: Post-processing was aborted",

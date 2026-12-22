@@ -192,6 +192,15 @@ const CAUSES: readonly Cause[] = [
     },
   },
   {
+    test: /^its download was imported for another title/i,
+    label: "Went to another title",
+    tried: {
+      one: "it went to another title",
+      every: () => "they went to another title",
+      last: "the last one went to another title",
+    },
+  },
+  {
     test: /^download client reported an error/i,
     label: "The download client gave an error",
     tried: alike("the download client gave an error"),

@@ -222,23 +222,16 @@ pub async fn import_with_client(
         .iter()
         .any(|file| file.outcome == MappedOutcome::Imported)
     {
-        settle_grab(collaborators.storage(), &grab, external_id, album_id, now).await;
+        settle_grab(collaborators.storage(), &grab, album_id, now).await;
     }
     failure.map_or(Ok(files), Err)
 }
 
 // Best-effort: a failure is logged, since the files already landed.
 // Settle `grab` as the import loop finalizes a download it imported but without recording a matcher verdict (a mapping is the operator's, not the matcher's) and without removing the download (the operator may import more of it).
-async fn settle_grab(
-    storage: &Storage,
-    grab: &GrabRecord,
-    external_id: &str,
-    album_id: i64,
-    now: Timestamp,
-) {
+async fn settle_grab(storage: &Storage, grab: &GrabRecord, album_id: i64, now: Timestamp) {
     if matches!(grab.status, GrabStatus::Grabbed) {
-        super::import::record_album_gap_failures(storage, grab.download_client, external_id, now)
-            .await;
+        super::import::record_album_gap_failures(storage, Some(grab), now).await;
     }
     if let Err(err) = storage
         .grab_history()

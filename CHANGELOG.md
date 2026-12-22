@@ -75,7 +75,7 @@ Then start the v0.70.0 image. Files that were replaced stay replaced; each chang
   - After a request the title page stays open and shows the request; it used to jump to My requests.
   - In the request pages' Browse each title shows its year, a search lists the titles named exactly as typed first, and a series that cannot be requested is no longer listed. A movie's page says "In cinemas since 18 Dec" and when it comes out next ("Digital release on 19 Jan").
   - cider's log says what a cancelled request took with it: the title, who had asked for it and the downloads.
-  - cider never removes a download another title still waits on. A torrent two titles shared used to be deleted with the first of them. The Remove button in Downloads still removes any running download.
+  - A download that another title still waits on stays when the request is cancelled, and is imported for that title. When one download was grabbed for two titles, it is imported for one of them and the other is searched again; that other one used to read as imported with no file. The Remove button in Downloads still removes any running download.
   - A finished download whose movie or series was deleted, or whose request was cancelled, while cider was about to import it is no longer filed in your library.
   - Requests approved before the update: one that brought its title to your library can be taken back the same way, but for what you switched on yourself; for one whose title was already there, taking it back removes the request alone and leaves the title monitored as it is.
   - A title whose approval fails or is cancelled at the last moment stays in the library not monitored; it used to stay monitored.
