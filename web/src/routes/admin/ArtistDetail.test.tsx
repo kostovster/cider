@@ -7,7 +7,12 @@ import { http, HttpResponse } from "msw";
 import type { PathParams } from "msw";
 import { Toaster } from "sonner";
 
-import type { ArtistDetailView, SetAlbumMonitoredRequest, UpdateArtistRequest } from "@/lib/api";
+import type {
+  ArtistDetailView,
+  GetStudioAlbumsRequest,
+  SetAlbumMonitoredRequest,
+  UpdateArtistRequest,
+} from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
@@ -558,9 +563,29 @@ function serveWatching(watched: readonly number[]) {
   };
 }
 
+function serveStudioAlbums(lacking: number) {
+  const studio = { lacking, monitored: 0, asked: [] as number[] };
+  server.use(
+    http.get("/api/artists/1", () => HttpResponse.json(watching([], studio.lacking))),
+    http.post<PathParams, GetStudioAlbumsRequest>(
+      "/api/artists/1/studio-albums",
+      async ({ request }) => {
+        const { albums } = await request.json();
+        studio.asked.push(albums);
+        if (albums !== studio.lacking) {
+          return apiError(409, "conflict", "The number changed.");
+        }
+        studio.monitored += studio.lacking;
+        studio.lacking = 0;
+        return HttpResponse.json({ albums });
+      },
+    ),
+  );
+  return studio;
+}
+
 type User = ReturnType<typeof userEvent.setup>;
 
-// Opens the artist's menu, leaves it open and names its lines.
 async function openMenu(user: User): Promise<(string | null)[]> {
   if (screen.queryByRole("menu") === null) {
     await user.click(screen.getByRole("button", { name: "More actions" }));
@@ -748,14 +773,7 @@ describe("ArtistDetail actions", () => {
 
   it("asks before it gets all studio albums, then says how many", async () => {
     const user = userEvent.setup();
-    serveArtist(watching([], 64));
-    let posts = 0;
-    server.use(
-      http.post("/api/artists/1/studio-albums", () => {
-        posts += 1;
-        return HttpResponse.json({ albums: 63 });
-      }),
-    );
+    const studio = serveStudioAlbums(64);
     renderArtist();
 
     await loaded();
@@ -764,13 +782,104 @@ describe("ArtistDetail actions", () => {
     expect(dialog).toHaveTextContent(
       `cider downloads every studio album by ${NAME} that you don't have in full.`,
     );
-    expect(posts).toBe(0);
-    await user.click(within(dialog).getByRole("button", { name: "Get 64 albums" }));
+    const confirm = within(dialog).getByRole("button", { name: "Get 64 albums" });
+    expect(confirm).not.toHaveClass("bg-destructive");
+    expect(studio.asked).toEqual([]);
+    await user.click(confirm);
 
-    expect(await screen.findByText(`Getting 63 albums by ${NAME}`)).toBeInTheDocument();
-    expect(posts).toBe(1);
+    expect(await screen.findByText(`Getting 64 albums by ${NAME}`)).toBeInTheDocument();
+    expect(studio.asked).toEqual([64]);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus();
+  });
+
+  it("gets no more studio albums than its question named, also from a stale page", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(1);
+    renderArtist();
+
+    await loaded();
+    studio.lacking = 66;
+    await pickItem(user, "Get all studio albums (1 more)");
+    const confirm = await within(await screen.findByRole("dialog")).findByRole("button", {
+      name: /^Get \d+ albums?$/,
+    });
+    const named = Number(/\d+/.exec(confirm.textContent)?.[0]);
+    await user.click(confirm);
+    await screen.findByText(/^Getting|^Nothing left/);
+
+    expect(studio.monitored).toBeLessThanOrEqual(named);
+    expect(named).toBe(66);
+  });
+
+  it("asks again with the new number when it changed under the question", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(1);
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Get all studio albums (1 more)");
+    const confirm = await screen.findByRole("button", { name: "Get 1 album" });
+    studio.lacking = 66;
+    await user.click(confirm);
+
+    const again = await screen.findByRole("dialog", { name: "Get 66 studio albums?" });
+    expect(within(again).getByRole("alert")).toHaveTextContent(
+      "This number changed; it was 1 when you were asked. Nothing was downloaded.",
+    );
+    expect(studio.monitored).toBe(0);
+    expect(within(again).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.click(within(again).getByRole("button", { name: "Get 66 albums" }));
+
+    expect(await screen.findByText(`Getting 66 albums by ${NAME}`)).toBeInTheDocument();
+    expect(studio.asked).toEqual([1, 66]);
+  });
+
+  it("says when nothing is left to get, asking nothing", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(2);
+    renderArtist();
+
+    await loaded();
+    studio.lacking = 0;
+    await pickItem(user, "Get all studio albums (2 more)");
+
+    const notice = await screen.findByText(`Nothing left to get by ${NAME}`);
+    expect(notice.closest("[data-sonner-toast]")).not.toHaveAttribute("data-type", "success");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(studio.asked).toEqual([]);
+  });
+
+  it("says when the last albums were got under the question", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(2);
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Get all studio albums (2 more)");
+    const confirm = await screen.findByRole("button", { name: "Get 2 albums" });
+    studio.lacking = 0;
+    await user.click(confirm);
+
+    expect(await screen.findByText(`Nothing left to get by ${NAME}`)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows under the header that the number to get could not be read", async () => {
+    const user = userEvent.setup();
+    serveStudioAlbums(2);
+    renderArtist();
+
+    await loaded();
+    server.use(
+      http.get("/api/artists/1", () => apiError(503, "unavailable", "Music is off."), {
+        once: true,
+      }),
+    );
+    await pickItem(user, "Get all studio albums (2 more)");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Music is off.");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("gets nothing when the question is cancelled", async () => {
@@ -788,18 +897,13 @@ describe("ArtistDetail actions", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("keeps a failed Get all in its dialog, and says when nothing was left to get", async () => {
+  it("keeps a failed Get all in its dialog", async () => {
     const user = userEvent.setup();
     serveArtist(watching([], 2));
     server.use(
-      http.post(
-        "/api/artists/1/studio-albums",
-        () => apiError(503, "unavailable", "Music is off."),
-        {
-          once: true,
-        },
+      http.post("/api/artists/1/studio-albums", () =>
+        apiError(503, "unavailable", "Music is off."),
       ),
-      http.post("/api/artists/1/studio-albums", () => HttpResponse.json({ albums: 0 })),
     );
     renderArtist();
 
@@ -810,11 +914,7 @@ describe("ArtistDetail actions", () => {
       "Music is off.",
     );
     await user.click(screen.getByRole("button", { name: "Close" }));
-
-    await pickItem(user, "Get all studio albums (2 more)");
-    await user.click(await screen.findByRole("button", { name: "Get 2 albums" }));
-    const notice = await screen.findByText(`Nothing left to get by ${NAME}`);
-    expect(notice.closest("[data-sonner-toast]")).not.toHaveAttribute("data-type", "success");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it.each([

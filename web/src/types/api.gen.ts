@@ -561,10 +561,12 @@ export interface paths {
          * `POST /api/artists/{id}/studio-albums` — get every studio album (type
          *     `Album`) the artist's discography lists that is not monitored and lacks a
          *     track list or a wanted track's file.
-         * @description They are monitored in one write, whatever the artist's metadata profile
-         *     allows, and counted in the answer; then their tracklists are filled and the
-         *     artist searched for missing on a task of its own, which the answer does not
-         *     wait for. With none to get nothing is started.
+         * @description The request names how many it expects to get; with any other number to get
+         *     nothing is monitored or started. Otherwise they are monitored in one write,
+         *     whatever the artist's metadata profile allows, and counted in the answer;
+         *     then their tracklists are filled and the artist searched for missing on a
+         *     task of its own, which the answer does not wait for. With none to get nothing
+         *     is started.
          */
         post: operations["get_studio_albums"];
         delete?: never;
@@ -4759,6 +4761,19 @@ export interface components {
              * @description Their total size in bytes.
              */
             size_bytes: number;
+        };
+        /**
+         * @description Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the
+         *     artist lacks.
+         */
+        GetStudioAlbumsRequest: {
+            /**
+             * Format: int64
+             * @description How many albums the caller expects to get, as the artist's
+             *     `studio_albums_lacking` names them. With any other number to get, nothing
+             *     is monitored (`409`).
+             */
+            albums: number;
         };
         /** @description Acknowledgement returned by `SearchService::grab`. */
         GrabAck: {
@@ -9828,7 +9843,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetStudioAlbumsRequest"];
+            };
+        };
         responses: {
             /** @description How many albums were monitored */
             200: {
@@ -9839,8 +9858,22 @@ export interface operations {
                     "application/json": components["schemas"]["StudioAlbumsView"];
                 };
             };
+            /** @description No number of albums or an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description No such artist */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The artist has another number of studio albums to get than the request names; nothing changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

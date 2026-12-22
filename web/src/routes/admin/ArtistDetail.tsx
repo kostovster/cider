@@ -131,7 +131,7 @@ function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
   const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
   const stopWatching = useStopWatching(artist.id);
-  const studioAlbums = useGetStudioAlbums(detail);
+  const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);
   return {
     search,
@@ -183,7 +183,7 @@ function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
           </DropdownMenuItem>
         ) : null}
         {lacking > 0 ? (
-          <DropdownMenuItem onSelect={() => void studioAlbums.getAll()}>
+          <DropdownMenuItem onSelect={() => studioAlbums.getAll.mutate()}>
             <Download />
             Get all studio albums ({formatCount(lacking)} more)
           </DropdownMenuItem>
@@ -222,6 +222,10 @@ function ArtistAlerts({ actions }: { actions: ArtistActions }) {
       alerts={[
         { mutation: actions.search, fallback: SEARCH_FAILED },
         { mutation: actions.stopWatching, fallback: "Couldn't stop watching the albums." },
+        {
+          mutation: actions.studioAlbums.getAll,
+          fallback: "Couldn't read which studio albums are left to get.",
+        },
       ]}
     />
   );

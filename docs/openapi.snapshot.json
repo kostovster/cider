@@ -3572,6 +3572,22 @@
         ],
         "type": "object"
       },
+      "GetStudioAlbumsRequest": {
+        "additionalProperties": false,
+        "description": "Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the\nartist lacks.",
+        "properties": {
+          "albums": {
+            "description": "How many albums the caller expects to get, as the artist's\n`studio_albums_lacking` names them. With any other number to get, nothing\nis monitored (`409`).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "albums"
+        ],
+        "type": "object"
+      },
       "GrabAck": {
         "description": "Acknowledgement returned by `SearchService::grab`.",
         "properties": {
@@ -12715,7 +12731,7 @@
     },
     "/api/artists/{id}/studio-albums": {
       "post": {
-        "description": "They are monitored in one write, whatever the artist's metadata profile\nallows, and counted in the answer; then their tracklists are filled and the\nartist searched for missing on a task of its own, which the answer does not\nwait for. With none to get nothing is started.",
+        "description": "The request names how many it expects to get; with any other number to get\nnothing is monitored or started. Otherwise they are monitored in one write,\nwhatever the artist's metadata profile allows, and counted in the answer;\nthen their tracklists are filled and the artist searched for missing on a\ntask of its own, which the answer does not wait for. With none to get nothing\nis started.",
         "operationId": "get_studio_albums",
         "parameters": [
           {
@@ -12729,6 +12745,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetStudioAlbumsRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -12740,8 +12766,14 @@
             },
             "description": "How many albums were monitored"
           },
+          "400": {
+            "description": "No number of albums or an unknown field"
+          },
           "404": {
             "description": "No such artist"
+          },
+          "409": {
+            "description": "The artist has another number of studio albums to get than the request names; nothing changed"
           },
           "503": {
             "description": "Music library disabled"
