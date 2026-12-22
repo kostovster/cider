@@ -237,7 +237,12 @@ describe("albumStateChip", () => {
     [
       "holding some of its tracks, all optional",
       album({ state: "available", have_track_count: 2, track_count: 6 }),
-      { tone: "available", word: "Complete" },
+      { tone: "missing", word: "Missing" },
+    ],
+    [
+      "held in part before its release",
+      album({ state: "upcoming", have_track_count: 2, released_at: AHEAD }),
+      { tone: "missing", word: "Missing" },
     ],
   ] as const)("words the page of an album %s", (_, view, expected) => {
     expect(word(albumStateChip(view, { progress: 0.45, nowMs: NOW_MS }))).toEqual(expected);

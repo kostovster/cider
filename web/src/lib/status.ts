@@ -178,13 +178,13 @@ export function albumChip(
     : albumEntry(album, { progress, nowMs });
 }
 
-/** The one state word of an album's own page: its chip's, but its served state's while it is held in part. */
+/** The one state word of an album's own page: Missing while it is held in part, else its chip's. */
 export function albumStateChip(
   album: AlbumStatus,
   { progress, nowMs = Date.now() }: { progress: number | null; nowMs?: number },
 ): ChipStatus {
   return album.state !== "downloading" && isHeldInPart(album)
-    ? libraryChip(album.state, album.state === "available" ? COMPLETE : {})
+    ? libraryChip("missing")
     : albumEntry(album, { progress, nowMs });
 }
 
