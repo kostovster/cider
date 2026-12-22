@@ -22,8 +22,9 @@ import { requestPlace } from "@/lib/requestPlace";
 import { requestKeys } from "@/lib/requestQueryKeys";
 
 // No `/ws` frame tells a page that a request or a download moved, so what can
-// still move is asked again by polling: a request list while a request is open,
-// a browse list or title page only while a title on it downloads.
+// still move is asked again by polling: a request list while a request is open, a title
+// page while its title downloads or is requested, a browse list only while a title on it
+// downloads.
 /** How often, in milliseconds, a read that can still move is asked again. */
 export const REQUESTS_POLL_MS = 5_000;
 
@@ -98,7 +99,9 @@ export function useMovieDetail(tmdbId: number): UseQueryResult<MovieBrowseDetail
     queryKey: requestKeys.movieDetail(tmdbId),
     queryFn: ({ signal }) => requestApi.movieDetail(tmdbId, signal),
     retry: retryUnlessAuth,
-    refetchInterval: pollWhile(isDownloading),
+    refetchInterval: pollWhile(
+      (movie: MovieBrowseDetailView) => isDownloading(movie) || movie.state === "requested",
+    ),
   });
 }
 
@@ -109,7 +112,8 @@ export function useSeriesDetail(tvdbId: number): UseQueryResult<SeriesBrowseDeta
     retry: retryUnlessAuth,
     // Its page shows a download under what is ready too, whatever the state.
     refetchInterval: pollWhile(
-      (series: SeriesBrowseDetailView) => series.download_progress != null,
+      (series: SeriesBrowseDetailView) =>
+        series.download_progress != null || series.season_states.some((season) => season.requested),
     ),
   });
 }
@@ -130,17 +134,25 @@ export function useOnTheWayCount(): number | undefined {
   return useMyRequests().data?.filter(isOnTheWay).length;
 }
 
+// A refused write means that what is shown is out of date, so every one ends in a
+// re-read, and is pending until what is on the page shows its outcome.
+function usePortalRefresh(): () => Promise<unknown> {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: requestKeys.browse() }),
+      queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() }),
+    ]);
+}
+
 export function useCreateMovieRequest(): UseMutationResult<
   RequestView,
   unknown,
   CreateMovieRequest
 > {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateMovieRequest) => requestApi.createMovieRequest(body),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() });
-    },
+    onSettled: usePortalRefresh(),
   });
 }
 
@@ -149,12 +161,9 @@ export function useCreateSeriesRequest(): UseMutationResult<
   unknown,
   CreateSeriesRequest
 > {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateSeriesRequest) => requestApi.createSeriesRequest(body),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() });
-    },
+    onSettled: usePortalRefresh(),
   });
 }
 
@@ -170,23 +179,16 @@ function sameAsk({ kind, tmdb_id, tvdb_id, season_partial }: RequestView): Promi
 
 /** Makes a request's ask again, as a request of its own. */
 export function useAskAgain(): UseMutationResult<RequestView, unknown, RequestView> {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (request: RequestView) => sameAsk(request),
-    // A refusal means the row is out of date too.
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() });
-    },
+    onSettled: usePortalRefresh(),
   });
 }
 
 export function useCancelRequest(): UseMutationResult<void, unknown, number> {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => requestApi.cancelRequest(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: requestKeys.myRequests() });
-    },
+    onSettled: usePortalRefresh(),
   });
 }
 

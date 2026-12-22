@@ -22,6 +22,7 @@ use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
 use cider_requests::RequestService;
+use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -31,6 +32,7 @@ use crate::ws::EventHub;
 
 use super::ops::{self, RequestOps, require_request_ops};
 use super::progress::{PortalProgressView, ProgressReads};
+use super::take_back;
 
 const ME_HISTORY_LIMIT: i64 = 200;
 
@@ -147,13 +149,16 @@ pub struct RequestView {
 impl RequestView {
     async fn read(request: Request, reads: &ProgressReads<'_>) -> Self {
         let progress = reads.of(&request).await.map(PortalProgressView::from);
-        let action = match (request.status, &progress) {
-            (RequestStatus::Pending, _) => Some(RequestActionView::Cancel),
-            (_, Some(PortalProgressView::Gone)) => reads
+        let action = if matches!(progress, Some(PortalProgressView::Gone)) {
+            reads
                 .admits_again(&request)
                 .await
-                .then_some(RequestActionView::AskAgain),
-            _ => None,
+                .then_some(RequestActionView::AskAgain)
+        } else {
+            reads
+                .can_be_taken_back(&request)
+                .await
+                .then_some(RequestActionView::Cancel)
         };
         Self::new(request, progress, action)
     }
@@ -388,59 +393,38 @@ pub async fn my_requests(
     Ok(Json(views))
 }
 
-/// `DELETE /api/request/me/requests/{id}` — cancel a pending own request.
+/// `DELETE /api/request/me/requests/{id}` — take an own request back.
 ///
-/// `403` when the request belongs to another user (so a cross-user cancel is
-/// impossible and a probe cannot mutate another user's row), `404` when absent,
-/// `409` naming the current status when the request is not `Pending` (an
-/// approved / declined / completed request cannot be cancelled this way). The
-/// delete itself is guarded on status and owner, so an approval that lands
-/// after the ownership check still wins.
+/// Until something it asks for has arrived: a title only this request added
+/// leaves the library, of any other title what the approval switched on goes
+/// off, and the downloads started for it leave their clients after the answer.
 #[utoipa::path(
     delete,
     path = "/api/request/me/requests/{id}",
     tag = "request-portal",
     params(("id" = i64, Path, description = "Request id")),
     responses(
-        (status = 204, description = "Request cancelled"),
+        (status = 204, description = "Request taken back"),
         (status = 401, description = "No active request session"),
-        (status = 403, description = "Not the caller's request, or CSRF check failed"),
-        (status = 404, description = "No such request"),
-        (status = 409, description = "Request is not pending")
+        (status = 403, description = "CSRF check failed"),
+        (status = 404, description = "The caller has no such request"),
+        (status = 409, description = "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed")
     )
 )]
 pub async fn cancel_my_request(
     State(storage): State<cider_storage::Storage>,
+    State(clients): State<AdapterCache>,
+    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
-    let request = storage
-        .requests()
-        .by_id(id)
-        .await?
-        .ok_or(CiderError::NotFound)?;
-    if request.requester_id != session.user_id {
-        return Err(CiderError::Forbidden);
-    }
-    // The status guard lives in the DELETE itself, so an approval that commits
-    // after the read above is not lost to the cancel.
-    if storage
-        .requests()
-        .delete_pending(id, session.user_id)
-        .await?
-    {
-        return Ok(StatusCode::NO_CONTENT);
-    }
-    let current = storage
-        .requests()
-        .by_id(id)
-        .await?
-        .filter(|current| current.requester_id == session.user_id)
-        .ok_or(CiderError::NotFound)?;
-    Err(CiderError::Conflict(format!(
-        "only a pending request can be cancelled; this one is {}",
-        current.status
-    )))
+    let ops = require_request_ops(ops.as_ref())?;
+    let (request, taken_back) = ops::request_service(&storage, &event_bus, ops)
+        .take_back(id, session.user_id)
+        .await?;
+    take_back::follow_up(storage, clients, &request, taken_back);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -1003,7 +987,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn cancel_another_users_request_is_403() {
+    async fn cancel_another_users_request_answers_as_an_unknown_id_does() {
         let (app, _key, storage, _dir) = router_with_portal().await;
         let (session_a, csrf_a, user_a) = seed_user_session(&storage, 7).await;
         let (session_b, csrf_b, _user_b) = seed_user_session(&storage, 8).await;
@@ -1024,18 +1008,26 @@ mod test {
             .expect("history")[0]
             .id;
 
-        // B tries to cancel A's request → 403, and the row survives.
-        let resp = app
-            .oneshot(authed_mutation(
-                "DELETE",
-                &format!("/api/request/me/requests/{a_request}"),
-                &session_b,
-                &csrf_b,
-                None,
-            ))
-            .await
-            .expect("cross-user cancel");
-        assert_eq!(StatusCode::FORBIDDEN, resp.status());
+        let mut answers = Vec::new();
+        for id in [9_999, a_request] {
+            let response = app
+                .clone()
+                .oneshot(authed_mutation(
+                    "DELETE",
+                    &format!("/api/request/me/requests/{id}"),
+                    &session_b,
+                    &csrf_b,
+                    None,
+                ))
+                .await
+                .expect("a cancel");
+            answers.push((response.status(), json_body(response).await));
+        }
+        assert_eq!(
+            (StatusCode::NOT_FOUND, &answers[0]),
+            (answers[0].0, &answers[1]),
+            "a member who tries ids learns nothing of another's request",
+        );
         assert!(
             storage
                 .requests()
@@ -1043,7 +1035,7 @@ mod test {
                 .await
                 .expect("by_id")
                 .is_some(),
-            "A's request must survive B's forbidden cancel",
+            "A's request must survive B's cancel",
         );
         storage.close().await;
     }

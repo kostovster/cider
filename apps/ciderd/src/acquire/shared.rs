@@ -597,9 +597,11 @@ pub fn map_search_error(err: SearchServiceError) -> ImportError {
         },
         SearchServiceError::Fetch(detail) => ImportError::ReleaseFetch { detail },
         SearchServiceError::ReleaseGone(detail) => ImportError::ReleaseGone { detail },
-        SearchServiceError::NoDownloadClient => ImportError::Download(DownloadError::Rejected {
-            reason: SearchServiceError::NoDownloadClient.to_string(),
-        }),
+        refused @ (SearchServiceError::NoDownloadClient | SearchServiceError::StillGrabbed) => {
+            ImportError::Download(DownloadError::Rejected {
+                reason: refused.to_string(),
+            })
+        }
         configuration @ (SearchServiceError::Invalid(_)
         | SearchServiceError::IndexerBuild(_)
         | SearchServiceError::ParseIndexerUrl(_)

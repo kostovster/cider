@@ -1219,7 +1219,7 @@ impl MediaAcquisition for TvAcquisition<'_> {
     type SubScope = TvSub;
 
     fn loop_kind(&self) -> &'static str {
-        "tv"
+        super::LOOP_KIND
     }
 
     fn tick_cap(&self) -> Option<NonZeroUsize> {

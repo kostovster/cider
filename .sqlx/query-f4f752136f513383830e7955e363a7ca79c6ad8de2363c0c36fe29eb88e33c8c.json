@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE requests SET added_movie_id = (SELECT id FROM movies WHERE id = ?2)\n                  WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f4f752136f513383830e7955e363a7ca79c6ad8de2363c0c36fe29eb88e33c8c"
+}

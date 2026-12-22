@@ -10,6 +10,7 @@
 use async_trait::async_trait;
 use cider_core::{RequestTarget, SeasonPartial, TargetSummary, TmdbId, TvdbId};
 use cider_storage::StorageError;
+use cider_storage::repo::ApprovedTitle;
 
 /// Why a metadata-existence lookup could not run.
 ///
@@ -31,7 +32,7 @@ pub enum MetadataLookupError {
     },
 }
 
-/// Why a library-add could not run.
+/// Why a library add, or a hold on a title, could not run.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
     /// The target's library is not set up for an add (no metadata provider,
@@ -49,38 +50,15 @@ pub enum LibraryError {
         /// The requested season number.
         number: u16,
     },
+    /// The title is being grabbed or imported.
+    #[error("This is just being added to the library. Try again in a moment.")]
+    TitleBusy,
     /// The add failed.
     #[error("library add failed: {reason}")]
     Failed {
         /// Human-readable failure reason.
         reason: String,
     },
-}
-
-/// Which seasons of a series an approved series request should monitor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SeasonMonitor {
-    /// Every regular season and its episodes, never the Specials; seasons the
-    /// series gains later arrive monitored.
-    WholeSeries,
-    /// Exactly these season numbers (a partial-series request); it changes
-    /// nothing about the seasons the series gains later.
-    Only {
-        /// The requested season numbers (0 for specials).
-        season_numbers: std::collections::BTreeSet<u16>,
-    },
-}
-
-impl SeasonMonitor {
-    /// Derive the monitor strategy from a request's optional [`SeasonPartial`]:
-    /// a partial request monitors exactly its seasons, a whole-series request
-    /// every regular season.
-    #[must_use]
-    pub fn from_partial(partial: Option<&SeasonPartial>) -> Self {
-        partial.map_or(Self::WholeSeries, |partial| Self::Only {
-            season_numbers: partial.season_numbers.clone(),
-        })
-    }
 }
 
 /// Existence validation for a request target against the metadata provider.
@@ -114,37 +92,40 @@ pub trait RequestMetadata: Send + Sync {
     ) -> Result<Option<TargetSummary>, MetadataLookupError>;
 }
 
-/// The library row an approved series request resolved to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AddedSeries {
-    pub id: i64,
-    /// Whether the add turned the series' new seasons on; `false` when they
-    /// already were, and for a request for chosen seasons.
-    pub turned_on_new_seasons: bool,
-}
+/// Keeps a title as it is for the library's own work: while it lives, no
+/// automatic grab of the title starts and no download of it is imported.
+pub trait TitleHold: Send {}
 
 /// Adds an approved request's target to the library and starts its search.
 #[async_trait]
 pub trait RequestLibrary: Send + Sync {
-    /// Add a movie to the library, monitored, and return the library row id it
-    /// resolves to: a new insert, or the existing row, monitored again when it
-    /// holds no file.
+    /// The library row of a movie, added unmonitored when the library holds
+    /// none. A held one stays as it is.
     ///
     /// # Errors
     /// Returns [`LibraryError`] when the add fails.
-    async fn add_movie(&self, tmdb_id: TmdbId) -> Result<i64, LibraryError>;
+    async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError>;
 
-    /// Add a series to the library, monitored, with `monitor` selecting which
-    /// seasons start monitored, and return the library row it resolves to (a new
-    /// insert or the existing row for an idempotent re-add).
+    /// The library row of a series, added with nothing of it monitored when the
+    /// library holds none. A held one keeps its flags, and lists every season
+    /// `partial` names, or, for the whole series when `None`, all it has once
+    /// it ended.
     ///
     /// # Errors
-    /// Returns [`LibraryError`] when the add fails.
+    /// Returns [`LibraryError`] when the add or a read of its seasons fails.
     async fn add_series(
         &self,
         tvdb_id: TvdbId,
-        monitor: &SeasonMonitor,
-    ) -> Result<AddedSeries, LibraryError>;
+        partial: Option<&SeasonPartial>,
+    ) -> Result<ApprovedTitle, LibraryError>;
+
+    /// Hold the `target` title once no automatic grab and no import of it is
+    /// under way.
+    ///
+    /// # Errors
+    /// [`LibraryError::TitleBusy`] when one is still under way after a short
+    /// wait, or [`LibraryError::Storage`] on a failed read.
+    async fn hold(&self, target: RequestTarget) -> Result<Box<dyn TitleHold + '_>, LibraryError>;
 
     /// Start the search-missing of the `target` title at library row `id`
     /// without waiting for it; a search that fails never fails the approval.

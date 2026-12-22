@@ -241,6 +241,9 @@ pub enum SearchServiceError {
     /// so the automatic loops damp it rather than retry it every tick.
     #[error("{0}")]
     ReleaseEgressBlocked(String),
+    /// A download was not removed: an open grab still waits on it.
+    #[error("an open grab still waits on this download; its files were kept")]
+    StillGrabbed,
 }
 impl SearchServiceError {
     /// Whether this is one indexer's own unusable row or link, which a search
@@ -261,7 +264,8 @@ impl SearchServiceError {
             | Self::NoDownloadClient
             | Self::NoCapableClient(_)
             | Self::EgressBlocked(_)
-            | Self::ReleaseEgressBlocked(_) => false,
+            | Self::ReleaseEgressBlocked(_)
+            | Self::StillGrabbed => false,
         }
     }
 
@@ -304,7 +308,7 @@ impl From<SearchServiceError> for cider_common::error::CiderError {
                 .refusal_message()
                 .map_or_else(|| Self::Upstream(download.to_string()), Self::Unprocessable),
             E::Fetch(_) | E::ReleaseGone(_) => Self::Upstream(err.to_string()),
-            E::NoDownloadClient => Self::Unprocessable(err.to_string()),
+            E::NoDownloadClient | E::StillGrabbed => Self::Unprocessable(err.to_string()),
             E::IndexerBuild(build) => Self::BadRequest(build.to_string()),
             E::ParseIndexerUrl(source) => Self::BadRequest(format!("indexer URL: {source}")),
             E::ParseDownloadClientUrl(source) => {
@@ -2927,17 +2931,19 @@ impl<'a> SearchService<'a> {
     }
 
     /// Remove a queue item by its client-side handle id, optionally deleting
-    /// its files.
+    /// its files, for the operator: a running download goes though a grab waits
+    /// on it.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`].
+    /// As [`Self::prompt_queue`], and [`SearchServiceError::StillGrabbed`] for a
+    /// finished job whose completed output a grab still waits on.
     pub async fn remove(
         &self,
         external_id: &str,
         delete_files: bool,
     ) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
-        crate::removal::remove_from_client(
+        crate::removal::remove_on_request(
             self.storage,
             target.client.as_ref(),
             &target.handle,
@@ -3004,14 +3010,13 @@ impl<'a> SearchService<'a> {
         }
     }
 
-    /// Remove a queue item from a **specific** download client by its row id,
-    /// optionally deleting its files. A client row that no longer exists yields
-    /// [`SearchServiceError::NoDownloadClient`]; there is nothing to remove.
+    /// Remove a queue item from the download client with row id `download_client`,
+    /// with its files when `delete_files`.
     ///
     /// # Errors
-    /// Returns [`SearchServiceError::NoDownloadClient`] when the client row is
-    /// absent, [`SearchServiceError::Storage`] on a read failure, or
-    /// [`SearchServiceError::Download`] on a client failure.
+    /// [`SearchServiceError::NoDownloadClient`] when the client row is absent,
+    /// [`SearchServiceError::StillGrabbed`] while an open grab waits on the
+    /// download, else a read or client failure.
     pub async fn remove_on_client(
         &self,
         download_client: i64,

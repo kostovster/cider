@@ -17,6 +17,7 @@ type ChangePasswordRequest = Schemas["ChangePasswordRequest"];
 
 const UNAUTHENTICATED = 401;
 const NO_CONTENT = 204;
+const CONFLICT = 409;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
 
@@ -39,6 +40,21 @@ export class RequestApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+/** Whether `error` is the server's refusal of a write what is shown no longer allows. */
+export function isConflict(error: unknown): boolean {
+  return error instanceof RequestApiError && error.status === CONFLICT;
+}
+
+/** What to say of a request that was not made. */
+export function requestFailure(error: unknown): string {
+  return error instanceof RequestApiError ? error.message : "The request did not go through.";
+}
+
+/** What to say of a request that was not taken back. */
+export function cancelFailure(error: unknown): string {
+  return error instanceof RequestApiError ? error.message : "The cancel did not go through.";
 }
 
 /** Whether `error` says the owner has not set up what the portal's titles come from. */

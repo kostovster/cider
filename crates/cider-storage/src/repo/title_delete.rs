@@ -28,9 +28,28 @@ pub(super) struct RetiredGrab {
     pub(super) external_id: Option<String>,
 }
 
+impl RetiredGrab {
+    /// Its download, `None` for a grab whose client gave no handle.
+    pub(super) fn into_download(self) -> Option<LeftDownload> {
+        self.external_id.map(|external_id| LeftDownload {
+            download_client: self.download_client,
+            external_id,
+        })
+    }
+}
+
+/// A retired grab's download, still on its client.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LeftDownload {
+    /// The row id of the client that holds it.
+    pub download_client: i64,
+    /// The client's own handle for it.
+    pub external_id: String,
+}
+
 /// The open grabs a library delete retired. The delete cannot reach a download
 /// client, so each grab's download stays there.
-#[must_use = "log the downloads the delete left on their clients once it commits"]
+#[must_use = "remove or log the downloads left on their clients once the delete commits"]
 pub struct RetiredOpenGrabs {
     grabs: Vec<RetiredGrab>,
     // The WARN line naming the delete and what the operator does.
@@ -43,6 +62,13 @@ impl RetiredOpenGrabs {
             grabs,
             left_on_client,
         }
+    }
+
+    /// The retired grabs' downloads, for a caller that removes them.
+    pub fn into_downloads(self) -> impl Iterator<Item = LeftDownload> {
+        self.grabs
+            .into_iter()
+            .filter_map(RetiredGrab::into_download)
     }
 
     /// Log, at WARN, the download client and handle of each retired grab's

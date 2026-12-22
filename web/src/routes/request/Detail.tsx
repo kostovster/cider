@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router";
-import { toast } from "sonner";
+import { useParams } from "react-router";
+import type { UseMutationResult } from "@tanstack/react-query";
 
 import {
   useCreateMovieRequest,
@@ -8,20 +8,26 @@ import {
   useMovieDetail,
   useSeriesDetail,
 } from "@/hooks/useRequestPortal";
+import { useRequestedNotice } from "@/hooks/useRequestedNotice";
+import { runtimeLabel } from "@/lib/movieMeta";
 import {
+  isConflict,
   isPortalOff,
-  RequestApiError,
+  requestFailure,
   type MovieBrowseDetailView,
+  type RequestView,
   type SeriesBrowseDetailView,
 } from "@/lib/requestApi";
 import {
   closedSeriesChip,
   episodesReadyChip,
+  inCinemasChip,
+  inCinemasSince,
   libraryChip,
   nextEpisodeText,
+  nextReleaseText,
   portalChip,
   portalSeasonChip,
-  type ChipStatus,
 } from "@/lib/status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,10 +50,6 @@ const SEASONS = { one: "season", many: "seasons" } as const;
 const EPISODES = { one: "episode", many: "episodes" } as const;
 const BROWSE = "/request/browse";
 const MY_REQUESTS = "/request/me";
-
-function requestError(err: unknown): string {
-  return err instanceof RequestApiError ? err.message : "The request did not go through.";
-}
 
 function TitleBack() {
   return usePreviousPath() === MY_REQUESTS ? (
@@ -164,22 +166,27 @@ function TitlePage({
   );
 }
 
-function TitleState({
-  status,
-  title,
-}: {
-  status: ChipStatus | null;
-  title: Pick<MovieBrowseDetailView, "state" | "download_progress">;
-}) {
-  if (status === null) {
+// A request is what the caller did, so it leads, and the cinema date goes under it.
+function MovieState({ movie }: { movie: MovieBrowseDetailView }) {
+  const since = movie.only_in_cinemas_since;
+  const requested = movie.state === "requested";
+  const status = since === null || requested ? portalChip(movie) : inCinemasChip(since);
+  const facts = [
+    since !== null && requested ? inCinemasSince(since) : null,
+    nextReleaseText(movie.next_release),
+  ].filter((fact) => fact !== null);
+  if (status === null && facts.length === 0) {
     return null;
   }
   return (
-    <div className="mt-6 flex max-w-60 flex-col gap-2">
-      <StatusChip variant="line" status={status} className="text-body" />
-      {title.state === "downloading" && title.download_progress != null ? (
-        <DownloadBar progress={title.download_progress} />
+    <div className="flex flex-col gap-2">
+      {status === null ? null : <StatusChip variant="line" status={status} className="text-body" />}
+      {movie.state === "downloading" && movie.download_progress != null ? (
+        <DownloadBar progress={movie.download_progress} className="max-w-60" />
       ) : null}
+      {facts.length === 0 ? null : (
+        <p className="text-small text-muted-foreground">{facts.join(" · ")}</p>
+      )}
     </div>
   );
 }
@@ -221,20 +228,24 @@ function RequestFailure({ message }: { message: string | null }) {
   );
 }
 
-function useRequestOutcome(title: string) {
-  const navigate = useNavigate();
+// The page stays, and reads the title again. A refusal is no failure to word: it says that the
+// title changed since the page was read, which the page then shows.
+function useAsk<Body>(create: UseMutationResult<RequestView, unknown, Body>, onAsked?: () => void) {
+  const notify = useRequestedNotice();
   const [failure, setFailure] = useState<string | null>(null);
-  return {
-    failure,
-    clear: () => setFailure(null),
-    callbacks: {
-      onSuccess: () => {
-        toast.success(`Requested “${title}”`);
-        navigate(MY_REQUESTS);
-      },
-      onError: (err: unknown) => setFailure(requestError(err)),
-    },
+  const ask = async (body: Body) => {
+    setFailure(null);
+    try {
+      notify(await create.mutateAsync(body));
+      onAsked?.();
+    } catch (err) {
+      if (!isConflict(err)) {
+        setFailure(requestFailure(err));
+      }
+    }
   };
+  // Fire-and-forget is safe: ask reports every failure but a refusal, which the page shows.
+  return { failure, pending: create.isPending, ask: (body: Body) => void ask(body) };
 }
 
 const REQUEST_BUTTON = "h-11 border border-transparent px-4 text-body-m font-medium max-lg:w-full";
@@ -242,15 +253,9 @@ const SWITCH_BUTTON =
   "mt-1 h-11 px-0 text-body-m text-link hover:bg-transparent max-lg:w-full lg:mt-3 lg:h-auto lg:py-0 lg:text-small";
 
 function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
-  const create = useCreateMovieRequest();
-  const outcome = useRequestOutcome(movie.title);
+  const { ask, pending, failure } = useAsk(useCreateMovieRequest());
   const facts = [KIND_LABEL.movie, ...(movie.year != null ? [String(movie.year)] : [])];
-  const runtime = movie.runtime_minutes != null ? [`${movie.runtime_minutes} min`] : [];
-
-  const handleRequest = () => {
-    outcome.clear();
-    create.mutate({ tmdb_id: movie.tmdb_id }, outcome.callbacks);
-  };
+  const runtime = movie.runtime_minutes != null ? [runtimeLabel(movie.runtime_minutes)] : [];
 
   return (
     <TitlePage
@@ -262,16 +267,21 @@ function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
       genres={movie.genres}
       overview={movie.overview}
     >
-      {movie.requestable ? (
-        <div className="mt-4 lg:mt-6">
-          <Button className={REQUEST_BUTTON} onClick={handleRequest} disabled={create.isPending}>
-            {create.isPending ? "Requesting…" : "Request movie"}
-          </Button>
-          <RequestFailure message={outcome.failure} />
-        </div>
-      ) : (
-        <TitleState status={portalChip(movie)} title={movie} />
-      )}
+      <div className="mt-6 flex flex-col gap-4">
+        <MovieState movie={movie} />
+        {movie.requestable ? (
+          <div>
+            <Button
+              className={REQUEST_BUTTON}
+              onClick={() => ask({ tmdb_id: movie.tmdb_id })}
+              disabled={pending}
+            >
+              {pending ? "Requesting…" : "Request movie"}
+            </Button>
+            <RequestFailure message={failure} />
+          </div>
+        ) : null}
+      </div>
     </TitlePage>
   );
 }
@@ -478,7 +488,7 @@ function SeasonChoiceRequest({
 }
 
 // How a series can be asked for: not at all (its state stands alone), whole, or by season.
-type SeriesAsk = "state" | "whole" | "choose";
+type SeriesOffer = "state" | "whole" | "choose";
 
 function isClosed(series: SeriesBrowseDetailView): boolean {
   const seasons = series.season_states;
@@ -492,16 +502,21 @@ function offersWhole(series: SeriesBrowseDetailView): boolean {
 }
 
 function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
-  const create = useCreateSeriesRequest();
-  const outcome = useRequestOutcome(series.title);
   const [choosing, setChoosing] = useState(false);
   const [picked, setPicked] = useState<number[] | null>(null);
+  const handleWholeSeries = () => {
+    setChoosing(false);
+    setPicked(null);
+  };
+  const { ask, pending, failure } = useAsk(useCreateSeriesRequest(), handleWholeSeries);
 
   const regular = series.season_states.filter((s) => s.number !== SPECIALS);
   const free = regular.filter((s) => s.requestable).map((s) => s.number);
-  const chosen = picked ?? free;
+  // A picked season can be taken since, by this ask or by someone else's.
+  const open = series.season_states.filter((s) => s.requestable).map((s) => s.number);
+  const chosen = (picked ?? free).filter((number) => open.includes(number));
   const wholeOffered = offersWhole(series);
-  const ask: SeriesAsk = isClosed(series)
+  const offer: SeriesOffer = isClosed(series)
     ? "state"
     : choosing || !wholeOffered
       ? "choose"
@@ -522,22 +537,16 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
         : [...base, number].sort((a, b) => a - b);
     });
   };
-  const handleRequest = (seasonPartial: number[]) => {
-    outcome.clear();
-    create.mutate({ tvdb_id: series.tvdb_id, season_partial: seasonPartial }, outcome.callbacks);
-  };
-  const handleWholeSeries = () => {
-    setChoosing(false);
-    setPicked(null);
-  };
+  const handleRequest = (seasonPartial: number[]) =>
+    ask({ tvdb_id: series.tvdb_id, season_partial: seasonPartial });
 
   const requestBlock = {
     state: null,
     whole: (
       <WholeSeriesRequest
         regular={regular.map((s) => s.number)}
-        pending={create.isPending}
-        failure={outcome.failure}
+        pending={pending}
+        failure={failure}
         onRequest={() => handleRequest([])}
         onChoose={() => setChoosing(true)}
       />
@@ -545,13 +554,13 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
     choose: (
       <SeasonChoiceRequest
         chosen={chosen}
-        pending={create.isPending}
-        failure={outcome.failure}
+        pending={pending}
+        failure={failure}
         onRequest={() => handleRequest(chosen)}
         onWholeSeries={wholeOffered ? handleWholeSeries : null}
       />
     ),
-  }[ask];
+  }[offer];
 
   return (
     <TitlePage
@@ -566,14 +575,14 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
         series.season_states.length > 0 ? (
           <SeasonList
             series={series}
-            choosing={ask === "choose"}
+            choosing={offer === "choose"}
             chosen={chosen}
             onToggle={handleToggle}
           />
         ) : undefined
       }
     >
-      <SeriesState series={series} closed={ask === "state"} />
+      <SeriesState series={series} closed={offer === "state"} />
       {requestBlock}
     </TitlePage>
   );

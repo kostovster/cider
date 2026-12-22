@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n                       SELECT 1 FROM requests\n                         JOIN series ON series.id = requests.added_series_id\n                        WHERE requests.id = ?1 AND series.id = ?2\n                          AND series.monitors_new_seasons = 0\n                          AND NOT EXISTS (SELECT 1 FROM seasons\n                                           WHERE seasons.series_id = series.id\n                                             AND seasons.monitored = 1)\n                          AND NOT EXISTS (SELECT 1 FROM episodes\n                                           WHERE episodes.series_id = series.id\n                                             AND (episodes.monitored = 1\n                                                  OR EXISTS (SELECT 1 FROM episode_file_episodes held\n                                                              WHERE held.episode_id = episodes.id)))\n                          AND NOT EXISTS (SELECT 1 FROM grab_history\n                                           WHERE grab_history.series_id = series.id\n                                             AND grab_history.status = ?3)\n                   ) AS \"only!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "only!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "37a82e51c9f507ebe99bf74ab1eb45d5518a8e6f16f7e5cd9d45d94038a19248"
+}

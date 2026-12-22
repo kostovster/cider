@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT status AS \"status!: String\", season_partial AS \"season_partial?: String\"\n             FROM requests\n            WHERE id <> ?1 AND target_kind = ?2\n              AND (?3 IS NULL OR target_tmdb_id = ?3)\n              AND (?4 IS NULL OR target_tvdb_id = ?4)\n              AND status IN (?5, ?6)",
+  "describe": {
+    "columns": [
+      {
+        "name": "status!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "season_partial?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "requests",
+            "name": "season_partial"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "4cd62caae76cea8f95eb6d5e121df1fb9ac150f91cb46d65ecf656cf346b43bb"
+}

@@ -926,6 +926,8 @@ export function makeMovieBrowseDetail(
     trailer_key: null,
     cast: ["Timothée Chalamet", "Zendaya"],
     certification: "PG-13",
+    only_in_cinemas_since: null,
+    next_release: null,
     episodes: null,
     state: "missing",
     monitored: false,
@@ -981,7 +983,9 @@ export function makeSeriesBrowseDetail(
   };
 }
 
+// A request nothing has arrived for, unless `overrides` say it has.
 export function makeRequestView(overrides: Partial<RequestView> = {}): RequestView {
+  const { status = "pending" } = overrides;
   return {
     id: 1,
     kind: "movie",
@@ -994,7 +998,7 @@ export function makeRequestView(overrides: Partial<RequestView> = {}): RequestVi
     season_partial: [],
     decline_reason: null,
     created_at: 1_700_000_000,
-    action: (overrides.status ?? "pending") === "pending" ? "cancel" : null,
+    action: status === "pending" || status === "approved" ? "cancel" : null,
     ...overrides,
   };
 }
