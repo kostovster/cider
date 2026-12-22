@@ -5,6 +5,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useBrowseMovies, useBrowseSeries } from "@/hooks/useRequestPortal";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { inTurn } from "@/lib/names";
 import type { MovieCardView, SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
 import { Heading } from "@/components/primitives/heading";
@@ -65,18 +66,6 @@ function seriesCard(card: SeriesCardView): Card {
     title: card,
     to: tvdbId == null ? undefined : `/request/browse/series/${tvdbId}`,
   };
-}
-
-// All takes the two lists in turn, each in its own ranking.
-function interleave(movies: readonly Card[], series: readonly Card[]): Card[] {
-  const out: Card[] = [];
-  for (let i = 0; i < Math.max(movies.length, series.length); i += 1) {
-    const movie = movies[i];
-    const show = series[i];
-    if (movie) out.push(movie);
-    if (show) out.push(show);
-  }
-  return out;
 }
 
 const GRID = "grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
@@ -154,7 +143,7 @@ function Results({
   }
   const movieCards = wantMovies ? (movies.data ?? []).map(movieCard) : [];
   const seriesCards = wantSeries ? (series.data ?? []).map(seriesCard) : [];
-  const cards = interleave(movieCards, seriesCards);
+  const cards = inTurn(movieCards, seriesCards);
   const movieError = wantMovies && movies.error != null;
   const seriesError = wantSeries && series.error != null;
 
