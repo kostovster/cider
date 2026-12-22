@@ -3511,6 +3511,10 @@ mod test {
             .expect("applied migrations")
     }
 
+    fn shipped_versions() -> Vec<i64> {
+        MIGRATOR.iter().map(|migration| migration.version).collect()
+    }
+
     const PRE_MATCHER_VERSION: i64 = 78;
 
     // The reason the music import loop writes on an unmatched blocklist entry.
@@ -5621,7 +5625,6 @@ mod test {
 
     #[tokio::test]
     async fn the_rollback_recipe_starts_at_the_heading_of_the_newest_migration_applied() {
-        const NEWEST_IN_THE_RECIPE: i64 = 131;
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = Pool::open(dir.path().join("c.db"))
             .await
@@ -5629,7 +5632,10 @@ mod test {
         apply_through_version(&pool, PRE_MUSIC_LAST_RESORT_VERSION).await;
         let v0_50_0 = (applied_versions(&pool).await, schema_objects(&pool).await);
 
-        for newest in PRE_MUSIC_LAST_RESORT_VERSION + 1..=NEWEST_IN_THE_RECIPE {
+        for newest in shipped_versions()
+            .into_iter()
+            .filter(|version| PRE_MUSIC_LAST_RESORT_VERSION < *version)
+        {
             let heading = format!("-- {newest:04}");
             apply_through_version(&pool, newest).await;
             let steps: Vec<&'static str> = soft_rollback_lines()
@@ -9170,16 +9176,15 @@ mod test {
         );
         run(&pool).await.expect("0129 applies again");
 
-        let through_0132: Vec<i64> = (1..=PRE_ADOPTED_QUALITY_VERSION + 4).collect();
         assert_eq!(
             (
-                through_0132.clone(),
+                shipped_versions(),
                 (
                     (1..=PRE_ADOPTED_QUALITY_VERSION).collect::<Vec<_>>(),
                     pre_fill_schema,
                     filled.clone(),
                 ),
-                (through_0132, filled),
+                (shipped_versions(), filled),
             ),
             (
                 filled_versions,
