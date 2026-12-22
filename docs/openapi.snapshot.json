@@ -1470,7 +1470,7 @@
             ]
           },
           "hardlinks_unavailable": {
-            "description": "Root folders imports copy into from at least one download client, but\nthose whose copies the operator accepted.",
+            "description": "Root folders imports copy into from at least one download client, but\nthose whose copies the operator accepted and those in\n`root_folders_unusable`.",
             "items": {
               "$ref": "#/components/schemas/HardlinkUnavailableView"
             },
@@ -4291,7 +4291,7 @@
             "type": "integer"
           },
           "free_bytes": {
-            "description": "Free bytes, counted once per store: root folders on one device, or whose\nfilesystems report the same free bytes, share one; a root that cannot be\nread adds nothing.",
+            "description": "Free bytes, counted once per store: root folders on one device, or whose\nfilesystems report the same free bytes, share one; a root folder whose\n`state` is not `ready` adds nothing.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"

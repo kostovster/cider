@@ -3663,7 +3663,8 @@ export interface components {
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
              * @description Root folders imports copy into from at least one download client, but
-             *     those whose copies the operator accepted.
+             *     those whose copies the operator accepted and those in
+             *     `root_folders_unusable`.
              */
             hardlinks_unavailable: components["schemas"]["HardlinkUnavailableView"][];
             movies_missing: null | components["schemas"]["MoviesMissingView"];
@@ -5120,8 +5121,8 @@ export interface components {
             /**
              * Format: int64
              * @description Free bytes, counted once per store: root folders on one device, or whose
-             *     filesystems report the same free bytes, share one; a root that cannot be
-             *     read adds nothing.
+             *     filesystems report the same free bytes, share one; a root folder whose
+             *     `state` is not `ready` adds nothing.
              */
             free_bytes: number;
             /** @description Movies. */

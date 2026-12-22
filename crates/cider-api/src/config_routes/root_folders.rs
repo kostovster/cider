@@ -17,7 +17,7 @@ use cider_storage::{
     NewRootFolder, RootFolderDeletion, RootFolderStats, RootFolderUse, Storage, StorageError,
 };
 use jiff::Timestamp;
-use rustix::fs::Access;
+use rustix::fs::{Access, Dev};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -139,7 +139,7 @@ impl RootFolderView {
             folder,
             held,
             state,
-            free_bytes,
+            store,
         } = read;
         let accepted = folder.copies_accepted_at.is_some();
         Self {
@@ -151,7 +151,7 @@ impl RootFolderView {
             title_count: held.titles,
             size_bytes: held.file_bytes,
             state,
-            free_bytes,
+            free_bytes: store.map(|store| store.available),
             hardlink: round
                 .checks
                 .iter()
@@ -210,15 +210,24 @@ pub enum HardlinkStateView {
     Untested,
 }
 
-/// Free bytes available to an unprivileged process on the filesystem backing
-/// `path`, or `None` when the stat fails or the figure does not fit a `u64`.
-pub(crate) fn available_bytes(path: &str) -> Option<u64> {
-    match rustix::fs::statvfs(path) {
-        Ok(stat) => free_bytes(stat.f_bavail, stat.f_frsize, path),
-        Err(err) => {
-            tracing::warn!(error = %err, root = path, "statvfs on a root folder failed");
-            None
-        }
+/// The filesystem a root folder is on.
+pub(crate) struct RootStore {
+    /// Its device.
+    pub(crate) device: Dev,
+    /// The bytes free on it for an unprivileged process.
+    pub(crate) available: u64,
+}
+
+impl RootStore {
+    fn of(path: &str) -> Option<Self> {
+        let read = rustix::fs::stat(path)
+            .and_then(|folder| Ok((folder.st_dev, rustix::fs::statvfs(path)?)))
+            .inspect_err(|err| {
+                tracing::warn!(error = %err, root = path, "a root folder's filesystem cannot be read");
+            });
+        let (device, filesystem) = read.ok()?;
+        free_bytes(filesystem.f_bavail, filesystem.f_frsize, path)
+            .map(|available| Self { device, available })
     }
 }
 
@@ -241,21 +250,22 @@ pub(crate) struct ReadFolder {
     pub(crate) folder: RootFolder,
     held: RootFolderStats,
     pub(crate) state: RootFolderStateView,
-    free_bytes: Option<u64>,
+    /// `None` when `state` is not `ready` or its filesystem cannot be read.
+    pub(crate) store: Option<RootStore>,
 }
 
 impl ReadFolder {
     fn read(folder: RootFolder, held: RootFolderStats) -> Self {
         let state = stored_state(path::Path::new(&folder.path), held);
-        let free_bytes = match state {
-            RootFolderStateView::Ready => available_bytes(&folder.path),
+        let store = match state {
+            RootFolderStateView::Ready => RootStore::of(&folder.path),
             RootFolderStateView::Missing | RootFolderStateView::Refused => None,
         };
         Self {
             folder,
             held,
             state,
-            free_bytes,
+            store,
         }
     }
 }

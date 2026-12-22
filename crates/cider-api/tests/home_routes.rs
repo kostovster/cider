@@ -7,7 +7,8 @@ use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
 use cider_api::{EventHub, RouterDeps, build_router};
 use cider_core::{
-    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, MediaType, TrackerKind,
+    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, MediaType, QualityTier,
+    TrackerKind,
 };
 use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
@@ -332,11 +333,17 @@ fn track_guess(artist: &str, album: &str) -> Value {
     })
 }
 
-async fn seed_missing_movie(h: &Harness, path: &str) -> i64 {
+struct SeededMovie {
+    id: i64,
+    root: i64,
+}
+
+async fn seed_missing_movie(h: &Harness, path: &str) -> SeededMovie {
     use cider_storage::NewMovie;
 
     let placement = Placement::on_seeded_profile(&h.storage, MediaType::Movies, path).await;
-    h.storage
+    let movie = h
+        .storage
         .movies()
         .create(&NewMovie {
             year: Some(1995),
@@ -345,7 +352,10 @@ async fn seed_missing_movie(h: &Harness, path: &str) -> i64 {
         })
         .await
         .expect("movie");
-    placement.root_folder_id
+    SeededMovie {
+        id: movie.id,
+        root: placement.root_folder_id,
+    }
 }
 
 #[tokio::test]
@@ -357,7 +367,7 @@ async fn each_attention_condition_shows_when_it_holds() {
     let bearer = h.admin_bearer().await;
     let library = TempDir::new().expect("library dir");
     let path = library.path().to_string_lossy().into_owned();
-    let root = seed_missing_movie(&h, &path).await;
+    let root = seed_missing_movie(&h, &path).await.root;
     h.hub.set_hardlinks(vec![
         HardlinkCheck {
             client: "qBittorrent".to_owned(),
@@ -1063,7 +1073,7 @@ async fn home_leaves_out_a_root_folder_whose_copies_were_accepted() {
     let bearer = h.admin_bearer().await;
     let library = TempDir::new().expect("library dir");
     let path = library.path().to_string_lossy().into_owned();
-    let root = seed_missing_movie(&h, &path).await;
+    let root = seed_missing_movie(&h, &path).await.root;
     h.hub.set_hardlinks(vec![HardlinkCheck {
         client: "qBittorrent".to_owned(),
         root_folder_id: root,
@@ -1129,5 +1139,56 @@ async fn a_root_folder_that_disappeared_is_listed_and_a_ready_one_is_not() {
             "state": "missing",
         }]),
         body["attention"]["root_folders_unusable"],
+    );
+}
+
+#[tokio::test]
+async fn an_unmounted_root_folder_has_one_row_and_adds_no_free_space() {
+    use cider_api::{HardlinkCheck, HardlinkVerdict};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let mount_point = TempDir::new().expect("library dir");
+    let path = mount_point.path().to_string_lossy().into_owned();
+    let movie = seed_missing_movie(&h, &path).await;
+    h.storage
+        .movie_files()
+        .insert(&test_util::movie_file(
+            movie.id,
+            format!("{path}/Heat (1995)/Heat.mkv"),
+            8_000_000_000,
+            QualityTier::WebDl1080p,
+            Timestamp::from_second(2).expect("time"),
+        ))
+        .await
+        .expect("movie file");
+    h.hub.set_hardlinks(vec![HardlinkCheck {
+        client: "qBittorrent".to_owned(),
+        root_folder_id: movie.root,
+        root: path.clone(),
+        downloads: Some("/downloads".to_owned()),
+        verdict: HardlinkVerdict::Copies,
+    }]);
+
+    let (_, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            json!([{
+                "root_folder_id": movie.root,
+                "path": path,
+                "media_type": "movies",
+                "state": "missing",
+            }]),
+            json!([]),
+            json!(0),
+        ),
+        (
+            body["attention"]["root_folders_unusable"].clone(),
+            body["attention"]["hardlinks_unavailable"].clone(),
+            body["library"]["free_bytes"].clone(),
+        ),
+        "the row says what is wrong with the folder now, and the disk under its empty mount \
+         point is not the library's",
     );
 }
