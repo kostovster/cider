@@ -335,8 +335,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-         *     albums' tracklists and search it for missing on a task of its own, which the
-         *     answer does not wait for.
+         *     monitored albums' tracklists and search it for missing on a task of its own,
+         *     which the answer does not wait for.
          */
         post: operations["add_artist"];
         delete?: never;
@@ -542,6 +542,33 @@ export interface paths {
          *     a ranked picker), returning the run tally.
          */
         post: operations["search_artist_missing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artists/{id}/studio-albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/artists/{id}/studio-albums` — get every studio album (type
+         *     `Album`) the artist's discography lists that is not monitored and lacks a
+         *     track list or a wanted track's file.
+         * @description The request names how many it expects to get; with any other number to get
+         *     nothing is monitored or started. Otherwise they are monitored in one write,
+         *     whatever the artist's metadata profile allows, and counted in the answer;
+         *     then their tracklists are filled and the artist searched for missing on a
+         *     task of its own, which the answer does not wait for. With none to get nothing
+         *     is started.
+         */
+        post: operations["get_studio_albums"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3133,14 +3160,15 @@ export interface components {
             /**
              * Format: int64
              * @description Metadata profile whose allowed release types drive which albums start
-             *     monitored.
+             *     monitored while no release group is picked.
              */
             metadata_profile_id: number;
             /**
              * @description Whether the artist starts monitored. Defaults to `true`. Top-level
              *     monitored is DERIVED from the albums (an artist is monitored iff any album
              *     is), so `false` here means monitor no album (children-all-unmonitored);
-             *     `true` lets the metadata profile's `allowed_release_types` decide per album.
+             *     `true` monitors the picked release group alone or, with none picked, lets
+             *     the metadata profile's `allowed_release_types` decide per album.
              */
             monitored?: boolean;
             /**
@@ -3150,9 +3178,10 @@ export interface components {
             quality_profile_id: number;
             /**
              * @description MusicBrainz release group (release-group MBID) the operator picked
-             *     among the artist's releases: it is monitored whatever the metadata
-             *     profile allows, unless `monitored` is `false`. MusicBrainz must credit
-             *     the artist with it (else `422`, nothing added).
+             *     among the artist's releases: the only one monitored, whatever the
+             *     metadata profile allows, unless `monitored` is `false`. MusicBrainz must
+             *     credit the artist with it (else `422`), and another artist's album must
+             *     not hold it (else `409`); either way nothing is added.
              */
             release_group_mb_id?: string | null;
             /**
@@ -3628,6 +3657,13 @@ export interface components {
              *     empty when it brings nothing new.
              */
             new_release_types: string[];
+            /**
+             * Format: int64
+             * @description Studio albums (type `Album`) the artist's discography lists that are not
+             *     monitored and lack a track list or a wanted track's file: what
+             *     `POST /api/artists/{id}/studio-albums` would monitor.
+             */
+            studio_albums_lacking: number;
             /**
              * Format: int32
              * @description Every album's `track_count`, summed.
@@ -4739,6 +4775,19 @@ export interface components {
              * @description Their total size in bytes.
              */
             size_bytes: number;
+        };
+        /**
+         * @description Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the
+         *     artist lacks.
+         */
+        GetStudioAlbumsRequest: {
+            /**
+             * Format: int64
+             * @description How many albums the caller expects to get, as the artist's
+             *     `studio_albums_lacking` names them. With any other number to get, nothing
+             *     is monitored (`409`).
+             */
+            albums: number;
         };
         /** @description Acknowledgement returned by `SearchService::grab`. */
         GrabAck: {
@@ -7708,6 +7757,14 @@ export interface components {
             /** @description The release title at grab time. */
             title: string;
         };
+        /** @description Result of getting an artist's studio albums. */
+        StudioAlbumsView: {
+            /**
+             * Format: int64
+             * @description Albums the request monitored.
+             */
+            albums: number;
+        };
         /** @description The recent delivery health of a subscriber. */
         SubscriberHealthView: {
             /** @description Most recent failed delivery (RFC3339), when any. */
@@ -9178,7 +9235,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Artist already tracked; add one of its albums with POST /api/artists/{id}/albums */
+            /** @description Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9791,6 +9848,61 @@ export interface operations {
             };
             /** @description No download client / grab failure */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Music library disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_studio_albums: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artist id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetStudioAlbumsRequest"];
+            };
+        };
+        responses: {
+            /** @description How many albums were monitored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioAlbumsView"];
+                };
+            };
+            /** @description No number of albums or an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such artist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The artist has another number of studio albums to get than the request names; nothing changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

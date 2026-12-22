@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, HardDrive } from "lucide-react";
 
@@ -5,7 +6,7 @@ import { api, type AlbumDetailView, type TrackFileView, type TrackView } from "@
 import { commonFolder } from "@/lib/deleteFile";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { fileName, formatBytes, formatDuration } from "@/lib/format";
-import { audioQualityLabel, isMultiDisc, trackNumber } from "@/lib/musicMeta";
+import { audioQualityLabel, isMultiDisc } from "@/lib/musicMeta";
 import { libraryChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
@@ -28,10 +29,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { HEAD_CELL, TABLE_CELL } from "@/components/blocks/library-list";
+import { GROUP_CELL, HEAD_CELL, TABLE_CELL } from "@/components/blocks/library-list";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 
-const NONE = "None";
 // The drawn row actions are 16 px icons in --fg, where cider's ghost button is muted.
 const ROW_ACTION = "text-foreground [&_svg:not([class*='size-'])]:size-4";
 
@@ -45,6 +45,22 @@ function withFiles(tracks: readonly TrackView[], files: readonly TrackFileView[]
   return tracks.map((track) => ({
     track,
     files: files.filter((file) => file.track_id === track.id),
+  }));
+}
+
+interface Disc {
+  // `null` for the one disc of a single-disc album.
+  readonly heading: string | null;
+  readonly rows: readonly TrackFiles[];
+}
+
+function byDisc(rows: readonly TrackFiles[]): Disc[] {
+  if (!isMultiDisc(rows.map((row) => row.track))) {
+    return [{ heading: null, rows }];
+  }
+  return [...new Set(rows.map((row) => row.track.disc_number))].map((disc) => ({
+    heading: `Disc ${disc}`,
+    rows: rows.filter((row) => row.track.disc_number === disc),
   }));
 }
 
@@ -74,23 +90,31 @@ interface TracksProps {
 /**
  * The album's tracklist with each track's file: a table from `lg` (File, Time, Format,
  * Size, a search on a missing track and the file's actions), else one row per track
- * with its state word on line 2; then the album's folder, when a file gives it.
+ * with its state word on line 2, an album of several discs split under Disc 1, Disc 2;
+ * then the album's folder, when a file gives it.
  */
 export function Tracks({ detail, files, layout, onFindReleases }: TracksProps) {
-  const rows = withFiles(detail.tracks, files);
-  const multiDisc = isMultiDisc(detail.tracks);
+  const discs = byDisc(withFiles(detail.tracks, files));
   const folder = commonFolder(files.map((file) => file.path));
   if (layout === "phone") {
     return (
       <>
-        <ol
-          aria-label="Tracks"
-          className="divide-y divide-border rounded-lg border border-border bg-card shadow-card"
-        >
-          {rows.map((row) => (
-            <PhoneTrack key={row.track.id} row={row} number={trackNumber(row.track, multiDisc)} />
+        <div className="divide-y divide-border rounded-lg border border-border bg-card shadow-card">
+          {discs.map(({ heading, rows }) => (
+            <Fragment key={heading ?? ""}>
+              {heading === null ? null : (
+                <h3 className="flex min-h-9 items-center px-4 text-small font-semibold text-muted-foreground">
+                  {heading}
+                </h3>
+              )}
+              <ol aria-label={heading ?? "Tracks"} className="divide-y divide-border">
+                {rows.map((row) => (
+                  <PhoneTrack key={row.track.id} row={row} />
+                ))}
+              </ol>
+            </Fragment>
           ))}
-        </ol>
+        </div>
         {folder === null ? null : (
           <p className="mt-3 font-mono text-small wrap-anywhere text-muted-foreground">{folder}</p>
         )}
@@ -98,23 +122,17 @@ export function Tracks({ detail, files, layout, onFindReleases }: TracksProps) {
     );
   }
   return (
-    <TrackTable
-      detail={detail}
-      rows={rows}
-      multiDisc={multiDisc}
-      folder={folder}
-      onFindReleases={onFindReleases}
-    />
+    <TrackTable detail={detail} discs={discs} folder={folder} onFindReleases={onFindReleases} />
   );
 }
 
-function PhoneTrack({ row, number }: { row: TrackFiles; number: string }) {
+function PhoneTrack({ row }: { row: TrackFiles }) {
   const { track, files } = row;
   const format = formatOf(files);
   const size = sizeOf(files);
   return (
     <li className="grid min-h-16 grid-cols-[24px_1fr] items-center gap-3 px-4 py-2.5">
-      <span className="text-small text-muted-foreground tabular-nums">{number}</span>
+      <span className="text-small text-muted-foreground tabular-nums">{track.number}</span>
       <div className="min-w-0">
         <div className="text-body-m font-medium break-words">{track.title}</div>
         <div className="text-small text-muted-foreground">
@@ -140,8 +158,7 @@ function PhoneTrack({ row, number }: { row: TrackFiles; number: string }) {
 
 interface TrackTableProps {
   detail: AlbumDetailView;
-  rows: readonly TrackFiles[];
-  multiDisc: boolean;
+  discs: readonly Disc[];
   folder: string | null;
   onFindReleases: () => void;
 }
@@ -160,7 +177,9 @@ function useDeleteTrackFile(albumId: number) {
   return { handleDelete, dialog };
 }
 
-function TrackTable({ detail, rows, multiDisc, folder, onFindReleases }: TrackTableProps) {
+const COLUMN_COUNT = 7;
+
+function TrackTable({ detail, discs, folder, onFindReleases }: TrackTableProps) {
   const { handleDelete, dialog } = useDeleteTrackFile(detail.album.id);
   return (
     <div className={CARD_SURFACE}>
@@ -179,15 +198,25 @@ function TrackTable({ detail, rows, multiDisc, folder, onFindReleases }: TrackTa
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row) => (
-            <TrackRow
-              key={row.track.id}
-              row={row}
-              number={trackNumber(row.track, multiDisc)}
-              detail={detail}
-              onFindReleases={onFindReleases}
-              onDelete={(file) => void handleDelete(file)}
-            />
+          {discs.map(({ heading, rows }) => (
+            <Fragment key={heading ?? ""}>
+              {heading === null ? null : (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={COLUMN_COUNT} className={GROUP_CELL}>
+                    {heading}
+                  </TableCell>
+                </TableRow>
+              )}
+              {rows.map((row) => (
+                <TrackRow
+                  key={row.track.id}
+                  row={row}
+                  detail={detail}
+                  onFindReleases={onFindReleases}
+                  onDelete={(file) => void handleDelete(file)}
+                />
+              ))}
+            </Fragment>
           ))}
         </TableBody>
       </Table>
@@ -206,21 +235,17 @@ function TrackTable({ detail, rows, multiDisc, folder, onFindReleases }: TrackTa
 
 interface TrackRowProps {
   row: TrackFiles;
-  number: string;
   detail: AlbumDetailView;
   onFindReleases: () => void;
   onDelete: (file: TrackFileView) => void;
 }
 
-function TrackRow({ row, number, detail, onFindReleases, onDelete }: TrackRowProps) {
+function TrackRow({ row, detail, onFindReleases, onDelete }: TrackRowProps) {
   const { track, files } = row;
-  const format = formatOf(files);
-  const size = sizeOf(files);
-  const none = <span className="text-muted-foreground">{NONE}</span>;
   return (
     <TableRow>
       <TableCell className={cn(TABLE_CELL, "text-muted-foreground tabular-nums")}>
-        {number}
+        {track.number}
       </TableCell>
       <TableCell className={cn(TABLE_CELL, "font-medium whitespace-normal")}>
         {track.title}
@@ -234,11 +259,11 @@ function TrackRow({ row, number, detail, onFindReleases, onDelete }: TrackRowPro
         />
       </TableCell>
       <TableCell className={cn(TABLE_CELL, "text-right font-mono tabular-nums")}>
-        {track.duration_ms == null ? none : formatDuration(track.duration_ms)}
+        {track.duration_ms == null ? null : formatDuration(track.duration_ms)}
       </TableCell>
-      <TableCell className={TABLE_CELL}>{format ?? none}</TableCell>
+      <TableCell className={TABLE_CELL}>{formatOf(files)}</TableCell>
       <TableCell className={cn(TABLE_CELL, "text-right font-mono tabular-nums")}>
-        {size ?? none}
+        {sizeOf(files)}
       </TableCell>
       <TableCell className={cn(TABLE_CELL, "text-right")}>
         <TrackAction

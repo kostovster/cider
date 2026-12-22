@@ -31,12 +31,13 @@ pub struct AddArtist {
     /// Quality profile the grab/upgrade decision uses.
     pub quality_profile_id: i64,
     /// Metadata profile whose `allowed_release_types` drives which albums start
-    /// monitored.
+    /// monitored while no release group is picked.
     pub metadata_profile_id: i64,
     /// Whether the artist itself starts in the search loop.
     pub monitored: bool,
-    /// A release group of the artist the operator picked, monitored whatever
-    /// the metadata profile allows unless the add monitors nothing.
+    /// The release group of the artist the operator picked: the only one
+    /// monitored, whatever the metadata profile allows, unless the add monitors
+    /// nothing.
     pub release_group: Option<MbId>,
 }
 
@@ -72,6 +73,9 @@ pub struct ArtistDetail {
     /// Track facets of the whole discography, keyed by album id. An album with
     /// no tracks has no entry.
     pub album_facets: HashMap<i64, AlbumTrackFacets>,
+    /// How many studio albums (type `Album`) the artist's discography lists that are not monitored
+    /// and lack a tracklist or a wanted track's file.
+    pub studio_albums_lacking: u64,
 }
 
 /// The full detail of one album: the album with its owning artist, its tracks
@@ -161,13 +165,14 @@ pub trait ArtistLibrary: Send + Sync {
         query: &str,
     ) -> Result<Vec<AlbumMetadataSearchResult>, ImportError>;
 
-    /// Add an artist from a MusicBrainz id under the requested placement,
-    /// creating the artist + album rows and applying the metadata-profile-driven
-    /// per-album monitor policy. Fires no backlog search.
+    /// Add an artist from a MusicBrainz id under the requested placement, with
+    /// its discography: the picked release group monitored alone, or, with none
+    /// picked, the types the metadata profile allows. Fires no backlog search.
     ///
     /// # Errors
-    /// Returns [`ImportError`] on a provider, validation, or persistence
-    /// failure.
+    /// [`ImportError::ReleaseGroupHeldByAnotherArtist`] when another artist's album holds the
+    /// picked release group, or [`ImportError`] on a provider, validation, or persistence failure;
+    /// nothing is added then.
     async fn add(&self, request: &AddArtist, now: Timestamp) -> Result<Artist, ImportError>;
 
     /// Add release group `release_group` to artist `artist_id` as a monitored album, or monitor
@@ -182,6 +187,16 @@ pub trait ArtistLibrary: Send + Sync {
         artist_id: i64,
         release_group: &MbId,
     ) -> Result<Option<AlbumAddition>, ImportError>;
+
+    /// Monitor every studio album (type `Album`) artist `id`'s discography lists that is not
+    /// monitored and lacks a tracklist or a wanted track's file, whatever its metadata profile
+    /// allows, provided there are exactly `named` of them; the number monitored, or `None` when no
+    /// artist has `id`.
+    ///
+    /// # Errors
+    /// [`ImportError::StudioAlbumsChanged`] when there is another number of them, with nothing
+    /// monitored, or [`ImportError`] on a persistence failure.
+    async fn monitor_studio_albums(&self, id: i64, named: u64) -> Result<Option<u64>, ImportError>;
 
     /// List tracked artists matching `filter`, sort-name then id.
     ///

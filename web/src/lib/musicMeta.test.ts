@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SearchResultView } from "@/lib/api";
 import {
+  albumAddedNotice,
   albumCountLabel,
   isMultiDisc,
   releaseYear,
@@ -106,6 +107,25 @@ describe("releaseYear", () => {
     expect(releaseYear(null)).toBeNull();
     expect(releaseYear(undefined)).toBeNull();
     expect(releaseYear("someday")).toBeNull();
+  });
+});
+
+describe("albumAddedNotice", () => {
+  const nowMs = Date.parse("2026-12-22T18:00:00Z");
+  const notice = (released_at: string | null) =>
+    albumAddedNotice({ title: "Arecibo", released_at }, nowMs);
+
+  it("names the day an album dated ahead is searched from, in UTC", () => {
+    expect(notice("2027-01-01T00:00:00Z")).toBe("Added “Arecibo”, searching from 1 Jan 2027");
+  });
+
+  it("says an album out by now, or of no known date, is searched now", () => {
+    const now = "Added “Arecibo”, searching now";
+    expect([notice("2026-01-01T00:00:00Z"), notice("2026-12-22T18:00:00Z"), notice(null)]).toEqual([
+      now,
+      now,
+      now,
+    ]);
   });
 });
 

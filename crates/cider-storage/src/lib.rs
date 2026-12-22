@@ -24,7 +24,7 @@ pub mod where_builder;
 
 pub use config::{DB_FILE_NAME, StorageConfig};
 pub use error::StorageError;
-pub use grab_gate::{GrabClaim, GrabRegistration, SettledGrabs};
+pub use grab_gate::{GrabClaim, GrabMark, GrabRegistration, SettledGrabs};
 pub use migrate::{MIGRATOR, run as run_migrations};
 pub use pool::Pool;
 pub use redact::ClientReportedError;
@@ -65,9 +65,9 @@ pub use repo::{
     SeriesUpdate, SessionRecord, SessionRepo, SetAsideFile, SettledEpisodeCopy, SettledMovieCopy,
     SettledUnit, SetupSettings, SetupSettingsRepo, SitOut, SitOutChange, SitOutDetail, SitOutNote,
     SitOutRepo, SoulseekExpectationRepo, SourceCause, SourceNames, SourceTrack,
-    StoredSearchOutcome, StuckGrab, TRACK_DELETED_REASON, TargetSearchOutcome, TrackFileRepo,
-    TrackHistoryRepo, TrackRepo, TrackUpdate, TrackedMovie, UpsertChildrenCounts, UserDeletion,
-    UserProfile, UserRecord, UserRepo, UserUpdate, UserUpdateOutcome, WatchAccount,
+    StoredSearchOutcome, StuckGrab, StudioMonitoring, TRACK_DELETED_REASON, TargetSearchOutcome,
+    TrackFileRepo, TrackHistoryRepo, TrackRepo, TrackUpdate, TrackedMovie, UpsertChildrenCounts,
+    UserDeletion, UserProfile, UserRecord, UserRepo, UserUpdate, UserUpdateOutcome, WatchAccount,
     WebhooksSettings, WebhooksSettingsRepo, WebhooksSettingsUpdate,
 };
 pub use storage::Storage;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
 import { Toaster } from "sonner";
 import { http, HttpResponse } from "msw";
 import { useQuery } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import type {
   AlbumCandidateView,
   ArtistCandidateView,
+  ArtistDetailView,
   MetadataProfileView,
   MovieCandidateView,
   QualityProfileView,
@@ -29,6 +30,7 @@ import {
   apiError,
   makeAlbum,
   makeArtist,
+  makeArtistDetail,
   makeOdysseyCandidates,
 } from "@/test/fixtures";
 import { AddTitleModal, type AddTitleModalProps } from "@/components/blocks/add-title-modal";
@@ -197,6 +199,37 @@ function stubConfig() {
 
 const HELD_RADIOHEAD = makeArtist({ id: 77, mb_id: ALBUM_CANDIDATE.artist_mb_id ?? "" });
 
+const NEW_RADIOHEAD = makeArtistDetail({
+  artist: makeArtist({ id: 9, mb_id: ALBUM_CANDIDATE.artist_mb_id ?? "" }),
+  albums: [
+    makeAlbum({ id: 30, artist_id: 9, title: "Kid A", monitored: false }),
+    makeAlbum({ id: 31, artist_id: 9, title: "OK Computer" }),
+  ],
+});
+
+function stubAlbumOfNewArtist() {
+  stubAlbumOfHeldArtist();
+  server.use(http.get("/api/artists", () => HttpResponse.json([])));
+}
+
+function stubAddedArtist(detail: ArtistDetailView | null) {
+  const bodies: unknown[] = [];
+  server.use(
+    http.post("/api/artists", async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(NEW_RADIOHEAD.artist, { status: 201 });
+    }),
+    http.get("/api/artists/9", () =>
+      detail === null ? apiError(500, "internal", "unreadable") : HttpResponse.json(detail),
+    ),
+  );
+  return { bodies };
+}
+
+function CurrentPath() {
+  return <p>{`At ${useLocation().pathname}`}</p>;
+}
+
 function renderAlbumPick() {
   return renderWithProviders(
     <>
@@ -204,6 +237,7 @@ function renderAlbumPick() {
         opening={{ step: "search", kind: "artist", query: "" }}
         detailPath="/admin/albums/:id"
       />
+      <CurrentPath />
       <Toaster />
     </>,
     ["/admin/artists"],
@@ -957,72 +991,94 @@ describe("AddTitleModal", () => {
     expect(screen.getByText("Artist")).toBeInTheDocument();
   });
 
-  it("adds an album candidate by posting its parent artist", async () => {
-    const user = userEvent.setup();
-    stubConfig();
-    server.use(
-      http.get("/api/artists/lookup", () => HttpResponse.json([])),
-      http.get("/api/albums/lookup", () => HttpResponse.json([ALBUM_CANDIDATE])),
-    );
-    let posted: Record<string, unknown> | null = null;
-    server.use(
-      http.post("/api/artists", async ({ request }) => {
-        posted = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ id: 9, name: "Radiohead" }, { status: 201 });
-      }),
-    );
+  it("adds an album of a new artist with no profile or monitor field, and opens the album", async () => {
+    stubAlbumOfNewArtist();
+    const { bodies } = stubAddedArtist(NEW_RADIOHEAD);
 
-    renderModal("artist");
-    await user.type(screen.getByLabelText("MusicBrainz search"), "ok computer");
-    await user.click(screen.getByRole("button", { name: "Search" }));
-    await user.click(await screen.findByRole("button", { name: /OK Computer/ }));
+    renderAlbumPick();
+    const user = await pickOkComputer();
+    const dialog = await screen.findByRole("dialog", { name: "OK Computer" });
 
-    // The configure step explains the artist-centric add.
-    expect(await screen.findByText(/adds the artist; the album lands in/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Add artist" }));
+    expect(
+      await within(dialog).findByText("This adds Radiohead too, and gets only this album."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox", { name: "Metadata profile" })).toBeNull();
+    expect(within(dialog).queryByRole("switch")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Add album" }));
 
-    expect(await screen.findByText("Detail page")).toBeInTheDocument();
-    // The add posts the album's PARENT ARTIST mbid and names the picked album's
-    // release group beside it.
-    expect(posted).toEqual({
-      mb_id: "a74b1b7f-71a5-4011-9441-d0b5e4122711",
-      root_folder_id: 3,
-      quality_profile_id: 3,
-      metadata_profile_id: 4,
-      monitored: true,
-      release_group_mb_id: "b1392450-e666-3926-a536-22c65f834433",
-    });
+    expect(await screen.findByText("At /admin/albums/31")).toBeInTheDocument();
+    expect(await screen.findByText("Added “OK Computer”, searching now")).toBeInTheDocument();
+    expect(bodies).toEqual([
+      {
+        mb_id: "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        root_folder_id: 3,
+        quality_profile_id: 3,
+        metadata_profile_id: 4,
+        monitored: true,
+        release_group_mb_id: "b1392450-e666-3926-a536-22c65f834433",
+      },
+    ]);
   });
 
-  it("preselects the default profile for an album of a type it leaves out", async () => {
+  it("opens the artist when the album cannot be read back", async () => {
+    stubAlbumOfNewArtist();
+    stubAddedArtist(null);
+
+    renderAlbumPick();
+    const user = await pickOkComputer();
+    await user.click(await screen.findByRole("button", { name: "Add album" }));
+
+    expect(await screen.findByText("At /admin/artists/9")).toBeInTheDocument();
+    expect(await screen.findByText("Added “OK Computer”")).toBeInTheDocument();
+  });
+
+  it("shows the refusal for an album another artist holds", async () => {
+    stubAlbumOfNewArtist();
+    server.use(
+      http.post("/api/artists", () =>
+        apiError(
+          409,
+          "conflict",
+          "release group b1392450-e666-3926-a536-22c65f834433 is another artist's album in the library; nothing was added",
+        ),
+      ),
+    );
+
+    renderAlbumPick();
+    const user = await pickOkComputer();
+    await user.click(await screen.findByRole("button", { name: "Add album" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /is another artist's album in the library; nothing was added/,
+    );
+    expect(screen.getByText("At /admin/artists")).toBeInTheDocument();
+  });
+
+  it("sends the default profile for an album pick", async () => {
     const user = userEvent.setup();
     stubConfig();
     server.use(
       http.get("/api/artists/lookup", () => HttpResponse.json([])),
       http.get("/api/albums/lookup", () => HttpResponse.json([VA_COMPILATION_CANDIDATE])),
     );
-    let posted: Record<string, unknown> | null = null;
-    server.use(
-      http.post("/api/artists", async ({ request }) => {
-        posted = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ id: 10, name: "Various Artists" }, { status: 201 });
-      }),
-    );
+    const { bodies } = stubAddedArtist(null);
 
-    renderModal("artist");
+    renderAlbumPick();
     await user.type(screen.getByLabelText("MusicBrainz search"), "now");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await user.click(await screen.findByRole("button", { name: /Now That's Music/ }));
-    await user.click(await screen.findByRole("button", { name: "Add artist" }));
+    await user.click(await screen.findByRole("button", { name: "Add album" }));
 
-    expect(await screen.findByText("Detail page")).toBeInTheDocument();
-    // Albums only (id 4) leaves compilations out, yet stays preselected: the add
-    // names the picked compilation, which the server monitors whatever the profile.
-    expect(posted).toMatchObject({
-      mb_id: "89ad4ac3-39f7-470e-963a-56509c546377",
-      metadata_profile_id: 4,
-      release_group_mb_id: "1b022e01-4da6-387b-8658-8678046e4cef",
-    });
+    expect(await screen.findByText("At /admin/artists/9")).toBeInTheDocument();
+    // Albums only (id 4) leaves compilations out: it decides the artist's later
+    // releases, never the picked one.
+    expect(bodies).toMatchObject([
+      {
+        mb_id: "89ad4ac3-39f7-470e-963a-56509c546377",
+        metadata_profile_id: 4,
+        release_group_mb_id: "1b022e01-4da6-387b-8658-8678046e4cef",
+      },
+    ]);
   });
 
   it("blocks and banners a creditless album candidate", async () => {
@@ -1046,7 +1102,8 @@ describe("AddTitleModal", () => {
     await user.click(await screen.findByRole("button", { name: /Creditless EP/ }));
 
     expect(await screen.findByText(/no artist credit/)).toBeInTheDocument();
-    const addButton = await screen.findByRole("button", { name: "Add artist" });
+    expect(screen.queryByText(/gets only this album/)).toBeNull();
+    const addButton = await screen.findByRole("button", { name: "Add album" });
     expect(addButton).toBeDisabled();
     await user.click(addButton);
     expect(postCalled).toBe(false);

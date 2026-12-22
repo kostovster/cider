@@ -696,27 +696,30 @@ mod test {
             })
             .await
             .expect("open grab");
-        hub.publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
-            id: "h".to_owned(),
-            client_id: 1,
-            name: "Fight.Club.1999.1080p".to_owned(),
-            client: "qbittorrent".to_owned(),
-            category: "cider".to_owned(),
-            progress: 0.4,
-            state: QueueStateView::Downloading,
-            size_bytes: 1000,
-            downloaded_bytes: 400,
-            speed_bytes_per_sec: 0,
-            eta_secs: None,
-            save_path: "/dl".to_owned(),
-            movie_id: Some(movie_id),
-            series_id: None,
-            poster_url: None,
-            album_id: None,
-            artist_id: None,
-            title: None,
-            artist: None,
-        }]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![QueueItemView {
+                id: "h".to_owned(),
+                client_id: 1,
+                name: "Fight.Club.1999.1080p".to_owned(),
+                client: "qbittorrent".to_owned(),
+                category: "cider".to_owned(),
+                progress: 0.4,
+                state: QueueStateView::Downloading,
+                size_bytes: 1000,
+                downloaded_bytes: 400,
+                speed_bytes_per_sec: 0,
+                eta_secs: None,
+                save_path: "/dl".to_owned(),
+                movie_id: Some(movie_id),
+                series_id: None,
+                poster_url: None,
+                album_id: None,
+                artist_id: None,
+                title: None,
+                artist: None,
+            }]),
+            storage.grab_mark(),
+        );
 
         let resp = app
             .oneshot(authed_mutation(

@@ -1,16 +1,15 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Ellipsis, Eye, MicVocal, Search, Trash2 } from "lucide-react";
+import { Download, Ellipsis, EyeOff, MicVocal, Search, Trash2 } from "lucide-react";
 
 import { api, type ArtistDetailView } from "@/lib/api";
+import { formatCount } from "@/lib/format";
+import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { isMissing } from "@/lib/status";
-import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
   DetailRoute,
-  HEADER_ACTION,
   HEADER_ICON,
   PHONE_HEADER_ICON,
   PrimaryAction,
@@ -27,6 +26,8 @@ import {
 import { ArtistHeader } from "@/routes/admin/artist/header";
 import { Releases } from "@/routes/admin/artist/releases";
 import { shelvesOf } from "@/routes/admin/artist/shelves";
+import { useGetStudioAlbums } from "@/routes/admin/artist/useGetStudioAlbums";
+import { useStopWatching } from "@/routes/admin/artist/useStopWatching";
 import { lineEntry } from "@/routes/admin/music/history";
 import { HistoryLines } from "@/routes/admin/music/history-lines";
 
@@ -57,14 +58,14 @@ function ArtistPage({ detail }: { detail: ArtistDetailView }) {
       <ArtistHeader
         detail={detail}
         held={shelves.library.length}
-        actions={<ArtistActionRow actions={actions} monitored={artist.monitored} phone={false} />}
-        phoneActions={<ArtistActionRow actions={actions} monitored={artist.monitored} phone />}
+        actions={<ArtistActionRow detail={detail} actions={actions} phone={false} />}
+        phoneActions={<ArtistActionRow detail={detail} actions={actions} phone />}
       />
       <ArtistAlerts actions={actions} />
       <Releases artistName={artist.name} shelves={shelves} />
       <About detail={detail} />
       <History detail={detail} />
-      {actions.dialog}
+      {actions.dialogs}
     </ContentContainer>
   );
 }
@@ -114,11 +115,11 @@ function useDeleteArtist(detail: ArtistDetailView) {
   const artist = detail.artist;
   const { deleteTitle, dialog } = useDeleteTitle();
   const handleDelete = async () => {
-    const albums = detail.albums;
+    const releases = detail.albums.length;
     await deleteTitle({
       name: artist.name,
       noun: "artist",
-      leaving: `${artist.name}, ${albums.length === 1 ? "its album" : `its ${albums.length} albums`} and their history leave cider.`,
+      leaving: `${artist.name}, ${releases === 1 ? "its release" : `its ${formatCount(releases)} releases`} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteArtist(artist.id, deleteFiles),
       leave: { to: "/admin/artists", titleKey: queryKeys.artist(artist.id), media: "music" },
     });
@@ -128,53 +129,80 @@ function useDeleteArtist(detail: ArtistDetailView) {
 
 function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
-  const queryClient = useQueryClient();
   const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
-  const monitor = useMutation({
-    mutationFn: () => api.updateArtist(artist.id, { monitored: !artist.monitored }),
-    onSuccess: () => void invalidateLibrary(queryClient, "music"),
-  });
+  const stopWatching = useStopWatching(artist.id);
+  const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);
-  return { missing: detail.albums.some(isMissing), search, monitor, handleDelete, dialog };
+  return {
+    search,
+    stopWatching,
+    studioAlbums,
+    handleDelete,
+    dialogs: (
+      <>
+        {dialog}
+        {studioAlbums.dialog}
+      </>
+    ),
+  };
 }
 
 type ArtistActions = ReturnType<typeof useArtistActions>;
 
-function ArtistMenu({ className, onDelete }: { className: string; onDelete: () => void }) {
+interface ActionRowProps {
+  detail: ArtistDetailView;
+  actions: ArtistActions;
+  phone: boolean;
+}
+
+function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
+  const { stopWatching, studioAlbums, handleDelete } = actions;
+  const watched = detail.artist.monitored_album_count;
+  const lacking = detail.studio_albums_lacking;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className={className} aria-label="More actions">
+        <Button
+          ref={studioAlbums.menuRef}
+          variant="outline"
+          size="icon"
+          className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
+          aria-label="More actions"
+        >
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+        {watched > 0 ? (
+          <DropdownMenuItem
+            disabled={stopWatching.isPending}
+            onSelect={() => stopWatching.mutate()}
+          >
+            <EyeOff />
+            Stop watching {albumCountLabel(watched)}
+          </DropdownMenuItem>
+        ) : null}
+        {lacking > 0 ? (
+          <DropdownMenuItem onSelect={() => studioAlbums.getAll.mutate()}>
+            <Download />
+            Get all studio albums ({formatCount(lacking)} more)
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
           <Trash2 />
-          Delete
+          Delete artist
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function ArtistActionRow({
-  actions,
-  monitored,
-  phone,
-}: {
-  actions: ArtistActions;
-  monitored: boolean;
-  phone: boolean;
-}) {
-  const { search, monitor } = actions;
-  const MonitorIcon = monitored ? Check : Eye;
-  const label = monitored ? "Monitored" : "Monitor";
-  const handleMonitor = () => monitor.mutate();
-  const handleDelete = () => void actions.handleDelete();
+function ArtistActionRow(props: ActionRowProps) {
+  const { detail, actions, phone } = props;
+  const { search } = actions;
   return (
     <>
-      {actions.missing ? (
+      {detail.albums.some(isMissing) ? (
         <PrimaryAction
           phone={phone}
           icon={Search}
@@ -183,29 +211,21 @@ function ArtistActionRow({
           onAct={() => search.mutate()}
         />
       ) : null}
-      <Button
-        variant="outline"
-        {...(phone ? { size: "icon" as const, "aria-label": "Monitored" } : {})}
-        className={phone ? PHONE_HEADER_ICON : HEADER_ACTION}
-        aria-pressed={monitored}
-        disabled={monitor.isPending}
-        onClick={handleMonitor}
-      >
-        <MonitorIcon />
-        {phone ? null : label}
-      </Button>
-      <ArtistMenu className={phone ? PHONE_HEADER_ICON : HEADER_ICON} onDelete={handleDelete} />
+      <ArtistMenu {...props} />
     </>
   );
 }
 
 function ArtistAlerts({ actions }: { actions: ArtistActions }) {
-  const { search, monitor } = actions;
   return (
     <ActionAlerts
       alerts={[
-        { mutation: search, fallback: SEARCH_FAILED },
-        { mutation: monitor, fallback: "Couldn't change whether it is monitored." },
+        { mutation: actions.search, fallback: SEARCH_FAILED },
+        { mutation: actions.stopWatching, fallback: "Couldn't stop watching the albums." },
+        {
+          mutation: actions.studioAlbums.getAll,
+          fallback: "Couldn't read which studio albums are left to get.",
+        },
       ]}
     />
   );
