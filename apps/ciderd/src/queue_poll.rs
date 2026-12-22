@@ -397,11 +397,11 @@ mod test {
         let TestStorage { storage, dir: _dir } = storage().await;
         let server = wiremock::MockServer::start().await;
         let grabbing = storage.clone();
-        let grab_during = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let grabs = std::sync::Arc::clone(&grab_during);
+        let grab_during = Arc::new(AtomicBool::new(true));
+        let grabs = Arc::clone(&grab_during);
         wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
             .respond_with(move |_request: &wiremock::Request| {
-                if grabs.load(std::sync::atomic::Ordering::SeqCst) {
+                if grabs.load(Ordering::SeqCst) {
                     drop(grabbing.grab_registration());
                 }
                 wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
@@ -409,15 +409,14 @@ mod test {
             .mount(&server)
             .await;
         store_qbittorrent(&storage, &server.uri()).await;
-        let events = cider_api::EventHub::new();
-        let cache = cider_search::AdapterCache::with_policy(
-            cider_common::settings_validation::EgressPolicy::new(true),
-        );
+        let events = EventHub::new();
+        let cache = AdapterCache::with_policy(EgressPolicy::new(true));
+        let mut seen = Seen::default();
 
-        poll_once(&storage, &cache, &events, &mut HashMap::new()).await;
+        poll_once(&storage, &cache, &events, &mut seen, second(1_000)).await;
         let during = events.latest_queue_fresh(&storage).is_some();
-        grab_during.store(false, std::sync::atomic::Ordering::SeqCst);
-        poll_once(&storage, &cache, &events, &mut HashMap::new()).await;
+        grab_during.store(false, Ordering::SeqCst);
+        poll_once(&storage, &cache, &events, &mut seen, second(1_002)).await;
         let next = events.latest_queue_fresh(&storage).is_some();
 
         assert_eq!(
