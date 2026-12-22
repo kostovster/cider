@@ -41,7 +41,7 @@ use cider_import::settle::fingerprint::Program;
 use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError, TitleLevel, reference};
 use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
-use cider_metadata::{MetadataError, MusicMetadataProviderCore};
+use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup};
 use cider_search::{
     AdapterCache, AlbumCandidates, AlbumRequest, CandidatesFor, Credit, FailedLeg, GrabRelease,
     IndexerFailureView, IndexerFailures, PushRequest, PushTarget, ReleaseOrigin, ReleaseSearchView,
@@ -106,21 +106,34 @@ pub enum ArtistAdd {
 }
 
 struct Discography {
-    release_groups: Vec<AlbumMetadata>,
-    pick: Option<MbId>,
+    listed: Vec<AlbumMetadata>,
+    pick: Option<Pick>,
+}
+
+enum Pick {
+    Listed(MbId),
+    LeftOut(AlbumMetadata),
+}
+
+impl Pick {
+    const fn mb_id(&self) -> &MbId {
+        match self {
+            Self::Listed(mb_id) => mb_id,
+            Self::LeftOut(album) => &album.mb_id,
+        }
+    }
 }
 
 impl Discography {
-    fn picking(release_groups: Vec<AlbumMetadata>, album: AlbumMetadata) -> Self {
-        let pick = album.mb_id.clone();
+    fn picking(listed: Vec<AlbumMetadata>, album: AlbumMetadata) -> Self {
         // A merged pick answers as the group it survives as, which the list may already hold.
-        let release_groups = if release_groups.iter().any(|listed| listed.mb_id == pick) {
-            release_groups
+        let pick = if listed.iter().any(|group| group.mb_id == album.mb_id) {
+            Pick::Listed(album.mb_id)
         } else {
-            release_groups.into_iter().chain([album]).collect()
+            Pick::LeftOut(album)
         };
         Self {
-            release_groups,
+            listed,
             pick: Some(pick),
         }
     }
@@ -359,12 +372,14 @@ impl MusicCollaborators {
             .artist_release_groups(&request.mb_id)
             .await
             .map_err(map_metadata_error)?;
-        let Discography {
-            release_groups,
-            pick,
-        } = self.with_pick(request, listed).await?;
-        self.refuse_another_artists_pick(request, pick.as_ref())
+        let Discography { listed, pick } = self.with_pick(request, listed).await?;
+        let picked_group = pick.as_ref().map(Pick::mb_id).cloned();
+        self.refuse_another_artists_pick(request, picked_group.as_ref())
             .await?;
+        let left_out = match pick {
+            Some(Pick::LeftOut(album)) => Some(album),
+            Some(Pick::Listed(_)) | None => None,
+        };
 
         let artist = self
             .storage
@@ -379,22 +394,24 @@ impl MusicCollaborators {
         // the unique `mb_id` constraint. Roll back by deleting the just-created
         // artist (its albums cascade on the FK) so the add is all-or-nothing from
         // the caller's view, then surface the original error.
-        for album in release_groups {
+        let discography = listed
+            .into_iter()
+            .map(|album| (album, true))
+            .chain(left_out.map(|album| (album, false)));
+        for (album, listed) in discography {
             // Top-level artist monitored is DERIVED from the albums: an explicit
             // `monitored: false` on the add means monitor no album
             // (children-all-unmonitored); otherwise the release the operator
             // picked is the only one monitored, and with none picked the
             // profile's `allowed_release_types` decides per album.
-            let picked = pick.as_ref() == Some(&album.mb_id);
+            let picked = picked_group.as_ref() == Some(&album.mb_id);
             let monitored = request.monitored
-                && match pick {
+                && match picked_group {
                     Some(_) => picked,
                     None => profile.allowed_release_types.contains(&album.release_type),
                 };
             match self
-                .storage
-                .albums()
-                .create(&new_album(artist.id, album, monitored))
+                .store_new_album(&new_album(artist.id, album, monitored), listed)
                 .await
             {
                 Ok(_) => {}
@@ -426,21 +443,27 @@ impl MusicCollaborators {
             .unwrap_or(artist))
     }
 
+    async fn store_new_album(&self, album: &NewAlbum, listed: bool) -> Result<Album, StorageError> {
+        let albums = self.storage.albums();
+        if listed {
+            albums.create(album).await
+        } else {
+            albums.create_left_out(album).await
+        }
+    }
+
     async fn with_pick(
         &self,
         request: &AddArtist,
         listed: Vec<AlbumMetadata>,
     ) -> Result<Discography, ImportError> {
         let Some(picked) = request.release_group.as_ref() else {
-            return Ok(Discography {
-                release_groups: listed,
-                pick: None,
-            });
+            return Ok(Discography { listed, pick: None });
         };
         if listed.iter().any(|album| &album.mb_id == picked) {
             return Ok(Discography {
-                release_groups: listed,
-                pick: Some(picked.clone()),
+                listed,
+                pick: Some(Pick::Listed(picked.clone())),
             });
         }
         match self
@@ -448,7 +471,7 @@ impl MusicCollaborators {
             .credited_release_group(&request.mb_id, picked)
             .await
         {
-            Ok(Some(album)) => Ok(Discography::picking(listed, album)),
+            Ok(Some(lookup)) => Ok(Discography::picking(listed, lookup.album)),
             Ok(None) | Err(MetadataError::NotFound) => Err(ImportError::ReleaseGroupNotListed {
                 release_group: picked.as_str().to_owned(),
             }),
@@ -538,7 +561,7 @@ impl MusicCollaborators {
         release_group: &MbId,
     ) -> Result<Result<AlbumAdd, Unanswered>, ImportError> {
         match self.metadata.release_group(release_group).await {
-            Ok(album) => self.store_album(artist, album, false).await.map(Ok),
+            Ok(lookup) => self.store_album(artist, lookup, false).await.map(Ok),
             Err(err) => {
                 tracing::warn!(
                     release_group = release_group.as_str(),
@@ -553,9 +576,14 @@ impl MusicCollaborators {
     async fn store_album(
         &self,
         artist: &Artist,
-        album: AlbumMetadata,
+        lookup: ReleaseGroupLookup,
         monitored: bool,
     ) -> Result<AlbumAdd, ImportError> {
+        let listed = artist
+            .mb_id
+            .as_ref()
+            .is_some_and(|mb_id| lookup.is_listed_for(mb_id));
+        let album = lookup.album;
         // MusicBrainz answers a merged release group's lookup with the group it
         // survives as, which may already be in the library or have been merged
         // into another album, and a manual add may have stored the group since
@@ -569,7 +597,10 @@ impl MusicCollaborators {
         };
         match albums.holding(&answered).await? {
             Some(held) => Ok(stored(Some(held))),
-            None => match albums.create(&new_album(artist.id, album, monitored)).await {
+            None => match self
+                .store_new_album(&new_album(artist.id, album, monitored), listed)
+                .await
+            {
                 Ok(created) => Ok(AlbumAdd::Created(created)),
                 Err(StorageError::AlreadyExists(_)) => Ok(stored(albums.holding(&answered).await?)),
                 Err(err) => Err(ImportError::from(err)),
@@ -617,7 +648,7 @@ impl MusicCollaborators {
             .credited_release_group(artist_mb_id, release_group)
             .await
         {
-            Ok(Some(album)) => match self.store_album(artist, album, true).await? {
+            Ok(Some(lookup)) => match self.store_album(artist, lookup, true).await? {
                 AlbumAdd::Created(album) => Ok(AlbumAddition::Added(album)),
                 AlbumAdd::Stored(album) => {
                     self.monitor_artists_album(artist, album, release_group)
@@ -1504,7 +1535,7 @@ mod test {
 
     use cider_search::{AdapterCache, GrabRelease, ReleaseOrigin};
 
-    use super::{MusicCollaborators, map_metadata_error};
+    use super::{AlbumAdd, MusicCollaborators, map_metadata_error};
     use crate::acquire::shared::test::{SOULSEEK_URL, seed_client};
     use crate::library_publisher::test::RecordingLibrary;
     use cider_api::music_routes::port::{AddArtist, AlbumAddition, ArtistLibrary, ArtistPatch};
@@ -2707,7 +2738,7 @@ mod test {
         storage.close().await;
     }
 
-    // Shaped as MusicBrainz answers `release-group/<id>?inc=artist-credits`.
+    // Shaped as MusicBrainz answers `release-group/<id>?inc=artist-credits+releases`.
     fn credited_lookup_answer(answered: &str, credited_artist: &str) -> wiremock::ResponseTemplate {
         wiremock::ResponseTemplate::new(200).set_body_json(json!({
             "id": answered,
@@ -2719,7 +2750,8 @@ mod test {
                 "name": "Pink Floyd",
                 "joinphrase": "",
                 "artist": { "id": credited_artist, "name": "Pink Floyd" }
-            }]
+            }],
+            "releases": [{ "title": "Pulse Bootleg", "status": "Bootleg" }]
         }))
     }
 
@@ -2732,7 +2764,7 @@ mod test {
         use wiremock::matchers::{method, path, query_param};
         Mock::given(method("GET"))
             .and(path(format!("/ws/2/release-group/{requested}")))
-            .and(query_param("inc", "artist-credits"))
+            .and(query_param("inc", "artist-credits+releases"))
             .respond_with(response)
             .expect(1)
             .mount(server)
@@ -3254,6 +3286,96 @@ mod test {
             "the count served is the count monitored, the EP left alone, and no artist answers none",
         );
         storage.close().await;
+    }
+
+    async fn stopped_then_lacking(collaborators: &MusicCollaborators, artist_id: i64) -> u64 {
+        collaborators
+            .update(
+                artist_id,
+                &ArtistPatch {
+                    monitored: Some(false),
+                    ..ArtistPatch::default()
+                },
+            )
+            .await
+            .expect("every album is unmonitored");
+        collaborators
+            .detail(artist_id)
+            .await
+            .expect("the detail reads")
+            .expect("the artist is stored")
+            .studio_albums_lacking
+    }
+
+    #[tokio::test]
+    async fn a_new_artists_pick_its_page_leaves_out_is_never_a_studio_album_to_get() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let default = default_profile(&storage).await;
+        let (_, mut request) = add_request(&storage, root_id, quality_id, default);
+        let bootleg = album_meta("c1", "Live in Praha", ReleaseType::Album);
+        request.release_group = Some(bootleg.mb_id.clone());
+        let collaborators = adding(
+            &storage,
+            fake_provider().with_left_out_release_group(&request.mb_id, bootleg),
+        );
+
+        let artist = collaborators
+            .add(&request, at(5_000))
+            .await
+            .expect("the pick is credited to the artist");
+
+        assert_eq!(
+            1,
+            stopped_then_lacking(&collaborators, artist.id).await,
+            "Animals, which the artist page lists, and not the bootleg it leaves out",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_album_added_by_its_id_is_a_studio_album_to_get_only_when_the_artist_page_lists_it()
+    {
+        let animals = album_meta("01", "Animals", ReleaseType::Album);
+        let bootleg = album_meta("c1", "Live in Praha", ReleaseType::Album);
+        for (album, by_the_scan, lacking) in [
+            (&animals, false, 1),
+            (&bootleg, false, 0),
+            (&animals, true, 1),
+            (&bootleg, true, 0),
+        ] {
+            let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+            let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+            let artist_mb_id = MbId::try_from(ARTIST_MBID).expect("mbid");
+            let collaborators = adding(
+                &storage,
+                fake_provider().with_left_out_release_group(&artist_mb_id, bootleg.clone()),
+            );
+            let artist = storage
+                .artists()
+                .by_id(artist_id)
+                .await
+                .expect("the artist reads")
+                .expect("the artist is stored");
+
+            let stored = if by_the_scan {
+                let added = collaborators.add_album(&artist, &album.mb_id).await;
+                matches!(added, Ok(Ok(AlbumAdd::Created(_))))
+            } else {
+                let added = collaborators.add_to_artist(artist_id, &album.mb_id).await;
+                matches!(added, Ok(Some(AlbumAddition::Added(_))))
+            };
+
+            assert_eq!(
+                (true, lacking),
+                (
+                    stored,
+                    stopped_then_lacking(&collaborators, artist_id).await
+                ),
+                "{} added by its id, by the scan: {by_the_scan}",
+                album.title,
+            );
+            storage.close().await;
+        }
     }
 
     #[tokio::test]
