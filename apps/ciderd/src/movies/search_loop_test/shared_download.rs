@@ -166,6 +166,22 @@ proptest! {
 }
 
 #[tokio::test]
+async fn a_film_kept_for_another_loops_grab_leaves_its_client_once_that_grab_ends() {
+    for is_deleted in [false, true] {
+        let mut film = SharedFilm::staged().await;
+        let album = GrabTarget {
+            kind: GrabTargetKind::Album,
+            id: 900,
+        };
+
+        let on_client =
+            shared_download::held_up_by_another_loop(&mut film, 0, (album, is_deleted)).await;
+
+        assert_eq!([true, false], on_client, "its title deleted: {is_deleted}");
+    }
+}
+
+#[tokio::test]
 async fn the_other_movies_grab_fails_in_plain_words_and_costs_it_no_file() {
     let mut film = SharedFilm::staged().await;
     let titles = [0, 1];

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
-use cider_core::{GrabTargetKind, MediaType};
+use cider_core::{GrabStatus, GrabTargetKind, MediaType};
 use cider_download::{
     DownloadClient, DownloadClientKind, DownloadError, DownloadHandle, QueueItem, QueueState,
     ReleaseUrlKind,
@@ -211,6 +211,10 @@ pub enum LoopClaim {
     /// Every grab on the download ended, and the last to end was this loop's
     /// typed one: imported, or retired as failed.
     Terminal(Box<ClaimedGrab>),
+    /// Every grab on the download ended, and one of this loop's imported all it
+    /// covers while a grab that failed since still waited: this loop removes
+    /// the download.
+    Overdue,
     /// A different media type's grab waits on this download, or ended last on
     /// it, so its owning loop handles it; or the last to end has no typed
     /// target, so no loop owns it: a grab a title delete or migration 0078
@@ -220,13 +224,13 @@ pub enum LoopClaim {
 
 impl LoopClaim {
     /// The grab row the claim was decided on; `None` for a download with no
-    /// grab row and for a skip.
+    /// grab row, for an overdue one and for a skip.
     #[must_use]
     pub fn record(&self) -> Option<&GrabRecord> {
         match self {
             Self::Claim(claimed) | Self::Terminal(claimed) => Some(&claimed.record),
             Self::Untargeted(record) => record.as_deref(),
-            Self::Skip => None,
+            Self::Overdue | Self::Skip => None,
         }
     }
 }
@@ -246,8 +250,9 @@ pub struct ClaimedGrab {
 /// typed grab of `media_type` on it that is not in `passed`, the grabs this
 /// tick served and left open. While another typed grab is open the download is
 /// that one's; an untargeted one (no row, or open rows with no typed target
-/// alone) is claimed by every loop. Only once no grab on it is open does the
-/// last to end decide ([`LoopClaim::Terminal`]). A grab-history read *failure*
+/// alone) is claimed by every loop. Only once no grab on it is open is it
+/// [`LoopClaim::Overdue`], or does the last to end decide
+/// ([`LoopClaim::Terminal`]). A grab-history read *failure*
 /// is fail-closed: the download is skipped this tick (logged) and retried on
 /// the next.
 pub async fn loop_claim(
@@ -257,12 +262,8 @@ pub async fn loop_claim(
     media_type: MediaType,
     passed: &[i64],
 ) -> LoopClaim {
-    match storage
-        .grab_history()
-        .on_client_handle(download_client, external_id)
-        .await
-    {
-        Ok(grabs) => claim_among(grabs, media_type, passed),
+    match read_claim(storage, download_client, external_id, media_type, passed).await {
+        Ok(claim) => claim,
         Err(err) => {
             tracing::warn!(
                 external_id = %external_id,
@@ -274,12 +275,84 @@ pub async fn loop_claim(
     }
 }
 
+async fn read_claim(
+    storage: &Storage,
+    download_client: i64,
+    external_id: &str,
+    media_type: MediaType,
+    passed: &[i64],
+) -> Result<LoopClaim, StorageError> {
+    let grabs = storage
+        .grab_history()
+        .on_client_handle(download_client, external_id)
+        .await?;
+    let is_overdue =
+        an_import_was_held_up(&grabs, media_type) && !an_import_lacks(storage, &grabs).await?;
+    Ok(if is_overdue {
+        LoopClaim::Overdue
+    } else {
+        claim_among(grabs, media_type, passed)
+    })
+}
+
+fn is_of(grab: &GrabRecord, media_type: MediaType) -> bool {
+    grab.media_target
+        .is_some_and(|target| target.kind.media_type() == media_type)
+}
+
+// Whether a grab of the loop was imported while one that failed since still
+// waited on the same download, which kept it on its client.
+fn an_import_was_held_up(grabs: &[GrabRecord], media_type: MediaType) -> bool {
+    let was_held_up_until = |imported: i64| {
+        grabs.iter().any(|grab| {
+            grab.status == GrabStatus::Failed
+                && grab.grabbed_at <= imported
+                // A title's delete ends its grab without a time.
+                && grab.finished_at.is_none_or(|ended| imported <= ended)
+        })
+    };
+    grabs.iter().all(GrabRecord::is_terminal)
+        && grabs.iter().any(|grab| {
+            is_of(grab, media_type)
+                && grab.status == GrabStatus::Imported
+                && grab.finished_at.is_some_and(was_held_up_until)
+        })
+}
+
+/// Whether a grab imported from the download `external_id` on download client
+/// `download_client` still lacks a file for something it covers, or names no
+/// title any more and so cannot say.
+///
+/// # Errors
+/// A [`StorageError`] of the reads.
+pub async fn an_import_lacks_something(
+    storage: &Storage,
+    download_client: i64,
+    external_id: &str,
+) -> Result<bool, StorageError> {
+    let grabs = storage
+        .grab_history()
+        .on_client_handle(download_client, external_id)
+        .await?;
+    let names_no_title = grabs
+        .iter()
+        .any(|grab| grab.status == GrabStatus::Imported && grab.media_target.is_none());
+    Ok(names_no_title || an_import_lacks(storage, &grabs).await?)
+}
+
+async fn an_import_lacks(storage: &Storage, grabs: &[GrabRecord]) -> Result<bool, StorageError> {
+    for grab in grabs {
+        let is_a_titles_import = grab.status == GrabStatus::Imported && grab.media_target.is_some();
+        if is_a_titles_import && !holds_what_it_covers(storage, grab).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 // `grabs` are in the order `on_client_handle` reads them.
 fn claim_among(grabs: Vec<GrabRecord>, media_type: MediaType, passed: &[i64]) -> LoopClaim {
-    let is_of_the_loop = |grab: &GrabRecord| {
-        grab.media_target
-            .is_some_and(|target| target.kind.media_type() == media_type)
-    };
+    let is_of_the_loop = |grab: &GrabRecord| is_of(grab, media_type);
     let (open, ended): (Vec<GrabRecord>, Vec<GrabRecord>) =
         grabs.into_iter().partition(|grab| !grab.is_terminal());
     if open.is_empty() {
@@ -1750,6 +1823,7 @@ pub mod test {
                 LoopClaim::Claim(_) => "claim",
                 LoopClaim::Untargeted(_) => "untargeted",
                 LoopClaim::Terminal(_) => "terminal",
+                LoopClaim::Overdue => "overdue",
                 LoopClaim::Skip => "skip",
             };
             (kind, claim.record().map(|grab| grab.id))

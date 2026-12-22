@@ -1315,6 +1315,10 @@ impl MovieTick<'_> {
             // Already imported or retired: the disposition is decided, and this
             // loop's only remaining work would be to take it again.
             LoopClaim::Terminal(_) | LoopClaim::Skip => return None,
+            LoopClaim::Overdue => {
+                acquire::remove_imported_from_client(storage, self.client, external_id).await;
+                return None;
+            }
         };
         match self.went_to_another_movie(claimed, external_id).await {
             Ok(Some(claimed)) => {

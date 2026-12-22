@@ -50,7 +50,7 @@ impl CompletedDownload<'_> {
             LoopClaim::Claim(claimed) | LoopClaim::Terminal(claimed) => {
                 self.coverage_of(&claimed.record).await
             }
-            LoopClaim::Untargeted(_) | LoopClaim::Skip => Fact::Known(None),
+            LoopClaim::Untargeted(_) | LoopClaim::Overdue | LoopClaim::Skip => Fact::Known(None),
         }
     }
 

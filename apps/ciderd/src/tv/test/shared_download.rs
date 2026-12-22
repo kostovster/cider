@@ -200,3 +200,19 @@ proptest! {
         });
     }
 }
+
+#[tokio::test]
+async fn a_pack_kept_for_another_loops_grab_leaves_its_client_once_that_grab_ends() {
+    for is_deleted in [false, true] {
+        let mut pack = SharedPack::staged().await;
+        let album = GrabTarget {
+            kind: GrabTargetKind::Album,
+            id: 900,
+        };
+
+        let on_client =
+            shared_download::held_up_by_another_loop(&mut pack, 0, (album, is_deleted)).await;
+
+        assert_eq!([true, false], on_client, "its title deleted: {is_deleted}");
+    }
+}

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use cider_core::GrabStatus;
-use cider_storage::Storage;
+use cider_core::{GrabStatus, GrabTargetKind};
+use cider_storage::{GrabTarget, Storage};
 use cider_test_support::{FakeDownloadClient, media_files};
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -190,5 +190,28 @@ proptest! {
                 );
             }
         });
+    }
+}
+
+#[tokio::test]
+async fn a_folder_kept_for_another_loops_grab_leaves_its_client_once_that_grab_ends() {
+    for title in [FIRST_TRACK, WHOLE_ALBUM] {
+        for is_deleted in [false, true] {
+            let mut folder = SharedFolder::staged().await;
+            let movie = GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: 900,
+            };
+
+            let on_client =
+                shared_download::held_up_by_another_loop(&mut folder, title, (movie, is_deleted))
+                    .await;
+
+            assert_eq!(
+                [true, false],
+                on_client,
+                "title {title}, the other deleted: {is_deleted}",
+            );
+        }
     }
 }

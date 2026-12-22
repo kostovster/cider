@@ -190,6 +190,14 @@ async fn serve_download(
     // back to the tag-driven album match. A movie or series grab is its own
     // loop's; a failed grab read waits for the next tick.
     let Some(hint) = album_hint(claim) else {
+        if *claim == LoopClaim::Overdue {
+            acquire::remove_imported_from_client(
+                collaborators.storage(),
+                download_client,
+                external_id,
+            )
+            .await;
+        }
         return BTreeSet::new();
     };
     let grab = claim.record();
@@ -797,14 +805,17 @@ fn album_hint(claim: &LoopClaim) -> Option<cider_import::music::AlbumMatchHint> 
             album_id: Some(ended.target_id),
             grab_id: None,
         }),
-        LoopClaim::Skip => None,
+        LoopClaim::Overdue | LoopClaim::Skip => None,
     }
 }
 
 fn open_album_grab(claim: &LoopClaim) -> Option<&ClaimedGrab> {
     match claim {
         LoopClaim::Claim(claimed) => Some(claimed),
-        LoopClaim::Untargeted(_) | LoopClaim::Terminal(_) | LoopClaim::Skip => None,
+        LoopClaim::Untargeted(_)
+        | LoopClaim::Terminal(_)
+        | LoopClaim::Overdue
+        | LoopClaim::Skip => None,
     }
 }
 

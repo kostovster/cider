@@ -4,9 +4,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use async_trait::async_trait;
-use cider_core::GrabStatus;
+use cider_core::{GrabStatus, GrabTargetKind};
 use cider_download::{DownloadClient as _, DownloadHandle};
-use cider_storage::{GrabRecord, Storage};
+use cider_storage::test_util::{new_grab, seed_title};
+use cider_storage::{GrabRecord, GrabTarget, NewGrab, Storage};
 use cider_test_support::FakeDownloadClient;
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -78,8 +79,9 @@ pub struct Ended {
 }
 
 /// Plays `steps` over the grabs of `titles`, then lets the loops run. Every
-/// grab has ended then and the download has left its client, whatever the steps
-/// were; the caller judges what each grab came to.
+/// grab has ended then, whatever the steps were, and the download has left its
+/// client unless a title was deleted and none still in the library imported
+/// from it; the caller judges what each grab came to.
 pub async fn play<W>(world: &mut W, titles: &[usize], steps: &[Step]) -> Vec<Ended>
 where
     W: World,
@@ -143,13 +145,78 @@ where
         });
     }
     assert!(
-        left == 0
-            && came_to
-                .iter()
-                .all(|ended| ended.grab.status != GrabStatus::Grabbed),
-        "no grab waits and no download is left behind: {left} left, {came_to:?}",
+        came_to
+            .iter()
+            .all(|ended| ended.grab.status != GrabStatus::Grabbed),
+        "no grab waits: {came_to:?}",
+    );
+    // A deleted title's download stays for the operator's Remove, unless a title
+    // still in the library was imported from it.
+    let is_a_deleted_titles = came_to
+        .iter()
+        .any(|ended| ended.grab.media_target.is_none())
+        && came_to.iter().all(|ended| {
+            ended.grab.status != GrabStatus::Imported || ended.grab.media_target.is_none()
+        });
+    assert!(
+        left == 0 || is_a_deleted_titles,
+        "no download is left behind: {left} left, {came_to:?}",
     );
     came_to
+}
+
+/// Whether the download is still on its client once `title` was imported from
+/// it whole while a grab of another loop's title waited, and again once that
+/// grab ended: by failing, or with its title.
+pub async fn held_up_by_another_loop<W>(
+    world: &mut W,
+    title: usize,
+    (waiting, is_deleted): (GrabTarget, bool),
+) -> [bool; 2]
+where
+    W: World,
+{
+    seed_title(world.storage(), waiting).await;
+    let grab = world
+        .storage()
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some(HANDLE.to_owned()),
+            media_target: Some(waiting),
+            ..new_grab("rid-waiting", "Another loop's title", 50)
+        })
+        .await
+        .expect("the waiting grab");
+    world.grab(title).await;
+    let mut on_client = [false; 2];
+    world.import_tick().await;
+    assert!(world.holds_its_file(title).await, "the title is imported");
+    on_client[0] = is_on_client(world).await;
+    let storage = world.storage();
+    if is_deleted {
+        match waiting.kind {
+            GrabTargetKind::Movie => storage.movies().delete(waiting.id).await.map(|_gone| ()),
+            GrabTargetKind::Series => storage.series().delete(waiting.id).await.map(|_gone| ()),
+            GrabTargetKind::Album => storage.albums().delete(waiting.id).await.map(|_gone| ()),
+        }
+        .expect("the delete");
+    } else {
+        storage
+            .grab_history()
+            .fail_by_id(grab.id, "refused", Timestamp::now().as_second())
+            .await
+            .expect("the grab ends");
+    }
+    world.import_tick().await;
+    on_client[1] = is_on_client(world).await;
+    on_client
+}
+
+async fn is_on_client<W>(world: &W) -> bool
+where
+    W: World,
+{
+    !world.client().queue().await.expect("the queue").is_empty()
 }
 
 async fn tick<W>(world: &mut W)

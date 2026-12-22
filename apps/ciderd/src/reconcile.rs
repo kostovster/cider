@@ -324,6 +324,12 @@ async fn reconcile_tick(
     // client answers.
     expire_blocklist(storage, Timestamp::now()).await;
     let search = SearchService::new(storage, adapter_cache.clone());
+    // A grab registering now is on its client with no row yet, so its download
+    // would read as one no grab waits on.
+    let Some(settled) = storage.try_settled_grabs() else {
+        tracing::debug!("reconcile: a grab is registering; skipping tick");
+        return;
+    };
     let items = match search.queue().await {
         Ok(items) => items,
         Err(SearchServiceError::NoDownloadClient) => {
@@ -342,30 +348,34 @@ async fn reconcile_tick(
             return;
         }
     };
-    match storage.grab_history().open_grabs().await {
-        Ok(grabs) => {
-            let outcome = reconcile_queue(
-                storage,
-                &search,
-                &items,
-                &grabs,
-                &clients,
-                config,
-                PassClock {
-                    now: Timestamp::now(),
-                    started_at,
-                    missing_since,
-                },
-            )
-            .await;
-            *missing_since = outcome.missing_since;
-            for kind in outcome.owed_at_once {
-                wakes.wake(kind);
-            }
-        }
+    let grabs = match storage.grab_history().open_grabs().await {
+        Ok(grabs) => grabs,
         Err(err) => {
             tracing::warn!(error = %err, "reconcile: open-grabs read failed; skipping tick");
+            return;
         }
+    };
+    let Some((items, grabs)) = settled.confirm((items, grabs)) else {
+        tracing::debug!("reconcile: a grab registered during the queue read; skipping tick");
+        return;
+    };
+    let outcome = reconcile_queue(
+        storage,
+        &search,
+        &items,
+        &grabs,
+        &clients,
+        config,
+        PassClock {
+            now: Timestamp::now(),
+            started_at,
+            missing_since,
+        },
+    )
+    .await;
+    *missing_since = outcome.missing_since;
+    for kind in outcome.owed_at_once {
+        wakes.wake(kind);
     }
 }
 
@@ -403,26 +413,25 @@ pub async fn expire_blocklist(storage: &Storage, now: Timestamp) {
 }
 
 // Reconcile one tick's live queue against grab history: retire the open grabs
-// that will never complete, then sweep the errored Soulseek batches, the
-// completed movie and series downloads whose grab had already retired and the
-// downloads a failed grab for no title left. All of them judge against the same
-// `grabs`
-// snapshot, read once per tick, so a grab this tick retires is removed from its
-// client once — by its retirement — and never swept a second time.
-async fn reconcile_queue<'tick>(
+// that will never complete, then sweep the errored Soulseek batches and the
+// completed movie and series downloads whose grab had already retired. All
+// three passes judge against the same `grabs` snapshot, read once per tick, so
+// a grab this tick retires is removed from its client once — by its
+// retirement — and never swept a second time.
+async fn reconcile_queue(
     storage: &Storage,
     search: &SearchService<'_>,
-    items: &'tick [QueueItemView],
-    grabs: &'tick [GrabRecord],
+    items: &[QueueItemView],
+    grabs: &[GrabRecord],
     clients: &ClientIndex,
     config: &ReconcileConfig,
     clock: PassClock<'_>,
 ) -> PassOutcome {
     let outcome = reconcile_open_grabs(storage, search, items, grabs, clients, config, clock).await;
     if config.remove_failed_from_client {
-        let mut spared = open_handles(grabs);
-        for sweep in RetiredSweep::ALL {
-            sweep_retired(storage, search, items, &mut spared, &clients.kinds, sweep).await;
+        let open = open_handles(grabs);
+        for sweep in [RetiredSweep::SoulseekErrors, RetiredSweep::VideoDownloads] {
+            sweep_retired(storage, search, items, &open, &clients.kinds, sweep).await;
         }
     }
     outcome
@@ -621,46 +630,37 @@ enum RetiredSweep {
     // A completed movie or series download whose grab retired is one the movie and
     // TV loops refused and skip on every later tick; cider is done with it.
     VideoDownloads,
-    // No loop claims a download whose failed grab names no title, as every grab
-    // of a deleted title, and no other path removes it.
-    Untitled,
 }
 
 impl RetiredSweep {
-    const ALL: [Self; 3] = [Self::SoulseekErrors, Self::VideoDownloads, Self::Untitled];
-
-    const fn takes(self, kind: DownloadClientKind, item: &QueueItemView) -> bool {
+    const fn takes_client(self, kind: DownloadClientKind) -> bool {
         let soulseek = matches!(kind, DownloadClientKind::Soulseek);
         match self {
-            Self::SoulseekErrors => {
-                soulseek && matches!(item.state, QueueStateView::Errored { .. })
-            }
-            Self::VideoDownloads => !soulseek && matches!(item.state, QueueStateView::Completed),
-            // What another sweep takes too leaves with that one.
-            Self::Untitled => match item.state {
-                QueueStateView::Relocating | QueueStateView::Removed => false,
-                QueueStateView::Errored { .. } => !soulseek,
-                QueueStateView::Queued
-                | QueueStateView::Downloading
-                | QueueStateView::Paused
-                | QueueStateView::Completed => true,
-            },
+            Self::SoulseekErrors => soulseek,
+            Self::VideoDownloads => !soulseek,
+        }
+    }
+
+    const fn takes(self, item: &QueueItemView) -> bool {
+        match self {
+            Self::SoulseekErrors => matches!(item.state, QueueStateView::Errored { .. }),
+            Self::VideoDownloads => matches!(item.state, QueueStateView::Completed),
         }
     }
 
     async fn finds<'tick>(
         self,
         storage: &Storage,
-        (client, kind): (i64, DownloadClientKind),
+        client: i64,
         items: &'tick [QueueItemView],
-        spared: &HashSet<(i64, &str)>,
+        open: &HashSet<(i64, &str)>,
     ) -> Result<Vec<&'tick QueueItemView>, StorageError> {
         let candidates: Vec<&QueueItemView> = items
             .iter()
             .filter(|item| {
                 item.client_id == client
-                    && self.takes(kind, item)
-                    && !spared.contains(&(client, item.id.as_str()))
+                    && self.takes(item)
+                    && !open.contains(&(client, item.id.as_str()))
             })
             .collect();
         let handles: Vec<&str> = candidates.iter().map(|item| item.id.as_str()).collect();
@@ -680,8 +680,21 @@ impl RetiredSweep {
         let grabs = storage.grab_history();
         match self {
             Self::SoulseekErrors => grabs.retired_handles(client, handles).await,
-            Self::VideoDownloads => grabs.retired_video_handles(client, handles).await,
-            Self::Untitled => grabs.retired_untitled_handles(client, handles).await,
+            Self::VideoDownloads => {
+                let mut retired = grabs.retired_video_handles(client, handles).await?;
+                // An import that left a gap keeps the download for it.
+                for handle in handles {
+                    if retired.contains(*handle)
+                        && crate::acquire::shared::an_import_lacks_something(
+                            storage, client, handle,
+                        )
+                        .await?
+                    {
+                        retired.remove(*handle);
+                    }
+                }
+                Ok(retired)
+            }
         }
     }
 
@@ -692,9 +705,6 @@ impl RetiredSweep {
             }
             Self::VideoDownloads => {
                 "reconcile: retired-grab read failed; skipping the refused-download sweep this tick"
-            }
-            Self::Untitled => {
-                "reconcile: retired-grab read failed; skipping the sweep of downloads for no title this tick"
             }
         }
     }
@@ -707,9 +717,6 @@ impl RetiredSweep {
             Self::VideoDownloads => {
                 "reconcile: removed a completed download whose movie or series grab had retired, with its files"
             }
-            Self::Untitled => {
-                "reconcile: removed a download whose grab had failed and names no title, or none since its title was deleted, with its files"
-            }
         }
     }
 
@@ -721,25 +728,24 @@ impl RetiredSweep {
             Self::VideoDownloads => {
                 "reconcile: could not remove a completed download whose movie or series grab had retired"
             }
-            Self::Untitled => {
-                "reconcile: could not remove a download whose grab had failed and names no title"
-            }
         }
     }
 }
 
-// Each download it takes joins `spared`, so no later sweep of the tick asks for
-// it again.
-async fn sweep_retired<'tick>(
+async fn sweep_retired(
     storage: &Storage,
     search: &SearchService<'_>,
-    items: &'tick [QueueItemView],
-    spared: &mut HashSet<(i64, &'tick str)>,
+    items: &[QueueItemView],
+    open: &HashSet<(i64, &str)>,
     client_kinds: &HashMap<i64, DownloadClientKind>,
     sweep: RetiredSweep,
 ) {
-    for (&client, &kind) in client_kinds {
-        let swept = match sweep.finds(storage, (client, kind), items, spared).await {
+    let clients = client_kinds
+        .iter()
+        .filter(|(_client, kind)| sweep.takes_client(**kind))
+        .map(|(client, _kind)| *client);
+    for client in clients {
+        let swept = match sweep.finds(storage, client, items, open).await {
             Ok(swept) => swept,
             Err(err) => {
                 tracing::warn!(download_client = client, error = %err, "{}", sweep.read_failed());
@@ -747,7 +753,6 @@ async fn sweep_retired<'tick>(
             }
         };
         for item in swept {
-            spared.insert((client, item.id.as_str()));
             match search.remove_on_client(client, &item.id, true).await {
                 Ok(()) => tracing::info!(
                     download_client = client,
@@ -1145,7 +1150,7 @@ pub mod test {
     use std::path::{Path, PathBuf};
     use tempfile::TempDir;
     use wiremock::matchers::{any, body_string_contains, method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     const STALL_TTL_SECS: i64 = 3_600;
     const REMOVAL_GRACE_SECS: i64 = 7_200;
@@ -3799,11 +3804,12 @@ pub mod test {
     }
 
     #[tokio::test]
-    async fn a_completed_download_no_grab_failed_on_or_an_albums_did_is_never_swept() {
-        // An imported grab's download, for a title or for none, and an album's
-        // (the music loop re-walks it) are not the sweep's.
+    async fn a_completed_download_no_retired_movie_or_series_grab_is_behind_is_never_swept() {
+        // An untargeted grab's download, one behind an imported grab (a partial
+        // import keeps its download) and an album's (the music loop re-walks
+        // it) are not the sweep's.
         for (status, kind) in [
-            (GrabStatus::Imported, None),
+            (GrabStatus::Failed, None),
             (GrabStatus::Imported, Some(GrabTargetKind::Movie)),
             (GrabStatus::Failed, Some(GrabTargetKind::Album)),
         ] {
@@ -3836,48 +3842,111 @@ pub mod test {
     }
 
     #[tokio::test]
-    async fn a_deleted_titles_download_leaves_its_client_running_or_done_once_nothing_waits_on_it()
-    {
-        for (state, another_waits, removals) in [
-            (QueueStateView::Downloading, false, 1),
-            (QueueStateView::Completed, false, 1),
-            (QueueStateView::Relocating, false, 0),
-            (QueueStateView::Completed, true, 0),
-        ] {
+    async fn a_failed_grabs_download_stays_while_an_import_from_it_still_lacks_something() {
+        for kind in [GrabTargetKind::Series, GrabTargetKind::Album] {
             let TestStorage { storage, dir: _dir } = storage().await;
             let movie = seed_movie(&storage).await;
-            let album = seed_album_with_a_track(&storage).await;
-            let qbit = qbittorrent_expecting_removals(removals).await;
+            let qbit = qbittorrent_expecting_removals(0).await;
             let client =
                 seed_download_client(&storage, DownloadClientKind::Qbittorrent, &qbit, None).await;
-            let targets = [
-                (GrabTargetKind::Movie, movie),
-                (GrabTargetKind::Album, album),
-            ];
-            for (kind, id) in &targets[..if another_waits { 2 } else { 1 }] {
-                let target = GrabTarget {
-                    kind: *kind,
-                    id: *id,
-                };
-                seed_targeted_grab(
-                    &storage,
-                    client,
-                    REFUSED_HASH,
-                    GrabStatus::Grabbed,
-                    Some(target),
-                )
-                .await;
+            let (id, lacking) = if kind == GrabTargetKind::Album {
+                (seed_album_with_a_track(&storage).await, None)
+            } else {
+                let (series, episode) = seed_series(&storage, 7).await;
+                (series, Some(episode))
+            };
+            for (status, kind, id) in [
+                (GrabStatus::Imported, kind, id),
+                (GrabStatus::Failed, GrabTargetKind::Movie, movie),
+            ] {
+                let target = Some(GrabTarget { kind, id });
+                seed_targeted_grab(&storage, client, REFUSED_HASH, status, target).await;
             }
-            storage.movies().delete(movie).await.expect("the delete");
+            if let Some(episode_id) = lacking {
+                let grabs = storage
+                    .grab_history()
+                    .on_client_handle(client, REFUSED_HASH)
+                    .await
+                    .expect("the grabs");
+                let imported = grabs
+                    .iter()
+                    .find(|grab| grab.status == GrabStatus::Imported)
+                    .expect("the imported grab");
+                storage
+                    .episode_history()
+                    .record(&NewEpisodeHistory {
+                        episode_id,
+                        kind: EpisodeHistoryKind::Grabbed,
+                        release_title: None,
+                        quality: None,
+                        error: None,
+                        grab_id: Some(imported.id),
+                        created_at: Timestamp::from_second(NOW).expect("ts"),
+                    })
+                    .await
+                    .expect("the coverage");
+            }
 
-            reconcile_items(&storage, &[item_on(client, REFUSED_HASH, state)], &config()).await;
+            reconcile_items(
+                &storage,
+                &[item_on(client, REFUSED_HASH, QueueStateView::Completed)],
+                &config(),
+            )
+            .await;
 
             qbit.verify().await;
         }
     }
 
-    // What the sweeps of a tick remove from the fake `client`, which no stored
-    // row builds.
+    #[tokio::test]
+    async fn a_tick_during_which_a_grab_registers_removes_nothing() {
+        for registers_in_the_queue_read in [false, true] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let (sab, client, _downloads, job_file) = sab_with_its_completed_job(&storage).await;
+            let (series, _episode) = seed_series(&storage, 7).await;
+            let target = Some(GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: series,
+            });
+            seed_targeted_grab(
+                &storage,
+                client,
+                SAB_ONE_FILE_JOB,
+                GrabStatus::Failed,
+                target,
+            )
+            .await;
+            let registering = if registers_in_the_queue_read {
+                let grabbing = storage.clone();
+                Mock::given(query_param("mode", "history"))
+                    .respond_with(move |_request: &Request| {
+                        drop(grabbing.grab_registration());
+                        ResponseTemplate::new(200)
+                            .set_body_json(sabnzbd_capture("history-one-file.json"))
+                    })
+                    .with_priority(1)
+                    .mount(&sab)
+                    .await;
+                None
+            } else {
+                Some(storage.grab_registration())
+            };
+
+            tick(&storage, STARTED_LONG_AGO).await;
+            drop(registering);
+
+            assert_eq!(
+                (0, true),
+                (sabnzbd_deletes(&sab).await.len(), job_file.exists()),
+                "the job a new grab took over is kept (registered in the read: \
+                 {registers_in_the_queue_read})",
+            );
+            storage.close().await;
+        }
+    }
+
+    // What the sweep of refused downloads removes from the fake `client`, which
+    // no stored row builds.
     pub async fn sweep_fake(storage: &Storage, client: &dyn DownloadClient) {
         let items: Vec<QueueItemView> = client
             .queue()
@@ -3891,26 +3960,23 @@ pub mod test {
             })
             .collect();
         let grabs = storage.grab_history().open_grabs().await.expect("grabs");
-        let spared = super::open_handles(&grabs);
-        for sweep in super::RetiredSweep::ALL {
-            let found = sweep
-                .finds(
-                    storage,
-                    (client.id().row(), DownloadClientKind::Qbittorrent),
-                    &items,
-                    &spared,
-                )
+        let found = super::RetiredSweep::VideoDownloads
+            .finds(
+                storage,
+                client.id().row(),
+                &items,
+                &super::open_handles(&grabs),
+            )
+            .await
+            .expect("the sweep reads");
+        for item in found {
+            let handle = DownloadHandle {
+                client_id: client.id(),
+                external_id: item.id.clone(),
+            };
+            cider_search::remove_from_client(storage, client, &handle, true)
                 .await
-                .expect("the sweep reads");
-            for item in found {
-                let handle = DownloadHandle {
-                    client_id: client.id(),
-                    external_id: item.id.clone(),
-                };
-                cider_search::remove_from_client(storage, client, &handle, true)
-                    .await
-                    .expect("nothing waits on a swept download");
-            }
+                .expect("nothing waits on a swept download");
         }
     }
 

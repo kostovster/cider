@@ -262,10 +262,13 @@ impl TvTick<'_> {
         // series-targeted or untargeted download is processed; the TV pipeline
         // matches it internally by title+SxxEyy (an untargeted non-TV file is a
         // quiet NoSeriesMatch outcome, not an error).
-        let DownloadClaim::Import(claimed) =
-            claim_download(storage, self.client_id, external_id, passed).await
-        else {
-            return None;
+        let claimed = match claim_download(storage, self.client_id, external_id, passed).await {
+            DownloadClaim::Import(claimed) => claimed,
+            DownloadClaim::Skip => return None,
+            DownloadClaim::Overdue => {
+                acquire::remove_imported_from_client(storage, self.client, external_id).await;
+                return None;
+            }
         };
         let grab = claimed.series_grab().map(|claimed| &claimed.scope);
         match self
@@ -366,6 +369,8 @@ struct ClaimedSeriesGrab {
 enum DownloadClaim {
     // Another loop's, already decided, or its grab unreadable (retried next tick).
     Skip,
+    // Imported whole, and kept only for a grab that ended since.
+    Overdue,
     Import(Served),
 }
 
@@ -410,6 +415,7 @@ async fn claim_download(
     {
         LoopClaim::Claim(claimed) => claimed,
         LoopClaim::Untargeted(record) => return DownloadClaim::Import(Served::Untargeted(record)),
+        LoopClaim::Overdue => return DownloadClaim::Overdue,
         LoopClaim::Terminal(_) | LoopClaim::Skip => return DownloadClaim::Skip,
     };
     // Fail-closed like the claim: without its coverage a series grab's episodes
