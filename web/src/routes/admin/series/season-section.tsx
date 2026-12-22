@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
 
@@ -13,6 +13,7 @@ import {
   episodeCode,
   episodeNote,
   episodeRange,
+  episodeRowId,
   isWanted,
   removalWord,
 } from "@/lib/seriesMeta";
@@ -295,12 +296,6 @@ function EpisodeRow({
 }) {
   const refresh = useSeriesRefresh();
   const [filesOpen, setFilesOpen] = useState(false);
-  const rowRef = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    if (linked) {
-      rowRef.current?.scrollIntoView({ block: "center" });
-    }
-  }, [linked]);
   const toggle = useMutation({
     mutationFn: (monitored: boolean) => api.setEpisodeMonitored(seriesId, episode.id, monitored),
     onSuccess: refresh,
@@ -319,7 +314,7 @@ function EpisodeRow({
   );
   return (
     <li
-      ref={rowRef}
+      id={episodeRowId(episode.id)}
       aria-current={linked ? "true" : undefined}
       className={cn("group/row @container border-t border-border pr-1 pl-4", linked && "bg-accent")}
     >

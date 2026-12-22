@@ -18,6 +18,11 @@ export function episodeCode(seasonNumber: number, episodeNumber: number): string
   return `S${seasonNumber}E${episodeNumber}`;
 }
 
+/** The element id of an episode's row on its series' page. */
+export function episodeRowId(episodeId: number): string {
+  return `episode-${episodeId}`;
+}
+
 const STATUS_WORDS: Readonly<Record<string, string>> = {
   continuing: "Continuing",
   ended: "Ended",

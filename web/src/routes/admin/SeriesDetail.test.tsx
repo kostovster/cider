@@ -29,6 +29,7 @@ import {
   makeSeriesView,
 } from "@/test/fixtures";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
+import { BrowserBack } from "@/test/where";
 import { SeriesDetail } from "@/routes/admin/SeriesDetail";
 
 const MOBLAND = makeMobLandMockup(new Date());
@@ -128,6 +129,7 @@ function episodeRow(code: string): HTMLElement {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -723,8 +725,7 @@ describe("Series page", () => {
   });
 
   it("opens the season of the episode a link names, and marks its row", async () => {
-    const scrolled = vi.fn();
-    Element.prototype.scrollIntoView = scrolled;
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockReturnValue(undefined);
     serveSeries();
     renderAtRoute("/admin/series/1?episode=109");
 
@@ -732,6 +733,34 @@ describe("Series page", () => {
     expect(screen.queryByRole("list", { name: "Season 2" })).toBeNull();
     expect(episodeRow("E9")).toHaveAttribute("aria-current", "true");
     expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("scrolls to that episode once, not for its season folded open nor on the way back", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockReturnValue(undefined);
+    serveSeries();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <Routes>
+          <Route path="/admin/series/:id" element={<SeriesDetail />} />
+          <Route path="/admin/series" element={<div>Series list page</div>} />
+        </Routes>
+        <BrowserBack />
+      </>,
+      ["/admin/series/1?episode=109"],
+    );
+    await screen.findByRole("list", { name: "Season 1" });
+    expect(scrolled).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Season 1, collapse" }));
+    await user.click(screen.getByRole("button", { name: "Season 1, expand" }));
+    expect(screen.getByRole("list", { name: "Season 1" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Series" }));
+    expect(screen.getByText("Series list page")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Browser back" }));
+
+    expect(await screen.findByRole("list", { name: "Season 1" })).toBeInTheDocument();
+    expect(scrolled).toHaveBeenCalledTimes(1);
   });
 
   it("flips new seasons and re-reads the series", async () => {

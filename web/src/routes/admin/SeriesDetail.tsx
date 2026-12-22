@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -32,6 +32,7 @@ import {
   airDay,
   broadcastWord,
   episodeCode,
+  episodeRowId,
   episodesLabel,
   historyMeta,
   historyQualityLabel,
@@ -62,6 +63,7 @@ import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/rel
 import { SeriesAliasesDialog } from "@/components/blocks/series-aliases-dialog";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
+import { useArrival } from "@/components/primitives/trail-context";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -319,6 +321,13 @@ function SeasonList({
   onSearch: (target: ReleaseTarget) => void;
 }) {
   const openId = openSeasonId({ series, newestFirst: ordered, episodes, linkedEpisodeId });
+  const arrival = useArrival();
+  // Once for each opening: not for a season folded open again, nor on the way back.
+  useEffect(() => {
+    if (linkedEpisodeId !== null && arrival.how !== "history") {
+      document.getElementById(episodeRowId(linkedEpisodeId))?.scrollIntoView({ block: "center" });
+    }
+  }, [linkedEpisodeId, arrival]);
   return (
     <div className="flex flex-col gap-4">
       {ordered.map((season) => (
