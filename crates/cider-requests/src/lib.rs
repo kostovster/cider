@@ -13,10 +13,8 @@ mod error;
 mod ports;
 mod service;
 
-pub use delivery::{SeriesRequestDelivery, asks_for};
+pub use delivery::SeriesRequestDelivery;
 pub use eligibility::{Eligibility, SeasonCoverage, Standing};
 pub use error::RequestError;
-pub use ports::{
-    AddedSeries, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
-};
+pub use ports::{LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, TitleHold};
 pub use service::{Approver, ImportedTarget, RemovedTargetsReconcile, RequestService};

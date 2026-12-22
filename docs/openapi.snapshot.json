@@ -5421,6 +5421,24 @@
                 },
                 "type": "array"
               },
+              "next_release": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WaitingForReleaseLine",
+                    "description": "The movie's next release still ahead; `null` when all its known releases\nare out, and in the states `have` and `downloading`."
+                  }
+                ]
+              },
+              "only_in_cinemas_since": {
+                "description": "Since when the movie is out in cinemas alone, its cinema date\n(RFC3339); `null` otherwise, and in the states `have` and `downloading`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "original_title": {
                 "description": "Original-language title, when it differs.",
                 "type": [
@@ -5482,7 +5500,9 @@
               "tmdb_id",
               "title",
               "genres",
-              "cast"
+              "cast",
+              "only_in_cinemas_since",
+              "next_release"
             ],
             "type": "object"
           }
@@ -9401,13 +9421,10 @@
                 ]
               },
               "tvdb_id": {
-                "description": "TVDB identifier (the request / add key), when cross-referable.",
+                "description": "TVDB identifier (the request / add key).",
                 "format": "int32",
                 "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "integer"
               },
               "year": {
                 "description": "First-air year, when known.",
@@ -9420,12 +9437,13 @@
               }
             },
             "required": [
+              "tvdb_id",
               "title"
             ],
             "type": "object"
           }
         ],
-        "description": "A series browse card: the search / discovery row plus the caller's library\nstate. Carries the TVDB id (the request / add key) when known."
+        "description": "A series browse card: the search / discovery row plus the caller's library\nstate."
       },
       "SeriesDetailView": {
         "description": "Full series-detail view: the series, its seasons with counts, and recent\nhistory.",
@@ -11331,7 +11349,7 @@
         "type": "object"
       },
       "WaitingForReleaseLine": {
-        "description": "A movie whose search waits for its release.",
+        "description": "The release a movie waits for.",
         "properties": {
           "on": {
             "description": "When that release comes out (RFC3339); `null` with `release`.",
@@ -11347,7 +11365,7 @@
               },
               {
                 "$ref": "#/components/schemas/AwaitedReleaseView",
-                "description": "The release that opens the search; `null` while no date is known."
+                "description": "Its next release; `null` while no release date is known."
               }
             ]
           }
@@ -17367,7 +17385,7 @@
     },
     "/api/request/me/requests/{id}": {
       "delete": {
-        "description": "`403` when the request belongs to another user (so a cross-user cancel is\nimpossible and a probe cannot mutate another user's row), `404` when absent,\n`409` naming the current status when the request is not `Pending` (an\napproved / declined / completed request cannot be cancelled this way). The\ndelete itself is guarded on status and owner, so an approval that lands\nafter the ownership check still wins.",
+        "description": "Until something it asks for has arrived: a title only this request added\nleaves the library, of any other title what the approval switched on goes\noff, and the downloads started for it leave their clients after the answer.",
         "operationId": "cancel_my_request",
         "parameters": [
           {
@@ -17383,22 +17401,22 @@
         ],
         "responses": {
           "204": {
-            "description": "Request cancelled"
+            "description": "Request taken back"
           },
           "401": {
             "description": "No active request session"
           },
           "403": {
-            "description": "Not the caller's request, or CSRF check failed"
+            "description": "CSRF check failed"
           },
           "404": {
-            "description": "No such request"
+            "description": "The caller has no such request"
           },
           "409": {
-            "description": "Request is not pending"
+            "description": "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed"
           }
         },
-        "summary": "`DELETE /api/request/me/requests/{id}` — cancel a pending own request.",
+        "summary": "`DELETE /api/request/me/requests/{id}` — take an own request back.",
         "tags": [
           "request-portal"
         ]

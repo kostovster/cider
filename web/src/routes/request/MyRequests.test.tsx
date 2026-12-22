@@ -65,9 +65,9 @@ describe("MyRequests", () => {
 
     expect(await screen.findByText("3 on the way")).toBeInTheDocument();
     expect(rowsOf("On the way")).toEqual([
-      "WildwoodMovie · 2026Downloading, 62%",
-      "Wild Horse NineMovie · 2026Waiting for digital release on 3 Dec",
-      "Street FighterMovie · 2026Waiting for release, no date yet",
+      "WildwoodMovie · 2026Downloading, 62%Cancel",
+      "Wild Horse NineMovie · 2026Waiting for digital release on 3 DecCancel",
+      "Street FighterMovie · 2026Waiting for release, no date yetCancel",
     ]);
     expect(rowsOf("In library")).toEqual([
       "Ali G: Who Iz I?Movie · 2026In library since 2 Nov",
@@ -91,6 +91,7 @@ describe("MyRequests", () => {
           ...makeEpisodesReady(8, 9, "2026-12-25T00:00:00Z"),
           download_progress: null,
         },
+        action: null,
       }),
       makeRequestView({
         ...series,
@@ -119,7 +120,7 @@ describe("MyRequests", () => {
     expect(await screen.findByText("2 on the way")).toBeInTheDocument();
     expect(rowsOf("On the way")).toEqual([
       "The Promised LandSeries · 20248 of 9 episodes readyNext one Fri 25 Dec",
-      "Harry PotterSeries · 2024Starts Fri 25 Dec",
+      "Harry PotterSeries · 2024Starts Fri 25 DecCancel",
     ]);
     expect(rowsOf("In library")).toEqual([
       "12 12 12Series · 20241 of 7 episodes readyNext one Thu 24 Dec",
@@ -195,13 +196,13 @@ describe("MyRequests", () => {
     expect(await screen.findByRole("region", { name: "Earlier" })).toBeInTheDocument();
   });
 
-  it("offers no Undo for a request that was approved at once", async () => {
+  it("offers no Undo for a request whose movie was there already", async () => {
     const user = userEvent.setup();
     serve([GONE_STARGATE]);
     server.use(
       http.post("/api/request/movies", () =>
         HttpResponse.json(
-          { ...GONE_STARGATE, id: 9, status: "approved", progress: null, action: null },
+          { ...GONE_STARGATE, id: 9, status: "completed", progress: null, action: null },
           { status: 201 },
         ),
       ),
@@ -294,35 +295,66 @@ describe("MyRequests", () => {
     expect(meta.textContent).not.toMatch(/Seasons? 0\b/);
   });
 
-  it("lets a request waiting for approval be cancelled", async () => {
+  it("cancels a request that downloads and says so once its row is gone", async () => {
     const user = userEvent.setup();
-    let cancelled: string | null = null;
-    serve([makeRequestView({ id: 7, title: "Dune: Part Two", status: "pending" })]);
+    let listed = [
+      makeRequestView({
+        id: 7,
+        title: "Dune: Part Two",
+        status: "approved",
+        progress: { kind: "downloading", progress: 0.62 },
+        action: "cancel",
+      }),
+    ];
+    serve(() => HttpResponse.json(listed));
     server.use(
-      http.delete("/api/request/me/requests/:id", ({ params }) => {
-        cancelled = String(params.id);
+      http.delete("/api/request/me/requests/7", () => {
+        listed = [];
         return new HttpResponse(null, { status: 204 });
       }),
     );
     renderPage();
 
-    expect(await screen.findByText("Waiting for approval")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading, 62%")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(cancelled).toBe("7"));
+
+    expect(await screen.findByText("Cancelled “Dune: Part Two”")).toBeInTheDocument();
+    expect(screen.getByText(/^Nothing requested yet/)).toBeInTheDocument();
   });
 
-  it("shows a refused cancel under its row, with no toast", async () => {
+  it("shows a refused cancel under its row, read again, with no toast", async () => {
     const user = userEvent.setup();
-    serve([makeRequestView({ id: 7, status: "pending" })]);
+    const sentence = "Part of this has already arrived, so it can't be cancelled.";
+    let arrived = false;
+    serve(() =>
+      HttpResponse.json([
+        makeRequestView({
+          id: 7,
+          kind: "series",
+          status: "approved",
+          progress: {
+            kind: "episodes",
+            ...makeEpisodesReady(arrived ? 1 : 0, 9),
+            download_progress: null,
+          },
+          action: arrived ? null : "cancel",
+        }),
+      ]),
+    );
     server.use(
-      http.delete("/api/request/me/requests/:id", () =>
-        apiError(409, "conflict", "Already approved."),
-      ),
+      http.delete("/api/request/me/requests/7", () => {
+        arrived = true;
+        return apiError(409, "conflict", sentence);
+      }),
     );
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Already approved.");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(sentence);
+    expect(alert.closest("li")).toHaveTextContent("1 of 9 episodes ready");
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
     expect(document.querySelector("[data-sonner-toast]")).toBeNull();
   });
 

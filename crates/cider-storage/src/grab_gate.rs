@@ -2,12 +2,28 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use tokio::sync::Notify;
+
 #[derive(Debug, Default)]
 pub struct GrabClaims {
     held: Mutex<HashSet<(&'static str, i64)>>,
+    freed: Notify,
 }
 
 impl GrabClaims {
+    pub async fn claim_when_free(&self, kind: &'static str, items: &[i64]) -> GrabClaim<'_> {
+        loop {
+            // Listening from before the look, so a claim that ends in between is
+            // not missed.
+            let mut freed = std::pin::pin!(self.freed.notified());
+            freed.as_mut().enable();
+            if let Some(claim) = self.claim(kind, items) {
+                return claim;
+            }
+            freed.await;
+        }
+    }
+
     pub fn claim(&self, kind: &'static str, items: &[i64]) -> Option<GrabClaim<'_>> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         if items.iter().any(|&item| held.contains(&(kind, item))) {
@@ -42,6 +58,8 @@ impl Drop for GrabClaim<'_> {
         for &item in &self.items {
             held.remove(&(self.kind, item));
         }
+        drop(held);
+        self.claims.freed.notify_waiters();
     }
 }
 
@@ -51,9 +69,22 @@ pub struct GrabGate {
     // Only ever compared for equality, so wrapping past `u64::MAX` cannot hide a
     // registration from a snapshot.
     started: AtomicU64,
+    none_left: Notify,
 }
 
 impl GrabGate {
+    pub async fn until_settled(&self) {
+        loop {
+            // Listening from before the look, as a claim's wait does.
+            let mut none_left = std::pin::pin!(self.none_left.notified());
+            none_left.as_mut().enable();
+            if self.settled().is_some() {
+                return;
+            }
+            none_left.await;
+        }
+    }
+
     pub fn register(&self) -> GrabRegistration<'_> {
         // `in_flight` first: a snapshot that reads it as zero is then certain to
         // see `started` move before the push this registration covers.
@@ -85,6 +116,9 @@ impl Drop for GrabRegistration<'_> {
             0 < before,
             "invariant: every registration counted itself in"
         );
+        if before == 1 {
+            self.gate.none_left.notify_waiters();
+        }
     }
 }
 

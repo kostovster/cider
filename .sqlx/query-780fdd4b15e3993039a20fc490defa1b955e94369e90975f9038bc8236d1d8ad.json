@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE requests SET turned_on_new_seasons = 0\n          WHERE turned_on_new_seasons = 1 AND target_kind = ?2\n            AND target_tvdb_id = (SELECT tvdb_id FROM series WHERE id = ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "780fdd4b15e3993039a20fc490defa1b955e94369e90975f9038bc8236d1d8ad"
+}

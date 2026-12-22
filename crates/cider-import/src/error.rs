@@ -286,6 +286,14 @@ pub enum ImportError {
         profile: String,
     },
 
+    /// The grab a download was claimed for ended while its import waited, so
+    /// nothing of it was filed.
+    #[error("grab {id} ended while its import waited")]
+    GrabEnded {
+        /// The grab that ended.
+        id: i64,
+    },
+
     /// A grab named a release that already has an open grab for the same
     /// title, so nothing was pushed.
     #[error(

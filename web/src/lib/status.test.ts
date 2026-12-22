@@ -38,7 +38,9 @@ import {
   KEEPS_ITS_FILE,
   libraryChip,
   movieChip,
+  inCinemasChip,
   nextEpisodeText,
+  nextReleaseText,
   portalChip,
   portalSeasonChip,
   probeChip,
@@ -372,6 +374,33 @@ describe("movieChip", () => {
       { tone: "upcoming", word: "In cinemas" },
       { tone: "missing", word: "Missing" },
       { tone: "downloading", word: "Downloading 45%" },
+    ]);
+  });
+});
+
+describe("a movie's portal page", () => {
+  const nowMs = Date.parse("2026-12-22T12:00:00Z");
+
+  it("says since when the movie is out in cinemas alone, on the upcoming tone", () => {
+    expect(word(inCinemasChip("2026-12-18T00:00:00Z", nowMs))).toEqual({
+      tone: "upcoming",
+      word: "In cinemas since 18 Dec",
+    });
+  });
+
+  it("names the next release and its day, or that none is known", () => {
+    expect([
+      nextReleaseText({ release: "digital", on: "2027-01-19T00:00:00Z" }, nowMs),
+      nextReleaseText({ release: "cinema", on: "2027-06-30T00:00:00Z" }, nowMs),
+      nextReleaseText({ release: "digital_and_physical", on: "2027-02-02T00:00:00Z" }, nowMs),
+      nextReleaseText({ release: null, on: null }, nowMs),
+      nextReleaseText(null, nowMs),
+    ]).toEqual([
+      "Digital release on 19 Jan",
+      "Cinema release on 30 Jun 2027",
+      "Digital and physical release on 2 Feb",
+      "No release date yet",
+      null,
     ]);
   });
 });

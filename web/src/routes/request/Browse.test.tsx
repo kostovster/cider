@@ -88,28 +88,42 @@ describe("Browse", () => {
     expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
   });
 
-  it("puts one state under each title, or its kind when it can be requested", async () => {
+  it("puts each title's kind and year under it, then its state when it has one", async () => {
     trending();
     renderBrowse();
 
     await waitFor(() => expect(cards()).toHaveLength(12));
-    const lineOf = (title: string) => {
+    const linesOf = (title: string) => {
       const card = cards().find((c) => c.textContent?.startsWith(title));
-      const status = card?.querySelector('[data-visual-part="status"]');
-      return (status ?? card?.querySelector("span.truncate + span"))?.textContent;
+      return [
+        card?.querySelector("span.truncate + span")?.textContent,
+        card?.querySelector('[data-visual-part="status"]')?.textContent,
+      ];
     };
     expect(
       ["Wild Horse Nine", "MobLand", "Wildwood", "The Altruists", "The Rookie", "Andor"].map(
-        lineOf,
+        linesOf,
       ),
     ).toEqual([
-      "You requested",
-      "8 of 9 ready",
-      "Downloading 62%",
-      "Requested",
-      "Series",
-      "Downloading 18%",
+      ["Movie · 2026", "You requested"],
+      ["Series · 2025", "8 of 9 ready"],
+      ["Movie · 2026", "Downloading 62%"],
+      ["Series · 2026", "Requested"],
+      ["Series · 2018", undefined],
+      ["Series · 2022", "Downloading 18%"],
     ]);
+  });
+
+  it("names the kind alone of a title with no known year", async () => {
+    server.use(
+      http.get("/api/request/browse/movies", () =>
+        HttpResponse.json([makeMovieCard({ title: "Undated", year: null })]),
+      ),
+      http.get("/api/request/browse/series", () => HttpResponse.json([])),
+    );
+    renderBrowse();
+
+    await waitFor(() => expect(cards()[0]).toHaveTextContent(/^UndatedMovie$/));
   });
 
   it("leaves the percent to the bar on a phone card", async () => {
@@ -175,17 +189,32 @@ describe("Browse", () => {
     expect(await screen.findByText("Series detail")).toBeInTheDocument();
   });
 
-  it("does not open a series without a TVDB id", async () => {
+  it("lists the title searched for before those that only start with its name", async () => {
     server.use(
-      http.get("/api/request/browse/movies", () => HttpResponse.json([])),
+      http.get("/api/request/browse/movies", () =>
+        HttpResponse.json([
+          makeMovieCard({ tmdb_id: 1, title: "Dune: Part Two" }),
+          makeMovieCard({ tmdb_id: 2, title: "Jodorowsky’s Dune" }),
+          makeMovieCard({ tmdb_id: 3, title: "Dune", year: 2021 }),
+        ]),
+      ),
       http.get("/api/request/browse/series", () =>
-        HttpResponse.json([makeSeriesCard({ tvdb_id: null, title: "Unlinked" })]),
+        HttpResponse.json([
+          makeSeriesCard({ tvdb_id: 1, title: "Dune: Prophecy" }),
+          makeSeriesCard({ tvdb_id: 2, title: "Dune", year: 2000 }),
+        ]),
       ),
     );
-    renderBrowse();
+    renderBrowse("/request/browse?q=dune");
 
-    expect(await screen.findByText("Unlinked")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Unlinked/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(cards()).toHaveLength(5));
+    expect(titles()).toEqual([
+      "Dune",
+      "Dune",
+      "Dune: Part Two",
+      "Dune: Prophecy",
+      "Jodorowsky’s Dune",
+    ]);
   });
 
   it("searches both lists for the debounced term and names the results", async () => {
@@ -317,7 +346,7 @@ describe("Browse palette A contrast", () => {
 
     const status = await screen.findByText("You requested");
     expectText("card status", classesOf(status), surfaceOf(status));
-    const kind = within(screen.getByRole("list")).getAllByText("Series")[0];
+    const kind = within(screen.getByRole("list")).getAllByText("Series · 2025")[0];
     expectText("card kind", classesOf(kind), surfaceOf(kind));
   });
 });

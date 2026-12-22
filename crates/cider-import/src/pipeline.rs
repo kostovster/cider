@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use cider_core::{MediaType, Movie, MovieFile, QualityProfile, QualityTier, Resolution};
+use cider_core::{
+    GrabTargetKind, MediaType, Movie, MovieFile, QualityProfile, QualityTier, Resolution,
+};
 use cider_download::DownloadClient;
 use cider_events::{
     Event, EventBus, FilePayload, MediaImportConflict, MediaImported, MediaUpgraded,
@@ -19,7 +21,8 @@ use cider_events::{
 use cider_mediaserver::LibraryNotifier;
 use cider_parser::{ParsedRelease, parse, title_of};
 use cider_storage::{
-    MovieFailure, MovieTitleKey, NewMovieFile, NewMovieImport, RecordedMovieImport, Storage,
+    GrabTarget, MovieFailure, MovieTitleKey, NewMovieFile, NewMovieImport, RecordedMovieImport,
+    Storage,
 };
 
 use crate::AdoptionLock;
@@ -381,6 +384,11 @@ impl<'a> ImportPipeline<'a> {
         // The media servers are asked to rescan once the turn is over.
         let landed = {
             let _turn = self.adoptions.turn().await;
+            let title = GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie.id,
+            };
+            reference::require_awaited(self.storage, title, hint.grab_id).await?;
             self.land(&arriving, profile).await?
         };
         Ok(self.announce(&movie, landed).await)

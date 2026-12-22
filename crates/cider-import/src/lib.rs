@@ -55,8 +55,8 @@ pub use ports::{GrabRequest, MovieSearchPort, SearchResult};
 pub use service::{AddMovie, MovieMetadataService, MoviePatch, MovieService};
 pub use tv::{HeldFileKept, SeriesGrab, TvImportOutcome, TvImportPipeline};
 
-/// The one turn every adoption, album rescan, album merge and import
-/// replacement takes.
+/// The one turn every adoption, album rescan, album merge, import replacement
+/// and take-back of a request takes.
 #[derive(Debug, Clone, Default)]
 pub struct AdoptionLock(Arc<Mutex<()>>);
 

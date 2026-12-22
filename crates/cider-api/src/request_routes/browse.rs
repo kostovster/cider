@@ -17,9 +17,11 @@ use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
+use cider_common::rfc3339;
 use cider_core::{
-    GrabTargetKind, MovieCandidate, MovieDetail, RequestTarget, SPECIALS_SEASON_NUMBER,
-    SeriesCandidate, SeriesDetail, SeriesFull, SeriesStatus, TmdbId, TvdbId,
+    GrabTargetKind, MovieCandidate, MovieDetail, ReleaseDates, RequestTarget,
+    SPECIALS_SEASON_NUMBER, SeriesCandidate, SeriesDetail, SeriesFull, SeriesStatus, TmdbId,
+    TvdbId,
 };
 use cider_requests::{Eligibility, Standing};
 use jiff::Timestamp;
@@ -27,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::ops::PORTAL_DISABLED;
-use super::progress::EpisodesReadyView;
+use super::progress::{EpisodesReadyView, WaitingForReleaseLine};
 use crate::library_state;
 use crate::ws::EventHub;
 
@@ -59,12 +61,11 @@ impl From<BrowseError> for CiderError {
     }
 }
 
-/// A series search or discovery candidate paired with the TVDB id it resolves
-/// to (the request key), `None` when it has no TVDB cross-reference.
+/// A series search or discovery candidate with its TVDB id, the request key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSeries {
     pub candidate: SeriesCandidate,
-    pub tvdb_id: Option<TvdbId>,
+    pub tvdb_id: TvdbId,
 }
 
 /// The metadata-discovery operations the browse routes drive.
@@ -92,8 +93,7 @@ pub trait BrowseProvider: Send + Sync {
     /// [`BrowseError::Upstream`] on a provider failure.
     async fn get_movie(&self, tmdb_id: TmdbId) -> Result<MovieDetail, BrowseError>;
 
-    /// Search series matching `query`, each paired with its TVDB id when the
-    /// impl could cross-reference it.
+    /// Search series matching `query`; one with no TVDB id is left out.
     ///
     /// # Errors
     /// Returns [`BrowseError`] on a provider failure.
@@ -265,17 +265,25 @@ pub struct MovieBrowseDetailView {
     pub cast: Vec<String>,
     /// Region content rating (e.g. `R`), when known.
     pub certification: Option<String>,
+    /// Since when the movie is out in cinemas alone, its cinema date
+    /// (RFC3339); `null` otherwise, and in the states `have` and `downloading`.
+    #[schema(required = true)]
+    pub only_in_cinemas_since: Option<String>,
+    /// The movie's next release still ahead; `null` when all its known releases
+    /// are out, and in the states `have` and `downloading`.
+    #[schema(required = true)]
+    pub next_release: Option<WaitingForReleaseLine>,
     /// Library-state flags for the caller.
     #[serde(flatten)]
     pub flags: LibraryFlags,
 }
 
 /// A series browse card: the search / discovery row plus the caller's library
-/// state. Carries the TVDB id (the request / add key) when known.
+/// state.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SeriesCardView {
-    /// TVDB identifier (the request / add key), when cross-referable.
-    pub tvdb_id: Option<u32>,
+    /// TVDB identifier (the request / add key).
+    pub tvdb_id: u32,
     /// TMDB identifier, when known.
     pub tmdb_id: Option<u32>,
     /// Display title.
@@ -449,25 +457,12 @@ pub async fn browse_series(
     let downloading = library_state::downloading_now(&storage, &hub).await?;
     let mut cards = Vec::with_capacity(candidates.len());
     for ResolvedSeries { candidate, tvdb_id } in candidates {
-        // A series card's library state keys on its TVDB id; a candidate with no
-        // TVDB cross-reference cannot be matched against the library or a
-        // request, so it reads missing-but-unrequestable (no key to request on).
-        let flags = match tvdb_id {
-            Some(tvdb_id) => LibraryFlags::of(
-                &read_eligibility(&storage, series_target(tvdb_id), &downloading).await?,
-                session.user_id,
-            ),
-            None => LibraryFlags {
-                state: MediaState::Missing,
-                monitored: false,
-                requested_by_me: false,
-                requestable: false,
-                download_progress: None,
-                episodes: None,
-            },
-        };
+        let flags = LibraryFlags::of(
+            &read_eligibility(&storage, series_target(tvdb_id), &downloading).await?,
+            session.user_id,
+        );
         cards.push(SeriesCardView {
-            tvdb_id: tvdb_id.map(TvdbId::get),
+            tvdb_id: tvdb_id.get(),
             tmdb_id: candidate.tmdb_id.map(TmdbId::get),
             title: candidate.title,
             year: candidate.year,
@@ -508,7 +503,12 @@ pub async fn browse_movie_detail(
         &read_eligibility(&storage, RequestTarget::Movie { tmdb_id }, &downloading).await?,
         session.user_id,
     );
-    Ok(Json(movie_detail_view(tmdb_id, detail, flags)))
+    Ok(Json(movie_detail_view(
+        tmdb_id,
+        detail,
+        flags,
+        Timestamp::now(),
+    )))
 }
 
 /// `GET /api/request/browse/series/{tvdb_id}` — full series detail with its
@@ -588,12 +588,32 @@ fn season_states(
         .collect()
 }
 
+fn next_release(dates: ReleaseDates, now: Timestamp) -> Option<WaitingForReleaseLine> {
+    if dates.days().next().is_none() {
+        return Some(WaitingForReleaseLine {
+            release: None,
+            on: None,
+        });
+    }
+    dates.next_after(now).map(|next| WaitingForReleaseLine {
+        release: Some(next.release.into()),
+        on: Some(rfc3339::print(next.at)),
+    })
+}
+
 fn movie_detail_view(
     tmdb_id: TmdbId,
     detail: MovieDetail,
     flags: LibraryFlags,
+    now: Timestamp,
 ) -> MovieBrowseDetailView {
+    let awaited = (!matches!(flags.state, MediaState::Have | MediaState::Downloading))
+        .then(|| detail.release_dates());
     MovieBrowseDetailView {
+        only_in_cinemas_since: awaited
+            .and_then(|dates| dates.only_in_cinemas_since(now))
+            .map(rfc3339::print),
+        next_release: awaited.and_then(|dates| next_release(dates, now)),
         tmdb_id: tmdb_id.get(),
         title: detail.title,
         original_title: detail.original_title,
@@ -709,8 +729,8 @@ mod test {
     use cider_common::error::CiderError;
     use cider_common::rfc3339;
     use cider_core::{
-        GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier,
-        RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
+        GrabStatus, GrabTargetKind, MediaType, MovieDetail, ProfileLanguage, QualityProfile,
+        QualityTier, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
     };
     use cider_search::{QueueItemView, QueueStateView};
     use cider_storage::test_util::{TestStorage, at, seed_title, storage};
@@ -723,6 +743,7 @@ mod test {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
+    use crate::acquisition_routes::view::AwaitedReleaseView;
     use crate::client_queues::ClientQueue;
     use crate::request_routes::test_harness::{
         PORTAL_SENTENCE, SESSION_COOKIE, cookie, router_with_portal, seed_library_movie,
@@ -733,8 +754,8 @@ mod test {
     use crate::ws::EventHub;
 
     use super::{
-        EpisodesReadyView, LibraryFlags, MediaState, SeasonRequestState, read_eligibility,
-        season_states, series_target,
+        EpisodesReadyView, LibraryFlags, MediaState, SeasonRequestState, movie_detail_view,
+        read_eligibility, season_states, series_target,
     };
 
     const USER: i64 = 1;
@@ -1628,6 +1649,81 @@ mod test {
         assert!(body.contains("\"runtime_minutes\":139"), "{body}");
         assert!(body.contains("\"trailer_key\":\"dQw4w9WgXcQ\""), "{body}");
         assert!(body.contains("\"state\":\"missing\""), "{body}");
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn browse_movie_detail_says_since_when_a_movie_is_only_in_cinemas_and_what_comes_next() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let time = |text: &str| text.parse::<Timestamp>().expect("a fixed time");
+        let now = time("2026-12-22T12:00:00Z");
+        let day = |text: &str| Some(time(text));
+        let released = |cinema, digital| MovieDetail {
+            title: "Dune: Part Three".to_owned(),
+            original_title: None,
+            year: Some(2026),
+            runtime_minutes: None,
+            imdb_id: None,
+            overview: None,
+            genres: Vec::new(),
+            in_cinemas_at: cinema,
+            digital_release_at: digital,
+            physical_release_at: None,
+            poster_url: None,
+            backdrop_url: None,
+            language: None,
+            trailer_key: None,
+            cast: Vec::new(),
+            certification: None,
+        };
+        let read = async |tmdb: u32, detail: MovieDetail| {
+            let tmdb = TmdbId::try_from(tmdb).expect("tmdb id");
+            let flags = movie_flags(&storage, USER, tmdb, &no_downloads())
+                .await
+                .expect("flags");
+            let view = movie_detail_view(tmdb, detail, flags, now);
+            (
+                view.only_in_cinemas_since,
+                view.next_release.map(|next| (next.release, next.on)),
+            )
+        };
+        seed_movie(&storage, TmdbId::try_from(551_u32).expect("tmdb id"), true).await;
+        let cinema = day("2026-12-18T00:00:00Z");
+        let digital = day("2027-01-19T00:00:00Z");
+
+        let answers = [
+            read(550, released(cinema, digital)).await,
+            read(550, released(day("2027-06-30T00:00:00Z"), None)).await,
+            read(550, released(cinema, None)).await,
+            read(550, released(None, None)).await,
+            read(551, released(cinema, digital)).await,
+        ];
+
+        let served = |text: &str| Some(rfc3339::print(time(text)));
+        let since = served("2026-12-18T00:00:00Z");
+        assert_eq!(
+            [
+                (
+                    since.clone(),
+                    Some((
+                        Some(AwaitedReleaseView::Digital),
+                        served("2027-01-19T00:00:00Z"),
+                    )),
+                ),
+                (
+                    None,
+                    Some((
+                        Some(AwaitedReleaseView::Cinema),
+                        served("2027-06-30T00:00:00Z"),
+                    )),
+                ),
+                (since, None),
+                (None, Some((None, None))),
+                (None, None),
+            ],
+            answers,
+            "a held movie says neither, and a movie with no date at all says that none is known",
+        );
         storage.close().await;
     }
 

@@ -26,7 +26,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use cider_core::{
-    Episode, EpisodeFile, EpisodeIndex, MediaType, QualityProfile, QualityTier, Series,
+    Episode, EpisodeFile, EpisodeIndex, GrabTargetKind, MediaType, QualityProfile, QualityTier,
+    Series,
 };
 use cider_download::DownloadClient;
 use cider_events::{
@@ -35,7 +36,8 @@ use cider_events::{
 use cider_mediaserver::LibraryNotifier;
 use cider_parser::{EpisodeName, EpisodeNumbers, parse};
 use cider_storage::{
-    EpisodeFailure, EpisodeUnlink, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, Storage,
+    EpisodeFailure, EpisodeUnlink, GrabTarget, NewEpisodeFile, NewEpisodeImport,
+    RecordedEpisodeImport, Storage,
 };
 
 use crate::AdoptionLock;
@@ -433,6 +435,12 @@ impl<'a> TvImportPipeline<'a> {
         // The media servers are asked to rescan once the turn is over.
         let landed = {
             let _turn = self.adoptions.turn().await;
+            let title = GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: series.id,
+            };
+            let grab_id = grab.map(|grab| grab.grab_id);
+            reference::require_awaited(self.storage, title, grab_id).await?;
             self.land(&arriving, profile).await?
         };
         Ok(self.announce(&arriving, landed).await)
