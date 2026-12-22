@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 
-import type { ArtistDetailView } from "@/lib/api";
+import type { AlbumCandidateView } from "@/lib/api";
 import {
   ALBUMS_ONLY,
   DUNE,
@@ -642,26 +642,23 @@ describe("a title added elsewhere meanwhile", () => {
     ).toBeInTheDocument();
   });
 
-  it.each<[string, ArtistDetailView["albums"], string]>([
-    [
-      "the album",
-      [makeAlbum({ id: 88, artist_id: 12, mb_id: OK_COMPUTER.mb_id })],
-      "/admin/albums/88",
-    ],
-    ["the artist, when the album is stored under another id", [], "/admin/artists/12"],
-  ])("opens %s of the artist who has it, and names him", async (_case, albums, path) => {
-    stubLists();
+  function stubLookupsThen(later: Partial<AlbumCandidateView>) {
     let lookups = 0;
     server.use(
       http.get("/api/artists/lookup", () => HttpResponse.json([])),
       http.get("/api/albums/lookup", () => {
         lookups += 1;
-        return HttpResponse.json([lookups === 1 ? OK_COMPUTER : { ...OK_COMPUTER, artist_id: 12 }]);
+        return HttpResponse.json([lookups === 1 ? OK_COMPUTER : { ...OK_COMPUTER, ...later }]);
       }),
+    );
+  }
+
+  it("opens the album of the artist who has it, and names him", async () => {
+    stubLists();
+    stubLookupsThen({ artist_id: 12, library: { id: 88, held: false } });
+    server.use(
       http.get("/api/artists/12", () =>
-        HttpResponse.json(
-          makeArtistDetail({ artist: makeArtist({ id: 12, name: "Thom Yorke" }), albums }),
-        ),
+        HttpResponse.json(makeArtistDetail({ artist: makeArtist({ id: 12, name: "Thom Yorke" }) })),
       ),
     );
     stubPost("/api/artists", refuse);
@@ -670,12 +667,31 @@ describe("a title added elsewhere meanwhile", () => {
 
     await user.click(await row(/OK Computer/));
 
-    await waitFor(() => expect(at()).toHaveTextContent(path));
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/albums/88"));
     expect(
       await screen.findByText(
         "“OK Computer” is already in the library under Thom Yorke, so it opens instead.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("gets an album of an artist the library has since", async () => {
+    stubLists();
+    stubLookupsThen({ artist_id: 9 });
+    stubPost("/api/artists", refuse);
+    const sent = stubPost(
+      "/api/artists/9/albums",
+      added(makeAlbum({ id: 31, artist_id: 9, title: "OK Computer" })),
+    );
+    const user = userEvent.setup();
+    openSearch("artist", "ok computer");
+
+    await user.click(await row(/OK Computer/));
+
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/albums/31"));
+    expect(sent).toEqual([{ release_group_mb_id: OK_COMPUTER.mb_id }]);
+    expect(await screen.findByText("Added “OK Computer”, searching now")).toBeInTheDocument();
+    expect(screen.queryByText(/already in the library/)).toBeNull();
   });
 
   it("says so in words when it cannot tell where", async () => {
@@ -688,7 +704,7 @@ describe("a title added elsewhere meanwhile", () => {
     await user.click(await row(/OK Computer/));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /^Another artist in the library has this album, so nothing was added\.$/,
+      /^The library already has this album or its artist, so nothing was added\.$/,
     );
   });
 });

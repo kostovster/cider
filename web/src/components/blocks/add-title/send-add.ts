@@ -131,33 +131,42 @@ export async function sendAdd(
 
 /** A title the library already had, and where in words. */
 export interface Held {
+  readonly kind: "held";
   readonly place: LibraryPlace;
   readonly where: string;
 }
 
-async function albumInLibrary(album: AlbumCandidateView): Promise<Held | null> {
-  const found = await api.lookupAlbums(`${album.artist_name ?? ""} ${album.title}`.trim());
-  const artistId = found.find(({ mb_id }) => mb_id === album.mb_id)?.artist_id ?? null;
-  if (artistId === null) {
+/** An album the library lacks, of an artist it now has. */
+export interface HeldArtist {
+  readonly kind: "held_artist";
+  readonly artistId: number;
+  readonly releaseGroup: string;
+}
+
+async function albumMeanwhile(album: AlbumCandidateView): Promise<Held | HeldArtist | null> {
+  const answer = await api.lookupAlbums(`${album.artist_name ?? ""} ${album.title}`.trim());
+  const found = answer.find(({ mb_id }) => mb_id === album.mb_id);
+  const artistId = found?.artist_id ?? null;
+  if (found === undefined || artistId === null) {
     return null;
   }
-  const { artist, albums } = await api.getArtist(artistId);
-  const own = albums.find(({ mb_id }) => mb_id === album.mb_id);
+  if (found.library === null) {
+    return { kind: "held_artist", artistId, releaseGroup: album.mb_id };
+  }
+  const { artist } = await api.getArtist(artistId);
   return {
+    kind: "held",
     // The artist who has it may be another than the pick names, so his id is not the pick's.
-    place:
-      own === undefined
-        ? { kind: "artist", id: artistId, artistId: null }
-        : { kind: "album", id: own.id, artistId: null },
+    place: { kind: "album", id: found.library.id, artistId: null },
     where: `in the library under ${artist.name}`,
   };
 }
 
-/** Where the library has the title an add was refused for, or `null` when it cannot tell. */
-export async function inLibraryMeanwhile(pick: AddPick): Promise<Held | null> {
+/** What the library came to have of the pick an add was refused for, or `null` when it cannot tell. */
+export async function inLibraryMeanwhile(pick: AddPick): Promise<Held | HeldArtist | null> {
   const album = albumOf(pick);
   if (album !== null) {
-    return albumInLibrary(album);
+    return albumMeanwhile(album);
   }
   const hits = await api.searchLibrary(pickTitle(pick));
   const own = hits
@@ -173,5 +182,9 @@ export async function inLibraryMeanwhile(pick: AddPick): Promise<Held | null> {
     return null;
   }
   const artistId = own.kind === "artist" ? own.id : null;
-  return { place: { kind: own.kind, id: own.id, artistId }, where: "in the library" };
+  return {
+    kind: "held",
+    place: { kind: own.kind, id: own.id, artistId },
+    where: "in the library",
+  };
 }
