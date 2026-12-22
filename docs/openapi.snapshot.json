@@ -586,7 +586,7 @@
         "description": "Body for `POST /api/series` — add a series by its TMDB id.",
         "properties": {
           "monitored": {
-            "description": "Whether the series starts monitored. Top-level monitored is DERIVED from\nthe children (a series is monitored iff any season or episode is), so this\nmaps onto the season-monitor policy: `false` means monitor no season (the\nseries reads unmonitored); `true` applies `season_monitor`.",
+            "description": "Whether the series starts monitored: `false` monitors no season, now or\nlater (the series reads unmonitored); `true` applies `season_monitor`.",
             "type": "boolean"
           },
           "quality_profile_id": {
@@ -10676,7 +10676,7 @@
         "description": "Body for `PATCH /api/series/{id}` — partial update of monitoring and\neditable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
         "properties": {
           "monitored": {
-            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. Top-level monitored is DERIVED from the seasons, so this\nis a BULK fan-out: it sets EVERY season and episode of the series, and the\nseasons it gains later, to the given value in one transaction (the field\nname is kept for compatibility; its meaning is the fan-out).",
+            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. It sets every season and episode of the series, and\nwhether the seasons it gains later are monitored, to the given value.",
             "type": [
               "boolean",
               "null"
@@ -11197,6 +11197,9 @@
           },
           "409": {
             "description": "Request is not pending"
+          },
+          "422": {
+            "description": "The metadata provider does not list a season asked for; the request stays pending"
           },
           "502": {
             "description": "Library or metadata provider failure"
@@ -16870,7 +16873,7 @@
             "description": "The series, or a season asked for, is not open to request (held, downloading or already requested)"
           },
           "422": {
-            "description": "No such series"
+            "description": "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"
           },
           "502": {
             "description": "Metadata provider failure, or a library add failure on auto-approve"

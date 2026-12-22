@@ -3187,10 +3187,8 @@ export interface components {
         /** @description Body for `POST /api/series` — add a series by its TMDB id. */
         AddSeriesRequest: {
             /**
-             * @description Whether the series starts monitored. Top-level monitored is DERIVED from
-             *     the children (a series is monitored iff any season or episode is), so this
-             *     maps onto the season-monitor policy: `false` means monitor no season (the
-             *     series reads unmonitored); `true` applies `season_monitor`.
+             * @description Whether the series starts monitored: `false` monitors no season, now or
+             *     later (the series reads unmonitored); `true` applies `season_monitor`.
              */
             monitored: boolean;
             /**
@@ -8166,10 +8164,8 @@ export interface components {
         UpdateSeriesRequest: {
             /**
              * @description Set the series monitored (`true`) or unmonitored (`false`), or absent to
-             *     leave unchanged. Top-level monitored is DERIVED from the seasons, so this
-             *     is a BULK fan-out: it sets EVERY season and episode of the series, and the
-             *     seasons it gains later, to the given value in one transaction (the field
-             *     name is kept for compatibility; its meaning is the fan-out).
+             *     leave unchanged. It sets every season and episode of the series, and
+             *     whether the seasons it gains later are monitored, to the given value.
              */
             monitored?: boolean | null;
             /**
@@ -8495,6 +8491,13 @@ export interface operations {
             };
             /** @description Request is not pending */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The metadata provider does not list a season asked for; the request stays pending */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13281,7 +13284,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such series */
+            /** @description No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending */
             422: {
                 headers: {
                     [name: string]: unknown;

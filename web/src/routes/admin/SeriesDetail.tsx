@@ -342,8 +342,6 @@ function seasonEpisodes(episodes: readonly EpisodeView[], seasonId: number): Epi
     .sort((a, b) => a.number - b.number);
 }
 
-// The season of a linked episode, else the one airing next, else the newest cider wants an
-// episode of, else the newest with a file, else the newest.
 function openSeasonId({
   series,
   newestFirst,

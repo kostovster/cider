@@ -229,6 +229,7 @@ pub async fn list_requests(
         (status = 200, description = "The approved request", body = AdminRequestView),
         (status = 404, description = "No such request"),
         (status = 409, description = "Request is not pending"),
+        (status = 422, description = "The metadata provider does not list a season asked for; the request stays pending"),
         (status = 502, description = "Library or metadata provider failure"),
         (status = 503, description = "Target library disabled or missing its root folder or quality profile")
     ),

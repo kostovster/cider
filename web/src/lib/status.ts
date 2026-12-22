@@ -261,8 +261,8 @@ export function isDeleted(episode: EpisodeStatus): boolean {
 }
 
 /**
- * The chip of an episode's file: for an unmonitored episode with no file Deleted once it held
- * one, else Not monitored; for any other its served state.
+ * The chip of an episode's file: for an unmonitored episode with no file Deleted once it aired
+ * and held one, else Not monitored; for any other its served state.
  */
 export function episodeChip(episode: EpisodeStatus): ChipStatus {
   if (episode.has_file || episode.monitored) {

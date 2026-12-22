@@ -161,10 +161,8 @@ pub(crate) struct ToCome {
 }
 
 impl SeriesView {
-    /// Project a [`Series`] onto the wire view with explicit series-wide episode
-    /// counts, what is to come of it and its computed [`LibraryStateView`]. The
-    /// counts are supplied by the caller rather than read from the `Series`,
-    /// which carries no file link.
+    /// The view of `series` with its episode counts, what is to come of it and its
+    /// state.
     pub(crate) fn with_counts(
         series: Series,
         counts: SeriesCounts,
@@ -370,11 +368,8 @@ impl From<EpisodeRemoval> for EpisodeRemovalView {
 }
 
 impl EpisodeView {
-    /// Project an [`Episode`] onto the wire view with an explicit `has_file`
-    /// flag, per-episode `size_bytes` and its computed [`LibraryStateView`]. All
-    /// three are supplied by the caller rather than read from the `Episode`
-    /// (which carries no file link) so the source of the signals is always
-    /// visible at the call site.
+    /// The view of `episode` with whether it holds a file, their size and its
+    /// state.
     pub(crate) fn new(
         episode: Episode,
         has_file: bool,
@@ -852,7 +847,10 @@ mod test {
             },
         );
         assert_eq!(LibraryStateView::Available, view.state);
-        assert!(view.copy.best_quality_reached);
+        assert!(
+            view.copy.best_quality_reached,
+            "the view keeps what became of the copy",
+        );
         assert_eq!(7, view.number);
         assert_eq!(Some("1970-01-01T00:33:20+00:00".to_owned()), view.aired_at);
         assert!(

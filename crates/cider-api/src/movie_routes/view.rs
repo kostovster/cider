@@ -387,7 +387,10 @@ mod test {
         // The `from_movie` (write) path carries no file aggregates and no note.
         assert_eq!(None, view.size_bytes);
         assert_eq!(None, view.quality);
-        assert!(!view.best_quality_reached);
+        assert!(
+            !view.best_quality_reached,
+            "a write answers without reading it"
+        );
         assert_eq!(None, view.last_outcome);
     }
 
