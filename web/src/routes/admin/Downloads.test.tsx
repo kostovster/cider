@@ -15,6 +15,7 @@ import {
   makeHistoryMockup,
   makeHomeMockup,
   makeIdentity,
+  makeQueueItem,
   makeSetupStatus,
 } from "@/test/fixtures";
 
@@ -135,6 +136,22 @@ describe("Downloads", () => {
     expect(rowOf(list, "In the Møde")).toHaveTextContent("slskd · No progress in 5 days");
   });
 
+  it("counts the waiting downloads apart and lists the moving ones first", async () => {
+    serveDownloads({
+      queue: [
+        makeQueueItem({ id: "w", title: "Clayface", movie_id: 5, state: { kind: "queued" } }),
+        ...makeDownloadsQueueMockup(),
+      ],
+    });
+    renderDownloads();
+
+    expect(await screen.findByText("2 downloading · 1 queued · 3 stuck")).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Downloads" });
+    const [first, , third] = within(list).getAllByRole("listitem");
+    expect(first).toHaveTextContent(/^Sun Ra · Lanquidity/);
+    expect(third).toHaveTextContent(/^Clayface/);
+  });
+
   it("removes a stuck grab from its download client once confirmed", async () => {
     stubDesktop();
     const user = userEvent.setup();
@@ -253,7 +270,7 @@ describe("Downloads", () => {
     });
     renderDownloads();
 
-    expect(await screen.findByText("Nothing is downloading")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Nothing downloading")).toHaveLength(2));
     expect(await section("Downloading")).toHaveTextContent("Nothing downloading");
     expect(
       await within(await section("History")).findByText("Nothing imported or failed yet"),

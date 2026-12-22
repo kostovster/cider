@@ -3,9 +3,10 @@ import { Link } from "react-router";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ChevronRight, CircleAlert } from "lucide-react";
 
-import { errorMessage, type HomeView, type QueueItemView } from "@/lib/api";
+import { errorMessage, type HomeView } from "@/lib/api";
 import { libraryLines, needsYou, type AttentionItem, type LibraryLine } from "@/lib/attention";
 import { formatBytes, formatCount, formatCountOf } from "@/lib/format";
+import { NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgress";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { AttentionList } from "@/components/blocks/attention-list";
@@ -105,12 +106,6 @@ function NeedsYouRow({ items }: { items: readonly AttentionItem[] }) {
   );
 }
 
-const IN_FLIGHT = [
-  ["downloading", "downloading"],
-  ["queued", "queued"],
-  ["paused", "paused"],
-] as const satisfies readonly (readonly [QueueItemView["state"]["kind"], string])[];
-
 function DownloadingRow({ layout }: { layout: Layout }) {
   const { items } = useQueueContext();
   if (items === null) {
@@ -120,11 +115,7 @@ function DownloadingRow({ layout }: { layout: Layout }) {
       </div>
     );
   }
-  const parts = IN_FLIGHT.map(([kind, word]) => ({
-    count: items.filter((item) => item.state.kind === kind).length,
-    word,
-  })).filter(({ count }) => count > 0);
-  const [lead, ...rest] = parts.map(({ count, word }) => `${formatCount(count)} ${word}`);
+  const [lead, ...rest] = queueParts(items);
   return (
     <Link
       to="/admin/downloads#downloading"
@@ -135,7 +126,7 @@ function DownloadingRow({ layout }: { layout: Layout }) {
       )}
     >
       <span className="text-body">
-        <span className="font-medium">{lead ?? "Nothing downloading"}</span>
+        <span className="font-medium">{lead ?? NOTHING_DOWNLOADING}</span>
         {rest.length > 0 ? (
           <span className="text-muted-foreground">{` · ${rest.join(" · ")}`}</span>
         ) : null}
