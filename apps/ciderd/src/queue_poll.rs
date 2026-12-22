@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use cider_api::EventHub;
-use cider_search::{AdapterCache, ClientRead, SearchService, SearchServiceError};
-use cider_storage::{Storage, UnreadRun};
+use cider_api::{ClientQueue, EventHub};
+use cider_search::{AdapterCache, QueueItemView, SearchService, SearchServiceError};
+use cider_storage::{DownloadClientRecord, Storage, StorageError, UnreadRun};
 use jiff::{SignedDuration, Timestamp};
+use tokio::task::{AbortHandle, Id as TaskId, JoinError, JoinSet};
 
 use crate::music::DownloadKey;
 
@@ -18,161 +19,247 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 // A client that restarts, or answers slowly once, is back well within it.
 const NOT_ANSWERING_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
-/// Poll the enabled download clients' queues every two seconds, forever,
+/// Read each enabled download client's queue every two seconds, forever,
 /// whether or not a `/ws` client listens: stamp the progress of each moving
-/// download, publish the snapshot, and store which clients do not answer. A
-/// client whose queue cannot be read is left out of the snapshot; with no
-/// enabled client nothing is published.
+/// download, publish the client's downloads, and store whether it answers. The
+/// clients are read side by side, so one that takes long holds up only its own
+/// next read.
 pub async fn run(storage: Storage, adapter_cache: AdapterCache, events: EventHub) {
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut seen = Seen::default();
+    let mut poll = Poll::new(storage, adapter_cache, events);
     loop {
-        ticker.tick().await;
-        poll_once(
-            &storage,
-            &adapter_cache,
-            &events,
-            &mut seen,
-            Timestamp::now(),
-        )
-        .await;
+        tokio::select! {
+            _instant = ticker.tick() => poll.ask(Timestamp::now()).await,
+            Some(ended) = poll.reads.join_next_with_id() => {
+                poll.settle(ended, Timestamp::now()).await;
+            }
+        }
     }
 }
 
-// What one tick hands the next.
-#[derive(Debug, Default)]
-struct Seen {
-    // Per-(client, handle) downloaded-bytes, so a tick can tell an actual byte
-    // increase (record progress) from a flat poll (do not). Keyed by the client
-    // too: two clients of the same kind can report the same info-hash for two
-    // separate downloads, so a shared handle key would conflate their byte
-    // counts and misjudge progress.
+type Queue = Result<Vec<QueueItemView>, SearchServiceError>;
+
+struct Poll {
+    storage: Storage,
+    clients: AdapterCache,
+    events: EventHub,
+    watched: HashMap<i64, Watched>,
+    reads: JoinSet<Queue>,
+}
+
+// What the poll knows of one enabled client.
+struct Watched {
+    record: DownloadClientRecord,
+    reading: Option<Reading>,
+    // When its unbroken run of failed reads began.
+    silent_since: Option<Timestamp>,
+    // The bytes each of its downloads held at the last answer, which tell a
+    // byte increase from a flat read.
     downloaded: HashMap<DownloadKey, u64>,
-    unread: UnreadRuns,
 }
 
-// When each client's unbroken run of failed queue reads started.
-#[derive(Debug, Default)]
-struct UnreadRuns(HashMap<i64, Timestamp>);
+// A read under way, given up when dropped.
+struct Reading {
+    task: AbortHandle,
+    started: Timestamp,
+    newest_grab: i64,
+}
 
-impl UnreadRuns {
-    // Only the clients `reads` could not read stay on the clock, so one that
-    // answers, is switched off or is deleted leaves it.
-    fn after(&self, reads: &[ClientRead], now: Timestamp) -> Self {
-        Self(
-            reads
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Poll {
+    fn new(storage: Storage, clients: AdapterCache, events: EventHub) -> Self {
+        Self {
+            storage,
+            clients,
+            events,
+            watched: HashMap::new(),
+            reads: JoinSet::new(),
+        }
+    }
+
+    // Starts a read of every enabled client but those whose last one is still
+    // under way. A client edited since starts over, one switched off is dropped.
+    async fn ask(&mut self, now: Timestamp) {
+        let (enabled, newest_grab) = match self.due().await {
+            Ok(due) => due,
+            Err(err) => {
+                tracing::warn!(error = %err, "queue poll failed; retrying next tick");
+                return;
+            }
+        };
+        self.watched.retain(|id, watched| {
+            enabled
                 .iter()
-                .filter(|read| read.outcome.is_err())
-                .map(|read| (read.id, self.0.get(&read.id).copied().unwrap_or(now)))
-                .collect(),
-        )
+                .any(|record| record.id == *id && configured_alike(record, &watched.record))
+        });
+        self.events
+            .keep_clients(&enabled.iter().map(|record| record.id).collect());
+        for record in enabled {
+            let watched = self.watched.entry(record.id).or_insert_with(|| Watched {
+                record: record.clone(),
+                reading: None,
+                silent_since: None,
+                downloaded: HashMap::new(),
+            });
+            if watched.reading.is_none() {
+                let (storage, clients) = (self.storage.clone(), self.clients.clone());
+                watched.record = record.clone();
+                watched.reading = Some(Reading {
+                    task: self.reads.spawn(async move {
+                        SearchService::new(&storage, clients)
+                            .client_queue(&record)
+                            .await
+                    }),
+                    started: now,
+                    newest_grab,
+                });
+            }
+        }
     }
 
-    fn overdue(&self, read: &ClientRead, now: Timestamp) -> Option<Timestamp> {
-        self.0
-            .get(&read.id)
-            .copied()
-            .filter(|since| NOT_ANSWERING_AFTER <= now.duration_since(*since))
+    async fn due(&self) -> Result<(Vec<DownloadClientRecord>, i64), StorageError> {
+        Ok((
+            self.storage.download_clients().enabled().await?,
+            self.storage.grab_history().newest_id().await?,
+        ))
+    }
+
+    async fn settle(&mut self, ended: Result<(TaskId, Queue), JoinError>, now: Timestamp) {
+        let (task, queue) = match ended {
+            Ok((task, queue)) => (task, Some(queue)),
+            Err(err) => {
+                if err.is_panic() {
+                    tracing::error!(error = %err, "reading a download client's queue panicked");
+                }
+                (err.id(), None)
+            }
+        };
+        let Some(watched) = self.watched.values_mut().find(|watched| {
+            watched
+                .reading
+                .as_ref()
+                .is_some_and(|reading| reading.task.id() == task)
+        }) else {
+            return;
+        };
+        let (Some(reading), Some(queue)) = (watched.reading.take(), queue) else {
+            return;
+        };
+        let client = &watched.record;
+        match queue {
+            Ok(items) => {
+                watched.silent_since = None;
+                record_progress(
+                    &self.storage,
+                    &items,
+                    &mut watched.downloaded,
+                    now.as_second(),
+                )
+                .await;
+                self.events.publish_client_queue(
+                    client.id,
+                    ClientQueue::Answered {
+                        items,
+                        newest_grab: reading.newest_grab,
+                    },
+                );
+                note_answered(&self.storage, client, now).await;
+            }
+            // The client answered; what its downloads are for did not read.
+            Err(SearchServiceError::Storage(err)) => {
+                tracing::warn!(error = %err, "queue poll failed; retrying next tick");
+            }
+            Err(failure) => {
+                let since = *watched.silent_since.get_or_insert(reading.started);
+                self.events
+                    .publish_client_queue(client.id, ClientQueue::Unread);
+                note_silent(&self.storage, client, &failure, since, now).await;
+            }
+        }
     }
 }
 
-async fn poll_once(
-    storage: &Storage,
-    adapter_cache: &AdapterCache,
-    events: &EventHub,
-    seen: &mut Seen,
-    now: Timestamp,
-) {
-    let mark = storage.grab_mark();
-    match SearchService::new(storage, adapter_cache.clone())
-        .queue_by_client()
+// Whether both rows make the same client, whatever is stored of its health.
+fn configured_alike(a: &DownloadClientRecord, b: &DownloadClientRecord) -> bool {
+    let configuration = |record: &DownloadClientRecord| DownloadClientRecord {
+        last_health_check_at: None,
+        health: None,
+        last_error: None,
+        unread_since: None,
+        ..record.clone()
+    };
+    configuration(a) == configuration(b)
+}
+
+// Writes only what the answer changes, which for a healthy client is nothing.
+// A failed write is retried by the next read, which finds the same row.
+async fn note_answered(storage: &Storage, client: &DownloadClientRecord, now: Timestamp) {
+    if client.unread_since.is_none() && client.health.is_some() {
+        return;
+    }
+    match storage
+        .download_clients()
+        .note_answered(client.id, now.as_second())
         .await
     {
-        Ok(queues) => {
-            seen.unread = seen.unread.after(queues.reads(), now);
-            for read in queues.reads() {
-                note_read(storage, read, seen.unread.overdue(read, now), now).await;
-            }
-            match queues.snapshot() {
-                Ok(snapshot) => {
-                    record_progress(
-                        storage,
-                        snapshot.items(),
-                        &mut seen.downloaded,
-                        now.as_second(),
-                    )
-                    .await;
-                    events.publish_queue(snapshot, mark);
-                }
-                Err(refusal) => {
-                    tracing::debug!(error = %refusal, "queue poll publishes nothing");
-                }
+        Ok(written) => {
+            if written && client.unread_since.is_some() {
+                tracing::info!(download_client = %client.name, "a download client answers again");
             }
         }
-        Err(SearchServiceError::NoDownloadClient) => {
-            seen.unread = UnreadRuns::default();
-            tracing::trace!("queue poll: no enabled download client; skipping broadcast");
-        }
-        Err(err) => {
-            tracing::warn!(error = %err, "queue poll failed; retrying next tick");
-        }
+        Err(err) => warn_not_stored(client, &err),
     }
 }
 
-// Stores what this read changes about the client, which for a healthy one and
-// for an outage already stored is nothing. A failed write is retried by the
-// next tick, which finds the same row.
-async fn note_read(
+// Writes an outage once, when it has lasted a minute.
+async fn note_silent(
     storage: &Storage,
-    read: &ClientRead,
-    overdue: Option<Timestamp>,
+    client: &DownloadClientRecord,
+    failure: &SearchServiceError,
+    since: Timestamp,
     now: Timestamp,
 ) {
-    let clients = storage.download_clients();
-    let noted = match (read.failure(), overdue) {
-        (None, _) if read.unread_since.is_some() || read.health.is_none() => clients
-            .note_answered(read.id, now.as_second())
-            .await
-            .map(|written| {
-                if written && read.unread_since.is_some() {
-                    tracing::info!(download_client = %read.name, "a download client answers again");
-                }
-            }),
-        (Some(reason), Some(since)) if read.unread_since.is_none() => {
-            let run = UnreadRun {
-                since: since.as_second(),
-                checked_at: now.as_second(),
-                reason,
-            };
-            clients.note_unread(read.id, &run).await.map(|written| {
-                if written {
-                    tracing::warn!(
-                        download_client = %read.name,
-                        %since,
-                        error = %run.reason,
-                        "a download client does not answer; its downloads wait until it does"
-                    );
-                }
-            })
-        }
-        (Some(reason), _) => {
-            tracing::debug!(
-                download_client = %read.name,
-                error = %reason,
-                "a download client's queue could not be read"
-            );
-            Ok(())
-        }
-        (None, _) => Ok(()),
-    };
-    if let Err(err) = noted {
-        tracing::warn!(
-            download_client = %read.name,
-            error = %err,
-            "could not store whether a download client answers; retrying next tick"
+    if client.unread_since.is_some() || now.duration_since(since) < NOT_ANSWERING_AFTER {
+        tracing::debug!(
+            download_client = %client.name,
+            error = %failure,
+            "a download client's queue could not be read"
         );
+        return;
     }
+    let run = UnreadRun {
+        since: since.as_second(),
+        checked_at: now.as_second(),
+        reason: failure.client_failure(client),
+    };
+    match storage
+        .download_clients()
+        .note_unread(client.id, &run)
+        .await
+    {
+        Ok(true) => tracing::warn!(
+            download_client = %client.name,
+            %since,
+            error = %run.reason,
+            "a download client does not answer; its downloads wait until it does"
+        ),
+        Ok(false) => {}
+        Err(err) => warn_not_stored(client, &err),
+    }
+}
+
+fn warn_not_stored(client: &DownloadClientRecord, err: &StorageError) {
+    tracing::warn!(
+        download_client = %client.name,
+        error = %err,
+        "could not store whether a download client answers; retrying at its next read"
+    );
 }
 
 // A first observation is only the baseline: the bytes a download held when the
@@ -185,7 +272,7 @@ fn made_progress(prev: Option<u64>, downloaded_bytes: u64) -> bool {
 // A per-item DB failure is logged and skipped — one bad stamp must not wedge the poll loop or block the broadcast.
 async fn record_progress(
     storage: &Storage,
-    items: &[cider_search::QueueItemView],
+    items: &[QueueItemView],
     last: &mut HashMap<DownloadKey, u64>,
     now: i64,
 ) {
@@ -223,7 +310,31 @@ mod test {
 
     use crate::music::DownloadKey;
 
-    use super::{Seen, made_progress, poll_once, record_progress};
+    use super::{Poll, made_progress, record_progress};
+
+    // One tick whose every read ends at once.
+    async fn tick(poll: &mut Poll, now: Timestamp) {
+        poll.ask(now).await;
+        settle_all(poll, now).await;
+    }
+
+    async fn settle_all(poll: &mut Poll, now: Timestamp) {
+        while let Some(ended) = poll.reads.join_next_with_id().await {
+            poll.settle(ended, now).await;
+        }
+    }
+
+    fn poll_of(storage: &Storage) -> Poll {
+        polling(storage, &EgressPolicy::new(true))
+    }
+
+    fn polling(storage: &Storage, policy: &EgressPolicy) -> Poll {
+        Poll::new(
+            storage.clone(),
+            AdapterCache::with_policy(policy.clone()),
+            EventHub::new(),
+        )
+    }
 
     fn item(id: &str, downloaded_bytes: u64) -> QueueItemView {
         QueueItemView {
@@ -393,36 +504,27 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_grab_that_starts_while_the_poll_reads_the_client_makes_its_snapshot_stale() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        let server = wiremock::MockServer::start().await;
-        let grabbing = storage.clone();
-        let grab_during = Arc::new(AtomicBool::new(true));
-        let grabs = Arc::clone(&grab_during);
-        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
-            .respond_with(move |_request: &wiremock::Request| {
-                if grabs.load(Ordering::SeqCst) {
-                    drop(grabbing.grab_registration());
-                }
-                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
-            })
-            .mount(&server)
-            .await;
-        store_qbittorrent(&storage, &server.uri()).await;
-        let events = EventHub::new();
-        let cache = AdapterCache::with_policy(EgressPolicy::new(true));
-        let mut seen = Seen::default();
+    async fn a_grab_recorded_while_its_client_is_read_is_awaited_until_the_next_answer() {
+        let mut polled = Polled::new(true, true).await;
+        polled.poll.ask(second(1_000)).await;
+        open_grab_on(&polled.storage, polled.client, "just-grabbed").await;
+        settle_all(&mut polled.poll, second(1_000)).await;
+        let grab = polled
+            .storage
+            .grab_history()
+            .open_downloads()
+            .await
+            .expect("the open downloads")
+            .remove(0);
 
-        poll_once(&storage, &cache, &events, &mut seen, second(1_000)).await;
-        let during = events.latest_queue_fresh(&storage).is_some();
-        grab_during.store(false, Ordering::SeqCst);
-        poll_once(&storage, &cache, &events, &mut seen, second(1_002)).await;
-        let next = events.latest_queue_fresh(&storage).is_some();
+        let first = polled.poll.events.client_queues().awaits(&grab);
+        polled.tick(1_002).await;
+        let next = polled.poll.events.client_queues().awaits(&grab);
 
         assert_eq!(
-            (false, true),
-            (during, next),
-            "the poll's read may have missed the download; the next poll's holds it",
+            (true, false),
+            (first, next),
+            "the first read may have missed the download; the next one would hold it",
         );
     }
 
@@ -455,6 +557,18 @@ mod test {
         server
     }
 
+    // Takes each connection and never answers.
+    async fn qbittorrent_hanging() -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_delay(std::time::Duration::from_hours(1)),
+            )
+            .mount(&server)
+            .await;
+        server
+    }
+
     #[tokio::test]
     async fn a_dead_client_leaves_the_others_progress_stamped() {
         const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -463,36 +577,17 @@ mod test {
         let live = qbittorrent_downloading(HASH).await;
         store_qbittorrent(&storage, &dead.uri()).await;
         let live_id = store_qbittorrent(&storage, &live.uri()).await;
-        let grab = storage
-            .grab_history()
-            .insert(&cider_storage::NewGrab {
-                release_id: "rid".to_owned(),
-                title: "Moving".to_owned(),
-                indexer: None,
-                download_client: live_id,
-                external_id: Some(HASH.to_owned()),
-                target: None,
-                media_target: None,
-                by: GrabbedBy::Cider,
-                status: GrabStatus::Grabbed,
-                grabbed_at: 10,
-            })
-            .await
-            .expect("the grab is recorded");
-        let cache = cider_search::AdapterCache::with_policy(
-            cider_common::settings_validation::EgressPolicy::new(true),
-        );
-        let events = cider_api::EventHub::new();
-        let mut seen = Seen::default();
+        let grab = open_grab_on(&storage, live_id, HASH).await;
+        let mut poll = poll_of(&storage);
 
         for _tick in 0..2 {
-            poll_once(&storage, &cache, &events, &mut seen, Timestamp::UNIX_EPOCH).await;
+            tick(&mut poll, Timestamp::UNIX_EPOCH).await;
         }
 
         assert!(
             storage
                 .grab_history()
-                .by_id(grab.id)
+                .by_id(grab)
                 .await
                 .expect("by_id")
                 .expect("the grab")
@@ -503,53 +598,116 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_queue_item_read_stays_strict_after_the_poll_ran() {
-        use axum::extract::{Path, State};
+    async fn a_client_that_never_answers_holds_up_no_other() {
         const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
         let TestStorage { storage, dir: _dir } = storage().await;
-        let dead = qbittorrent_down().await;
+        let hanging = qbittorrent_hanging().await;
+        store_qbittorrent(&storage, &hanging.uri()).await;
         let live = qbittorrent_downloading(HASH).await;
-        store_qbittorrent(&storage, &dead.uri()).await;
+        let live_id = store_qbittorrent(&storage, &live.uri()).await;
+        let grab = open_grab_on(&storage, live_id, HASH).await;
+        let events = EventHub::new();
+        let mut frames = events.subscribe();
+        let poll = tokio::spawn(super::run(
+            storage.clone(),
+            AdapterCache::with_policy(EgressPolicy::new(true)),
+            events,
+        ));
+
+        let moved = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut sizes = std::collections::BTreeSet::new();
+            while sizes.len() < 3 {
+                if let Ok(cider_api::ServerEvent::QueueUpdate(items)) = frames.recv().await {
+                    sizes.extend(items.iter().map(|item| item.downloaded_bytes));
+                }
+            }
+            sizes
+        })
+        .await;
+        poll.abort();
+
+        assert_eq!(
+            (Ok(std::collections::BTreeSet::from([100, 200, 300])), true),
+            (
+                moved,
+                storage
+                    .grab_history()
+                    .by_id(grab)
+                    .await
+                    .expect("the grab reads")
+                    .is_some_and(|grab| grab.last_progress_at.is_some()),
+            ),
+            "the answering client's download moves on `/ws` and is stamped while the other hangs",
+        );
+    }
+
+    async fn open_grab_on(storage: &Storage, client: i64, handle: &str) -> i64 {
+        storage
+            .grab_history()
+            .insert(&cider_storage::NewGrab {
+                release_id: "rid".to_owned(),
+                title: "Moving".to_owned(),
+                indexer: None,
+                download_client: client,
+                external_id: Some(handle.to_owned()),
+                target: None,
+                media_target: None,
+                by: GrabbedBy::Cider,
+                status: GrabStatus::Grabbed,
+                grabbed_at: 10,
+            })
+            .await
+            .expect("the grab is recorded")
+            .id
+    }
+
+    #[tokio::test]
+    async fn an_edited_client_is_read_anew_while_its_old_address_hangs() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let hanging = qbittorrent_hanging().await;
+        let live = qbittorrent_downloading(HASH).await;
+        let client = store_qbittorrent(&storage, &hanging.uri()).await;
+        let mut poll = poll_of(&storage);
+        poll.ask(second(1_000)).await;
+        let update = cider_storage::DownloadClientUpdate {
+            url: Some(live.uri()),
+            ..cider_storage::DownloadClientUpdate::default()
+        };
+        storage
+            .download_clients()
+            .update(client, &update, 1_001)
+            .await
+            .expect("the address is corrected");
+
+        tick(&mut poll, second(1_002)).await;
+
+        assert_eq!(
+            Some(vec![HASH.to_owned()]),
+            poll.events
+                .client_queues()
+                .items()
+                .map(|items| items.into_iter().map(|item| item.id).collect()),
+            "the read of the old address is given up, not waited out",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_s_last_answer_stands_while_its_next_read_is_under_way() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let live = qbittorrent_downloading(HASH).await;
         store_qbittorrent(&storage, &live.uri()).await;
-        let cache = cider_search::AdapterCache::with_policy(
-            cider_common::settings_validation::EgressPolicy::new(true),
-        );
-        let events = cider_api::EventHub::new();
+        let mut poll = poll_of(&storage);
+        tick(&mut poll, second(1_000)).await;
 
-        let before = cider_api::search_routes::get_queue_item(
-            State(storage.clone()),
-            State(cache.clone()),
-            State(events.clone()),
-            Path(HASH.to_owned()),
-        )
-        .await;
-        poll_once(
-            &storage,
-            &cache,
-            &events,
-            &mut Seen::default(),
-            Timestamp::UNIX_EPOCH,
-        )
-        .await;
-        let after = cider_api::search_routes::get_queue_item(
-            State(storage.clone()),
-            State(cache.clone()),
-            State(events.clone()),
-            Path(HASH.to_owned()),
-        )
-        .await;
+        poll.ask(second(1_002)).await;
 
-        assert!(
-            before.is_err(),
-            "the live read is strict: {:?}",
-            before.map(|json| json.0.id)
+        assert_eq!(
+            Some(1),
+            poll.events.client_queues().items().map(|items| items.len()),
+            "a client slower than the poll never loses its downloads between two answers",
         );
-        assert!(
-            after.is_err(),
-            "a queue-item read stays strict after the poll published a partial snapshot: {:?}",
-            after.map(|json| json.0.id),
-        );
-        storage.close().await;
     }
 
     // One qBittorrent that answers while `answers` is on and refuses its login
@@ -559,8 +717,7 @@ mod test {
         client: i64,
         answers: Arc<AtomicBool>,
         policy: EgressPolicy,
-        cache: AdapterCache,
-        seen: Seen,
+        poll: Poll,
         _dir: tempfile::TempDir,
         _server: wiremock::MockServer,
     }
@@ -584,26 +741,25 @@ mod test {
             let client = store_qbittorrent(&storage, &server.uri()).await;
             let policy = EgressPolicy::new(allow_private);
             Self {
+                poll: polling(&storage, &policy),
                 storage,
                 client,
                 answers,
-                cache: AdapterCache::with_policy(policy.clone()),
                 policy,
-                seen: Seen::default(),
                 _dir: dir,
                 _server: server,
             }
         }
 
         async fn tick(&mut self, at: i64) -> DownloadClientRecord {
-            poll_once(
-                &self.storage,
-                &self.cache,
-                &EventHub::new(),
-                &mut self.seen,
-                second(at),
-            )
-            .await;
+            tick(&mut self.poll, second(at)).await;
+            self.stored().await
+        }
+
+        // One read that starts at `from` and ends at `to`.
+        async fn read(&mut self, from: i64, to: i64) -> DownloadClientRecord {
+            self.poll.ask(second(from)).await;
+            settle_all(&mut self.poll, second(to)).await;
             self.stored().await
         }
 
@@ -622,8 +778,22 @@ mod test {
 
         // What a restart of cider forgets.
         fn restart(&mut self) {
-            self.seen = Seen::default();
+            self.poll = polling(&self.storage, &self.policy);
         }
+    }
+
+    #[tokio::test]
+    async fn only_a_read_that_fails_after_a_minute_calls_a_slow_client_silent() {
+        let mut polled = Polled::new(true, true).await;
+
+        let slow = polled.read(1_000, 1_090).await;
+        polled.answer(false);
+        let failed = polled.read(1_092, 1_182).await;
+
+        assert_eq!(
+            [HEALTHY, (Some(Health::Unhealthy), Some(1_092))],
+            [&slow, &failed].map(verdict),
+        );
     }
 
     fn second(at: i64) -> Timestamp {

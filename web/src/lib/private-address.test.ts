@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { localNetworkConnections } from "@/lib/private-address";
+import { hostOf, localNetworkConnections } from "@/lib/private-address";
+
+describe("hostOf", () => {
+  it.each([
+    ["http://192.168.1.20:8080", { host: "192.168.1.20", isMachine: false }],
+    ["http://qbittorrent:8080/", { host: "qbittorrent", isMachine: false }],
+    ["http://localhost:8080", { host: "localhost", isMachine: true }],
+    ["http://127.0.0.1:8080", { host: "127.0.0.1", isMachine: true }],
+    ["http://[::1]:8080", { host: "[::1]", isMachine: true }],
+  ])("names the host of %s, and whether it is this machine", (url, expected) => {
+    expect(hostOf(url)).toEqual(expected);
+  });
+});
 
 function reachOf(url: string | null): string | null {
   const [connection] = localNetworkConnections({

@@ -26,6 +26,7 @@ cider-parser = { path = "../cider-parser" }
 cider-storage = { path = "../cider-storage", features = ["crypto"] }
 async-trait = { workspace = true }
 bytes = { workspace = true }
+futures-util = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

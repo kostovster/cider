@@ -2,10 +2,11 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse, ws } from "msw";
 import { expect } from "vitest";
 
-import type { CalendarItemView, HomeView, QueueItemView } from "@/lib/api";
+import type { CalendarItemView, HomeView, QueueItemView, SetupStatusView } from "@/lib/api";
 import { App } from "@/App";
 import { dayWindow } from "@/lib/calendarDates";
 import {
+  makeArrivedMockup,
   makeCalendarTokenView,
   makeHomeMockup,
   makeIdentity,
@@ -27,13 +28,15 @@ function answer(value: Answer): Response {
   return typeof value === "function" ? value() : HttpResponse.json(value);
 }
 
-// Serves every read Home makes, signed in: its conditions (the Home mockup's), the calendar windows around homeToday (the Upcoming mockup's), one feed link and the first queue frame.
+// Serves every read Home makes, signed in: its conditions and what arrived (the Home mockup's), the calendar windows around homeToday (the Upcoming mockup's), one feed link and the first queue frame.
 export function serveHome({
-  home = makeHomeMockup(),
+  home = { ...makeHomeMockup(), arrived: makeArrivedMockup(homeToday) },
   queue = [],
   calendar = makeUpcomingMockup(homeToday),
+  setup = {},
 }: {
   home?: HomeView | (() => Response);
+  setup?: Partial<SetupStatusView>;
   queue?: QueueItemView[];
   calendar?: { past: Answer; next: Answer; after: Answer };
 } = {}) {
@@ -48,7 +51,7 @@ export function serveHome({
     http.get("/api/me", () => HttpResponse.json(makeIdentity({ username: "owner" }))),
     http.get("/api/admin/requests", () => HttpResponse.json([])),
     http.get("/api/setup/status", () =>
-      HttpResponse.json(makeSetupStatus({ completed_at: 1_700_000_000 })),
+      HttpResponse.json(makeSetupStatus({ completed_at: 1_700_000_000, ...setup })),
     ),
     http.get("/api/home", () => (typeof home === "function" ? home() : HttpResponse.json(home))),
     http.get("/api/calendar/tokens", () =>

@@ -380,7 +380,6 @@ impl BrowseQuery {
 )]
 pub async fn browse_movies(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<cider_search::AdapterCache>,
     State(hub): State<EventHub>,
     State(provider): State<Option<Arc<dyn BrowseProvider>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
@@ -393,7 +392,7 @@ pub async fn browse_movies(
         None => provider.trending_movies().await,
     }?;
 
-    let downloading = library_state::downloading_now(&storage, &clients, &hub).await?;
+    let downloading = library_state::downloading_now(&storage, &hub).await?;
     let mut cards = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let flags = LibraryFlags::of(
@@ -435,7 +434,6 @@ pub async fn browse_movies(
 )]
 pub async fn browse_series(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<cider_search::AdapterCache>,
     State(hub): State<EventHub>,
     State(provider): State<Option<Arc<dyn BrowseProvider>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
@@ -448,7 +446,7 @@ pub async fn browse_series(
         None => provider.trending_series().await,
     }?;
 
-    let downloading = library_state::downloading_now(&storage, &clients, &hub).await?;
+    let downloading = library_state::downloading_now(&storage, &hub).await?;
     let mut cards = Vec::with_capacity(candidates.len());
     for ResolvedSeries { candidate, tvdb_id } in candidates {
         // A series card's library state keys on its TVDB id; a candidate with no
@@ -497,7 +495,6 @@ pub async fn browse_series(
 )]
 pub async fn browse_movie_detail(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<cider_search::AdapterCache>,
     State(hub): State<EventHub>,
     State(provider): State<Option<Arc<dyn BrowseProvider>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
@@ -506,7 +503,7 @@ pub async fn browse_movie_detail(
     let provider = require_browse(provider.as_ref())?;
     let tmdb_id = TmdbId::try_from(tmdb_id).map_err(|e| CiderError::BadRequest(e.to_string()))?;
     let detail = provider.get_movie(tmdb_id).await?;
-    let downloading = library_state::downloading_now(&storage, &clients, &hub).await?;
+    let downloading = library_state::downloading_now(&storage, &hub).await?;
     let flags = LibraryFlags::of(
         &read_eligibility(&storage, RequestTarget::Movie { tmdb_id }, &downloading).await?,
         session.user_id,
@@ -531,7 +528,6 @@ pub async fn browse_movie_detail(
 )]
 pub async fn browse_series_detail(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<cider_search::AdapterCache>,
     State(hub): State<EventHub>,
     State(provider): State<Option<Arc<dyn BrowseProvider>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
@@ -540,7 +536,7 @@ pub async fn browse_series_detail(
     let provider = require_browse(provider.as_ref())?;
     let tvdb_id = TvdbId::try_from(tvdb_id).map_err(|e| CiderError::BadRequest(e.to_string()))?;
     let full = provider.get_series(tvdb_id).await?;
-    let downloading = library_state::downloading_now(&storage, &clients, &hub).await?;
+    let downloading = library_state::downloading_now(&storage, &hub).await?;
     let eligibility = read_eligibility(&storage, series_target(tvdb_id), &downloading).await?;
     let season_states = season_states(&eligibility, &season_episode_counts(&full));
     Ok(Json(series_detail_view(
@@ -716,7 +712,7 @@ mod test {
         GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier,
         RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
     };
-    use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_search::{QueueItemView, QueueStateView};
     use cider_storage::test_util::{TestStorage, at, seed_title, storage};
     use cider_storage::{
         GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewMovie, NewQualityProfile, NewRequest,
@@ -727,6 +723,7 @@ mod test {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
+    use crate::client_queues::ClientQueue;
     use crate::request_routes::test_harness::{
         PORTAL_SENTENCE, SESSION_COOKIE, cookie, router_with_portal, seed_library_movie,
         seed_session, seed_user, seed_user_session,
@@ -1651,9 +1648,9 @@ mod test {
             .mark_imported_by_client_handle(1, "h", 3)
             .await
             .expect("close the grab");
-        hub.publish_queue(
-            QueueSnapshot::Complete(vec![queue_item("h", QueueStateView::Relocating, movie_id)]),
-            storage.grab_mark(),
+        hub.publish_client_queue(
+            1,
+            ClientQueue::answering(vec![queue_item("h", QueueStateView::Relocating, movie_id)]),
         );
 
         let (status, text) = browse_get(&app, &session, "/api/request/browse/movies/550").await;

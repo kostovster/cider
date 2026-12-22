@@ -426,7 +426,7 @@ pub async fn delete_indexer(
     tag = "indexers",
     params(("id" = i64, Path, description = "Indexer id")),
     responses(
-        (status = 200, description = "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled", body = ProbeResult),
+        (status = 200, description = "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled", body = ProbeResult),
         (status = 404, description = "No such indexer")
     ),
     security(("api_key" = []))
@@ -696,17 +696,13 @@ mod test {
                 .expect("a failed search");
         }
         let failing = || async {
-            home_routes::home(
-                State(storage.clone()),
-                State(AdapterCache::default()),
-                State(EventHub::new()),
-            )
-            .await
-            .expect("home")
-            .0
-            .attention
-            .source_sitting_out
-            .len()
+            home_routes::home(State(storage.clone()), State(EventHub::new()))
+                .await
+                .expect("home")
+                .0
+                .attention
+                .source_sitting_out
+                .len()
         };
         let before = failing().await;
 
@@ -831,11 +827,11 @@ mod test {
         let from_stored = probe(&storage, deny_private(), existing(id, changes)).await;
 
         assert!(
-            matches!(from_new, Err(CiderError::BadRequest(_))),
+            matches!(from_new, Err(CiderError::LocalNetworkRefused(_))),
             "new: {from_new:?}"
         );
         assert!(
-            matches!(from_stored, Err(CiderError::BadRequest(_))),
+            matches!(from_stored, Err(CiderError::LocalNetworkRefused(_))),
             "existing: {from_stored:?}"
         );
         assert_eq!(0, received(&private).await, "nothing was dialled");
@@ -1847,14 +1843,10 @@ mod test {
             .await
             .expect("the indexers list")
             .0;
-        let home = home_routes::home(
-            State(storage.clone()),
-            State(AdapterCache::default()),
-            State(EventHub::new()),
-        )
-        .await
-        .expect("home")
-        .0;
+        let home = home_routes::home(State(storage.clone()), State(EventHub::new()))
+            .await
+            .expect("home")
+            .0;
         Surfaces {
             sit_outs: views.into_iter().map(|view| view.sit_out).collect(),
             failing_sources: home.settings_health.failing_sources,

@@ -63,7 +63,7 @@ It is one program with one web address and one database, in a 60 MB Docker image
 
 ### Simple to run, careful by default
 
-- Set up in the browser in six guided steps, with no configuration file.
+- Set up in the browser in five guided steps, with no configuration file.
 - Made for the phone as much as for the desktop, light and dark.
 - Always behind a login. Keys and passwords are stored encrypted and never shown again. Every server address is checked when cider connects to it, and your home network is out of reach until you allow it.
 - For programmers: an API with a [machine-readable description](docs/openapi.snapshot.json), and [CloudEvents](https://cloudevents.io) webhooks, which are set up through the API.
@@ -98,7 +98,7 @@ Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do o
 - **cider does not keep seeding.** Once everything it fetched a torrent for is in your library, it removes the torrent and its files from qBittorrent. If your tracker has ratio rules, cider is not for that tracker.
 - **The library scan deletes duplicates for good.** Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other, with no trash folder. Make a backup or a snapshot before you add your folders.
 - It downloads and plays nothing itself: you need at least one of the download programs above, and Plex, Jellyfin or another player to enjoy the result.
-- It does not look for better copies of what you already have.
+- **It replaces movies and episodes with better copies.** While "Allow upgrades" is on in a quality profile, cider searches once a day for a better copy of each movie and episode below the quality you set there, and deletes the file it replaces. Switch it off to keep your files as they are. For music there is no such search.
 - Music can be FLAC, ALAC, WAV, MP3, AAC, Ogg Vorbis or Opus. Album and track information comes from [MusicBrainz](https://musicbrainz.org). The first scan of a large library takes its time, since MusicBrainz answers one question a second.
 - Household requests are for movies and TV shows, not for music.
 
@@ -134,9 +134,9 @@ docker compose logs cider 2>&1 | grep bootstrap_token
 
 Open `http://<your server>:8080`, create your account with the token from the log, and follow the guided setup. Four things to get right:
 
-1. If your download program or media server runs at home, switch on **Settings › Network › Allow local-network addresses** first. cider blocks them until you do. For a program on the same server, enter the server's network address, not `localhost`.
-2. Under **Settings › Media servers › Metadata**, enter your TMDB key for movies and TV, and a contact email under MusicBrainz for music. Each library stays off until its entry is there.
-3. Keep the finished downloads and the library under **one** mount, as above, and on one disk. Then most imports are instant and take no extra space. When cider asks for a folder, type the path as cider sees it, for example `/media/music`.
+1. If your download program or media server runs at home, cider asks once to allow your home network. For a program on the same server, enter the server's network address, not `localhost`.
+2. Add your TMDB key for movies and TV and a contact email for music in the first step. Each library stays off until its entry is there.
+3. Keep the finished downloads and the library under **one** mount, as above, and on one disk. Then most imports are instant and take no extra space. cider checks each folder when you add it.
 4. If your download program sees its downloads under another path than cider, enter both under **Path mappings** in its settings.
 
 [`docker-compose.example.yml`](docker-compose.example.yml) explains every line, including what to set behind a reverse proxy. Without that setting, the login cookie is not marked https-only, and a few wrong passwords from one person can briefly lock everyone out.

@@ -566,16 +566,18 @@ export function RootFolderPage() {
 export function AddRootFolderDialog({
   open,
   onOpenChange,
-  onAdded,
   guardId = "library.root-folders",
+  media,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onAdded?: () => void;
   guardId?: GuardId;
+  /** What the folder holds, when the caller has chosen it: the dialog then names it and does not ask. */
+  media?: LibraryMediaView | undefined;
 }) {
   const rootFoldersChanged = useRootFoldersChanged();
-  const [mediaType, setMediaType] = useState(DEFAULT_MEDIA_TYPE);
+  const [picked, setPicked] = useState(DEFAULT_MEDIA_TYPE);
+  const mediaType = media ?? picked;
   const [path, setPath] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseAt, setBrowseAt] = useState<string>();
@@ -585,13 +587,13 @@ export function AddRootFolderDialog({
   const pathIsRelative = trimmedPath.length > 0 && !trimmedPath.startsWith("/");
 
   const close = () => {
-    setMediaType(DEFAULT_MEDIA_TYPE);
+    setPicked(DEFAULT_MEDIA_TYPE);
     setPath("");
     create.reset();
     onOpenChange(false);
   };
   const guard = useGuardedClose({
-    isDirty: path !== "" || mediaType !== DEFAULT_MEDIA_TYPE,
+    isDirty: path !== "" || picked !== DEFAULT_MEDIA_TYPE,
     onClose: close,
     guardId,
     guardLabel: "Add root folder",
@@ -602,7 +604,6 @@ export function AddRootFolderDialog({
     onSuccess: () => {
       toast.success("Root folder added");
       void rootFoldersChanged();
-      onAdded?.();
       close();
     },
   });
@@ -632,45 +633,51 @@ export function AddRootFolderDialog({
       >
         <DialogContent {...(create.isPending ? {} : guard.contentProps)}>
           <DialogHeader>
-            <DialogTitle>Add root folder</DialogTitle>
+            <DialogTitle>
+              {media === undefined ? "Add root folder" : `${MEDIA[media].label} folder`}
+            </DialogTitle>
             <DialogDescription className="sr-only">
-              Choose what the folder holds and where it is on the server.
+              {media === undefined
+                ? "Choose what the folder holds and where it is on the server."
+                : "Choose where the folder is on the server."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="root-media-type">Media type</Label>
-              <Select
-                value={mediaType}
-                onValueChange={(value) => {
-                  const media = libraryMediaOf(value);
-                  if (media !== null) {
-                    setMediaType(media);
-                  }
-                }}
-              >
-                <SelectTrigger id="root-media-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LIBRARY_MEDIA.map((media) => (
-                    <SelectItem key={media} value={media}>
-                      {MEDIA[media].label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {media === undefined ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="root-media-type">Media type</Label>
+                <Select
+                  value={picked}
+                  onValueChange={(value) => {
+                    const next = libraryMediaOf(value);
+                    if (next !== null) {
+                      setPicked(next);
+                    }
+                  }}
+                >
+                  <SelectTrigger id="root-media-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LIBRARY_MEDIA.map((library) => (
+                      <SelectItem key={library} value={library}>
+                        {MEDIA[library].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="root-path">Path</Label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   id="root-path"
                   value={path}
                   onChange={(e) => handlePath(e.target.value)}
                   placeholder={EXAMPLE_PATHS[mediaType]}
-                  className="font-mono"
+                  className="flex-1 basis-32 font-mono"
                 />
                 {folders.length > 0 ? (
                   <Button

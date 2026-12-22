@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/activity/days` — what arrived or failed, one row per title and day. */
+        get: operations["listActivityDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/requests": {
         parameters: {
             query?: never;
@@ -955,7 +972,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/downloads`: the stuck grabs and the last 30 days' grab totals. */
+        /** `GET /api/downloads`: the stuck grabs and how many titles got nothing. */
         get: operations["getDownloads"];
         put?: never;
         post?: never;
@@ -1917,7 +1934,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/queue` — the enabled download clients' current queue. */
+        /** `GET /api/queue` — the enabled download clients' queues, as last read. */
         get: operations["list_queue"];
         put?: never;
         post?: never;
@@ -1934,7 +1951,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/queue/{id}` — one queue item by its client-side handle id. */
+        /**
+         * `GET /api/queue/{id}` — one queue item by its client-side handle id, read
+         *     from every enabled client.
+         */
         get: operations["get_queue_item"];
         put?: never;
         post?: never;
@@ -3597,6 +3617,58 @@ export interface components {
              */
             sweep_id?: string | null;
         };
+        /** @description Which of a series' episodes arrived. */
+        ArrivedEpisodesView: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "one";
+            /** Format: int32 */
+            number: number;
+            /** Format: int32 */
+            season_number: number;
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "several";
+        };
+        /** @description A movie that arrived. */
+        ArrivedMovieView: {
+            /**
+             * Format: int64
+             * @description When it last arrived, Unix seconds.
+             */
+            arrived_at: number;
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /** @description A series with an episode that arrived. */
+        ArrivedSeriesView: {
+            episodes: components["schemas"]["ArrivedEpisodesView"];
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /**
+         * @description The movies, episodes and albums that arrived in the last 7 days, each once.
+         *     A file the library scan adopted, a better copy of a held title and a file
+         *     deleted since are no arrivals.
+         */
+        ArrivedView: {
+            /**
+             * Format: int32
+             * @description How many albums got a track.
+             */
+            albums: number;
+            /** @description Newest arrival first. */
+            movies: components["schemas"]["ArrivedMovieView"][];
+            /** @description The series with an episode that arrived, newest arrival first. */
+            series: components["schemas"]["ArrivedSeriesView"][];
+        };
         /** @description Read view of an artist metadata search candidate (MusicBrainz). */
         ArtistCandidateView: {
             /** @description ISO 3166-1 alpha-2 country code, when known. */
@@ -3747,7 +3819,6 @@ export interface components {
              *     not read their queue for a minute, or a Test got no answer.
              */
             clients_not_answering: components["schemas"]["SilentClientView"][];
-            grabs_failed: null | components["schemas"]["GrabsFailedView"];
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
              * @description Root folders imports copy into from at least one download client, but
@@ -3764,11 +3835,17 @@ export interface components {
             root_folders_unusable: components["schemas"]["UnusableRootFolderView"][];
             scan_waiting: null | components["schemas"]["ScanWaitingView"];
             /**
+             * @description What the installation lacks and cannot work without, but a setting
+             *     `scan_waiting` already names.
+             */
+            setup_gaps: components["schemas"]["SetupGapView"][];
+            /**
              * @description Enabled indexers whose run of failures began six hours ago or more, while
              *     it holds, by indexer id; a source a rate limit slows down or a bot
              *     challenge parks is never listed.
              */
             source_sitting_out: components["schemas"]["SittingOutSourceView"][];
+            titles_got_nothing: null | components["schemas"]["TitlesGotNothingView"];
         };
         /**
          * @description Write-only discriminated auth input on the indexer create / update path.
@@ -4411,6 +4488,11 @@ export interface components {
             /** @description The non-secret lookup prefix. */
             prefix: string;
         };
+        /**
+         * @description How a day ended for a title.
+         * @enum {string}
+         */
+        DayOutcomeView: "imported" | "upgraded" | "looking" | "got_nothing" | "arrived_later";
         /** @description Body of `POST /api/admin/requests/{id}/decline`. */
         DeclineRequestBody: {
             /**
@@ -4538,10 +4620,14 @@ export interface components {
         };
         /** @description The Downloads screen's server half. */
         DownloadsView: {
-            /** @description Grabs made for a library title that ended in the last 30 days. */
-            last_30_days: components["schemas"]["GrabTotalsView"];
             /** @description Open grabs whose bytes have not moved for over three days, oldest first. */
             stuck: components["schemas"]["StuckGrabView"][];
+            /**
+             * Format: int32
+             * @description How many titles got nothing: their downloads failed in the last 30 days and
+             *     nothing of them arrived on that day or since.
+             */
+            titles_got_nothing: number;
         };
         /**
          * @description The standing of a track that is not on its album's standard edition.
@@ -4908,32 +4994,6 @@ export interface components {
             /** @description Its library. */
             kind: components["schemas"]["ActivityMediaView"];
         };
-        /** @description Imported and failed grab totals. */
-        GrabTotalsView: {
-            /**
-             * Format: int64
-             * @description Failed.
-             */
-            failed: number;
-            /**
-             * Format: int64
-             * @description Imported.
-             */
-            imported: number;
-        };
-        /** @description Album grabs that ended in the last 30 days. */
-        GrabsFailedView: {
-            /**
-             * Format: int32
-             * @description Failed.
-             */
-            albums_failed: number;
-            /**
-             * Format: int32
-             * @description Imported.
-             */
-            albums_imported: number;
-        };
         /** @description Stuck grabs. */
         GrabsStuckView: {
             /** @description The download clients holding them, in grab order. */
@@ -4972,7 +5032,7 @@ export interface components {
         Health: "healthy" | "unhealthy";
         /**
          * @description One line of an artist's or album's History: an album's events of one kind and
-         *     release, or one file note, on one UTC day.
+         *     release, or one file note, on one of the server's local days.
          */
         HistoryLineView: {
             /** Format: int64 */
@@ -4995,6 +5055,8 @@ export interface components {
         };
         /** @description Everything Home shows. */
         HomeView: {
+            /** @description What cider's downloads brought in during the last 7 days. */
+            arrived: components["schemas"]["ArrivedView"];
             /** @description The conditions that need the operator. */
             attention: components["schemas"]["AttentionView"];
             /** @description What the library holds on disk. */
@@ -6111,17 +6173,13 @@ export interface components {
         ProbeResult: {
             /** @description Human-readable detail on a non-healthy probe, or `None`. */
             detail?: string | null;
-            /**
-             * @description `"healthy"`, `"unhealthy"`, or for an indexer whose site answered with
-             *     a rate limit, `"rate_limited"`.
-             */
             status: components["schemas"]["ProbeStatus"];
         };
         /**
          * @description A `/test` probe's verdict.
          * @enum {string}
          */
-        ProbeStatus: "healthy" | "unhealthy" | "rate_limited";
+        ProbeStatus: "healthy" | "unhealthy" | "rate_limited" | "local_network_refused";
         /**
          * @description What placed a file on the track proposed for it.
          * @enum {string}
@@ -7636,7 +7694,12 @@ export interface components {
             failing_sources: number;
         };
         /**
-         * @description Onboarding progress as the first-run wizard reads it.
+         * @description Something an installation lacks and cannot work without.
+         * @enum {string}
+         */
+        SetupGapView: "root_folder" | "tmdb_api_key" | "musicbrainz_user_agent" | "download_client" | "indexer";
+        /**
+         * @description Onboarding progress as the first-run wizard and Home's welcome read it.
          *
          *     The flags are computed live from the current tables; `completed_at` is the
          *     persisted latch. Wizard visibility derives from `completed_at` (done when
@@ -7654,12 +7717,12 @@ export interface components {
             has_download_client: boolean;
             /** @description At least one enabled indexer exists. */
             has_indexer: boolean;
-            /** @description At least one metadata-provider key is configured. */
-            has_metadata_provider: boolean;
+            /** @description A MusicBrainz contact is set, which music needs. */
+            has_musicbrainz_contact: boolean;
             /** @description At least one root folder exists. */
             has_root_folder: boolean;
-            /** @description The library holds at least one title (a movie or a series). */
-            has_titles: boolean;
+            /** @description A TMDB API key is set, which movies and series need. */
+            has_tmdb_key: boolean;
         };
         /** @description An enabled download client that does not answer. */
         SilentClientView: {
@@ -7828,6 +7891,71 @@ export interface components {
             /** @description `"delivered"`, `"rejected"`, or `"exhausted"`. */
             outcome: string;
         };
+        /** @description One library title on one of the server's local days. */
+        TitleDayView: {
+            /** @description The album's artist. */
+            artist: string | null;
+            /**
+             * Format: int32
+             * @description The copies that failed: all of the day's when nothing arrived, else those
+             *     before the last arrival.
+             */
+            copies: number;
+            /**
+             * Format: int32
+             * @description How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.
+             */
+            count: number;
+            /** @description The day, `YYYY-MM-DD`. */
+            day: string;
+            /**
+             * Format: int64
+             * @description The episode, when the day was about exactly one.
+             */
+            episodeId: number | null;
+            /**
+             * Format: int64
+             * @description The episode number, for one episode.
+             */
+            episodeNumber: number | null;
+            /** @description The episode's title, for one episode that has a non-empty one. */
+            episodeTitle: string | null;
+            /** @description The row's unique position; also the cursor that pages past it. */
+            key: string;
+            /** @description The library of the title. */
+            mediaType: components["schemas"]["ActivityMediaView"];
+            /** @description How the day ended. */
+            outcome: components["schemas"]["DayOutcomeView"];
+            /** @description Why they failed, newest first; empty on a day something arrived. */
+            reasons: components["schemas"]["TriedReasonView"][];
+            /**
+             * Format: int64
+             * @description The season, for one episode or several of one season.
+             */
+            seasonNumber: number | null;
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description The movie, series or album id.
+             */
+            titleId: number;
+        };
+        /** @description One newest-first page of the activity timeline by title and day. */
+        TitleDaysPage: {
+            /** @description Up to `limit` rows, newest first. */
+            items: components["schemas"]["TitleDayView"][];
+            /** @description Pass back as `cursor` for the next, older page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description Titles that got nothing. */
+        TitlesGotNothingView: {
+            /**
+             * Format: int32
+             * @description How many.
+             */
+            count: number;
+        };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
         TrackFileAggregateView: {
             /** @description The most recent import time (RFC3339), when any file exists. */
@@ -7949,6 +8077,16 @@ export interface components {
             state: components["schemas"]["TrackState"];
             /** @description Track title. */
             title: string;
+        };
+        /** @description Copies of a title that failed for one reason. */
+        TriedReasonView: {
+            /**
+             * Format: int32
+             * @description How many copies.
+             */
+            copies: number;
+            /** @description The reason (download-client text, sanitised on write). */
+            reason: string;
         };
         /**
          * @description Why an album adoption left a file of its unit unrecorded.
@@ -8494,6 +8632,47 @@ export interface operations {
                 };
             };
             /** @description A malformed cursor, or a media or kind the timeline does not serve */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listActivityDays: {
+        parameters: {
+            query?: {
+                /** @description A previous page's nextCursor; returns older rows */
+                cursor?: string;
+                /** @description Page size, clamped to 1..=50 (default 25) */
+                limit?: number;
+                /** @description Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed) */
+                show?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One newest-first page of titles by day. A failure of a title the library no longer holds is not listed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDaysPage"];
+                };
+            };
+            /** @description A malformed cursor, or a show the read does not serve */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -10089,6 +10268,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The username or the password is empty */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Bootstrap refused. When an admin already exists the JSON body carries the discriminator `code: "admin_exists"`; a missing or wrong one-time token returns the generic `code: "forbidden"` body with no discriminator. */
             403: {
                 headers: {
@@ -10617,7 +10803,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11091,7 +11277,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12819,7 +13005,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Current queue of every download client that answered (empty when no download client is configured) */
+            /** @description The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12858,6 +13044,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     remove_queue_item: {
@@ -12877,6 +13070,13 @@ export interface operations {
         responses: {
             /** @description Removed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12903,6 +13103,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     resume_queue_item: {
@@ -12919,6 +13126,13 @@ export interface operations {
         responses: {
             /** @description Resumed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14764,7 +14978,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14838,7 +15052,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -1,7 +1,8 @@
 // Local-network address heuristic, UI-only: it lists the connections the
-// local-network switch affects. The server's egress policy is the enforcement; a
-// hostname that resolves to a private address but is neither single-label nor on
-// a local suffix is not listed.
+// local-network switch affects. The server's egress policy is the enforcement, and
+// it alone says when that switch keeps cider from an address; a hostname that
+// resolves to a private address but is neither single-label nor on a local suffix
+// is not listed.
 
 const LOCAL_SUFFIXES = [".local", ".lan", ".home.arpa", ".internal"];
 
@@ -61,6 +62,14 @@ function reachOf(url: URL): LocalReach | null {
   return !host.includes(".") || LOCAL_SUFFIXES.some((suffix) => host.endsWith(suffix))
     ? "network"
     : null;
+}
+
+/** The host `url` names, and whether it is this machine (loopback, by number or by name). */
+export function hostOf(url: string): { readonly host: string; readonly isMachine: boolean } {
+  const parsed = parseUrl(url);
+  return parsed === null
+    ? { host: url, isMachine: false }
+    : { host: parsed.hostname, isMachine: reachOf(parsed) === "machine" };
 }
 
 type Connection =

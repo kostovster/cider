@@ -18,9 +18,11 @@ export type SittingOutSourceView = Schemas["SittingOutSourceView"];
 export type LibraryMediaView = Schemas["LibraryMediaView"];
 export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
-export type ActivityEntryView = Schemas["ActivityEntryView"];
-export type ActivityKindView = Schemas["ActivityKindView"];
-type ActivityPage = Schemas["ActivityPage"];
+export type TitleDayView = Schemas["TitleDayView"];
+export type DayOutcomeView = Schemas["DayOutcomeView"];
+type TitleDaysPage = Schemas["TitleDaysPage"];
+/** Which days the history by title lists: every day when absent. */
+export type DayShow = "imported" | "failed" | undefined;
 
 /** One operator-inspectable download-blocklist entry. */
 export type BlocklistEntryView = Schemas["BlocklistEntryView"];
@@ -268,6 +270,7 @@ const UNAUTHORIZED = 401;
 const NOT_FOUND = 404;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
+const LOCAL_NETWORK_REFUSED_CODE = "local_network_refused";
 const UPSTREAM_CODE = "upstream";
 
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
@@ -293,6 +296,11 @@ export function isLibraryOff(error: unknown): boolean {
     error.status === SERVICE_UNAVAILABLE &&
     error.code === UNAVAILABLE_CODE
   );
+}
+
+/** Whether `error` says that only the local-network switch keeps cider from the address. */
+export function isLocalNetworkRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.code === LOCAL_NETWORK_REFUSED_CODE;
 }
 
 type UnauthorizedHandler = () => void;
@@ -487,15 +495,11 @@ export const api = {
     return get<DownloadsView>("/api/downloads", signal);
   },
   /** One newest-first page of the activity timeline, narrowed to `kinds` (every kind when empty). */
-  listActivity(
-    params: { cursor?: string | undefined; limit?: number; kinds: readonly ActivityKindView[] },
+  listTitleDays(
+    params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,
-  ): Promise<ActivityPage> {
-    return get<ActivityPage>("/api/activity", signal, {
-      cursor: params.cursor,
-      limit: params.limit,
-      kind: params.kinds.join(","),
-    });
+  ): Promise<TitleDaysPage> {
+    return get<TitleDaysPage>("/api/activity/days", signal, params);
   },
 
   search(params: SearchParams, signal?: AbortSignal): Promise<ReleaseSearchView> {

@@ -37,10 +37,7 @@ export interface AttentionItem {
 export interface LibraryLine {
   readonly kind: AttentionKind;
   readonly to: string;
-  /** The line's first words, at full weight. */
   readonly lead: string;
-  /** Words after the lead on the same line, muted. */
-  readonly rest: string | null;
   readonly detail: string;
 }
 
@@ -48,6 +45,7 @@ export interface LibraryLine {
 export const ATTENTION_ORDER = [
   "clients_not_answering",
   "root_folders_unusable",
+  "setup_gaps",
   "scan_waiting",
   "source_sitting_out",
   "review_pending",
@@ -55,22 +53,25 @@ export const ATTENTION_ORDER = [
   "hardlinks_unavailable",
   "movies_missing",
   "albums_missing",
-  "grabs_failed",
+  "titles_got_nothing",
 ] as const satisfies readonly AttentionKind[];
 
-/** Where each condition's action leads. */
+/** Where the TMDB key and the MusicBrainz contact are set, both fields open. */
+export const SETTING_ROUTE = settingsHref("plex", "metadata");
+
+/** Where each condition's action leads; a setup gap's is its own. */
 export const ATTENTION_ROUTES = {
   clients_not_answering: settingsHref("downloading", "download-clients"),
   root_folders_unusable: settingsHref("library", "root-folders"),
-  scan_waiting: settingsHref("plex", "metadata"),
+  scan_waiting: SETTING_ROUTE,
   source_sitting_out: settingsHref("sources", "indexers"),
   review_pending: "/admin/library/review",
   grabs_stuck: "/admin/downloads#downloading",
-  grabs_failed: "/admin/downloads?history=failed#history",
   hardlinks_unavailable: settingsHref("library", "root-folders"),
   movies_missing: "/admin/movies?lens=missing",
   albums_missing: "/admin/artists?lens=missing",
-} as const satisfies Record<AttentionKind, string>;
+  titles_got_nothing: "/admin/downloads?history=failed#history",
+} as const satisfies Record<Exclude<AttentionKind, "setup_gaps">, string>;
 
 /** How a sentence names a setting the scan waits for, and the action that supplies it. */
 export const SETTING_NAMES = {
@@ -108,6 +109,56 @@ function rootFoldersUnusable(folders: AttentionView["root_folders_unusable"]): A
       summary: name,
     };
   });
+}
+
+const SETUP_GAPS = {
+  root_folder: {
+    to: settingsHref("library", "root-folders"),
+    title: "No library folder",
+    detail: "cider has nowhere to put files",
+    action: "Add",
+    summary: "library folder",
+  },
+  tmdb_api_key: {
+    to: SETTING_ROUTE,
+    title: "No TMDB key",
+    detail: "Movies and series are off",
+    action: SETTING_NAMES.tmdb_api_key.action,
+    summary: "TMDB key",
+  },
+  musicbrainz_user_agent: {
+    to: SETTING_ROUTE,
+    title: "No MusicBrainz email",
+    detail: "Music is off",
+    action: SETTING_NAMES.musicbrainz_user_agent.action,
+    summary: "MusicBrainz email",
+  },
+  download_client: {
+    to: settingsHref("downloading", "download-clients"),
+    title: "No download client",
+    detail: "Nothing can be downloaded",
+    action: "Add",
+    summary: "download client",
+  },
+  indexer: {
+    to: settingsHref("sources", "indexers"),
+    title: "No indexer",
+    detail: "Nothing can be found",
+    action: "Add",
+    summary: "indexer",
+  },
+} as const satisfies Record<
+  AttentionView["setup_gaps"][number],
+  Pick<AttentionItem, "to" | "title" | "detail" | "action" | "summary">
+>;
+
+function setupGaps(gaps: AttentionView["setup_gaps"]): AttentionItem[] {
+  return gaps.map((gap) => ({
+    kind: "setup_gaps",
+    key: `setup_gaps:${gap}`,
+    status: null,
+    ...SETUP_GAPS[gap],
+  }));
 }
 
 function scanWaiting(scan: AttentionView["scan_waiting"]): AttentionItem[] {
@@ -282,7 +333,6 @@ function moviesWanted(missing: AttentionView["movies_missing"]): LibraryLine | n
     kind: "movies_missing",
     to: ATTENTION_ROUTES.movies_missing,
     lead: `${formatCountOf(missing.count, { one: "movie", many: "movies" })} wanted`,
-    rest: null,
     detail:
       dotJoin([
         inCinemas > 0 ? `${formatCount(inCinemas)} in cinemas` : null,
@@ -299,20 +349,23 @@ function albumsMissing(missing: AttentionView["albums_missing"]): LibraryLine | 
     kind: "albums_missing",
     to: ATTENTION_ROUTES.albums_missing,
     lead: `${formatCountOf(missing.count, { one: "album", many: "albums" })} missing tracks`,
-    rest: null,
     detail: KEEPS_SEARCHING,
   };
 }
 
-function grabOutcomes(failed: AttentionView["grabs_failed"]): LibraryLine | null {
-  if (!failed) {
+/** How many titles got nothing: "37 titles got nothing". */
+export function gotNothingText(count: number): string {
+  return `${formatCountOf(count, { one: "title", many: "titles" })} got nothing`;
+}
+
+function titlesGotNothing(titles: AttentionView["titles_got_nothing"]): LibraryLine | null {
+  if (!titles) {
     return null;
   }
   return {
-    kind: "grabs_failed",
-    to: ATTENTION_ROUTES.grabs_failed,
-    lead: `${formatCount(failed.albums_imported)} imported`,
-    rest: `${formatCount(failed.albums_failed)} failed`,
+    kind: "titles_got_nothing",
+    to: ATTENTION_ROUTES.titles_got_nothing,
+    lead: gotNothingText(titles.count),
     detail: "Last 30 days",
   };
 }
@@ -326,6 +379,7 @@ type Condition<V> =
 const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> } = {
   clients_not_answering: { place: "needs_you", rows: clientsNotAnswering },
   root_folders_unusable: { place: "needs_you", rows: rootFoldersUnusable },
+  setup_gaps: { place: "needs_you", rows: setupGaps },
   scan_waiting: { place: "needs_you", rows: scanWaiting },
   source_sitting_out: { place: "needs_you", rows: sourceSittingOut },
   review_pending: { place: "needs_you", rows: reviewPending },
@@ -333,7 +387,7 @@ const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> }
   hardlinks_unavailable: { place: "needs_you", rows: hardlinksUnavailable },
   movies_missing: { place: "library", line: moviesWanted },
   albums_missing: { place: "library", line: albumsMissing },
-  grabs_failed: { place: "library", line: grabOutcomes },
+  titles_got_nothing: { place: "library", line: titlesGotNothing },
 };
 
 function rowsOf<K extends AttentionKind>(kind: K, attention: AttentionView): AttentionItem[] {
@@ -347,7 +401,7 @@ function lineOf<K extends AttentionKind>(kind: K, attention: AttentionView): Lib
   return line ? [line] : [];
 }
 
-/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed client, root folder and source). */
+/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed client, root folder, setup gap and source). */
 export function needsYou(home: HomeView): AttentionItem[] {
   return ATTENTION_ORDER.flatMap((kind) => rowsOf(kind, home.attention));
 }

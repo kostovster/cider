@@ -37,6 +37,7 @@ macro_rules! with_sql {
 pub(crate) use with_sql;
 
 pub mod activity;
+pub mod activity_days;
 pub mod activity_event;
 pub mod album;
 pub mod api_key;
@@ -103,7 +104,11 @@ pub mod webhooks_settings;
 
 pub use activity::{
     ACTIVITY_PAGE_MAX, ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
-    ActivityPage, ActivityRecord, ActivityRepo,
+    ActivityPage, ActivityRecord, ActivityRepo, Arrivals, ArrivedEpisodes, ArrivedMovie,
+    ArrivedSeries,
+};
+pub use activity_days::{
+    DayAbout, DayOffset, DayOutcome, DayShow, DayTitle, TitleDay, TitleDaysPage, TriedReason,
 };
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
@@ -152,8 +157,8 @@ pub use episode_history::{
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
-    GrabHistoryRepo, GrabOutcomes, GrabOutcomesByTarget, GrabRecord, GrabTarget, GrabbedBy,
-    JudgedRelease, NewGrab, OpenGrabTarget, RetryScope, StuckGrab,
+    GrabHistoryRepo, GrabRecord, GrabTarget, GrabbedBy, JudgedRelease, NewGrab, OpenDownload,
+    OpenGrabTarget, RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
 pub use grab_track::{

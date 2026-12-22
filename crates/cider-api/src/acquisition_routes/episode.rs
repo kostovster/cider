@@ -11,7 +11,6 @@ use cider_core::{
     SearchedItem, SeasonAirDates, Series, Sought,
 };
 use cider_import::settle;
-use cider_search::AdapterCache;
 use cider_storage::{
     ActivitySubject, BlocklistEntry, ConsecutiveFailures, EpisodeWithFile, RetryScope, Storage,
 };
@@ -41,10 +40,9 @@ use crate::ws::EventHub;
 pub async fn episode_acquisition(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<AcquisitionStatusView>, CiderError> {
-    episode_status(&storage, &clients, &hub, id, time::now_whole_second())
+    episode_status(&storage, &hub, id, time::now_whole_second())
         .await
         .map(Json)
 }
@@ -52,7 +50,6 @@ pub async fn episode_acquisition(
 // Its grabs are the ones its history links to — a season pack included — and its blocklisted releases are its series' entries for those grabs.
 async fn episode_status(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     id: i64,
     now: Timestamp,
@@ -104,7 +101,7 @@ async fn episode_status(
             airing,
             holding,
             open,
-            in_flight: open && episode_in_flight(storage, clients, hub, series_id, id).await?,
+            in_flight: open && episode_in_flight(storage, hub, series_id, id).await?,
             failures: storage.episode_history().consecutive_failures(id).await?,
             last_search_at: storage.episodes().last_search_at(id).await?,
         },
@@ -151,12 +148,11 @@ async fn episode_status(
 
 async fn episode_in_flight(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     series_id: i64,
     episode_id: i64,
 ) -> Result<bool, CiderError> {
-    let handles = in_flight_handles(storage, clients, hub).await;
+    let handles = in_flight_handles(storage, hub).await?;
     Ok(
         crate::library_state::downloading_episode_ids(storage, &handles, series_id)
             .await?
@@ -178,6 +174,39 @@ pub(crate) async fn seeking_better_copies(
     episodes: &[EpisodeWithFile],
     now: Timestamp,
 ) -> Result<HashSet<i64>, CiderError> {
+    Ok(held_facts(storage, series_id, episodes, now)
+        .await?
+        .into_iter()
+        .filter(|(_id, facts)| facts.upgrading(now))
+        .map(|(id, _facts)| id)
+        .collect())
+}
+
+/// Whether the automatic search seeks a better copy of any of `episodes`, all
+/// of series `series_id`, also while a grab of one is open or its failures hold
+/// the search back.
+///
+/// # Errors
+/// As [`seeking_better_copies`].
+pub(crate) async fn wants_better_copy(
+    storage: &Storage,
+    series_id: i64,
+    episodes: &[EpisodeWithFile],
+    now: Timestamp,
+) -> Result<bool, CiderError> {
+    Ok(held_facts(storage, series_id, episodes, now)
+        .await?
+        .iter()
+        .any(|(_id, facts)| facts.seeks_better_copy()))
+}
+
+// Each monitored episode of `episodes` holding a file, with its facts.
+async fn held_facts(
+    storage: &Storage,
+    series_id: i64,
+    episodes: &[EpisodeWithFile],
+    now: Timestamp,
+) -> Result<Vec<(i64, AcquisitionFacts)>, CiderError> {
     let held_rows: Vec<&EpisodeWithFile> = episodes
         .iter()
         .filter(|row| row.episode.monitored && row.has_file)
@@ -185,7 +214,7 @@ pub(crate) async fn seeking_better_copies(
     let held_ids: Vec<i64> = held_rows.iter().map(|row| row.episode.id).collect();
     let held = storage.episode_files().held_by_episodes(&held_ids).await?;
     if held.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(Vec::new());
     }
     let series = storage
         .series()
@@ -202,7 +231,7 @@ pub(crate) async fn seeking_better_copies(
     let stamps = storage.episodes().last_searched(series_id).await?;
     let cadence = shared::cadence(storage).await?;
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
-    let mut seeking = HashSet::new();
+    let mut held_episodes = Vec::with_capacity(held_rows.len());
     for row in held_rows {
         let id = row.episode.id;
         let facts = episode_facts(
@@ -221,11 +250,9 @@ pub(crate) async fn seeking_better_copies(
             cadence,
             now,
         );
-        if facts.upgrading(now) {
-            seeking.insert(id);
-        }
+        held_episodes.push((id, facts));
     }
-    Ok(seeking)
+    Ok(held_episodes)
 }
 
 // What the read knows of one episode beside its row and its series.
@@ -312,7 +339,6 @@ mod tests {
     use cider_core::{
         EpisodeHistoryKind, GrabTargetKind, MediaType, QualityTier, SeriesStatus, TvdbId,
     };
-    use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         ActivitySubject, GrabTarget, NewEpisode, NewEpisodeHistory, NewSeason, NewSeries, Storage,
@@ -402,15 +428,9 @@ mod tests {
     }
 
     async fn status_of(storage: &Storage, id: i64, now: i64) -> AcquisitionStatusView {
-        episode_status(
-            storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            id,
-            at(now),
-        )
-        .await
-        .expect("episode status")
+        episode_status(storage, &EventHub::new(), id, at(now))
+            .await
+            .expect("episode status")
     }
 
     // The episode holds a Blu-ray 1080p file, below the seeded TV profile's
@@ -628,14 +648,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_episode_is_not_found() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let result = episode_status(
-            &storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            999,
-            at(HOUR),
-        )
-        .await;
+        let result = episode_status(&storage, &EventHub::new(), 999, at(HOUR)).await;
         assert!(matches!(result, Err(CiderError::NotFound)), "{result:?}");
     }
 

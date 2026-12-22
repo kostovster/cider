@@ -141,10 +141,7 @@ pub async fn update_jellyfin_settings(
     body: AppJson<UpdateJellyfinSettingsRequest>,
 ) -> Result<Json<JellyfinSettingsView>, CiderError> {
     let update = checked_update(&storage, &policy, body.into_inner()).await?;
-    probe
-        .probe_jellyfin(&update)
-        .await
-        .map_err(|err| CiderError::BadRequest(err.message().to_owned()))?;
+    probe.probe_jellyfin(&update).await?;
     let stored = storage
         .jellyfin_settings()
         .put(&update, Timestamp::now().as_second())

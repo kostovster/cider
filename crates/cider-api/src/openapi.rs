@@ -142,6 +142,7 @@ impl Modify for SecurityAddon {
         crate::config_routes::browse_settings::get_browse_settings,
         crate::config_routes::browse_settings::update_browse_settings,
         crate::activity_routes::list_activity,
+        crate::activity_routes::list_activity_days,
         crate::blocklist_routes::list_blocklist,
         crate::blocklist_routes::delete_blocklist_entry,
         crate::config_routes::library_scan::start_scan,

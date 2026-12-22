@@ -100,14 +100,12 @@ export function useDownloadClientEditor({
   guardId,
   listed,
   idle,
-  onSaved,
   onClosed,
 }: {
   guardId: GuardId;
   /** The clients as last read; an open one that leaves the list closes. */
   listed?: readonly DownloadClientView[] | undefined;
   idle?: DownloadClientTarget;
-  onSaved?: () => void;
   onClosed?: () => void;
 }): DownloadClientEditorState {
   return useConnectionEditor<
@@ -133,11 +131,12 @@ export function useDownloadClientEditor({
         id: stored.id,
         changes: updateBody(values, stored),
       }),
+    // The queue poll reads a new client within seconds.
+    healthByTestOnly: false,
     listKey: queryKeys.downloadClients(),
     saveFailed: () => "Failed to save client.",
     listed,
     ...(idle === undefined ? {} : { idle }),
-    ...(onSaved === undefined ? {} : { onSaved }),
     ...(onClosed === undefined ? {} : { onClosed }),
   });
 }

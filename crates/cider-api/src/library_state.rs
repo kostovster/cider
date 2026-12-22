@@ -1,20 +1,21 @@
 //! Unified library-state assembly for the read views.
 //!
-//! Library-state reads use the cached queue snapshot or a live read, and leave
-//! out an unreadable client's downloads instead of failing; only a failed whole
-//! read gives an empty downloading set.
+//! Library-state reads take what the queue poll last read of each download
+//! client and never ask one; a client that does not answer is left out.
 
 use std::collections::{HashMap, HashSet};
 
 use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, LibraryState};
-use cider_search::{
-    AdapterCache, QueueItemView, QueueSnapshot, QueueStateView, SearchService, SearchServiceError,
-};
+use cider_search::QueueStateView;
 use cider_storage::Storage;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::acquisition_routes::{episode, movie};
+use crate::client_queues::ClientQueues;
+use crate::music_routes::view as music_view;
 use crate::ws::EventHub;
 
 /// The unified per-title library state on the wire.
@@ -28,8 +29,8 @@ use crate::ws::EventHub;
 #[serde(rename_all = "snake_case")]
 #[schema(as = LibraryState)]
 pub enum LibraryStateView {
-    /// A grab is in flight (an open grab whose handle matches an in-flight queue
-    /// item).
+    /// An open grab is in flight: its client lists it so, or has not been read
+    /// since the grab.
     Downloading,
     /// A monitored, aired/released, file-less child is wanted right now.
     Missing,
@@ -61,107 +62,40 @@ const fn is_in_flight(state: &QueueStateView) -> bool {
     )
 }
 
-/// How a queue read treats an enabled download client whose queue cannot be read.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum QueueRead {
-    /// The read fails with that client's error.
-    Strict,
-    /// That client's downloads are left out, with a warning naming `reader`.
-    Degrading { reader: &'static str },
-}
-
-impl QueueRead {
-    fn accept(self, snapshot: QueueSnapshot) -> Option<Vec<QueueItemView>> {
-        match self {
-            Self::Strict => snapshot.into_complete(),
-            Self::Degrading { .. } => Some(snapshot.into_items()),
-        }
-    }
-
-    async fn live(
-        self,
-        service: &SearchService<'_>,
-    ) -> Result<Vec<QueueItemView>, SearchServiceError> {
-        match self {
-            Self::Strict => service.queue().await,
-            Self::Degrading { reader } => service.queue_by_client().await.and_then(|queues| {
-                queues.warn_unread(reader);
-                queues.snapshot().map(QueueSnapshot::into_items)
-            }),
-        }
-    }
-}
-
-/// The download queue: the poll loop's fresh snapshot when `read` accepts it,
-/// else a live read; empty when no download client is configured.
+/// The downloads in flight as the clients were last read, by client-side
+/// handle, each with its completion fraction in `0.0..=1.0`; one grabbed since
+/// counts at `0.0`. It asks no client, and leaves out one that does not answer.
 ///
 /// # Errors
-/// The live read's [`SearchServiceError`].
-pub(crate) async fn read_queue(
-    storage: &Storage,
-    clients: &AdapterCache,
-    hub: &EventHub,
-    read: QueueRead,
-) -> Result<Vec<QueueItemView>, SearchServiceError> {
-    let queue = match hub
-        .latest_queue_fresh(storage)
-        .and_then(|snapshot| read.accept(snapshot))
-    {
-        Some(items) => Ok(items),
-        None => {
-            read.live(&SearchService::new(storage, clients.clone()))
-                .await
-        }
-    };
-    match queue {
-        Err(SearchServiceError::NoDownloadClient) => Ok(Vec::new()),
-        queue => queue,
-    }
-}
-
-// Empty when the read fails, as it does when the egress policy refuses an
-// enabled client's URL.
-async fn queue_snapshot(
-    storage: &Storage,
-    clients: &AdapterCache,
-    hub: &EventHub,
-) -> Vec<QueueItemView> {
-    read_queue(
-        storage,
-        clients,
-        hub,
-        QueueRead::Degrading {
-            reader: "library state",
-        },
-    )
-    .await
-    .unwrap_or_else(|err| {
-        tracing::debug!(
-            error = %err,
-            "queue read failed; reading an empty download queue",
-        );
-        Vec::new()
-    })
-}
-
-/// The downloads of `queue` in flight, by client-side handle (info-hash),
-/// each with its completion fraction in `0.0..=1.0`.
-pub(crate) fn in_flight(queue: Vec<QueueItemView>) -> HashMap<String, f32> {
-    queue
-        .into_iter()
-        .filter(|item| is_in_flight(&item.state))
-        .map(|item| (item.id, item.progress))
-        .collect()
-}
-
-/// The downloads in flight, by client-side handle, each with its completion
-/// fraction; empty when the queue cannot be read.
+/// [`CiderError`] on an open-grab read failure.
 pub(crate) async fn in_flight_handles(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
-) -> HashMap<String, f32> {
-    in_flight(queue_snapshot(storage, clients, hub).await)
+) -> Result<HashMap<String, f32>, CiderError> {
+    in_flight(storage, &hub.client_queues()).await
+}
+
+async fn in_flight(
+    storage: &Storage,
+    queues: &ClientQueues,
+) -> Result<HashMap<String, f32>, CiderError> {
+    let just_grabbed = storage
+        .grab_history()
+        .open_downloads()
+        .await?
+        .into_iter()
+        .filter(|download| queues.awaits(download))
+        .map(|download| (download.external_id, 0.0));
+    Ok(just_grabbed
+        .chain(
+            queues
+                .items()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| is_in_flight(&item.state))
+                .map(|item| (item.id, item.progress)),
+        )
+        .collect())
 }
 
 /// The library targets downloading now, keyed by `(kind, target_id)`: an
@@ -197,16 +131,33 @@ pub(crate) async fn downloading_progress(
 }
 
 /// The library targets downloading now, each with its furthest completion
-/// fraction; a queue that cannot be read counts as nothing downloading.
+/// fraction; a client that does not answer counts as downloading nothing.
 ///
 /// # Errors
 /// [`CiderError`] on an open-grab read failure.
 pub(crate) async fn downloading_now(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
 ) -> Result<HashMap<(GrabTargetKind, i64), f32>, CiderError> {
-    downloading_progress(storage, &in_flight_handles(storage, clients, hub).await).await
+    downloading_progress(storage, &in_flight_handles(storage, hub).await?).await
+}
+
+/// [`downloading_now`], or `None` while an enabled client does not answer, for
+/// a reader that must not take its downloads for none.
+///
+/// # Errors
+/// [`CiderError`] on an open-grab read failure.
+pub(crate) async fn known_downloading_now(
+    storage: &Storage,
+    hub: &EventHub,
+) -> Result<Option<HashMap<(GrabTargetKind, i64), f32>>, CiderError> {
+    let queues = hub.client_queues();
+    if queues.misses_a_client() {
+        return Ok(None);
+    }
+    downloading_progress(storage, &in_flight(storage, &queues).await?)
+        .await
+        .map(Some)
 }
 
 /// The library targets downloading now: an open typed grab whose handle is in
@@ -253,27 +204,147 @@ pub(crate) async fn downloading_episode_ids(
         .collect())
 }
 
+/// Which of `titles` cider still searches for at `now`: a monitored movie with
+/// no file or sought in a better copy, a series missing an aired monitored
+/// episode or seeking a better copy of one, and a monitored album that is not
+/// whole on disk. A title the library no longer holds is not among them.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn still_wanted(
+    storage: &Storage,
+    titles: &[(GrabTargetKind, i64)],
+    now: Timestamp,
+) -> Result<HashSet<(GrabTargetKind, i64)>, CiderError> {
+    let of = |wanted| {
+        titles
+            .iter()
+            .filter(move |(kind, _id)| *kind == wanted)
+            .map(|(_kind, id)| *id)
+            .collect::<Vec<i64>>()
+    };
+    let movies = wanted_movies(storage, &of(GrabTargetKind::Movie), now).await?;
+    let series = wanted_series(storage, &of(GrabTargetKind::Series), now).await?;
+    let albums = wanted_albums(storage, &of(GrabTargetKind::Album), now).await?;
+    Ok(movies
+        .into_iter()
+        .map(|id| (GrabTargetKind::Movie, id))
+        .chain(series.into_iter().map(|id| (GrabTargetKind::Series, id)))
+        .chain(albums.into_iter().map(|id| (GrabTargetKind::Album, id)))
+        .collect())
+}
+
+async fn wanted_movies(
+    storage: &Storage,
+    ids: &[i64],
+    now: Timestamp,
+) -> Result<Vec<i64>, CiderError> {
+    let mut monitored = Vec::new();
+    for id in ids {
+        monitored.extend(
+            storage
+                .movies()
+                .by_id(*id)
+                .await?
+                .filter(|tracked| tracked.movie.monitored),
+        );
+    }
+    let schedules = movie::schedules(storage, &monitored, &HashSet::new(), now).await?;
+    Ok(monitored
+        .iter()
+        .filter(|tracked| {
+            tracked.last_imported_at.is_none()
+                || schedules
+                    .get(&tracked.movie.id)
+                    .is_some_and(|schedule| schedule.seeks_better_copy)
+        })
+        .map(|tracked| tracked.movie.id)
+        .collect())
+}
+
+async fn wanted_series(
+    storage: &Storage,
+    ids: &[i64],
+    now: Timestamp,
+) -> Result<Vec<i64>, CiderError> {
+    let counts = storage
+        .episodes()
+        .monitored_counts_for_series(ids, &HashSet::new(), now.as_second())
+        .await?;
+    let mut wanted = Vec::new();
+    for (id, counts) in counts {
+        let is_wanted = 0 < counts.aired_missing_count || {
+            let episodes = storage.episodes().by_series_with_file_presence(id).await?;
+            episode::wants_better_copy(storage, id, &episodes, now).await?
+        };
+        if is_wanted {
+            wanted.push(id);
+        }
+    }
+    Ok(wanted)
+}
+
+async fn wanted_albums(
+    storage: &Storage,
+    ids: &[i64],
+    now: Timestamp,
+) -> Result<Vec<i64>, CiderError> {
+    let facets = storage.albums().list_track_facets_for_albums(ids).await?;
+    let mut wanted = Vec::new();
+    for id in ids {
+        let Some(album) = storage.albums().by_id(*id).await? else {
+            continue;
+        };
+        let facets = facets.get(id).copied().unwrap_or_default();
+        let state = music_view::album_library_state(&album, facets, false, now);
+        if album.monitored && state != LibraryState::Available {
+            wanted.push(*id);
+        }
+    }
+    Ok(wanted)
+}
+
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used)]
     use std::collections::{BTreeSet, HashMap};
 
-    use cider_common::settings_validation::EgressPolicy;
-    use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind};
-    use cider_search::{AdapterCache, QueueItemView, QueueSnapshot, QueueStateView};
-    use cider_storage::test_util::{TestStorage, seed_title, storage};
-    use cider_storage::{GrabTarget, GrabbedBy, NewDownloadClient, NewGrab, Storage};
+    use cider_core::{DownloadClientKind, GrabStatus, GrabTargetKind};
+    use cider_search::{QueueItemView, QueueStateView};
+    use cider_storage::test_util::{TestStorage, new_download_client, seed_title, storage};
+    use cider_storage::{GrabTarget, GrabbedBy, NewGrab, Storage};
 
+    use crate::client_queues::ClientQueue;
     use crate::ws::EventHub;
 
-    use super::{downloading_progress, in_flight_handles, is_in_flight};
+    use super::{downloading_now, is_in_flight, known_downloading_now};
 
     async fn downloading(storage: &Storage, hub: &EventHub) -> HashMap<(GrabTargetKind, i64), f32> {
-        let clients = AdapterCache::with_policy(EgressPolicy::new(true));
-        let handles = in_flight_handles(storage, &clients, hub).await;
-        downloading_progress(storage, &handles)
+        downloading_now(storage, hub)
             .await
             .expect("open grabs read")
+    }
+
+    async fn store_client(storage: &Storage) -> i64 {
+        storage
+            .download_clients()
+            .create(&new_download_client(
+                "qbittorrent",
+                DownloadClientKind::Qbittorrent,
+                "http://127.0.0.1:1",
+            ))
+            .await
+            .expect("download client")
+            .id
+    }
+
+    async fn answer(storage: &Storage, hub: &EventHub, items: Vec<QueueItemView>) {
+        let newest_grab = storage
+            .grab_history()
+            .newest_id()
+            .await
+            .expect("the newest grab");
+        hub.publish_client_queue(1, ClientQueue::Answered { items, newest_grab });
     }
 
     async fn open_grab(storage: &Storage, handle: &str, movie_id: i64) {
@@ -327,28 +398,21 @@ mod test {
     #[tokio::test]
     async fn a_download_client_that_is_down_reads_as_nothing_downloading() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        storage
-            .download_clients()
-            .create(&NewDownloadClient {
-                downloads_dir: None,
-                name: "qbittorrent".to_owned(),
-                kind: DownloadClientKind::Qbittorrent,
-                url: "http://127.0.0.1:1".to_owned(),
-                auth_kind: DownloadClientAuthKind::Password,
-                username: Some("admin".to_owned()),
-                password: Some("secret".to_owned()),
-                path_mappings: Vec::new(),
-                enabled: true,
-                created_at: 1,
-            })
-            .await
-            .expect("download client");
+        let client = store_client(&storage).await;
         open_grab(&storage, "h", 1).await;
+        let hub = EventHub::new();
+        hub.publish_client_queue(client, ClientQueue::Unread);
 
         assert_eq!(
-            HashMap::new(),
-            downloading(&storage, &EventHub::new()).await,
-            "a view must not fail because a download client is down",
+            (HashMap::new(), None),
+            (
+                downloading(&storage, &hub).await,
+                known_downloading_now(&storage, &hub)
+                    .await
+                    .expect("open grabs read"),
+            ),
+            "a view must not fail because a download client is down, and a reader that must \
+             know its downloads is told they are unknown",
         );
     }
 
@@ -367,15 +431,11 @@ mod test {
         for (handle, _, movie_id) in &items {
             open_grab(&storage, handle, *movie_id).await;
         }
-        hub.publish_queue(
-            QueueSnapshot::Complete(
-                items
-                    .into_iter()
-                    .map(|(handle, state, _)| queue_item(handle, state))
-                    .collect(),
-            ),
-            storage.grab_mark(),
-        );
+        let queue = items
+            .into_iter()
+            .map(|(handle, state, _)| queue_item(handle, state))
+            .collect();
+        answer(&storage, &hub, queue).await;
 
         assert_eq!(
             BTreeSet::from([1, 2, 3, 4].map(|id| (GrabTargetKind::Movie, id))),
@@ -387,87 +447,51 @@ mod test {
         );
     }
 
-    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
-
-    async fn qbittorrent_listing(storage: &Storage, hash: &str) -> wiremock::MockServer {
-        let server = wiremock::MockServer::start().await;
-        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
-            .respond_with(
-                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([{
-                    "hash": hash, "name": "Just.Grabbed", "category": "cider", "progress": 0.01,
-                    "state": "downloading", "size": 1000, "downloaded": 10, "dlspeed": 1,
-                    "eta": 60, "save_path": "/downloads", "content_path": "/downloads/Just.Grabbed"
-                }])),
-            )
-            .mount(&server)
-            .await;
-        storage
-            .download_clients()
-            .create(&NewDownloadClient {
-                downloads_dir: None,
-                name: "qbittorrent".to_owned(),
-                kind: DownloadClientKind::Qbittorrent,
-                url: server.uri(),
-                auth_kind: DownloadClientAuthKind::Subnet,
-                username: None,
-                password: None,
-                path_mappings: Vec::new(),
-                enabled: true,
-                created_at: 1,
-            })
-            .await
-            .expect("download client");
-        server
-    }
-
     #[tokio::test]
-    async fn a_title_grabbed_after_the_snapshot_was_taken_downloads_at_once() {
+    async fn a_title_grabbed_after_its_client_was_read_downloads_until_an_answer_lacks_it() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let _client = qbittorrent_listing(&storage, HASH).await;
+        store_client(&storage).await;
         let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(Vec::new()), storage.grab_mark());
+        answer(&storage, &hub, Vec::new()).await;
 
-        let registration = storage.grab_registration();
-        open_grab(&storage, HASH, 1).await;
-        drop(registration);
+        open_grab(&storage, "just-grabbed", 1).await;
+        let at_once = downloading(&storage, &hub).await;
+        answer(
+            &storage,
+            &hub,
+            vec![queue_item("just-grabbed", QueueStateView::Downloading)],
+        )
+        .await;
+        let listed = downloading(&storage, &hub).await;
+        answer(&storage, &hub, Vec::new()).await;
+        let gone = downloading(&storage, &hub).await;
 
+        let movie = (GrabTargetKind::Movie, 1);
         assert_eq!(
-            vec![(GrabTargetKind::Movie, 1)],
-            downloading(&storage, &hub)
-                .await
-                .into_keys()
-                .collect::<Vec<_>>(),
-            "the clients are read, since the cached snapshot is older than the grab",
+            [
+                HashMap::from([(movie, 0.0)]),
+                HashMap::from([(movie, 0.4)]),
+                HashMap::new(),
+            ],
+            [at_once, listed, gone],
         );
     }
 
     #[tokio::test]
-    async fn a_snapshot_no_grab_followed_is_served_without_asking_the_client() {
+    async fn a_download_already_done_when_it_was_first_read_is_not_downloading() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let client = qbittorrent_listing(&storage, HASH).await;
-        let registration = storage.grab_registration();
-        open_grab(&storage, "cached", 1).await;
-        drop(registration);
+        store_client(&storage).await;
         let hub = EventHub::new();
-        hub.publish_queue(
-            QueueSnapshot::Complete(vec![queue_item("cached", QueueStateView::Downloading)]),
-            storage.grab_mark(),
-        );
+        // The client had it before its grab was recorded.
+        answer(
+            &storage,
+            &hub,
+            vec![queue_item("quick", QueueStateView::Completed)],
+        )
+        .await;
+        open_grab(&storage, "quick", 1).await;
 
-        let served = downloading(&storage, &hub).await;
-
-        assert_eq!(
-            (vec![(GrabTargetKind::Movie, 1)], 0),
-            (
-                served.into_keys().collect::<Vec<_>>(),
-                client
-                    .received_requests()
-                    .await
-                    .expect("the stand-in records its requests")
-                    .len(),
-            ),
-            "the cached snapshot answers, and the client is not read",
-        );
+        assert_eq!(HashMap::new(), downloading(&storage, &hub).await);
     }
 
     #[test]

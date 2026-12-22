@@ -3,11 +3,11 @@ import { Link, Navigate } from "react-router";
 import { FolderSearch } from "lucide-react";
 
 import { ScanRunning, StartScanButton } from "@/components/blocks/scan-panel";
-import { useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
+import { hasRun, scanCounts, useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { PageHeader } from "@/components/primitives/page-header";
-import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
+import { DESKTOP_ROW_ACTION, PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
@@ -33,20 +33,12 @@ const SCAN_PAGE = `${LIBRARY_PATH}/scan`;
 
 type Pending = NonNullable<HomeView["attention"]["review_pending"]>;
 
-const COUNTS = [
-  { key: "total_seen", word: "seen" },
-  { key: "confident", word: "adopted" },
-  { key: "needs_review", word: "sent to review" },
-  { key: "no_match", word: "no match" },
-  { key: "deferred", word: "deferred" },
-] as const satisfies readonly { key: keyof ScanStatusView; word: string }[];
-
 // The review row names this many folders, then counts the rest.
 const NAMED_FOLDERS = 3;
 
 function countsLine(view: ScanStatusView): string {
-  const counts = COUNTS.filter(({ key }) => view[key] > 0).map(
-    ({ key, word }) => `${formatCount(view[key])} ${word}`,
+  const counts = scanCounts(view).map(
+    ({ label, count }) => `${formatCount(count)} ${label.toLowerCase()}`,
   );
   const took =
     view.started_at != null && view.finished_at != null
@@ -89,7 +81,12 @@ function LastScanRow({ view }: { view: ScanStatusView }) {
   );
 }
 
-function ReviewRow({ pending }: { pending: Pending }) {
+interface ReviewProps {
+  pending: Pending;
+  variant?: "default" | "outline";
+}
+
+function ReviewRow({ pending, variant = "default" }: ReviewProps) {
   const layout = useLayout();
   const title = `${formatCountOf(pending.count, { one: "folder waits", many: "folders wait" })} for review`;
   return (
@@ -100,7 +97,7 @@ function ReviewRow({ pending }: { pending: Pending }) {
       {...(layout === "desktop"
         ? {
             actions: (
-              <Button asChild className={DESKTOP_ROW_ACTION}>
+              <Button asChild variant={variant} className={DESKTOP_ROW_ACTION}>
                 <Link to={SCAN_REVIEW_PATH}>{`Review ${formatCount(pending.count)}`}</Link>
               </Button>
             ),
@@ -110,10 +107,10 @@ function ReviewRow({ pending }: { pending: Pending }) {
   );
 }
 
-function ReviewButton({ pending }: { pending: Pending }) {
+function ReviewButton({ pending, variant = "default" }: ReviewProps) {
   return (
     <div className="px-4 py-3">
-      <Button asChild className="h-11 w-full text-body-m font-medium">
+      <Button asChild variant={variant} className={PHONE_WIDE_ACTION}>
         <Link to={SCAN_REVIEW_PATH}>
           {`Review ${formatCountOf(pending.count, { one: "folder", many: "folders" })}`}
         </Link>
@@ -129,13 +126,27 @@ function usePending(): Pending | null {
 
 type StartScan = ReturnType<typeof useStartScan>;
 
-function ScanBody({ scan }: { scan: StartScan }) {
+/**
+ * The library scan as it stands: a running one with its folders, else the last run and the
+ * review waiting, with `startButton` below them. Before the first scan that button is all.
+ */
+export function ScanBody({
+  scan,
+  startButton = null,
+  reviewVariant = "default",
+  onMissingSetting,
+}: {
+  scan: StartScan;
+  startButton?: ReactNode;
+  reviewVariant?: "default" | "outline";
+  /** Runs for a setting the scan waits for, in place of the link to the settings. */
+  onMissingSetting?: () => void;
+}) {
   const layout = useLayout();
   const status = useScanStatus();
   const pending = usePending();
   const { start, failed } = scan;
   const view = status.data;
-  const phone = layout === "phone";
 
   if (view === undefined) {
     return status.isError ? (
@@ -144,41 +155,38 @@ function ScanBody({ scan }: { scan: StartScan }) {
       <Skeleton aria-hidden className="h-32 w-full rounded-lg" />
     );
   }
-  const running = view.state === "running";
+  if (view.state === "running") {
+    return <ScanRunning view={view} nowMs={Date.now()} onMissingSetting={onMissingSetting} />;
+  }
   const startError = failed ? (
     <RowError error={start.error} fallback="Couldn't start the scan." />
   ) : null;
 
   return (
     <div className="flex flex-col gap-4">
-      {phone ? null : startError}
-      {running ? (
-        <ScanRunning view={view} nowMs={Date.now()} />
-      ) : (
+      {startButton === null ? startError : null}
+      {startButton !== null && !hasRun(view) && pending === null ? null : (
         <div className={SETTINGS_CARD}>
           <LastScanRow view={view} />
-          {pending === null ? null : <ReviewRow pending={pending} />}
-          {pending !== null && phone ? <ReviewButton pending={pending} /> : null}
+          {pending === null ? null : <ReviewRow pending={pending} variant={reviewVariant} />}
+          {pending !== null && layout === "phone" ? (
+            <ReviewButton pending={pending} variant={reviewVariant} />
+          ) : null}
         </div>
       )}
-      {phone && !running ? (
+      {startButton === null ? null : (
         <>
-          <StartScanButton
-            view={view}
-            variant="outline"
-            className="h-11 w-full text-body-m font-medium"
-            onStart={() => start.mutate()}
-            pending={start.isPending}
-          />
+          {startButton}
           {startError}
         </>
-      ) : null}
+      )}
     </div>
   );
 }
 
-const SCAN_CAPTION =
-  "Adds what is already on disk. Keeps the best copy of an album and deletes the others.";
+/** What a library scan does, said before it runs. */
+export const SCAN_CAPTION =
+  "Adds what is already in your folders. Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other for good.";
 
 /** Settings › Library's Library scan group from `lg`: the last run, and the review waiting. */
 export function ScanCard() {
@@ -256,6 +264,7 @@ export function ScanSummary() {
 /** The phone's Library scan page, pushed from Settings › Library; from `lg` the group is on Library. */
 export function LibraryScanPage() {
   const layout = useLayout();
+  const status = useScanStatus();
   const scan = useStartScan();
   if (layout === "desktop") {
     return <Navigate to={settingsHref("library", "library-scan")} replace />;
@@ -264,7 +273,18 @@ export function LibraryScanPage() {
     <div className="flex flex-col gap-4">
       <PageHeader title="Library scan" back={{ label: "Library", to: LIBRARY_PATH }} />
       <p className="-mt-2 text-small text-muted-foreground">{SCAN_CAPTION}</p>
-      <ScanBody scan={scan} />
+      <ScanBody
+        scan={scan}
+        startButton={
+          <StartScanButton
+            view={status.data}
+            variant="outline"
+            className={PHONE_WIDE_ACTION}
+            onStart={() => scan.start.mutate()}
+            pending={scan.start.isPending}
+          />
+        }
+      />
     </div>
   );
 }

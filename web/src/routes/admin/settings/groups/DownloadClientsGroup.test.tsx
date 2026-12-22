@@ -10,6 +10,7 @@ import { renderWithProviders } from "@/test/render";
 import { stubDesktop, stubWidth } from "@/test/music";
 import { makeSettingsMockup } from "@/test/settings";
 import { DownloadClientsGroup } from "@/routes/admin/settings/groups/DownloadClientsGroup";
+import { servePassingTests } from "@/test/connections";
 import { DirtyProbe } from "@/test/dirty-probe";
 import { apiError } from "@/test/fixtures";
 
@@ -108,7 +109,10 @@ async function chooseRowAction(user: UserEvent, name: string, action: string): P
 }
 
 describe("DownloadClientsGroup", () => {
-  beforeEach(() => stubDesktop());
+  beforeEach(() => {
+    stubDesktop();
+    servePassingTests("download-clients");
+  });
   afterEach(() => vi.useRealTimers());
 
   it("probes a download client from its row", async () => {
@@ -288,13 +292,12 @@ describe("DownloadClientsGroup", () => {
     const dialog = await addClient(user, "qBittorrent");
     expect(dialog).toHaveAccessibleName("New qBittorrent");
     expect(screen.queryByRole("dialog")).toBeNull();
-    await user.type(within(dialog).getByLabelText("Name"), "qbit");
     await user.type(within(dialog).getByLabelText("Address"), "http://127.0.0.1:8080");
     await user.click(within(dialog).getByRole("button", { name: "Add client" }));
 
     await waitFor(() => expect(body).not.toBeNull());
     expect(body).toMatchObject({
-      name: "qbit",
+      name: "qBittorrent",
       kind: "qbittorrent",
       auth_kind: "subnet",
     });
@@ -322,7 +325,6 @@ describe("DownloadClientsGroup", () => {
     expect(within(dialog).getByLabelText("Downloads directory")).toBeInTheDocument();
     expect(within(dialog).getByText("Where slskd puts finished downloads.")).toBeInTheDocument();
 
-    await user.type(within(dialog).getByLabelText("Name"), "slskd");
     await user.type(within(dialog).getByLabelText("Address"), "http://127.0.0.1:5030");
     await user.type(within(dialog).getByLabelText("API key"), "slskd-key");
     await user.type(within(dialog).getByLabelText("Downloads directory"), "/downloads");
@@ -353,7 +355,6 @@ describe("DownloadClientsGroup", () => {
     renderWithProviders(<DownloadClientsGroup />);
     await screen.findByText(EMPTY);
     const dialog = await addClient(user, "slskd");
-    await user.type(within(dialog).getByLabelText("Name"), "slskd");
     await user.type(within(dialog).getByLabelText("Address"), "http://127.0.0.1:5030");
     await user.type(within(dialog).getByLabelText("API key"), "slskd-key");
     // Downloads directory left blank — the form must reject before any POST.

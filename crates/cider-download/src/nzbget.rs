@@ -20,6 +20,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::config::{SECRET_DISPLAY, SecretString};
 use cider_common::hex;
 use cider_common::redact;
+use cider_core::DownloadClientKind;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use reqwest::{Client, StatusCode};
@@ -31,8 +32,9 @@ use url::Url;
 
 use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, NetworkSession, QueueItem, QueueState,
+    DownloadHandle, EnqueueRequest, NetworkSession, QueueItem, QueueState, WrongService,
 };
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
 use crate::http_client;
 use crate::nzb::{self, NzbUpload};
@@ -419,6 +421,10 @@ impl DownloadClient for NzbgetClient {
         self.name.as_str()
     }
 
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(DownloadClientKind::Nzbget, &self.rpc_url)
+    }
+
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
         let upload = NzbUpload::of(request.release_url, &request.title, &request.files)?;
         let nzb_filename = format!("{}{}", upload.job.as_str(), nzb::EXTENSION);
@@ -702,6 +708,8 @@ fn map_http_error(err: HttpError) -> DownloadError {
         Some(StatusCode::UNAUTHORIZED) => DownloadError::AuthFailed {
             reason: CREDENTIALS_REFUSED.to_owned(),
         },
+        // Every call goes to the one page every NZBGet has.
+        Some(StatusCode::NOT_FOUND) => WrongService.into(),
         _ => DownloadError::of_http(err),
     }
 }
@@ -1048,7 +1056,7 @@ mod test {
             ),
             (
                 404,
-                "download client rejected request: upstream 404 Not Found: refused",
+                "download client error: another program answers at this address",
             ),
             (
                 500,

@@ -10,11 +10,10 @@
  * It is intentionally backend-agnostic: it renders a value the caller already
  * holds.
  */
-import { useState } from "react";
 import { Check, Copy, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { copyToClipboard } from "@/lib/clipboard";
+import { useCopy } from "@/hooks/useCopy";
 import { cn } from "@/lib/utils";
 
 export interface RevealRowProps {
@@ -33,19 +32,7 @@ export function RevealRow({
   warning = "Copy this secret now — it is shown once and cannot be retrieved again.",
   className,
 }: RevealRowProps) {
-  const [copied, setCopied] = useState(false);
-  const [manual, setManual] = useState(false);
-
-  const handleCopy = async () => {
-    const ok = await copyToClipboard(value);
-    if (ok) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } else {
-      // Clipboard unavailable — prompt the operator to copy manually.
-      setManual(true);
-    }
-  };
+  const { copied, failed, copy } = useCopy(value);
 
   return (
     <div className={cn("flex flex-col gap-3", className)}>
@@ -65,8 +52,8 @@ export function RevealRow({
           type="button"
           variant="outline"
           size="sm"
-          // handleCopy never rejects; a failed copy shows the manual-copy prompt.
-          onClick={() => void handleCopy()}
+          // copy never rejects; a failed one shows the manual-copy prompt.
+          onClick={() => void copy()}
         >
           {copied ? (
             <Check className="size-3.5" aria-hidden />
@@ -76,7 +63,7 @@ export function RevealRow({
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      {manual ? (
+      {failed ? (
         <p className="text-xs text-muted-foreground">
           Clipboard unavailable — select the value above and copy it manually.
         </p>

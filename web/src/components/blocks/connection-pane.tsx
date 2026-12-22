@@ -1,9 +1,10 @@
 import { useId, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Plug } from "lucide-react";
 
+import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
 import { SecretField } from "@/components/blocks/secret-field";
 import { StatusChip } from "@/components/primitives/status-chip";
-import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
+import { DESKTOP_ROW_ACTION, PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useLayout } from "@/hooks/useLayout";
-import type { ProbeResult } from "@/lib/normalizeProbe";
+import { asksForHome, type ProbeResult } from "@/lib/normalizeProbe";
 import { factChip, probeChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { SavedPill } from "@/routes/admin/settings/connection-rows";
@@ -76,7 +77,11 @@ export function PaneSecret({
 }
 
 interface ConnectionPaneFootProps {
+  /** The address as typed, which the home network's question names. */
+  readonly url: string;
   readonly testing: boolean;
+  /** Whether the Test running is an add's, which its own button says. */
+  readonly adding: boolean;
   readonly saving: boolean;
   readonly verdict: ProbeResult | null;
   /** A refused save's message, above the buttons. */
@@ -86,19 +91,24 @@ interface ConnectionPaneFootProps {
   /** Said after a passing verdict: "back in searches" for a source that sat out. */
   readonly passedNote?: string | undefined;
   readonly submitLabel: string;
+  /** Adds a new connection whose Test failed; `null` while there is no such verdict. */
+  readonly onAddAnyway: (() => Promise<void>) | null;
   readonly onTest: () => void;
+  /** Runs once the operator allowed the home network that refused the address. */
+  readonly onAllowed: () => void;
   readonly onCancel: () => void;
 }
 
 function Verdict({
   testing,
+  adding,
   verdict,
   passed,
   passedNote,
-}: Pick<ConnectionPaneFootProps, "testing" | "verdict" | "passed" | "passedNote">) {
+}: Pick<ConnectionPaneFootProps, "testing" | "adding" | "verdict" | "passed" | "passedNote">) {
   if (testing) {
     return (
-      <span role="status" className="text-small text-muted-foreground">
+      <span role="status" className={cn("text-small text-muted-foreground", adding && "sr-only")}>
         Testing…
       </span>
     );
@@ -124,25 +134,33 @@ function Verdict({
 
 /**
  * An editor pane's foot: Test and its verdict, then Cancel and Save, which save
- * the connection on its own; a refused save's message sits above them.
+ * the connection on its own; a refused save's message and, from `lg`, a failed
+ * Test's reason sit above them, and so does the question to allow the home
+ * network, in the verdict's place. After a failed Test of a new connection Add
+ * anyway stands beside them.
  */
 export function ConnectionPaneFoot({
+  url,
   testing,
+  adding,
   saving,
   verdict,
   error,
   passed,
   passedNote,
   submitLabel,
+  onAddAnyway,
   onTest,
+  onAllowed,
   onCancel,
 }: ConnectionPaneFootProps) {
   const layout = useLayout();
+  const asks = asksForHome(verdict);
   const test = (
     <Button
       type="button"
       variant="outline"
-      className={layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 w-full text-body-m"}
+      className={layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_WIDE_ACTION}
       disabled={testing || saving}
       onClick={onTest}
     >
@@ -151,11 +169,33 @@ export function ConnectionPaneFoot({
     </Button>
   );
   const verdictLine = (
-    <Verdict testing={testing} verdict={verdict} passed={passed} passedNote={passedNote} />
+    <Verdict
+      testing={testing}
+      adding={adding}
+      verdict={asks ? null : verdict}
+      passed={passed}
+      passedNote={passedNote}
+    />
   );
-  const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 text-body-m";
+  // A failure's reason needs the pane's width, which the buttons share with a pass.
+  const reasoned = !testing && !asks && verdict?.ok === false && verdict.detail !== undefined;
+  // Side by side at equal widths, under each other where enlarged text leaves no room.
+  const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 flex-1 text-body-m";
+  const addAnyway =
+    onAddAnyway === null ? null : (
+      <Button
+        type="button"
+        variant="outline"
+        className={layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_WIDE_ACTION}
+        disabled={saving}
+        // onAddAnyway never rejects: a refused save shows above the buttons.
+        onClick={() => void onAddAnyway()}
+      >
+        Add anyway
+      </Button>
+    );
   const buttons = (
-    <div className={cn("flex items-center gap-2", layout === "phone" && "grid grid-cols-2")}>
+    <div className={cn("flex shrink-0 items-center gap-2", layout === "phone" && "flex-wrap")}>
       <Button
         type="button"
         variant="outline"
@@ -165,7 +205,8 @@ export function ConnectionPaneFoot({
       >
         Cancel
       </Button>
-      <Button type="submit" className={button} disabled={saving}>
+      {layout === "desktop" ? addAnyway : null}
+      <Button type="submit" className={button} disabled={saving || adding}>
         {submitLabel}
       </Button>
     </div>
@@ -177,19 +218,24 @@ export function ConnectionPaneFoot({
           {error}
         </p>
       ) : null}
+      {asks ? <HomeNetworkAsk url={url} onAllowed={onAllowed} /> : null}
       {layout === "desktop" ? (
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            {test}
-            {verdictLine}
+        <>
+          {reasoned ? verdictLine : null}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              {test}
+              {reasoned ? null : verdictLine}
+            </div>
+            {buttons}
           </div>
-          {buttons}
-        </div>
+        </>
       ) : (
         <>
           {test}
           {verdictLine}
           {buttons}
+          {addAnyway}
         </>
       )}
     </div>

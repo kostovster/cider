@@ -3,15 +3,15 @@ import { Link } from "react-router";
 import { ChevronDown, Disc3, Film, Tv, type LucideIcon } from "lucide-react";
 
 import { formatBytes, formatCount } from "@/lib/format";
-import { libraryChip, TONE_TEXT } from "@/lib/status";
+import { TONE_TEXT } from "@/lib/status";
 import { tmdbImage } from "@/lib/tmdbImage";
 import {
   phoneLines,
+  rowChip,
   rowKey,
   rowLine,
   rowLink,
   rowReason,
-  rowState,
   rowTitle,
   type UpcomingRow as Row,
 } from "@/lib/upcoming";
@@ -67,7 +67,7 @@ function RowArt({ row }: { row: Row }) {
         box,
       )}
     >
-      <Icon className="size-4" />
+      <Icon className="size-[16px]" />
     </span>
   );
 }
@@ -77,6 +77,7 @@ function DropEpisodes({ row, id }: { row: Extract<Row, { kind: "drop" }>; id: st
     <ul id={id} className="border-t border-border">
       {row.episodes.map((item) => {
         const episode: Row = { kind: "episode", item };
+        const chip = rowChip(episode);
         return (
           <li key={item.episode.id}>
             <Link
@@ -84,7 +85,7 @@ function DropEpisodes({ row, id }: { row: Extract<Row, { kind: "drop" }>; id: st
               className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2 pr-4 pl-16 text-small focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
             >
               <span className="min-w-0 flex-1">{rowLine(episode)}</span>
-              <StatusChip status={libraryChip(item.episode.state)} variant="line" />
+              {chip === null ? null : <StatusChip status={chip} variant="line" />}
             </Link>
           </li>
         );
@@ -114,12 +115,13 @@ const LINK_FOCUS =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
 
 /**
- * A phone row: its body one link (artwork, title, what comes out, the state as a line
- * with a missing row's short reason or a drop's network after it), and `action` or a
- * drop's expander a 44 px sibling.
+ * A phone row: its body one link (artwork, title, what comes out, and a state worth
+ * telling as a line with a missing row's short reason or a drop's network after it),
+ * and `action` or a drop's expander a 44 px sibling.
  */
 export function UpcomingPhoneRow({ row, action }: { row: Row; action?: ReactNode }) {
   const drop = useDrop(row);
+  const chip = rowChip(row);
   const { line, afterState } = phoneLines(row);
   return (
     <li>
@@ -133,14 +135,18 @@ export function UpcomingPhoneRow({ row, action }: { row: Row; action?: ReactNode
         >
           <RowArt row={row} />
           <span className="min-w-0 flex-1">
-            <span className="line-clamp-2 text-body-m font-medium">{rowTitle(row)}</span>
-            <span className="block text-small text-muted-foreground">{line}</span>
-            <span className="block text-small">
-              <StatusChip status={libraryChip(rowState(row))} variant="inline" />
-              {afterState ? (
-                <span className="text-muted-foreground">{` · ${afterState}`}</span>
-              ) : null}
+            <span className="line-clamp-2 text-body-m font-medium wrap-break-word">
+              {rowTitle(row)}
             </span>
+            <span className="block text-small wrap-break-word text-muted-foreground">{line}</span>
+            {chip === null ? null : (
+              <span className="block text-small">
+                <StatusChip status={chip} variant="inline" />
+                {afterState ? (
+                  <span className="text-muted-foreground">{` · ${afterState}`}</span>
+                ) : null}
+              </span>
+            )}
           </span>
         </Link>
         {drop ? (
@@ -150,9 +156,11 @@ export function UpcomingPhoneRow({ row, action }: { row: Row; action?: ReactNode
             aria-controls={drop.id}
             aria-label={`${drop.count} episodes`}
             onClick={drop.handleToggle}
-            className={cn(PHONE_ICON_BUTTON, "text-muted-foreground")}
+            className={cn(PHONE_ICON_BUTTON, "size-[44px] text-muted-foreground")}
           >
-            <ChevronDown className={cn("size-5 transition-transform", drop.open && "rotate-180")} />
+            <ChevronDown
+              className={cn("size-[20px] transition-transform", drop.open && "rotate-180")}
+            />
           </button>
         ) : (
           action
@@ -177,15 +185,23 @@ function DesktopAction({ row, action }: { row: Row; action?: ReactNode }) {
 }
 
 /**
- * A desktop row: artwork and title (one link), the state chip, then `action`, a
- * drop's expander, or an arrived episode's size.
+ * A desktop row: artwork and title (one link), the chip of a state worth telling, then
+ * `action`, a drop's expander, or an arrived episode's size.
  */
 export function UpcomingDesktopRow({ row, action }: { row: Row; action?: ReactNode }) {
   const drop = useDrop(row);
+  const chip = rowChip(row);
   const reason = rowReason(row);
   return (
     <li>
-      <div className="grid min-h-16 grid-cols-[32px_minmax(0,1fr)_128px_120px] items-center gap-4 px-4 py-2">
+      <div
+        className={cn(
+          "grid min-h-16 items-center gap-4 px-4 py-2",
+          chip === null
+            ? "grid-cols-[32px_minmax(0,1fr)_120px]"
+            : "grid-cols-[32px_minmax(0,1fr)_128px_120px]",
+        )}
+      >
         <Link
           to={rowLink(row)}
           className={cn("col-span-2 grid grid-cols-subgrid items-center rounded-sm", LINK_FOCUS)}
@@ -206,9 +222,11 @@ export function UpcomingDesktopRow({ row, action }: { row: Row; action?: ReactNo
             </span>
           </span>
         </Link>
-        <span className="flex">
-          <StatusChip status={libraryChip(rowState(row))} />
-        </span>
+        {chip === null ? null : (
+          <span className="flex">
+            <StatusChip status={chip} />
+          </span>
+        )}
         <span className="flex justify-end">
           {drop ? (
             <Button

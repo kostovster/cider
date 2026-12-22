@@ -8,7 +8,6 @@ use axum::extract::State;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, NameMatch, NameQuery};
-use cider_search::AdapterCache;
 use cider_storage::{LibraryTitleKind, MovieFilter, SeriesFilter, Storage};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -99,7 +98,6 @@ pub async fn search_library(
     State(artists): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<AdapterCache>,
     params: AppQuery<LibrarySearchParams>,
 ) -> Result<Json<Vec<LibraryHitView>>, CiderError> {
     let Some(query) = NameQuery::parse(&params.into_inner().q) else {
@@ -121,7 +119,7 @@ pub async fn search_library(
     if best.is_empty() {
         return Ok(Json(Vec::new()));
     }
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = Downloading {
         targets: downloading_targets(&storage, &handles).await?,
         handles,

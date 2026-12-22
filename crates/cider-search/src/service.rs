@@ -21,6 +21,7 @@ use cider_http::cache::CacheStatus;
 use cider_http::client::RedirectPolicy;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{HttpError, read_body_capped};
+use futures_util::future::join_all;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -36,15 +37,15 @@ use cider_common::settings_validation::{
 };
 use cider_common::slsk::{self, SEPARATORS, SlskAddress};
 use cider_core::{
-    GrabStatus, GrabTargetKind, Health, ImdbId, IndexerTimeout, MediaType, ProfileLanguage,
-    QualityProfile, QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source,
-    SourceSignals, TrackerKind,
+    GrabStatus, GrabTargetKind, ImdbId, IndexerTimeout, MediaType, ProfileLanguage, QualityProfile,
+    QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source, SourceSignals,
+    TrackerKind,
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
-    CategoryWrites, CopyFault, DownloadClient, DownloadClientConfig, DownloadClientId,
-    DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings, PeerFile,
-    QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
+    CategoryWrites, ClientEndpoint, CopyFault, DownloadClient, DownloadClientConfig,
+    DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings,
+    PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
     build as build_download,
 };
 use cider_indexers::{
@@ -263,6 +264,18 @@ impl SearchServiceError {
             | Self::ReleaseEgressBlocked(_) => false,
         }
     }
+
+    /// Why `client` could not be read, for the operator, in the words a Test
+    /// of it uses.
+    #[must_use]
+    pub fn client_failure(&self, client: &DownloadClientRecord) -> String {
+        match self {
+            Self::Download(source) => {
+                ClientEndpoint::stored(client.kind, &client.url).failure(source)
+            }
+            other => probe::redacted_reason(other),
+        }
+    }
 }
 
 /// A download client the connect-time egress guard refused — its hostname
@@ -282,6 +295,9 @@ impl From<SearchServiceError> for cider_common::error::CiderError {
         use SearchServiceError as E;
         match err {
             E::Storage(storage) => storage.into(),
+            E::Download(silent @ DownloadError::NoAnswer { .. }) => {
+                Self::NoAnswer(silent.to_string())
+            }
             // A refused request or copy is a caller error carrying an
             // actionable reason, not an upstream outage hidden behind a bare 502.
             E::Download(download) => download
@@ -1510,119 +1526,6 @@ impl From<GrabRecord> for GrabAck {
     }
 }
 
-/// The queues of the enabled download clients that answered, and how the read
-/// of each client went.
-#[derive(Debug, Default)]
-pub struct ClientQueues {
-    items: Vec<QueueItemView>,
-    reads: Vec<ClientRead>,
-}
-
-impl ClientQueues {
-    /// Every enabled client's read, lowest id first.
-    #[must_use]
-    pub fn reads(&self) -> &[ClientRead] {
-        &self.reads
-    }
-
-    /// Log a warning for each client whose queue `reader` could not read.
-    pub fn warn_unread(&self, reader: &str) {
-        for client in &self.reads {
-            if let Err(error) = &client.outcome {
-                tracing::warn!(
-                    reader,
-                    client = %client.name,
-                    error = %error,
-                    "a download client's queue could not be read; its downloads are left out",
-                );
-            }
-        }
-    }
-
-    /// The answering clients' items as a snapshot.
-    ///
-    /// # Errors
-    /// [`SearchServiceError::EgressBlocked`] when the egress policy refuses a
-    /// client's URL: that is the operator's configuration, never left out.
-    pub fn snapshot(self) -> Result<QueueSnapshot, SearchServiceError> {
-        let Self { items, reads } = self;
-        let mut complete = true;
-        for read in reads {
-            match read.outcome {
-                Err(refusal @ SearchServiceError::EgressBlocked(_)) => return Err(refusal),
-                Err(_silent) => complete = false,
-                Ok(()) => {}
-            }
-        }
-        Ok(if complete {
-            QueueSnapshot::Complete(items)
-        } else {
-            QueueSnapshot::Partial(items)
-        })
-    }
-}
-
-/// How the read of one enabled download client's queue went, beside what is
-/// stored of the client.
-#[derive(Debug)]
-pub struct ClientRead {
-    pub id: i64,
-    pub name: String,
-    /// The stored verdict, `None` before the first.
-    pub health: Option<Health>,
-    /// Since when cider cannot read its queue, as stored, Unix seconds.
-    pub unread_since: Option<i64>,
-    pub outcome: Result<(), SearchServiceError>,
-}
-
-impl ClientRead {
-    /// Why its queue could not be read, for the operator, as a Test of the
-    /// client would say it; `None` when it was read.
-    #[must_use]
-    pub fn failure(&self) -> Option<String> {
-        self.outcome.as_ref().err().map(|error| match error {
-            SearchServiceError::Download(source) => probe::redacted_reason(source),
-            other => probe::redacted_reason(other),
-        })
-    }
-}
-
-/// The queue items of the enabled download clients, lowest client id first.
-#[derive(Debug, Clone, PartialEq)]
-pub enum QueueSnapshot {
-    /// Every enabled client answered.
-    Complete(Vec<QueueItemView>),
-    /// Some enabled client could not be read; its downloads are absent.
-    Partial(Vec<QueueItemView>),
-}
-
-impl QueueSnapshot {
-    /// The items of every client that answered.
-    #[must_use]
-    pub fn items(&self) -> &[QueueItemView] {
-        match self {
-            Self::Complete(items) | Self::Partial(items) => items,
-        }
-    }
-
-    /// The items of every client that answered.
-    #[must_use]
-    pub fn into_items(self) -> Vec<QueueItemView> {
-        match self {
-            Self::Complete(items) | Self::Partial(items) => items,
-        }
-    }
-
-    /// Every enabled client's items; `None` when some client could not be read.
-    #[must_use]
-    pub fn into_complete(self) -> Option<Vec<QueueItemView>> {
-        match self {
-            Self::Complete(items) => Some(items),
-            Self::Partial(_) => None,
-        }
-    }
-}
-
 /// Normalised lifecycle state of a queue item, in a wire shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -1859,6 +1762,14 @@ pub struct SearchService<'a> {
     budget: Option<Duration>,
     // Which kinds of indexer a fan-out asks.
     joins: fn(TrackerKind) -> bool,
+}
+
+// How long a queue read waits for a client: its own time limits and retries, or
+// the few seconds somebody waiting has.
+#[derive(Clone, Copy)]
+enum Patience {
+    Full,
+    Prompt,
 }
 
 // The map lets the [`ReleaseView`] projection resolve indexer ids back to record names.
@@ -2932,60 +2843,73 @@ impl<'a> SearchService<'a> {
     /// client's URL, else the first unreadable client's error;
     /// [`SearchServiceError::Storage`].
     pub async fn queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
-        let ClientQueues { items, reads } = self.queue_by_client().await?;
-        let mut failures: Vec<SearchServiceError> = reads
-            .into_iter()
-            .filter_map(|read| read.outcome.err())
-            .collect();
-        // A refused address is the operator's configuration, whichever client else is silent.
-        failures.sort_by_key(|error| !matches!(error, SearchServiceError::EgressBlocked(_)));
-        failures.into_iter().next().map_or(Ok(items), Err)
+        self.every_queue(Patience::Full).await
     }
 
-    /// Every enabled download client's queue, lowest id first, read past the
-    /// clients whose queue could not be.
+    /// [`Self::queue`] for an API request.
     ///
     /// # Errors
-    /// [`SearchServiceError::NoDownloadClient`] when none is enabled;
-    /// [`SearchServiceError::Storage`].
-    pub async fn queue_by_client(&self) -> Result<ClientQueues, SearchServiceError> {
+    /// [`DownloadError::NoAnswer`] when a client takes more than a few
+    /// seconds, else as [`Self::queue`].
+    pub async fn prompt_queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
+        self.every_queue(Patience::Prompt).await
+    }
+
+    async fn every_queue(
+        &self,
+        patience: Patience,
+    ) -> Result<Vec<QueueItemView>, SearchServiceError> {
         let records = self.enabled_download_clients().await?;
         if records.is_empty() {
             return Err(SearchServiceError::NoDownloadClient);
         }
-        let mut queues = ClientQueues::default();
-        for record in records {
-            let outcome = self.client_queue(&record).await.map(|queue| {
-                queues
-                    .items
-                    .extend(queue.iter().map(QueueItemView::from_item));
-            });
-            queues.reads.push(ClientRead {
-                id: record.id,
-                name: record.name,
-                health: record.health,
-                unread_since: record.unread_since,
-                outcome,
-            });
+        let reads = join_all(records.iter().map(|record| async move {
+            let client = cached_download_client(&self.clients, record)?;
+            let queue = match patience {
+                Patience::Full => client.queue().await,
+                Patience::Prompt => client.prompt_queue().await,
+            };
+            queue.map_err(SearchServiceError::from)
+        }))
+        .await;
+        let mut items: Vec<QueueItemView> = Vec::new();
+        let mut failures: Vec<SearchServiceError> = Vec::new();
+        for read in reads {
+            match read {
+                Ok(queue) => items.extend(queue.iter().map(QueueItemView::from_item)),
+                Err(failure) => failures.push(failure),
+            }
         }
-        resolve_queue_media(self.storage, &mut queues.items).await?;
-        Ok(queues)
+        // A refused address is the operator's configuration, whichever client else is silent.
+        failures.sort_by_key(|error| !matches!(error, SearchServiceError::EgressBlocked(_)));
+        if let Some(failure) = failures.into_iter().next() {
+            return Err(failure);
+        }
+        resolve_queue_media(self.storage, &mut items).await?;
+        Ok(items)
     }
 
-    async fn client_queue(
+    /// The queue of one stored download client.
+    ///
+    /// # Errors
+    /// [`SearchServiceError::Storage`] when what its downloads are for cannot
+    /// be read; any other error is the client's.
+    pub async fn client_queue(
         &self,
         record: &DownloadClientRecord,
-    ) -> Result<Vec<QueueItem>, SearchServiceError> {
-        cached_download_client(&self.clients, record)?
+    ) -> Result<Vec<QueueItemView>, SearchServiceError> {
+        let queue = cached_download_client(&self.clients, record)?
             .queue()
-            .await
-            .map_err(SearchServiceError::from)
+            .await?;
+        let mut items: Vec<QueueItemView> = queue.iter().map(QueueItemView::from_item).collect();
+        resolve_queue_media(self.storage, &mut items).await?;
+        Ok(items)
     }
 
     /// Pause a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::queue`].
+    /// As [`Self::prompt_queue`].
     pub async fn pause(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.pause(&target.handle).await?;
@@ -2995,7 +2919,7 @@ impl<'a> SearchService<'a> {
     /// Resume a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::queue`].
+    /// As [`Self::prompt_queue`].
     pub async fn resume(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.resume(&target.handle).await?;
@@ -3006,7 +2930,7 @@ impl<'a> SearchService<'a> {
     /// its files.
     ///
     /// # Errors
-    /// As [`Self::queue`].
+    /// As [`Self::prompt_queue`].
     pub async fn remove(
         &self,
         external_id: &str,
@@ -3033,7 +2957,7 @@ impl<'a> SearchService<'a> {
         external_id: &str,
     ) -> Result<DownloadClientRecord, SearchServiceError> {
         let owners: BTreeSet<i64> = self
-            .queue()
+            .prompt_queue()
             .await?
             .into_iter()
             .filter(|item| item.id == external_id)
@@ -3722,8 +3646,8 @@ async fn fetch_torrent(
             .map(Served::File)
             .map_err(|err| match err {
                 cider_indexers::IndexerError::Unreachable {
-                    source: HttpError::EgressRefused(reason),
-                } => SearchServiceError::ReleaseEgressBlocked(reason),
+                    source: HttpError::EgressRefused(refused),
+                } => SearchServiceError::ReleaseEgressBlocked(refused.reason().to_owned()),
                 cider_indexers::IndexerError::Unreachable { ref source }
                     if source
                         .status()
@@ -4713,7 +4637,9 @@ where
         // full URL — without this the credential would reach the grab-error log
         // / API envelope.
         .map_err(|err| match HttpError::from(err.without_url()) {
-            HttpError::EgressRefused(reason) => SearchServiceError::ReleaseEgressBlocked(reason),
+            HttpError::EgressRefused(refused) => {
+                SearchServiceError::ReleaseEgressBlocked(refused.reason().to_owned())
+            }
             other => SearchServiceError::Fetch(file.failure(url, &other.to_string())),
         })?;
     if !response.status().is_success() {
@@ -4787,8 +4713,9 @@ mod test {
         SoulseekMatch, TitledAlbum, TrackerKind,
     };
     use cider_download::{
-        CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest, FileSelection,
-        FinishedOutput, NetworkSession, QueueItem, ReleaseUrl, ReleaseUrlKind, WantedFiles,
+        ClientEndpoint, CopyFault, DownloadClient, DownloadClientId, DownloadHandle,
+        EnqueueRequest, FileSelection, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl,
+        ReleaseUrlKind, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
     use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
@@ -4812,12 +4739,12 @@ mod test {
     use crate::{AdapterCache, Credit, SoulseekQuery, WantedTrack};
 
     use super::{
-        AlbumRequest, CandidatesFor, ClientRead, ClientRouter as _, DialOutcome, DialledIndexer,
-        DownloadError, EgressGuard, EgressPolicy, GrabAck, GrabRelease, IndexerFailureView,
-        IndexerFailures, JudgedReleases, MediaTarget, NZB_NEEDS_USENET_CLIENT, QueueItemView,
-        QueueStateView, ReleaseOrigin, ReleaseSearchView, RoutedClient, SearchService,
-        SearchServiceError, SearchTarget, SourceCauseView, StoredClients, TrackRequest,
-        UnmatchedReason, VerifyFor, resolve_queue_media,
+        AlbumRequest, CandidatesFor, ClientRouter as _, DialOutcome, DialledIndexer, DownloadError,
+        EgressGuard, EgressPolicy, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
+        JudgedReleases, MediaTarget, NZB_NEEDS_USENET_CLIENT, QueueItemView, QueueStateView,
+        ReleaseOrigin, ReleaseSearchView, RoutedClient, SearchService, SearchServiceError,
+        SearchTarget, SourceCauseView, StoredClients, TrackRequest, UnmatchedReason, VerifyFor,
+        resolve_queue_media,
     };
     use cider_storage::DownloadClientRecord;
 
@@ -8642,6 +8569,10 @@ mod test {
 
         fn name(&self) -> &'static str {
             "refuses-the-selection"
+        }
+
+        fn endpoint(&self) -> ClientEndpoint {
+            ClientEndpoint::stored(DownloadClientKind::Qbittorrent, "http://qbit.test:8080/")
         }
 
         async fn enqueue(&self, _request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
@@ -14674,43 +14605,35 @@ mod test {
     }
 
     #[tokio::test]
-    async fn queue_by_client_reads_every_client_past_a_refused_address() {
+    async fn each_client_s_queue_reads_alone_and_a_failure_uses_a_test_s_words() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let refused = with_a_refused_address(&storage).await;
+        with_a_refused_address(&storage).await;
         let slskd = slskd_error_mock().await;
         with_soulseek_dir(&storage, &slskd, "/downloads").await;
         let qbit = qbit_queue_mock().await;
         with_qbit(&storage, &qbit).await;
+        let service = SearchService::new(&storage, dialling_cache());
 
-        let queues = SearchService::new(&storage, dialling_cache())
-            .queue_by_client()
-            .await
-            .expect("every client is read");
+        let mut reads: Vec<Result<Vec<String>, String>> = Vec::new();
+        for client in storage.download_clients().enabled().await.expect("clients") {
+            reads.push(
+                service
+                    .client_queue(&client)
+                    .await
+                    .map(|items| items.into_iter().map(|item| item.id).collect())
+                    .map_err(|err| err.client_failure(&client)),
+            );
+        }
 
-        let failures: Vec<Option<String>> =
-            queues.reads().iter().map(ClientRead::failure).collect();
-        assert_eq!(
-            Some(refused),
-            queues.reads().first().map(|read| read.id),
-            "the refused client is the first read"
-        );
         assert!(
             matches!(
-                failures.as_slice(),
-                [Some(address), Some(silent), None]
+                reads.as_slice(),
+                [Err(address), Err(silent), Ok(queued)]
                     if address.starts_with("download-client url host")
-                        && silent.starts_with("download client ")
+                        && silent.contains(" answered with an error (")
+                        && queued == &[QUEUED_HASH]
             ),
-            "each read says how it went, a silent client in the words a Test uses: {failures:?}"
-        );
-        assert_eq!(
-            vec![QUEUED_HASH],
-            queues
-                .items
-                .iter()
-                .map(|item| item.id.as_str())
-                .collect::<Vec<_>>(),
-            "the client after both is read"
+            "{reads:?}"
         );
         storage.close().await;
     }
@@ -14721,19 +14644,9 @@ mod test {
         let slskd = slskd_error_mock().await;
         with_soulseek_dir(&storage, &slskd, "/downloads").await;
         with_a_refused_address(&storage).await;
-        let service = SearchService::new(&storage, dialling_cache());
 
-        let snapshot = service
-            .queue_by_client()
-            .await
-            .expect("every client is read")
-            .snapshot();
-        let queue = service.queue().await;
+        let queue = SearchService::new(&storage, dialling_cache()).queue().await;
 
-        assert!(
-            matches!(&snapshot, Err(SearchServiceError::EgressBlocked(_))),
-            "a snapshot never leaves the refused client out: {snapshot:?}"
-        );
         assert!(
             matches!(&queue, Err(SearchServiceError::EgressBlocked(_))),
             "the refusal goes before a silent client's error: {queue:?}"

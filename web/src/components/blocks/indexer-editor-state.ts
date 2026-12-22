@@ -62,14 +62,12 @@ export function useIndexerEditor({
   guardId,
   listed,
   idle,
-  onSaved,
   onClosed,
 }: {
   guardId: (target: IndexerTarget | null) => GuardId;
   /** The indexers as last read; an open one that leaves the list closes. */
   listed?: readonly IndexerView[] | undefined;
   idle?: IndexerTarget;
-  onSaved?: () => void;
   onClosed?: () => void;
 }): IndexerEditorState {
   return useConnectionEditor<IndexerFormValues, IndexerView, "new">({
@@ -84,11 +82,12 @@ export function useIndexerEditor({
     probeStored: (stored) => api.testIndexer(stored.id),
     probeChanged: (values, stored) =>
       api.probeIndexer({ mode: "existing", id: stored.id, changes: updateBody(values, stored) }),
+    // Else a new indexer reads Unknown until the next re-probe, minutes away.
+    healthByTestOnly: true,
     listKey: queryKeys.indexers(),
     saveFailed: () => "Failed to save indexer.",
     listed,
     ...(idle === undefined ? {} : { idle }),
-    ...(onSaved === undefined ? {} : { onSaved }),
     ...(onClosed === undefined ? {} : { onClosed }),
   });
 }

@@ -7,11 +7,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use cider_api::test_util::now;
-use cider_api::{EventHub, RouterDeps, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::auth::api_key::GeneratedApiKey;
 use cider_common::auth::session::SessionStore as _;
 use cider_core::Role;
-use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{TestStorage, storage};
 use cider_storage::{SqliteSessionStore, Storage};
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -128,7 +128,7 @@ type Socket =
 // The socket arms its recheck timer before that snapshot goes out, so once it arrives the recheck is due one interval from now, whatever the scheduling.
 async fn connect_streaming(h: &Harness, request: ClientRequestBuilder) -> Socket {
     h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
+        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
     let (mut socket, _response) = tokio_tungstenite::connect_async(request)
         .await
         .expect("handshake");
@@ -218,7 +218,7 @@ async fn authed_client_receives_queue_update() {
     assert_eq!(Some(WS_SUBPROTOCOL), negotiated);
 
     h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
+        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
 
     let msg = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
         .await
@@ -241,7 +241,7 @@ async fn authed_client_receives_queue_update() {
 async fn late_joiner_gets_cached_snapshot_immediately() {
     let h = serve().await;
     h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
+        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
 
     let request = ws_request(h.addr, &[WS_SUBPROTOCOL, &h.api_key]);
     let (mut socket, _response) = tokio_tungstenite::connect_async(request)
@@ -377,7 +377,7 @@ async fn a_valid_credential_keeps_the_socket_open_past_a_recheck() {
     // before its next frame, so the frame proves the recheck passed.
     step_one_recheck().await;
     h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
+        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
 
     let msg = tokio::time::timeout(RECHECK_INTERVAL, socket.next())
         .await
@@ -487,7 +487,7 @@ async fn a_client_that_pings_without_reading_is_cut_off_at_the_write_cap() {
     .await
     .expect("the server read the flood within a minute");
     h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
+        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
 
     let ended = tokio::time::timeout(
         FLOOD_END_TIMEOUT,

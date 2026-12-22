@@ -95,29 +95,31 @@ export function KvRow({
       </label>
     );
   return (
-    <div
-      className={cn(
-        "flex min-h-14 gap-x-4 gap-y-2 px-4 py-2.5 text-body-m lg:py-3 lg:text-body",
-        stacked
-          ? "flex-col max-lg:py-3 xl:grid xl:grid-cols-[200px_minmax(0,1fr)_auto] xl:items-center"
-          : "items-center justify-between lg:grid lg:grid-cols-[200px_minmax(0,1fr)_auto] lg:items-center",
-        className,
-      )}
-    >
-      {name}
+    <div className="@container">
       <div
         className={cn(
-          "flex min-w-0 items-center gap-2",
-          !stacked && "justify-end text-muted-foreground lg:justify-start lg:text-foreground",
+          "flex min-h-14 gap-x-4 gap-y-2 px-4 py-2.5 text-body-m lg:py-3 lg:text-body",
+          stacked
+            ? "flex-col max-lg:py-3 xl:grid xl:grid-cols-[200px_minmax(0,1fr)_auto] xl:items-center"
+            : "items-center justify-between lg:grid lg:grid-cols-[200px_minmax(0,1fr)_auto] lg:items-center @max-[14rem]:flex-wrap",
+          className,
         )}
       >
-        {children}
+        {name}
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-2",
+            !stacked && "justify-end text-muted-foreground lg:justify-start lg:text-foreground",
+          )}
+        >
+          {children}
+        </div>
+        {action === undefined ? (
+          <span aria-hidden className={stacked ? "max-xl:hidden" : "max-lg:hidden"} />
+        ) : (
+          action
+        )}
       </div>
-      {action === undefined ? (
-        <span aria-hidden className={stacked ? "max-xl:hidden" : "max-lg:hidden"} />
-      ) : (
-        action
-      )}
     </div>
   );
 }

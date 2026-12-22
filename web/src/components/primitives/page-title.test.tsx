@@ -32,6 +32,7 @@ function renderPages(entry = "/list") {
                 <PageTitle>Movies</PageTitle>
                 <Link to="/title/1">First film</Link>
                 <Link to="/title/2?from=list">Second film</Link>
+                <Link to="/title/2?from=list#files">Its files</Link>
               </>
             }
           />
@@ -107,5 +108,15 @@ describe("PageTitle", () => {
     act(() => heading().blur());
     await user.click(back);
     expect(screen.getByRole("link", { name: "Second film" })).toHaveFocus();
+  });
+
+  it("tells the link a page was left by from another to the same page", async () => {
+    const user = renderPages();
+    await user.click(screen.getByRole("link", { name: "Its files" }));
+    const back = screen.getByRole("button", { name: "Browser back" });
+    back.addEventListener("mousedown", (event) => event.preventDefault());
+    act(() => heading().blur());
+    await user.click(back);
+    expect(screen.getByRole("link", { name: "Its files" })).toHaveFocus();
   });
 });

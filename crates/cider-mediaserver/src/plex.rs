@@ -9,7 +9,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
 use cider_core::MediaType;
 use cider_http::client::RedirectPolicy;
-use cider_http::egress::EgressGuard;
+use cider_http::egress::{EgressGuard, EgressRefused};
 use cider_http::error::{self, HttpError};
 use cider_http::rate_limit::PerHostBucket;
 use cider_http::retry::RetryPolicy;
@@ -163,10 +163,11 @@ pub enum PlexError {
         path: String,
     },
     /// The egress guard refused the address; nothing was sent.
-    #[error("{reason}")]
+    #[error("{source}")]
     EgressRefused {
-        /// The guard's own wording.
-        reason: String,
+        /// The guard's refusal.
+        #[source]
+        source: EgressRefused,
     },
     /// The server could not be reached (transport or HTTP-level failure).
     #[error("plex server unreachable: {source}")]
@@ -336,7 +337,7 @@ impl LibraryNotifier for PlexClient {
 // A `403` stays `Rejected` and an unreadable body `Unreachable`: the Test's sentences depend on both.
 fn map_http_error(err: HttpError, path: &str) -> PlexError {
     match err {
-        HttpError::EgressRefused(reason) => PlexError::EgressRefused { reason },
+        HttpError::EgressRefused(source) => PlexError::EgressRefused { source },
         HttpError::Upstream { status, .. } if status.is_redirection() => PlexError::Redirected,
         HttpError::Upstream {
             status: StatusCode::UNAUTHORIZED,
@@ -747,8 +748,8 @@ mod test {
         assert!(
             matches!(
                 &err,
-                PlexError::EgressRefused { reason }
-                    if reason.contains("plex url host must not be a loopback")
+                PlexError::EgressRefused { source }
+                    if source.reason().contains("plex url host must not be a loopback")
             ),
             "refused by the egress guard: {err:?}",
         );

@@ -1,37 +1,32 @@
 /**
- * The first-run flow that walks a freshly
- * bootstrapped admin from an empty install to a working library: root folder →
- * download client → indexer → metadata providers → first title.
- *
- * `SetupWizardGate` shows the wizard only for an admin whose setup is
- * incomplete (`completed_at` null).
+ * The first-run guide: five steps from an empty install to a working library,
+ * shown on Home until the operator finishes or skips it.
  */
-import { useEffect, useRef, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Check,
-  Clapperboard,
-  Film,
-  FolderTree,
-  Plug,
-  Rss,
-  ScanSearch,
-  Tv,
-  type LucideIcon,
-} from "lucide-react";
+import { Check } from "lucide-react";
 
-import { api } from "@/lib/api";
-import type { SetupStatusView } from "@/lib/api";
+import { api, type LibraryMediaView, type SetupStatusView } from "@/lib/api";
+import { LIBRARY_MEDIA, MEDIA } from "@/lib/libraryMedia";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { skippedFolders } from "@/lib/status";
-import { useUiStore } from "@/store";
+import { clientChip, factChip, rootStateChip, skippedFolders } from "@/lib/status";
 import { cn } from "@/lib/utils";
-import { PageHeader } from "@/components/primitives/page-header";
-import { Section } from "@/components/primitives/section";
+import { useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
+import { DownloadClientEditor } from "@/components/blocks/download-client-editor";
+import { IndexerEditor } from "@/components/blocks/indexer-editor";
+import {
+  RestartBanner,
+  RestartLock,
+  RestartWaitProvider,
+} from "@/components/blocks/restart-banner";
+import { StartScanButton } from "@/components/blocks/scan-panel";
+import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
-import { useUnsavedChanges } from "@/components/primitives/unsaved-changes";
+import { PageHeader } from "@/components/primitives/page-header";
+import { StatusChip } from "@/components/primitives/status-chip";
+import { useUnsavedChanges, type GuardId } from "@/components/primitives/unsaved-changes";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -43,350 +38,430 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { AddRootFolderDialog } from "@/routes/admin/settings/groups/RootFoldersGroup";
-import { ScanPanel } from "@/components/blocks/scan-panel";
-import { DownloadClientEditor } from "@/components/blocks/download-client-editor";
-import { IndexerEditor } from "@/components/blocks/indexer-editor";
-import {
-  RestartBanner,
-  RestartLock,
-  RestartWaitProvider,
-} from "@/components/blocks/restart-banner";
+import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";
-import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
+import { SCAN_CAPTION, ScanBody } from "@/routes/admin/settings/ScanCard";
 
-export function SetupWizardGate({ children }: { children: React.ReactNode }) {
-  const status = useQuery({
-    queryKey: queryKeys.setupStatus(),
-    queryFn: ({ signal }) => api.getSetupStatus(signal),
+const CLIENT_POLL_MS = 3_000;
+const DONE = factChip("available", "Done");
+const ADDED = factChip("available", "Added");
+
+/**
+ * The first-run guide in place of `children` until it is finished or skipped; `phoneActions`
+ * stand in its header below `lg`. A reader the setup status refuses gets `children`.
+ */
+export function SetupWizardGate({
+  children,
+  phoneActions,
+}: {
+  children: ReactNode;
+  phoneActions?: ReactNode;
+}) {
+  const { data: status } = useQuery({
+    ...queries.setupStatus(),
+    // A client added a moment ago counts once cider has read it.
+    refetchInterval: ({ state }) =>
+      state.data?.completed_at === null && !state.data.has_download_client ? CLIENT_POLL_MS : false,
   });
 
-  if (status.isPending || status.isError || status.data.completed_at != null) {
+  // A failed re-read keeps the guide, and the dialog open in it: saving a key restarts cider.
+  if (status === undefined || status.completed_at != null) {
     return <>{children}</>;
   }
-
-  return <SetupWizard status={status.data} />;
+  return <SetupWizard status={status} phoneActions={phoneActions} />;
 }
+
+type WizardDialog = "metadata" | "servers" | "folder" | "client" | "indexer";
 
 interface WizardStep {
-  id: string;
-  icon: LucideIcon;
-  title: string;
-  description: string;
-  done: boolean;
-  action: React.ReactNode;
+  readonly title: string;
+  readonly text: string;
+  readonly done: boolean;
+  /** Whether cider is at it, so the operator's next step is a later one. */
+  readonly working?: boolean;
+  readonly body: (primary: boolean) => ReactNode;
 }
 
-function SetupWizard({ status }: { status: SetupStatusView }) {
+function SetupWizard({
+  status,
+  phoneActions,
+}: {
+  status: SetupStatusView;
+  phoneActions: ReactNode;
+}) {
   const queryClient = useQueryClient();
-  const openAddModal = useUiStore((s) => s.openAddModal);
-  const addTitleModal = useUiStore((s) => s.addTitleModal);
-  const [rootOpen, setRootOpen] = useState(false);
-  const [clientOpen, setClientOpen] = useState(false);
-  const [indexerOpen, setIndexerOpen] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
-  const [metadataSaving, setMetadataSaving] = useState(false);
-  const [plexSaving, setPlexSaving] = useState(false);
-  const [jellyfinSaving, setJellyfinSaving] = useState(false);
-  // A provider save in flight, its restart wait included, holds the dialog open: a discard would not stop it.
-  const connectLocked = metadataSaving || plexSaving || jellyfinSaving;
-  const { isDirty } = useUnsavedChanges();
-  const connectGuard = useGuardedClose({
-    isDirty:
-      isDirty("wizard.metadata") ||
-      isDirty("wizard.plex-server") ||
-      isDirty("wizard.jellyfin-server"),
-    onClose: () => setConnectOpen(false),
+  const [dialog, setDialog] = useState<WizardDialog | null>(null);
+  const [media, setMedia] = useState<LibraryMediaView>("movies");
+  const dialogProps = (name: WizardDialog) => ({
+    open: dialog === name,
+    onOpenChange: (open: boolean) => setDialog(open ? name : null),
   });
-
-  // invalidateQueries never rejects; a failed refetch shows in the status query's error state.
-  const handleSaved = () =>
-    void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() });
+  const { data: scan } = useScanStatus();
 
   const complete = useMutation({
     mutationFn: () => api.completeSetup(),
     onSuccess: (next) => queryClient.setQueryData(queryKeys.setupStatus(), next),
     onError: () =>
-      toast.error("Couldn't save setup progress — check your connection and try again."),
+      toast.error("Couldn't save setup progress. Check your connection and try again."),
   });
 
-  // The scan step's done-ness is not on the frozen SetupStatusView wire contract;
-  // it is derived here from the scan-status query (shared with the embedded
-  // ScanPanel), so a completed scan that passed no folder over marks the step done and lets
-  // Finish emphasize.
-  const { data: scan } = useQuery(queries.scanStatus());
-  const scanCompleted = scan?.state === "completed" && skippedFolders(scan) === null;
-
-  // The Add Title modal is owned by the admin shell, not this surface, so watch
-  // the store slice: when it closes, re-read status so a title added through it
-  // flips the final step without a manual refresh.
-  const modalWasOpen = useRef(false);
-  useEffect(() => {
-    const open = addTitleModal !== null;
-    if (modalWasOpen.current && !open) {
-      // invalidateQueries never rejects; a failed refetch shows in that query's own error state.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() });
-    }
-    modalWasOpen.current = open;
-  }, [addTitleModal, queryClient]);
-
+  const hasMetadata = status.has_tmdb_key || status.has_musicbrainz_contact;
   const steps: WizardStep[] = [
     {
-      id: "root_folder",
-      icon: FolderTree,
-      title: "Add a root folder",
-      description: "Tell cider where to store movies, series, and music on disk.",
+      title: "Titles and artwork",
+      text: "Movies and series need a free TMDB key, music a contact email.",
+      done: hasMetadata,
+      body: (primary) => (
+        <StepButton primary={primary} onClick={() => setDialog("metadata")}>
+          Add key and email
+        </StepButton>
+      ),
+    },
+    {
+      title: "Your folders",
+      text: "Where your movies, series and music are, or will go.",
       done: status.has_root_folder,
-      action: (
-        <Button
-          variant={status.has_root_folder ? "outline" : "default"}
-          onClick={() => setRootOpen(true)}
-        >
-          Add root folder
-        </Button>
+      body: (primary) => (
+        <FolderRows
+          primary={primary}
+          onAdd={(next) => {
+            setMedia(next);
+            setDialog("folder");
+          }}
+        />
       ),
     },
     {
-      id: "download_client",
-      icon: Plug,
-      title: "Connect a download client",
-      description: "Add qBittorrent, SABnzbd, NZBGet or slskd so cider can fetch releases.",
+      title: "What you already have",
+      text: SCAN_CAPTION,
+      done: scan?.state === "completed" && skippedFolders(scan) === null,
+      working: scan?.state === "running",
+      body: (primary) => (
+        <ScanStep
+          primary={primary}
+          hasFolder={status.has_root_folder}
+          onMissingSetting={() => setDialog("metadata")}
+        />
+      ),
+    },
+    {
+      title: "Download client",
+      text: "qBittorrent, SABnzbd, NZBGet or slskd fetches what cider finds.",
       done: status.has_download_client,
-      action: (
-        <Button
-          variant={status.has_download_client ? "outline" : "default"}
-          onClick={() => setClientOpen(true)}
-        >
-          Add download client
-        </Button>
+      body: (primary) => (
+        <>
+          {status.has_download_client ? null : <SilentClients />}
+          <StepButton primary={primary} onClick={() => setDialog("client")}>
+            Add download client
+          </StepButton>
+        </>
       ),
     },
     {
-      id: "indexer",
-      icon: Rss,
-      title: "Add an indexer",
-      description: "Connect a tracker so cider can search for releases.",
+      title: "Sources",
+      text: "Where cider searches.",
       done: status.has_indexer,
-      action: (
-        <Button
-          variant={status.has_indexer ? "outline" : "default"}
-          onClick={() => setIndexerOpen(true)}
-        >
+      body: (primary) => (
+        <StepButton primary={primary} onClick={() => setDialog("indexer")}>
           Add indexer
-        </Button>
+        </StepButton>
       ),
-    },
-    {
-      id: "metadata_provider",
-      icon: Clapperboard,
-      title: "Connect metadata providers",
-      description:
-        "Add a TMDB key so search and browse return results, or a MusicBrainz contact email (under Advanced) for music. Plex or Jellyfin is optional. Connect Plex for watch-history cleanup and section mapping, or Jellyfin so it picks up each import.",
-      done: status.has_metadata_provider,
-      action: (
-        <Button
-          variant={status.has_metadata_provider ? "outline" : "default"}
-          onClick={() => setConnectOpen(true)}
-        >
-          Connect providers
-        </Button>
-      ),
-    },
-    {
-      id: "title",
-      icon: Film,
-      title: "Add your first title",
-      description: "Search the catalog and start monitoring a movie or series.",
-      done: status.has_titles,
-      action: (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant={status.has_titles ? "outline" : "default"}
-            onClick={() => openAddModal("movie")}
-          >
-            <Film className="size-4" aria-hidden />
-            Add a movie
-          </Button>
-          <Button variant="outline" onClick={() => openAddModal("series")}>
-            <Tv className="size-4" aria-hidden />
-            Add a series
-          </Button>
-        </div>
-      ),
-    },
-    {
-      id: "scan",
-      icon: ScanSearch,
-      title: "Scan your library",
-      description:
-        "Already have movies, series, or music on disk? Scan your root folders and adopt what cider finds — no paths to type. Skippable; you can run it later from Settings.",
-      done: scanCompleted,
-      action: <ScanPanel startVariant={scanCompleted ? "outline" : "default"} />,
     },
   ];
-
-  const allDone = steps.every((step) => step.done);
+  // The scan is the one step a library can work without.
+  const canFinish =
+    hasMetadata && status.has_root_folder && status.has_download_client && status.has_indexer;
+  const next = canFinish ? -1 : steps.findIndex((step) => !step.done && !step.working);
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-8">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
       <PageHeader
         title="Welcome to cider"
-        description="Six steps to a working library. cider handles the rest — monitor, grab, import, notify."
+        tab="Setup"
+        description="Five steps to a working library."
+        phoneActions={phoneActions}
       />
-      <Section title="Get started">
-        <ol className="flex flex-col gap-4">
-          {steps.map((step, index) => (
-            <StepCard
-              key={step.id}
-              index={index + 1}
-              icon={step.icon}
-              title={step.title}
-              description={step.description}
-              done={step.done}
-              dimmed={!step.done && index > 0 && !steps[index - 1]?.done}
-            >
-              {step.action}
-            </StepCard>
-          ))}
-        </ol>
-      </Section>
-      <div className="flex items-center justify-end gap-3">
-        <Button variant="ghost" onClick={() => complete.mutate()} disabled={complete.isPending}>
-          Skip for now
-        </Button>
+      <ol className="flex flex-col gap-4">
+        {steps.map((step, index) => (
+          <StepCard key={step.title} number={index + 1} step={step} isNext={index === next} />
+        ))}
+      </ol>
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-body font-medium">Plex or Jellyfin</h2>
+          <p className="text-small text-muted-foreground">
+            Optional. cider refreshes it after each import.
+          </p>
+        </div>
         <Button
-          variant={allDone ? "default" : "outline"}
-          onClick={() => complete.mutate()}
-          disabled={complete.isPending}
+          variant="outline"
+          className="shrink-0 max-lg:h-11"
+          onClick={() => setDialog("servers")}
         >
-          Finish setup
+          Connect
         </Button>
       </div>
-
-      <AddRootFolderDialog
-        open={rootOpen}
-        onOpenChange={setRootOpen}
-        onAdded={handleSaved}
-        guardId="wizard.root-folders"
-      />
-      <DownloadClientEditor
-        open={clientOpen}
-        onOpenChange={setClientOpen}
-        onSaved={handleSaved}
-        guardId="wizard.download-clients"
-      />
-      <IndexerEditor
-        open={indexerOpen}
-        onOpenChange={setIndexerOpen}
-        onSaved={handleSaved}
-        guardId="wizard.indexers"
-      />
-      <Dialog
-        open={connectOpen}
-        onOpenChange={(open) => {
-          if (!connectLocked) {
-            connectGuard.onOpenChange(open);
-          }
-        }}
+      <Button
+        variant={canFinish ? "default" : "outline"}
+        className="max-lg:h-11 max-lg:w-full lg:self-end"
+        onClick={() => complete.mutate()}
+        disabled={complete.isPending}
       >
-        <DialogContent
-          scrollBody
-          className="sm:max-w-2xl"
-          {...(connectLocked ? {} : connectGuard.contentProps)}
-        >
-          <DialogHeader>
-            <DialogTitle>Connect providers</DialogTitle>
-            <DialogDescription>
-              Metadata keys unlock search and browse. Plex or Jellyfin is optional. Leave them blank
-              to finish without them.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="flex flex-col gap-6">
-            <RestartWaitProvider>
-              <RestartBanner />
-              <RestartLock className="flex flex-col gap-6">
-                <MetadataCard
-                  onSaved={handleSaved}
-                  onSavingChange={setMetadataSaving}
-                  guardId="wizard.metadata"
-                />
-                <PlexCard
-                  onSaved={handleSaved}
-                  onSavingChange={setPlexSaving}
-                  guardId="wizard.plex-server"
-                />
-                <JellyfinCard
-                  onSaved={handleSaved}
-                  onSavingChange={setJellyfinSaving}
-                  guardId="wizard.jellyfin-server"
-                />
-              </RestartLock>
-            </RestartWaitProvider>
-          </DialogBody>
-        </DialogContent>
-      </Dialog>
-      {connectGuard.discardDialog}
+        {canFinish ? "Finish setup" : "Skip for now"}
+      </Button>
+
+      <AddRootFolderDialog {...dialogProps("folder")} media={media} guardId="wizard.root-folders" />
+      <DownloadClientEditor {...dialogProps("client")} guardId="wizard.download-clients" />
+      <IndexerEditor {...dialogProps("indexer")} guardId="wizard.indexers" />
+      <MetadataDialog {...dialogProps("metadata")} />
+      <ServersDialog {...dialogProps("servers")} />
     </div>
   );
 }
 
-interface StepCardProps {
-  index: number;
-  icon: LucideIcon;
-  title: string;
-  description: string;
-  done: boolean;
-  dimmed?: boolean;
-  children: React.ReactNode;
+function StepButton({
+  primary,
+  onClick,
+  children,
+}: {
+  primary: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant={primary ? "default" : "outline"}
+      className="self-start max-lg:h-11"
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
 }
 
-function StepCard({
-  index,
-  icon: Icon,
+// Where a row wraps, its end stands under its words.
+const UNDER_TILE = "@max-[16rem]:ml-[calc(32px+0.75rem)]";
+
+function FolderRows({
+  primary,
+  onAdd,
+}: {
+  primary: boolean;
+  onAdd: (media: LibraryMediaView) => void;
+}) {
+  const folders = useQuery(queries.rootFolders()).data ?? [];
+  return (
+    <div className={cn("@container", SETTINGS_CARD)}>
+      {LIBRARY_MEDIA.map((media, index) => {
+        const { label, icon } = MEDIA[media];
+        const added = folders.filter((folder) => folder.media_type === media);
+        const broken = added.map((folder) => rootStateChip(folder.state)).find((chip) => chip);
+        return (
+          <div
+            key={media}
+            className="flex min-h-14 items-center gap-3 px-4 py-2.5 @max-[16rem]:flex-wrap"
+          >
+            <RowTile icon={icon} />
+            <div className="min-w-0 flex-1 @max-[16rem]:basis-[calc(100%-32px-0.75rem)]">
+              <h3 className="text-body font-medium">{label}</h3>
+              {added.map((folder) => (
+                <p
+                  key={folder.id}
+                  className="font-mono text-small wrap-anywhere text-muted-foreground"
+                >
+                  {folder.path}
+                </p>
+              ))}
+            </div>
+            {added.length > 0 ? (
+              <StatusChip status={broken ?? ADDED} className={cn("shrink-0", UNDER_TILE)} />
+            ) : (
+              <Button
+                variant={primary && index === 0 ? "default" : "outline"}
+                className={cn("shrink-0 max-lg:h-11", UNDER_TILE)}
+                aria-label={`Add ${label} folder`}
+                onClick={() => onAdd(media)}
+              >
+                Add folder
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ScanStep({
+  primary,
+  hasFolder,
+  onMissingSetting,
+}: {
+  primary: boolean;
+  hasFolder: boolean;
+  onMissingSetting: () => void;
+}) {
+  const { data: view } = useScanStatus();
+  const scan = useStartScan();
+  return (
+    <ScanBody
+      scan={scan}
+      reviewVariant="outline"
+      onMissingSetting={onMissingSetting}
+      startButton={
+        <StartScanButton
+          view={view}
+          variant={primary ? "default" : "outline"}
+          className="self-start max-lg:h-11"
+          onStart={() => scan.start.mutate()}
+          pending={scan.start.isPending}
+          disabled={!hasFolder}
+        />
+      }
+    />
+  );
+}
+
+// A client that is added and does not count yet says why.
+function SilentClients() {
+  const clients = useQuery(queries.downloadClients()).data ?? [];
+  return clients
+    .filter((client) => client.enabled)
+    .map((client) => (
+      <p key={client.id} className="flex flex-wrap items-center gap-x-2 text-body">
+        <span className="min-w-0 font-medium wrap-anywhere">{client.name}</span>
+        <StatusChip status={clientChip(client)} variant="line" className="shrink-0 text-small" />
+      </p>
+    ));
+}
+
+interface WizardDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+// A save in flight, its restart wait included, holds the dialog open: a discard would not stop it.
+function SettingsDialog({
+  open,
+  onOpenChange,
   title,
   description,
-  done,
-  dimmed = false,
+  guards,
+  saving,
   children,
-}: StepCardProps) {
+}: WizardDialogProps & {
+  title: string;
+  description: string;
+  guards: readonly GuardId[];
+  saving: boolean;
+  children: ReactNode;
+}) {
+  const { isDirty } = useUnsavedChanges();
+  const guard = useGuardedClose({
+    isDirty: guards.some((id) => isDirty(id)),
+    onClose: () => onOpenChange(false),
+  });
   return (
-    <li className="list-none">
-      <Card
-        className={cn("gap-4 py-5", dimmed && "opacity-70")}
-        aria-current={done ? undefined : "step"}
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!saving) {
+            guard.onOpenChange(next);
+          }
+        }}
       >
-        <div className="flex flex-col gap-4 px-6 sm:flex-row sm:items-start">
-          <StepBadge index={index} done={done} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <Icon className="size-4 text-muted-foreground" aria-hidden />
-              <span className="text-body font-semibold">{title}</span>
-              {done ? (
-                <span className="text-xs font-medium text-status-available">Done</span>
-              ) : null}
-            </div>
-            <p className="text-body text-muted-foreground">{description}</p>
-            <div className="mt-3">{children}</div>
-          </div>
+        <DialogContent scrollBody className="sm:max-w-2xl" {...(saving ? {} : guard.contentProps)}>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription className="sr-only">{description}</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="flex flex-col gap-6">
+            <RestartWaitProvider>
+              <RestartBanner />
+              <RestartLock className="flex flex-col gap-6">{children}</RestartLock>
+            </RestartWaitProvider>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+      {guard.discardDialog}
+    </>
+  );
+}
+
+function MetadataDialog({ open, onOpenChange }: WizardDialogProps) {
+  const [saving, setSaving] = useState(false);
+  return (
+    <SettingsDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Titles and artwork"
+      description="The TMDB key and the MusicBrainz contact email."
+      guards={["wizard.metadata"]}
+      saving={saving}
+    >
+      <MetadataCard
+        startOpen
+        guardId="wizard.metadata"
+        onSaved={() => onOpenChange(false)}
+        onSavingChange={setSaving}
+      />
+    </SettingsDialog>
+  );
+}
+
+function ServersDialog({ open, onOpenChange }: WizardDialogProps) {
+  const [plexSaving, setPlexSaving] = useState(false);
+  const [jellyfinSaving, setJellyfinSaving] = useState(false);
+  return (
+    <SettingsDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Plex or Jellyfin"
+      description="The media server cider refreshes after each import."
+      guards={["wizard.plex-server", "wizard.jellyfin-server"]}
+      saving={plexSaving || jellyfinSaving}
+    >
+      <PlexCard guardId="wizard.plex-server" onSavingChange={setPlexSaving} />
+      <JellyfinCard guardId="wizard.jellyfin-server" onSavingChange={setJellyfinSaving} />
+    </SettingsDialog>
+  );
+}
+
+function StepCard({ number, step, isNext }: { number: number; step: WizardStep; isNext: boolean }) {
+  return (
+    <li className="@container">
+      <Card
+        className="gap-2 px-4 py-5 lg:gap-1 lg:px-6"
+        {...(isNext ? { "aria-current": "step" } : {})}
+      >
+        <div className="flex items-center gap-x-3 gap-y-1 @max-[16rem]:flex-wrap">
+          <StepBadge number={number} done={step.done} />
+          <h2 className="min-w-0 flex-1 text-body-m font-semibold lg:text-body @max-[16rem]:basis-[calc(100%-2.5rem)]">
+            {step.title}
+          </h2>
+          {step.done ? <StatusChip status={DONE} className="shrink-0 @max-[16rem]:ml-10" /> : null}
+        </div>
+        <div className="flex flex-col gap-3 lg:pl-10">
+          <p className="text-body text-muted-foreground">{step.text}</p>
+          {step.body(isNext)}
         </div>
       </Card>
     </li>
   );
 }
 
-function StepBadge({ index, done }: { index: number; done: boolean }) {
+function StepBadge({ number, done }: { number: number; done: boolean }) {
   return (
     <span
+      aria-hidden
       className={cn(
         "flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-sm font-semibold",
         done ? "bg-status-available/15 text-status-available" : "bg-primary/15 text-foreground",
       )}
     >
-      {done ? (
-        <Check className="size-4" aria-label="completed" />
-      ) : (
-        <span aria-hidden>{index}</span>
-      )}
+      {done ? <Check className="size-4" /> : number}
     </span>
   );
 }

@@ -46,6 +46,17 @@ impl DownloadClientKind {
         }
     }
 
+    /// The program's own name, for a sentence the operator reads.
+    #[must_use]
+    pub const fn product_name(self) -> &'static str {
+        match self {
+            Self::Qbittorrent => "qBittorrent",
+            Self::Soulseek => "slskd",
+            Self::Sabnzbd => "SABnzbd",
+            Self::Nzbget => "NZBGet",
+        }
+    }
+
     /// The kind a storage `kind` string names, or [`None`] for an unknown
     /// string.
     #[must_use]

@@ -95,14 +95,16 @@ const EVERY_CONDITION: Attention = {
   ...HOME_MOCKUP_ATTENTION,
   clients_not_answering: [SILENT_CLIENT],
   root_folders_unusable: [GONE_ROOT],
+  setup_gaps: ["indexer"],
   scan_waiting: SCAN,
 };
 
 describe("needsYou", () => {
-  it("lists the seven conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
+  it("lists the eight conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
     expect(rows(EVERY_CONDITION).map((item) => item.kind)).toEqual([
       "clients_not_answering",
       "root_folders_unusable",
+      "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -114,7 +116,7 @@ describe("needsYou", () => {
   it("leaves the backlog to the Library panel", () => {
     expect(
       rows({
-        grabs_failed: { albums_failed: 74, albums_imported: 53 },
+        titles_got_nothing: { count: 37 },
         movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
         albums_missing: { count: 194 },
       }),
@@ -131,11 +133,58 @@ describe("needsYou", () => {
     ).toEqual([
       "qBittorrent not answering",
       "Movies folder",
+      "indexer",
       "library scan",
       "RuTracker login",
       "5 folders",
       "3 stuck grabs",
       "1 root copying",
+    ]);
+  });
+
+  it("gives each setup gap a row of its own, with no status, leading to where it is set", () => {
+    const gaps = rows({
+      setup_gaps: [
+        "root_folder",
+        "tmdb_api_key",
+        "musicbrainz_user_agent",
+        "download_client",
+        "indexer",
+      ],
+    });
+    expect(gaps.map((item) => item.status)).toEqual([null, null, null, null, null]);
+    expect(
+      gaps.map((item) => [item.title, item.detail, item.action, item.to, item.summary]),
+    ).toEqual([
+      [
+        "No library folder",
+        "cider has nowhere to put files",
+        "Add",
+        "/admin/settings/library#root-folders",
+        "library folder",
+      ],
+      [
+        "No TMDB key",
+        "Movies and series are off",
+        "Add TMDB key",
+        "/admin/settings/plex#metadata",
+        "TMDB key",
+      ],
+      [
+        "No MusicBrainz email",
+        "Music is off",
+        "Add MusicBrainz email",
+        "/admin/settings/plex#metadata",
+        "MusicBrainz email",
+      ],
+      [
+        "No download client",
+        "Nothing can be downloaded",
+        "Add",
+        "/admin/settings/downloading#download-clients",
+        "download client",
+      ],
+      ["No indexer", "Nothing can be found", "Add", "/admin/settings/sources#indexers", "indexer"],
     ]);
   });
 
@@ -357,24 +406,26 @@ describe("libraryLines", () => {
         kind: "movies_missing",
         to: "/admin/movies?lens=missing",
         lead: "12 movies wanted",
-        rest: null,
         detail: "5 in cinemas · 3 not out yet",
       },
       {
         kind: "albums_missing",
         to: "/admin/artists?lens=missing",
         lead: "194 albums missing tracks",
-        rest: null,
         detail: "cider keeps searching",
       },
       {
-        kind: "grabs_failed",
+        kind: "titles_got_nothing",
         to: "/admin/downloads?history=failed#history",
-        lead: "53 imported",
-        rest: "74 failed",
+        lead: "37 titles got nothing",
         detail: "Last 30 days",
       },
     ]);
+  });
+
+  it("says one title in the singular", () => {
+    const [titles] = libraryLines(homeWith({ titles_got_nothing: { count: 1 } }));
+    expect(titles?.lead).toBe("1 title got nothing");
   });
 
   it.each([
@@ -402,6 +453,7 @@ describe("ATTENTION_ORDER", () => {
     expect(ATTENTION_ORDER).toEqual([
       "clients_not_answering",
       "root_folders_unusable",
+      "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -409,7 +461,7 @@ describe("ATTENTION_ORDER", () => {
       "hardlinks_unavailable",
       "movies_missing",
       "albums_missing",
-      "grabs_failed",
+      "titles_got_nothing",
     ]);
   });
 });

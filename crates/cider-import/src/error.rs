@@ -342,6 +342,16 @@ impl ImportError {
         }
     }
 
+    /// The caller-facing sentence when the download client gave the request no
+    /// answer; `None` otherwise.
+    #[must_use]
+    pub fn download_silence(&self) -> Option<String> {
+        match self {
+            Self::Download(err @ DownloadError::NoAnswer { .. }) => Some(err.to_string()),
+            _ => None,
+        }
+    }
+
     /// The refusal of one copy of a release this failure is: a download client,
     /// or the push before it, refusing the copy for its own fault, or the
     /// indexer saying the copy's file is gone. `None` for every failure of the
@@ -430,7 +440,9 @@ mod test {
     #[test]
     fn a_download_client_the_egress_guard_refused_is_egress_blocked() {
         let refused = ImportError::from(DownloadError::Unreachable {
-            source: cider_http::Error::EgressRefused("download-client url: private".to_owned()),
+            source: cider_http::Error::EgressRefused(cider_http::test_util::egress_refused(
+                "download-client url: private",
+            )),
         });
         assert!(
             matches!(&refused, ImportError::EgressBlocked { detail }

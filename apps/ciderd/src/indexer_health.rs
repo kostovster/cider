@@ -224,7 +224,9 @@ impl ReprobeMetrics {
     const fn count(&mut self, probe: &IndexerProbe) {
         match probe {
             IndexerProbe::Verdict(ProbeOutcome::Healthy) => self.healthy += 1,
-            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(_)) => self.unhealthy += 1,
+            IndexerProbe::Verdict(
+                ProbeOutcome::Unhealthy(_) | ProbeOutcome::LocalNetworkRefused(_),
+            ) => self.unhealthy += 1,
             IndexerProbe::RateLimited { .. } => self.throttled += 1,
             IndexerProbe::Cut { .. } => self.cut += 1,
         }
@@ -233,10 +235,8 @@ impl ReprobeMetrics {
 
 fn probe_reason(probe: &IndexerProbe) -> &str {
     match probe {
-        IndexerProbe::Verdict(ProbeOutcome::Healthy) => "",
-        IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason))
-        | IndexerProbe::RateLimited { reason, .. }
-        | IndexerProbe::Cut { reason } => reason,
+        IndexerProbe::Verdict(outcome) => outcome.reason().unwrap_or_default(),
+        IndexerProbe::RateLimited { reason, .. } | IndexerProbe::Cut { reason } => reason,
     }
 }
 

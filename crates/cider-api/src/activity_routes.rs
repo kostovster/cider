@@ -1,12 +1,8 @@
-//! `GET /api/activity` — the activity timeline, one newest-first page at a time.
+//! `GET /api/activity` — the activity timeline, one newest-first page at a time
+//! — and `GET /api/activity/days`, its arrivals and failures by title and day.
 //!
-//! What cider grabbed, imported, upgraded, failed to download, deleted, and
-//! stopped watching once the best quality was reached. Each page carries the
-//! `nextCursor` that reads the page after it.
-//!
-//! Mounted inside the `require_admin_either` data surface. The cursor and both
-//! filters are validated here and a value outside the served set is a `400`;
-//! every value reaches SQL as a bound parameter. No field carries secret
+//! Each page carries the `nextCursor` that reads the page after it; a cursor or
+//! a filter value outside the served set is a `400`. No field carries secret
 //! material: titles, release names, failure reasons and ids only.
 
 use axum::Json;
@@ -18,11 +14,15 @@ use cider_core::GrabTargetKind;
 use cider_storage::Storage;
 use cider_storage::repo::{
     ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
-    ActivityPage as ActivityRows, ActivityRecord,
+    ActivityPage as ActivityRows, ActivityRecord, DayAbout, DayOutcome, DayShow, TitleDay,
+    TriedReason,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::config_routes::time;
+use crate::library_state;
 
 const DEFAULT_LIMIT: i64 = 25;
 
@@ -220,17 +220,7 @@ pub async fn list_activity(
     query: AppQuery<ActivityQuery>,
 ) -> Result<Json<ActivityPage>, CiderError> {
     let query = query.into_inner();
-    let before = query
-        .cursor
-        .as_deref()
-        .map(|text| {
-            ActivityCursor::parse(text).ok_or_else(|| {
-                CiderError::BadRequest(
-                    "malformed activity cursor; pass back a page's nextCursor unchanged".to_owned(),
-                )
-            })
-        })
-        .transpose()?;
+    let before = cursor(query.cursor.as_deref())?;
     let kinds = query
         .kind
         .as_deref()
@@ -269,6 +259,259 @@ pub async fn list_activity(
         .page(filter, before, query.limit.unwrap_or(DEFAULT_LIMIT))
         .await?;
     Ok(Json(page_view(rows)?))
+}
+
+fn cursor(text: Option<&str>) -> Result<Option<ActivityCursor>, CiderError> {
+    text.map(|text| {
+        ActivityCursor::parse(text).ok_or_else(|| {
+            CiderError::BadRequest(
+                "malformed activity cursor; pass back a page's nextCursor unchanged".to_owned(),
+            )
+        })
+    })
+    .transpose()
+}
+
+/// How a day ended for a title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DayOutcomeView {
+    /// Something of it arrived.
+    Imported,
+    /// Only better copies of what it held arrived.
+    Upgraded,
+    /// Copies were tried, nothing arrived that day or since, and cider still
+    /// searches for it.
+    Looking,
+    /// As `looking`, for a title cider no longer searches for.
+    GotNothing,
+    /// Copies were tried and nothing arrived that day, but something did on a
+    /// later one.
+    ArrivedLater,
+}
+
+/// Copies of a title that failed for one reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TriedReasonView {
+    /// The reason (download-client text, sanitised on write).
+    pub reason: String,
+    /// How many copies.
+    #[schema(minimum = 1)]
+    pub copies: u32,
+}
+
+/// One library title on one of the server's local days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleDayView {
+    /// The row's unique position; also the cursor that pages past it.
+    pub key: String,
+    /// The day, `YYYY-MM-DD`.
+    pub day: String,
+    /// The library of the title.
+    pub media_type: ActivityMediaView,
+    /// The movie, series or album id.
+    pub title_id: i64,
+    /// Its title.
+    pub title: String,
+    /// The album's artist.
+    #[schema(required = true)]
+    pub artist: Option<String>,
+    /// The episode, when the day was about exactly one.
+    #[schema(required = true)]
+    pub episode_id: Option<i64>,
+    /// The season, for one episode or several of one season.
+    #[schema(required = true)]
+    pub season_number: Option<i64>,
+    /// The episode number, for one episode.
+    #[schema(required = true)]
+    pub episode_number: Option<i64>,
+    /// The episode's title, for one episode that has a non-empty one.
+    #[schema(required = true)]
+    pub episode_title: Option<String>,
+    /// How the day ended.
+    pub outcome: DayOutcomeView,
+    /// How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.
+    pub count: u32,
+    /// The copies that failed: all of the day's when nothing arrived, else those
+    /// before the last arrival.
+    pub copies: u32,
+    /// Why they failed, newest first; empty on a day something arrived.
+    pub reasons: Vec<TriedReasonView>,
+}
+
+/// One newest-first page of the activity timeline by title and day.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleDaysPage {
+    /// Up to `limit` rows, newest first.
+    pub items: Vec<TitleDayView>,
+    /// Pass back as `cursor` for the next, older page; `null` on the last page.
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// Query string for the read by title and day.
+#[derive(Debug, Deserialize)]
+pub struct DaysQuery {
+    /// A previous page's `nextCursor`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// Page size, clamped to `1..=50`.
+    #[serde(default)]
+    pub limit: Option<i64>,
+    /// `imported` or `failed`; every day when absent.
+    #[serde(default)]
+    pub show: Option<String>,
+}
+
+/// `GET /api/activity/days` — what arrived or failed, one row per title and day.
+#[utoipa::path(
+    get,
+    path = "/api/activity/days",
+    tag = "activity",
+    operation_id = "listActivityDays",
+    params(
+        ("cursor" = Option<String>, Query, description = "A previous page's nextCursor; returns older rows"),
+        ("limit" = Option<i64>, Query, description = "Page size, clamped to 1..=50 (default 25)"),
+        ("show" = Option<String>, Query, description = "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)")
+    ),
+    responses(
+        (status = 200, description = "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed", body = TitleDaysPage),
+        (status = 400, description = "A malformed cursor, or a show the read does not serve"),
+        (status = 401, description = "The request is unauthenticated")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn list_activity_days(
+    State(storage): State<Storage>,
+    query: AppQuery<DaysQuery>,
+) -> Result<Json<TitleDaysPage>, CiderError> {
+    let query = query.into_inner();
+    let before = cursor(query.cursor.as_deref())?;
+    let show = match query.show.as_deref() {
+        None => DayShow::All,
+        Some("imported") => DayShow::Arrived,
+        Some("failed") => DayShow::WithoutArrival,
+        Some(_other) => {
+            return Err(CiderError::BadRequest(
+                "unknown show; expected imported or failed".to_owned(),
+            ));
+        }
+    };
+    let now = time::now_whole_second();
+    let page = storage
+        .activity()
+        .days(
+            show,
+            before,
+            query.limit.unwrap_or(DEFAULT_LIMIT),
+            time::day_offset(now),
+        )
+        .await?;
+    let without: Vec<_> = page
+        .items
+        .iter()
+        .filter(|day| got_nothing_since(day))
+        .map(target_of)
+        .collect();
+    let wanted = library_state::still_wanted(&storage, &without, now).await?;
+    Ok(Json(TitleDaysPage {
+        items: page
+            .items
+            .into_iter()
+            .map(|day| {
+                let is_wanted = wanted.contains(&target_of(&day));
+                TitleDayView::of(day, is_wanted)
+            })
+            .collect(),
+        next_cursor: page.next.map(|cursor| cursor.to_string()),
+    }))
+}
+
+const fn got_nothing_since(day: &TitleDay) -> bool {
+    matches!(
+        day.outcome,
+        DayOutcome::Without {
+            arrived_later: false,
+            ..
+        }
+    )
+}
+
+fn target_of(day: &TitleDay) -> (GrabTargetKind, i64) {
+    (day.title.media.into(), day.title.id)
+}
+
+impl TitleDayView {
+    fn of(day: TitleDay, is_wanted: bool) -> Self {
+        let (episode_id, season_number, episode_number, episode_title) = match day.title.about {
+            DayAbout::Title => (None, None, None, None),
+            DayAbout::Season(season) => (None, Some(season), None, None),
+            DayAbout::Episode {
+                id,
+                season,
+                number,
+                title,
+            } => (Some(id), Some(season), Some(number), title),
+        };
+        let (outcome, count, copies, reasons) = match day.outcome {
+            DayOutcome::Arrived {
+                first_copy,
+                count,
+                failed_copies,
+            } => {
+                let outcome = if first_copy {
+                    DayOutcomeView::Imported
+                } else {
+                    DayOutcomeView::Upgraded
+                };
+                (outcome, count.get(), failed_copies, Vec::new())
+            }
+            DayOutcome::Without {
+                arrived_later,
+                tried,
+            } => {
+                let outcome = match (arrived_later, is_wanted) {
+                    (true, _) => DayOutcomeView::ArrivedLater,
+                    (false, true) => DayOutcomeView::Looking,
+                    (false, false) => DayOutcomeView::GotNothing,
+                };
+                let copies = tried.iter().map(|tried| tried.copies.get()).sum();
+                (
+                    outcome,
+                    0,
+                    copies,
+                    tried.into_iter().map(Into::into).collect(),
+                )
+            }
+        };
+        Self {
+            key: day.cursor.to_string(),
+            day: day.day.to_string(),
+            media_type: day.title.media.into(),
+            title_id: day.title.id,
+            title: day.title.title,
+            artist: day.title.artist,
+            episode_id,
+            season_number,
+            episode_number,
+            episode_title,
+            outcome,
+            count,
+            copies,
+            reasons,
+        }
+    }
+}
+
+impl From<TriedReason> for TriedReasonView {
+    fn from(tried: TriedReason) -> Self {
+        Self {
+            reason: tried.reason,
+            copies: tried.copies.get(),
+        }
+    }
 }
 
 fn page_view(rows: ActivityRows) -> Result<ActivityPage, CiderError> {

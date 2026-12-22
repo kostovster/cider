@@ -24,7 +24,7 @@ pub mod where_builder;
 
 pub use config::{DB_FILE_NAME, StorageConfig};
 pub use error::StorageError;
-pub use grab_gate::{GrabClaim, GrabMark, GrabRegistration, SettledGrabs};
+pub use grab_gate::{GrabClaim, GrabRegistration, SettledGrabs};
 pub use migrate::{MIGRATOR, run as run_migrations};
 pub use pool::Pool;
 pub use redact::ClientReportedError;
@@ -41,20 +41,19 @@ pub use repo::{
     DownloadSettingsUpdate, DueDiscography, EditionRewrite, EditionTrack, EntryGrab,
     EpisodeCopyChange, EpisodeFailure, EpisodeFileRepo, EpisodeGrabCoverage, EpisodeHistoryRepo,
     EpisodeRefile, EpisodeRelocation, EpisodeRemoval, EpisodeRepo, EpisodeUnlink, EpisodeUpdate,
-    EpisodeWithFile, FileAdoption, FolderOwnFile, GrabHistoryRepo, GrabOutcomes,
-    GrabOutcomesByTarget, GrabRecord, GrabRefusal, GrabRefusalRepo, GrabTarget, GrabTrack,
-    GrabTrackRepo, GrabbedBy, GrabbedEpisodeFile, HeldDownload, HeldEpisodeFile, HoldingAlbum,
-    IndexerHealthSettings, IndexerHealthSettingsRepo, IndexerHealthSettingsUpdate,
-    IndexerSearchOutcome, IndexerSearchOutcomeRepo, IndexerStreak, Judge, JudgedRelease,
-    KEY_OWNER_PASSWORD_HASH, KeptTrack, LibraryTitleKind, LibraryTitleRepo, MatcherVersion,
-    MetadataProfileRepo, MovieCopyChange, MovieFailure, MovieFileRepo, MovieHistoryRepo,
-    MovieMetadataPatch, MovieRelocation, MovieRepo, MovieTitleKey, MovieUpdate, NamedTitle,
-    NewAlbum, NewArtist, NewBlocklistEntry, NewCleanupRun, NewEpisode, NewEpisodeFile,
+    EpisodeWithFile, FileAdoption, FolderOwnFile, GrabHistoryRepo, GrabRecord, GrabRefusal,
+    GrabRefusalRepo, GrabTarget, GrabTrack, GrabTrackRepo, GrabbedBy, GrabbedEpisodeFile,
+    HeldDownload, HeldEpisodeFile, HoldingAlbum, IndexerHealthSettings, IndexerHealthSettingsRepo,
+    IndexerHealthSettingsUpdate, IndexerSearchOutcome, IndexerSearchOutcomeRepo, IndexerStreak,
+    Judge, JudgedRelease, KEY_OWNER_PASSWORD_HASH, KeptTrack, LibraryTitleKind, LibraryTitleRepo,
+    MatcherVersion, MetadataProfileRepo, MovieCopyChange, MovieFailure, MovieFileRepo,
+    MovieHistoryRepo, MovieMetadataPatch, MovieRelocation, MovieRepo, MovieTitleKey, MovieUpdate,
+    NamedTitle, NewAlbum, NewArtist, NewBlocklistEntry, NewCleanupRun, NewEpisode, NewEpisodeFile,
     NewEpisodeHistory, NewEpisodeImport, NewGrab, NewGrabRefusal, NewGrabTrack, NewMetadataProfile,
     NewMovie, NewMovieFile, NewMovieHistory, NewMovieImport, NewQualityProfile, NewRequest,
     NewRootFolder, NewSeason, NewSeasonWithEpisodes, NewSeries, NewSession, NewTrack, NewTrackFile,
-    NewTrackHistory, NextAiring, OneWorkPair, OpenGrabTarget, OwnedFiles, PlannedTrack,
-    ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
+    NewTrackHistory, NextAiring, OneWorkPair, OpenDownload, OpenGrabTarget, OwnedFiles,
+    PlannedTrack, ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
     QualityProfileRepo, QualityProfileUpdate, REMOVED_AFTER_WATCHING, Reassignment,
     ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate, RecordedEpisodeImport,
     RecordedMovieImport, RecordingFile, Refile, RefreshedSeries, Refusal, RejudgedSet, Relocation,

@@ -44,6 +44,7 @@ interface ListPage {
   readonly emptyTitle: string;
   readonly nothingFound: string;
   readonly add: { readonly label: string; readonly kind: AddTitleKind };
+  readonly off: { readonly title: string; readonly description: string; readonly action: string };
 }
 
 const LISTS: readonly ListPage[] = [
@@ -60,6 +61,11 @@ const LISTS: readonly ListPage[] = [
     emptyTitle: "No movies yet",
     nothingFound: "“zzzz” is not in your library",
     add: { label: "Add movie", kind: "movie" },
+    off: {
+      title: "Movies need a TMDB key",
+      description: "It's free.",
+      action: "Add TMDB key",
+    },
   },
   {
     name: "Series",
@@ -74,6 +80,11 @@ const LISTS: readonly ListPage[] = [
     emptyTitle: "No series yet",
     nothingFound: "“zzzz” is not in your library",
     add: { label: "Add series", kind: "series" },
+    off: {
+      title: "Series need a TMDB key",
+      description: "It's free.",
+      action: "Add TMDB key",
+    },
   },
   {
     name: "Music",
@@ -88,6 +99,11 @@ const LISTS: readonly ListPage[] = [
     emptyTitle: "No artists yet",
     nothingFound: "No artist matches “zzzz”",
     add: { label: "Add artist", kind: "artist" },
+    off: {
+      title: "Music needs a contact email",
+      description: "MusicBrainz asks every app for one.",
+      action: "Add MusicBrainz email",
+    },
   },
 ];
 
@@ -101,7 +117,7 @@ afterEach(() => {
 
 describe.each(LISTS)(
   "the $name list",
-  ({ Page, path, serve, mockup, only, firstTitle, emptyTitle, nothingFound, add }) => {
+  ({ Page, path, serve, mockup, only, firstTitle, emptyTitle, nothingFound, add, off }) => {
     const searchModal = { step: "search", kind: add.kind, query: "" };
 
     it("reads an empty library as the first run, with its Add button", async () => {
@@ -169,6 +185,30 @@ describe.each(LISTS)(
       expect(await screen.findByText("boom")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Retry" }));
       expect(await screen.findByText(firstTitle)).toBeInTheDocument();
+    });
+
+    it("shows its title and what it needs alone while the library is off", async () => {
+      stubDesktop();
+      serve(() => apiError(503, "unavailable", "library disabled"));
+      renderWithProviders(<Page />, [path]);
+
+      expect(await screen.findByText(off.title)).toBeInTheDocument();
+      expect(screen.getByText(off.description)).toBeInTheDocument();
+      const link = screen.getByRole("link", { name: off.action });
+      expect(link).toHaveAttribute("href", "/admin/settings/plex#metadata");
+      expect(link).toHaveAttribute("data-variant", "default");
+      expect(screen.queryByText("library disabled")).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByRole("searchbox")).toBeNull();
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+    });
+
+    it("reads a 503 without the library's own answer as a failed load", async () => {
+      serve(() => apiError(503, "timeout", "request timed out"));
+      renderWithProviders(<Page />, [path]);
+
+      expect(await screen.findByText("request timed out")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     });
 
     it("keeps the phone title row to its Add button, without the global search the shell offers", async () => {

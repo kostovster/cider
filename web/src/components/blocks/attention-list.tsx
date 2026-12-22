@@ -1,4 +1,5 @@
 import {
+  CirclePlus,
   CircleX,
   Clock,
   Disc3,
@@ -19,14 +20,15 @@ import { cn } from "@/lib/utils";
 const ICONS: Record<AttentionKind, LucideIcon> = {
   clients_not_answering: Unplug,
   root_folders_unusable: FolderX,
+  setup_gaps: CirclePlus,
   scan_waiting: FolderSearch,
   source_sitting_out: Rss,
   review_pending: FolderSearch,
   grabs_stuck: Clock,
   hardlinks_unavailable: Link2,
-  grabs_failed: CircleX,
   movies_missing: Film,
   albums_missing: Disc3,
+  titles_got_nothing: CircleX,
 };
 
 /** A scan's 4 px progress bar, `progress` from 0 to 1, named by `label`. */

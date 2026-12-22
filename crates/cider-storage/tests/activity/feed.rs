@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use std::collections::HashSet;
 
 use cider_core::{
@@ -14,7 +12,7 @@ use cider_storage::repo::{
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{GrabTarget, NewCleanupRun, NewGrab, NewMovie, Storage};
 
-async fn seed_movie(storage: &Storage, title: &str) -> i64 {
+pub async fn seed_movie(storage: &Storage, title: &str) -> i64 {
     let placement = Placement::seed(
         storage,
         &format!("/data/movies/{title}"),
@@ -39,23 +37,24 @@ async fn seed_movie(storage: &Storage, title: &str) -> i64 {
 }
 
 // A series with one season of `episodes` episodes: `(series id, season id, episode ids)`.
-async fn seed_series(storage: &Storage, title: &str, episodes: u16) -> (i64, i64, Vec<i64>) {
+pub async fn seed_series(storage: &Storage, title: &str, episodes: u16) -> (i64, i64, Vec<i64>) {
     let placement = Placement::seed(
         storage,
-        "/data/tv",
+        &format!("/data/tv/{title}"),
         test_util::quality_profile(
-            "Tv",
+            title,
             MediaType::Tv,
             &[QualityTier::WebDl1080p],
             QualityTier::WebDl1080p,
         ),
     )
     .await;
+    let tvdb = u32::try_from(placement.root_folder_id).expect("id");
     let series = storage
         .series()
         .create(&NewSeries {
             year: Some(2008),
-            ..test_util::new_series(1, title, placement)
+            ..test_util::new_series(tvdb, title, placement)
         })
         .await
         .expect("series");
@@ -91,7 +90,12 @@ async fn seed_series(storage: &Storage, title: &str, episodes: u16) -> (i64, i64
 }
 
 // An artist with one album of `tracks` tracks: `(album id, track ids)`.
-async fn seed_album(storage: &Storage, artist: &str, album: &str, tracks: u16) -> (i64, Vec<i64>) {
+pub async fn seed_album(
+    storage: &Storage,
+    artist: &str,
+    album: &str,
+    tracks: u16,
+) -> (i64, Vec<i64>) {
     let placement = Placement::seed(
         storage,
         &format!("/data/music/{artist}"),
@@ -149,7 +153,12 @@ async fn seed_album(storage: &Storage, artist: &str, album: &str, tracks: u16) -
     (album.id, ids)
 }
 
-async fn grab(storage: &Storage, release: &str, target: Option<GrabTarget>, at_secs: i64) -> i64 {
+pub async fn grab(
+    storage: &Storage,
+    release: &str,
+    target: Option<GrabTarget>,
+    at_secs: i64,
+) -> i64 {
     storage
         .grab_history()
         .insert(&NewGrab {
@@ -162,7 +171,7 @@ async fn grab(storage: &Storage, release: &str, target: Option<GrabTarget>, at_s
         .id
 }
 
-async fn movie_event(storage: &Storage, movie_id: i64, event: MovieHistoryKind, at_secs: i64) {
+pub async fn movie_event(storage: &Storage, movie_id: i64, event: MovieHistoryKind, at_secs: i64) {
     storage
         .movie_history()
         .insert(&NewMovieHistory {
@@ -175,7 +184,12 @@ async fn movie_event(storage: &Storage, movie_id: i64, event: MovieHistoryKind, 
         .expect("movie history");
 }
 
-async fn episode_event(storage: &Storage, episode_id: i64, kind: EpisodeHistoryKind, at_secs: i64) {
+pub async fn episode_event(
+    storage: &Storage,
+    episode_id: i64,
+    kind: EpisodeHistoryKind,
+    at_secs: i64,
+) {
     let failed = kind == EpisodeHistoryKind::Failed;
     storage
         .episode_history()
@@ -192,7 +206,7 @@ async fn episode_event(storage: &Storage, episode_id: i64, kind: EpisodeHistoryK
         .expect("episode history");
 }
 
-async fn track_event(
+pub async fn track_event(
     storage: &Storage,
     track_id: i64,
     kind: TrackHistoryKind,
@@ -888,38 +902,6 @@ fn failures() -> ActivityFilter {
         kinds: ActivityKinds::new(vec![ActivityKind::Failed]),
         ..ActivityFilter::default()
     }
-}
-
-#[tokio::test]
-async fn every_failed_album_grab_the_totals_count_is_listed_under_failed() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let (album, _tracks) = seed_album(&storage, "Pink Floyd", "Animals", 2).await;
-    let target = GrabTarget {
-        kind: GrabTargetKind::Album,
-        id: album,
-    };
-    let id = grab(&storage, "Animals.FLAC", Some(target), 10).await;
-    storage
-        .grab_history()
-        .fail_by_id(id, "stalled: no download progress", 1_000)
-        .await
-        .expect("fail grab");
-
-    let totals = storage
-        .grab_history()
-        .outcomes_since(0)
-        .await
-        .expect("outcomes");
-    let failed = page_all(&storage, failures()).await;
-    assert_eq!(
-        1, totals.album.failed,
-        "the 30-day total counts the failed album grab"
-    );
-    assert_eq!(
-        usize::try_from(totals.album.failed).expect("count"),
-        failed.len(),
-        "History's Failed lists every failure the totals and Home's row count"
-    );
 }
 
 #[tokio::test]

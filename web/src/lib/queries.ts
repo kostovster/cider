@@ -57,6 +57,11 @@ export const queries = {
       queryKey: queryKeys.users(),
       queryFn: ({ signal }) => api.listUsers(signal),
     }),
+  setupStatus: () =>
+    queryOptions({
+      queryKey: queryKeys.setupStatus(),
+      queryFn: ({ signal }) => api.getSetupStatus(signal),
+    }),
   scanStatus: () =>
     queryOptions({
       queryKey: queryKeys.scanStatus(),

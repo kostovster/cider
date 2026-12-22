@@ -7,7 +7,6 @@ use cider_common::error::CiderError;
 use cider_common::rfc3339;
 use cider_core::{GrabTargetKind, Movie, Request, RequestStatus, RequestTarget, SeasonDelivery};
 use cider_requests::{Eligibility, SeriesRequestDelivery};
-use cider_search::AdapterCache;
 use cider_storage::{Storage, TrackedMovie};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -17,7 +16,7 @@ use crate::acquisition_routes::movie;
 use crate::acquisition_routes::view::{
     AcquisitionGate, AwaitedReleaseView, ReleaseGateView, SearchResultView,
 };
-use crate::library_state::{self, QueueRead};
+use crate::library_state;
 use crate::ws::EventHub;
 
 /// A download of the title is in flight.
@@ -235,42 +234,25 @@ impl From<RequestProgressView> for PortalProgressView {
 /// The reads one request list shares to decide each row's status line.
 pub struct ProgressReads<'reads> {
     storage: &'reads Storage,
-    clients: &'reads AdapterCache,
     hub: &'reads EventHub,
-    // `None` when the queue or open-grab read failed: an approved row with
-    // nothing ready then has no line, never "not downloading".
+    // `None` while a download client does not answer or when the open-grab read
+    // failed: an approved row with nothing ready then has no line, never "not
+    // downloading".
     downloading: Option<HashMap<(GrabTargetKind, i64), f32>>,
     now: Timestamp,
 }
 
 impl<'reads> ProgressReads<'reads> {
     /// Reads the downloads in flight at `now`; a failed read is logged.
-    pub async fn read(
-        storage: &'reads Storage,
-        clients: &'reads AdapterCache,
-        hub: &'reads EventHub,
-        now: Timestamp,
-    ) -> Self {
-        let downloading = match library_state::read_queue(storage, clients, hub, QueueRead::Strict)
+    pub async fn read(storage: &'reads Storage, hub: &'reads EventHub, now: Timestamp) -> Self {
+        let downloading = library_state::known_downloading_now(storage, hub)
             .await
-        {
-            Ok(queue) => library_state::downloading_progress(
-                storage,
-                &library_state::in_flight(queue),
-            )
-            .await
-            .inspect_err(|err| {
+            .unwrap_or_else(|err| {
                 tracing::warn!(error = %err, "request status lines could not read the open grabs");
-            })
-            .ok(),
-            Err(err) => {
-                tracing::warn!(error = %err, "request status lines could not read the download queue");
                 None
-            }
-        };
+            });
         Self {
             storage,
-            clients,
             hub,
             downloading,
             now,
@@ -370,9 +352,7 @@ impl<'reads> ProgressReads<'reads> {
         } else if self.downloading.is_none() && !completed {
             Ok(None)
         } else {
-            let status =
-                movie::movie_status(self.storage, self.clients, self.hub, movie.id, self.now)
-                    .await?;
+            let status = movie::movie_status(self.storage, self.hub, movie.id, self.now).await?;
             let waiting = status.gates.into_iter().find_map(|gate| match gate {
                 AcquisitionGate::WaitingForRelease(ReleaseGateView {
                     release, opens_at, ..

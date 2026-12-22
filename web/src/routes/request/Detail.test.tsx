@@ -160,6 +160,19 @@ describe("MovieDetail", () => {
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
+  it("says requests are not set up while the owner has no TMDB key", async () => {
+    server.use(
+      http.get("/api/request/browse/movies/693134", () =>
+        apiError(503, "unavailable", "movie library disabled"),
+      ),
+    );
+    renderAt("/request/browse/movies/693134");
+
+    expect(await screen.findByText("Requests aren't set up yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText("movie library disabled")).toBeNull();
+  });
+
   it("loads the poster through the artwork proxy", async () => {
     server.use(
       http.get("/api/request/browse/movies/693134", () =>

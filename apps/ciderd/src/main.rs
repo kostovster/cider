@@ -562,8 +562,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     if !admin_exists {
         tracing::info!(
             bootstrap_token = %bootstrap_token,
-            "first-run admin bootstrap token: POST /api/bootstrap with this token to create \
-             the initial admin (no longer logged once an admin exists)",
+            "Create your admin account in the browser with this setup token. It is logged until \
+             an admin exists.",
         );
     }
 

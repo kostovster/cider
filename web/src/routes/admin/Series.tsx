@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Tv } from "lucide-react";
 
-import { api } from "@/lib/api";
+import { api, isLibraryOff } from "@/lib/api";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
 import { useLayout } from "@/hooks/useLayout";
@@ -13,6 +13,7 @@ import {
   LibraryListState,
   ZeroResults,
 } from "@/components/blocks/library-controls";
+import { LibraryOffPage } from "@/components/blocks/library-off";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
@@ -38,6 +39,9 @@ export function Series() {
   const { items } = useQueueContext();
   const progress = useMemo(() => downloadProgressBySeries(items ?? []), [items]);
   const series = useMemo(() => sortSeries(list.visible, sort), [list.visible, sort]);
+  if (isLibraryOff(list.query.error)) {
+    return <LibraryOffPage media="tv" />;
+  }
   return (
     <ContentContainer>
       <LibraryHeader

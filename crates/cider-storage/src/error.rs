@@ -40,6 +40,10 @@ pub enum StorageError {
     #[error("api keys are admin-only: the target account is not an admin")]
     KeyOwnerNotAdmin,
 
+    /// A user write naming a blank login name was refused, writing nothing.
+    #[error("username must not be empty")]
+    BlankUsername,
+
     /// At-rest encryption or decryption of an `_enc` column failed. Carries
     /// the crypto-domain failure mapped at the storage boundary so
     /// `cider-common::crypto` stays free of HTTP coupling.
@@ -99,7 +103,9 @@ impl From<StorageError> for CiderError {
             StorageError::AlreadyExists(_) | StorageError::OpenGrabs(_) => {
                 Self::Conflict(err.to_string())
             }
-            StorageError::KeyOwnerNotAdmin => Self::BadRequest(err.to_string()),
+            StorageError::KeyOwnerNotAdmin | StorageError::BlankUsername => {
+                Self::BadRequest(err.to_string())
+            }
             #[cfg(feature = "crypto")]
             StorageError::Crypto { .. } => Self::Internal(err.to_string()),
             StorageError::Json { .. }

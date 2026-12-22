@@ -62,23 +62,14 @@ impl GrabGate {
         GrabRegistration { gate: self }
     }
 
-    pub fn mark(&self) -> Option<GrabMark> {
-        let started = self.started.load(Ordering::SeqCst);
-        (self.in_flight.load(Ordering::SeqCst) == 0).then_some(GrabMark(started))
-    }
-
-    pub fn none_since(&self, mark: GrabMark) -> bool {
-        self.started.load(Ordering::SeqCst) == mark.0
-    }
-
     pub fn settled(&self) -> Option<SettledGrabs<'_>> {
-        self.mark().map(|mark| SettledGrabs { gate: self, mark })
+        let started = self.started.load(Ordering::SeqCst);
+        (self.in_flight.load(Ordering::SeqCst) == 0).then_some(SettledGrabs {
+            gate: self,
+            started,
+        })
     }
 }
-
-/// A moment at which no grab was registering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GrabMark(u64);
 
 /// A grab's registration, held from its download-client push until its
 /// `grab_history` row (and any coverage rows) is written. Taking one never waits.
@@ -102,7 +93,7 @@ impl Drop for GrabRegistration<'_> {
 #[must_use = "a queue snapshot counts only once confirmed"]
 pub struct SettledGrabs<'gate> {
     gate: &'gate GrabGate,
-    mark: GrabMark,
+    started: u64,
 }
 
 impl SettledGrabs<'_> {
@@ -111,6 +102,6 @@ impl SettledGrabs<'_> {
     /// `None` otherwise, and the snapshot must be discarded.
     #[must_use]
     pub fn confirm<T>(self, snapshot: T) -> Option<T> {
-        self.gate.none_since(self.mark).then_some(snapshot)
+        (self.gate.started.load(Ordering::SeqCst) == self.started).then_some(snapshot)
     }
 }
