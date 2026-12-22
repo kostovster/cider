@@ -24,7 +24,7 @@ pub mod where_builder;
 
 pub use config::{DB_FILE_NAME, StorageConfig};
 pub use error::StorageError;
-pub use grab_gate::{GrabClaim, GrabRegistration, SettledGrabs};
+pub use grab_gate::{GrabClaim, GrabMark, GrabRegistration, SettledGrabs};
 pub use migrate::{MIGRATOR, run as run_migrations};
 pub use pool::Pool;
 pub use redact::ClientReportedError;
@@ -40,10 +40,10 @@ pub use repo::{
     DecideOutcome, DialEdit, DownloadHoldRepo, DownloadSettings, DownloadSettingsRepo,
     DownloadSettingsUpdate, DueDiscography, EditionRewrite, EditionTrack, EntryGrab,
     EpisodeCopyChange, EpisodeFailure, EpisodeFileRepo, EpisodeGrabCoverage, EpisodeHistoryRepo,
-    EpisodeRefile, EpisodeRelocation, EpisodeRepo, EpisodeUnlink, EpisodeUpdate, EpisodeWithFile,
-    FileAdoption, FolderOwnFile, GrabHistoryRepo, GrabRecord, GrabRefusal, GrabRefusalRepo,
-    GrabTarget, GrabTrack, GrabTrackRepo, GrabbedBy, GrabbedEpisodeFile, HeldDownload,
-    HeldEpisodeFile, HoldingAlbum, IndexerHealthSettings, IndexerHealthSettingsRepo,
+    EpisodeRefile, EpisodeRelocation, EpisodeRemoval, EpisodeRepo, EpisodeUnlink, EpisodeUpdate,
+    EpisodeWithFile, FileAdoption, FolderOwnFile, GrabHistoryRepo, GrabRecord, GrabRefusal,
+    GrabRefusalRepo, GrabTarget, GrabTrack, GrabTrackRepo, GrabbedBy, GrabbedEpisodeFile,
+    HeldDownload, HeldEpisodeFile, HoldingAlbum, IndexerHealthSettings, IndexerHealthSettingsRepo,
     IndexerHealthSettingsUpdate, IndexerSearchOutcome, IndexerSearchOutcomeRepo, IndexerStreak,
     Judge, JudgedRelease, KEY_OWNER_PASSWORD_HASH, KeptTrack, LibraryTitleKind, LibraryTitleRepo,
     MatcherVersion, MetadataProfileRepo, MovieCopyChange, MovieFailure, MovieFileRepo,
@@ -56,18 +56,18 @@ pub use repo::{
     ProbeReport, ProbeVerdict, Prober, ProfileReferenceCounts, QualityProfileRecord,
     QualityProfileRepo, QualityProfileUpdate, REMOVED_AFTER_WATCHING, Reassignment,
     ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate, RecordedEpisodeImport,
-    RecordedMovieImport, RecordingFile, Refile, Refusal, RejudgedSet, Relocation,
-    RemovedAfterWatching, Replacement, RequestDecision, RequestRepo, RetryScope,
-    RootFolderDeletion, RootFolderRepo, RootFolderStats, RootFolderUse, SearchCycle, SearchDial,
-    SearchEnd, SearchOutcomeKind, SearchOutcomeReason, SeasonEpisodeCounts, SeasonRepo,
-    SeriesEpisodeCounts, SeriesListFacets, SeriesMetadataPatch, SeriesMonitoredCounts, SeriesRepo,
-    SeriesUpdate, SessionRecord, SessionRepo, SetAsideFile, SettledEpisodeCopy, SettledMovieCopy,
-    SettledUnit, SetupSettings, SetupSettingsRepo, SitOut, SitOutChange, SitOutDetail, SitOutNote,
-    SitOutRepo, SoulseekExpectationRepo, SourceCause, SourceNames, SourceTrack,
-    StoredSearchOutcome, StuckGrab, TRACK_DELETED_REASON, TargetSearchOutcome, TrackFileRepo,
-    TrackHistoryRepo, TrackRepo, TrackUpdate, TrackedMovie, UpsertChildrenCounts, UserDeletion,
-    UserProfile, UserRecord, UserRepo, UserUpdate, UserUpdateOutcome, WatchAccount,
-    WebhooksSettings, WebhooksSettingsRepo, WebhooksSettingsUpdate,
+    RecordedMovieImport, RecordingFile, Refile, RefreshedSeries, Refusal, RejudgedSet, Relocation,
+    Replacement, RequestDecision, RequestRepo, RetryScope, RootFolderDeletion, RootFolderRepo,
+    RootFolderStats, RootFolderUse, SearchCycle, SearchDial, SearchEnd, SearchOutcomeKind,
+    SearchOutcomeReason, SeasonEpisodeCounts, SeasonRepo, SeriesEpisodeCounts, SeriesListFacets,
+    SeriesMetadataPatch, SeriesMonitoredCounts, SeriesRepo, SeriesUpdate, SessionRecord,
+    SessionRepo, SetAsideFile, SettledEpisodeCopy, SettledMovieCopy, SettledUnit, SetupSettings,
+    SetupSettingsRepo, SitOut, SitOutChange, SitOutDetail, SitOutNote, SitOutRepo,
+    SoulseekExpectationRepo, SourceCause, SourceNames, SourceTrack, StoredSearchOutcome, StuckGrab,
+    StudioMonitoring, TRACK_DELETED_REASON, TargetSearchOutcome, TrackFileRepo, TrackHistoryRepo,
+    TrackRepo, TrackUpdate, TrackedMovie, UserDeletion, UserProfile, UserRecord, UserRepo,
+    UserUpdate, UserUpdateOutcome, WatchAccount, WebhooksSettings, WebhooksSettingsRepo,
+    WebhooksSettingsUpdate,
 };
 pub use storage::Storage;
 

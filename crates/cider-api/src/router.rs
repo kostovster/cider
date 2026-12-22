@@ -96,10 +96,10 @@ use crate::music_routes::ArtistLibrary;
 use crate::music_routes::files::{delete_album_file, list_album_files};
 use crate::music_routes::handlers::{
     add_artist, add_to_artist, artist_history, create_metadata_profile, delete_album,
-    delete_artist, delete_metadata_profile, get_album, get_artist, grab_album, list_albums,
-    list_artists, list_metadata_profiles, lookup_albums, lookup_artists, refresh_album,
-    search_album, search_album_missing, search_artist, search_artist_missing, set_album_monitored,
-    set_track_monitored, update_artist, update_metadata_profile,
+    delete_artist, delete_metadata_profile, get_album, get_artist, get_studio_albums, grab_album,
+    list_albums, list_artists, list_metadata_profiles, lookup_albums, lookup_artists,
+    refresh_album, search_album, search_album_missing, search_artist, search_artist_missing,
+    set_album_monitored, set_track_monitored, update_artist, update_metadata_profile,
 };
 use crate::music_routes::manual_import::{
     list_manual_import_downloads, list_manual_import_files, manual_import,
@@ -240,6 +240,7 @@ const ROUTE_ARTIST_HISTORY: &str = "/api/artists/{id}/history";
 const ROUTE_ARTIST_SEARCH: &str = "/api/artists/{id}/search";
 const ROUTE_ARTIST_SEARCH_MISSING: &str = "/api/artists/{id}/search-missing";
 const ROUTE_ARTIST_ALBUMS: &str = "/api/artists/{id}/albums";
+const ROUTE_ARTIST_STUDIO_ALBUMS: &str = "/api/artists/{id}/studio-albums";
 const ROUTE_ARTIST_ALBUM: &str = "/api/artists/{id}/albums/{album_id}";
 const ROUTE_ARTIST_ALBUM_TRACK: &str = "/api/artists/{id}/albums/{album_id}/tracks/{track_id}";
 const ROUTE_ARTIST_ALBUM_SEARCH: &str = "/api/artists/{id}/albums/{album_id}/search";
@@ -740,6 +741,7 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_ARTIST_SEARCH, post(search_artist))
         .route(ROUTE_ARTIST_SEARCH_MISSING, post(search_artist_missing))
         .route(ROUTE_ARTIST_ALBUMS, post(add_to_artist))
+        .route(ROUTE_ARTIST_STUDIO_ALBUMS, post(get_studio_albums))
         .route(ROUTE_ARTIST_ALBUM, patch(set_album_monitored))
         .route(ROUTE_ARTIST_ALBUM_TRACK, patch(set_track_monitored))
         .route(ROUTE_ARTIST_ALBUM_SEARCH, post(search_album))

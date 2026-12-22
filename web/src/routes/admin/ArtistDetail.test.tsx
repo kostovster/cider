@@ -7,7 +7,12 @@ import { http, HttpResponse } from "msw";
 import type { PathParams } from "msw";
 import { Toaster } from "sonner";
 
-import type { ArtistDetailView, UpdateArtistRequest } from "@/lib/api";
+import type {
+  ArtistDetailView,
+  GetStudioAlbumsRequest,
+  SetAlbumMonitoredRequest,
+  UpdateArtistRequest,
+} from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
@@ -507,6 +512,92 @@ describe("ArtistDetail history", () => {
   });
 });
 
+function watching(watched: readonly number[], lacking: number): ArtistDetailView {
+  return {
+    ...MOCKUP,
+    artist: {
+      ...MOCKUP.artist,
+      monitored: watched.length > 0,
+      monitored_album_count: watched.length,
+    },
+    albums: MOCKUP.albums.map((album) => ({
+      ...album,
+      monitored: watched.includes(album.id),
+      state: "available" as const,
+    })),
+    studio_albums_lacking: lacking,
+  };
+}
+
+function serveWatching(watched: readonly number[]) {
+  const albums = new Set(watched);
+  server.use(
+    http.get("/api/artists/1", () => HttpResponse.json(watching([...albums], 0))),
+    http.patch<PathParams, UpdateArtistRequest>("/api/artists/1", async ({ request }) => {
+      const { monitored } = await request.json();
+      if (monitored !== false) {
+        throw new Error("the page only ever stops the artist");
+      }
+      albums.clear();
+      return HttpResponse.json({ ...MOCKUP.artist, monitored });
+    }),
+    http.patch<{ id: string }, SetAlbumMonitoredRequest>(
+      "/api/artists/1/albums/:id",
+      async ({ params, request }) => {
+        const id = Number(params.id);
+        const { monitored } = await request.json();
+        if (monitored) {
+          albums.add(id);
+        } else {
+          albums.delete(id);
+        }
+        return HttpResponse.json(makeAlbum({ id, monitored }));
+      },
+    ),
+  );
+  return {
+    watched: () => [...albums].sort((a, b) => a - b),
+    watch: (id: number) => albums.add(id),
+  };
+}
+
+function serveStudioAlbums(lacking: number) {
+  const studio = { lacking, monitored: 0, asked: [] as number[] };
+  server.use(
+    http.get("/api/artists/1", () => HttpResponse.json(watching([], studio.lacking))),
+    http.post<PathParams, GetStudioAlbumsRequest>(
+      "/api/artists/1/studio-albums",
+      async ({ request }) => {
+        const { albums } = await request.json();
+        studio.asked.push(albums);
+        if (albums !== studio.lacking) {
+          return apiError(409, "conflict", "The number changed.");
+        }
+        studio.monitored += studio.lacking;
+        studio.lacking = 0;
+        return HttpResponse.json({ albums });
+      },
+    ),
+  );
+  return studio;
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+async function openMenu(user: User): Promise<(string | null)[]> {
+  if (screen.queryByRole("menu") === null) {
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+  }
+  return within(await screen.findByRole("menu"))
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent);
+}
+
+async function pickItem(user: User, name: string) {
+  await openMenu(user);
+  await user.click(screen.getByRole("menuitem", { name }));
+}
+
 describe("ArtistDetail actions", () => {
   it("runs the artist's Search missing and confirms its tally", async () => {
     stubDesktop();
@@ -592,42 +683,252 @@ describe("ArtistDetail actions", () => {
     expect(screen.queryByText("The search failed.")).not.toBeInTheDocument();
   });
 
-  it("shows a refused Monitor where the switch is, naming the profile", async () => {
-    stubDesktop();
-    const user = userEvent.setup();
-    serveArtist({ ...MOCKUP, artist: { ...MOCKUP.artist, monitored: false } });
-    const refusal =
-      'the metadata profile "None" allows none of the albums this artist\'s discography ' +
-      "lists, so none was monitored; give the artist a profile that allows them, or monitor " +
-      "an album on its own";
-    server.use(http.patch("/api/artists/1", () => apiError(409, "conflict", refusal)));
+  it("draws the menu alone when nothing is missing", async () => {
+    serveArtist(watching([], 0));
     renderArtist();
 
     await loaded();
-    await user.click(screen.getByRole("button", { name: "Monitor" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    const menu = screen.getByRole("button", { name: "More actions" });
+    expect(menu.parentElement?.children).toHaveLength(1);
+    expect(menu).toHaveClass("size-11");
   });
 
-  it("switches the artist's monitoring from Monitored", async () => {
-    stubDesktop();
+  it.each([
+    ["both lines", [100, 101], 64, ["Stop watching 2 albums", "Get all studio albums (64 more)"]],
+    ["one album watched, nothing to get", [100], 0, ["Stop watching 1 album"]],
+    ["nothing watched, one to get", [], 1, ["Get all studio albums (1 more)"]],
+    ["neither", [], 0, []],
+  ])("leaves out each line that has nothing to act on: %s", async (_, watched, lacking, lines) => {
     const user = userEvent.setup();
-    serveArtist();
-    const sent: UpdateArtistRequest[] = [];
+    serveArtist(watching(watched, lacking));
+    renderArtist();
+
+    await loaded();
+    expect(await openMenu(user)).toEqual([...lines, "Delete artist"]);
+  });
+
+  it("stops watching at once and watches exactly the same albums again on Undo", async () => {
+    const user = userEvent.setup();
+    const library = serveWatching([100, 104, 107]);
+    const queryClient = clientHoldingHome();
+    renderArtist({ queryClient });
+
+    await loaded();
+    await pickItem(user, "Stop watching 3 albums");
+    expect(await screen.findByText("Stopped watching 3 albums")).toBeInTheDocument();
+    expect(library.watched()).toEqual([]);
+    expect(staleHomeReads(queryClient)).toEqual({ home: true, calendar: true });
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(library.watched()).toEqual([100, 104, 107]));
+    await waitFor(async () => expect(await openMenu(user)).toContain("Stop watching 3 albums"));
+  });
+
+  it("watches again on Undo an album watched only since the page was read", async () => {
+    const user = userEvent.setup();
+    const library = serveWatching([100]);
+    renderArtist();
+
+    await loaded();
+    library.watch(107);
+    await pickItem(user, "Stop watching 1 album");
+    expect(await screen.findByText("Stopped watching 2 albums")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(library.watched()).toEqual([100, 107]));
+  });
+
+  it("says how many albums an Undo could not watch again", async () => {
+    const user = userEvent.setup();
+    const library = serveWatching([100, 104]);
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Stop watching 2 albums");
+    await screen.findByText("Stopped watching 2 albums");
     server.use(
-      http.patch<PathParams, UpdateArtistRequest>("/api/artists/1", async ({ request }) => {
-        sent.push(await request.json());
-        return HttpResponse.json({ ...MOCKUP.artist, monitored: false });
+      http.patch("/api/artists/1/albums/104", () => apiError(500, "internal", "disk full")),
+    );
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText("Couldn't watch 1 of 2 albums again.")).toBeInTheDocument();
+    expect(library.watched()).toEqual([100]);
+  });
+
+  it("shows a failed Stop watching under the header", async () => {
+    const user = userEvent.setup();
+    serveWatching([100]);
+    server.use(http.patch("/api/artists/1", () => HttpResponse.error()));
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Stop watching 1 album");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't stop watching the albums.",
+    );
+  });
+
+  it("asks before it gets all studio albums, then says how many", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(64);
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Get all studio albums (64 more)");
+    const dialog = await screen.findByRole("dialog", { name: "Get 64 studio albums?" });
+    expect(dialog).toHaveTextContent(
+      `cider downloads every studio album by ${NAME} that you don't have in full.`,
+    );
+    const confirm = within(dialog).getByRole("button", { name: "Get 64 albums" });
+    expect(confirm).not.toHaveClass("bg-destructive");
+    expect(studio.asked).toEqual([]);
+    await user.click(confirm);
+
+    expect(await screen.findByText(`Getting 64 albums by ${NAME}`)).toBeInTheDocument();
+    expect(studio.asked).toEqual([64]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus();
+  });
+
+  it("gets no more studio albums than its question named, also from a stale page", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(1);
+    renderArtist();
+
+    await loaded();
+    studio.lacking = 66;
+    await pickItem(user, "Get all studio albums (1 more)");
+    const confirm = await within(await screen.findByRole("dialog")).findByRole("button", {
+      name: /^Get \d+ albums?$/,
+    });
+    const named = Number(/\d+/.exec(confirm.textContent)?.[0]);
+    await user.click(confirm);
+    await screen.findByText(/^Getting|^Nothing left/);
+
+    expect(studio.monitored).toBeLessThanOrEqual(named);
+    expect(named).toBe(66);
+  });
+
+  it("asks again with the new number when it changed under the question", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(1);
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Get all studio albums (1 more)");
+    const confirm = await screen.findByRole("button", { name: "Get 1 album" });
+    studio.lacking = 66;
+    await user.click(confirm);
+
+    const again = await screen.findByRole("dialog", { name: "Get 66 studio albums?" });
+    expect(within(again).getByRole("alert")).toHaveTextContent(
+      "This number changed; it was 1 when you were asked. Nothing was downloaded.",
+    );
+    expect(studio.monitored).toBe(0);
+    expect(within(again).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.click(within(again).getByRole("button", { name: "Get 66 albums" }));
+
+    expect(await screen.findByText(`Getting 66 albums by ${NAME}`)).toBeInTheDocument();
+    expect(studio.asked).toEqual([1, 66]);
+  });
+
+  it("says when nothing is left to get, asking nothing", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(2);
+    renderArtist();
+
+    await loaded();
+    studio.lacking = 0;
+    await pickItem(user, "Get all studio albums (2 more)");
+
+    const notice = await screen.findByText(`Nothing left to get by ${NAME}`);
+    expect(notice.closest("[data-sonner-toast]")).not.toHaveAttribute("data-type", "success");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(studio.asked).toEqual([]);
+  });
+
+  it("says when the last albums were got under the question", async () => {
+    const user = userEvent.setup();
+    const studio = serveStudioAlbums(2);
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Get all studio albums (2 more)");
+    const confirm = await screen.findByRole("button", { name: "Get 2 albums" });
+    studio.lacking = 0;
+    await user.click(confirm);
+
+    expect(await screen.findByText(`Nothing left to get by ${NAME}`)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows under the header that the number to get could not be read", async () => {
+    const user = userEvent.setup();
+    serveStudioAlbums(2);
+    renderArtist();
+
+    await loaded();
+    server.use(
+      http.get("/api/artists/1", () => apiError(503, "unavailable", "Music is off."), {
+        once: true,
       }),
+    );
+    await pickItem(user, "Get all studio albums (2 more)");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Music is off.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("gets nothing when the question is cancelled", async () => {
+    const user = userEvent.setup();
+    serveArtist(watching([], 1));
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Get all studio albums (1 more)");
+    const dialog = await screen.findByRole("dialog", { name: "Get 1 studio album?" });
+    expect(within(dialog).getByRole("button", { name: "Get 1 album" })).toBeEnabled();
+    // No studio-albums stub: a request would fail the test.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps a failed Get all in its dialog", async () => {
+    const user = userEvent.setup();
+    serveArtist(watching([], 2));
+    server.use(
+      http.post("/api/artists/1/studio-albums", () =>
+        apiError(503, "unavailable", "Music is off."),
+      ),
     );
     renderArtist();
 
     await loaded();
-    const monitored = screen.getByRole("button", { name: "Monitored" });
-    expect(monitored).toHaveAttribute("aria-pressed", "true");
-    await user.click(monitored);
+    await pickItem(user, "Get all studio albums (2 more)");
+    await user.click(await screen.findByRole("button", { name: "Get 2 albums" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
+      "Music is off.",
+    );
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
 
-    await waitFor(() => expect(sent).toEqual([{ monitored: false }]));
+  it.each([
+    [8, "its 8 releases"],
+    [1, "its release"],
+  ])("counts releases in the delete dialog: %i", async (count, counted) => {
+    const user = userEvent.setup();
+    serveArtist({ ...MOCKUP, albums: MOCKUP.albums.slice(0, count) });
+    renderArtist();
+
+    await loaded();
+    await pickItem(user, "Delete artist");
+
+    expect(await screen.findByRole("dialog", { name: `Delete ${NAME}?` })).toHaveTextContent(
+      `${NAME}, ${counted} and their history leave cider.`,
+    );
   });
 
   it("deletes the artist from its menu and returns to Music", async () => {
@@ -639,29 +940,11 @@ describe("ArtistDetail actions", () => {
 
     await loaded();
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete artist" }));
     const dialog = await screen.findByRole("dialog", { name: `Delete ${NAME}?` });
     await user.click(within(dialog).getByRole("button", { name: "Delete artist" }));
 
     expect(await screen.findByText("Music page")).toBeInTheDocument();
-  });
-
-  it("marks Home and the calendar stale once the monitoring switch went through", async () => {
-    stubDesktop();
-    const user = userEvent.setup();
-    serveArtist();
-    server.use(
-      http.patch("/api/artists/1", () => HttpResponse.json({ ...MOCKUP.artist, monitored: false })),
-    );
-    const queryClient = clientHoldingHome();
-    renderArtist({ queryClient });
-
-    await loaded();
-    await user.click(screen.getByRole("button", { name: "Monitored" }));
-
-    await waitFor(() =>
-      expect(staleHomeReads(queryClient)).toEqual({ home: true, calendar: true }),
-    );
   });
 
   it("reads nothing of a deleted artist again, and marks Home and the calendar stale", async () => {
@@ -680,7 +963,7 @@ describe("ArtistDetail actions", () => {
 
     await loaded();
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete artist" }));
     const dialog = await screen.findByRole("dialog", { name: `Delete ${NAME}?` });
     await user.click(within(dialog).getByRole("button", { name: "Delete artist" }));
     await screen.findByText("Music page");
@@ -692,14 +975,16 @@ describe("ArtistDetail actions", () => {
     });
   });
 
-  it("draws the phone row: Search missing, then Monitored and the menu as 44 px icons", async () => {
+  it("draws the phone row: Search missing over the free width, then the menu", async () => {
     serveArtist();
     renderArtist();
 
     await loaded();
-    expect(screen.getByRole("button", { name: "Search missing" })).toHaveClass("h-11", "flex-1");
-    expect(screen.getByRole("button", { name: "Monitored" })).toHaveClass("size-11");
-    expect(screen.getByRole("button", { name: "More actions" })).toHaveClass("size-11");
+    const search = screen.getByRole("button", { name: "Search missing" });
+    const menu = screen.getByRole("button", { name: "More actions" });
+    expect(search).toHaveClass("h-11", "flex-1");
+    expect(menu).toHaveClass("size-11");
+    expect([...(menu.parentElement?.children ?? [])]).toEqual([search, menu]);
   });
 });
 

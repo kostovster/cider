@@ -14,7 +14,7 @@ use cider_common::crypto::Encryptor;
 
 use crate::config::DB_FILE_NAME;
 use crate::error::StorageError;
-use crate::grab_gate::{GrabClaim, GrabClaims, GrabGate, GrabRegistration, SettledGrabs};
+use crate::grab_gate::{GrabClaim, GrabClaims, GrabGate, GrabMark, GrabRegistration, SettledGrabs};
 use crate::pool::{self, Pool};
 #[cfg(feature = "auth")]
 use crate::repo::CalendarTokenRepo;
@@ -252,6 +252,20 @@ impl Storage {
     #[must_use]
     pub fn try_settled_grabs(&self) -> Option<SettledGrabs<'_>> {
         self.grab_gate.settled()
+    }
+
+    /// For a queue read about to be kept for later readers: `None` while a grab
+    /// is registering, whose download the read may miss. Holds only across
+    /// clones of this handle.
+    #[must_use]
+    pub fn grab_mark(&self) -> Option<GrabMark> {
+        self.grab_gate.mark()
+    }
+
+    /// Whether no grab started registering since `mark`.
+    #[must_use]
+    pub fn no_grab_since(&self, mark: GrabMark) -> bool {
+        self.grab_gate.none_since(mark)
     }
 
     /// Download-blocklist repository — releases the reconciler must not grab

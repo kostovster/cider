@@ -51,18 +51,8 @@ import {
   skippedFolders,
   seriesChip,
   sitOutChip,
-  stoppedWatchingText,
   type ChipStatus,
 } from "@/lib/status";
-
-describe("stoppedWatchingText", () => {
-  it("says when cider stopped watching and why", () => {
-    const oct1 = new Date(2026, 9, 1, 9).toISOString();
-    const now = new Date(2026, 9, 2, 12).getTime();
-
-    expect(stoppedWatchingText(oct1, now)).toBe("Stopped watching on 1 Oct: best quality reached");
-  });
-});
 
 const word = (status: ChipStatus | null) =>
   status === null ? null : { tone: status.tone, word: status.word };
@@ -335,25 +325,35 @@ describe("seriesChip", () => {
 });
 
 describe("episodeChip", () => {
+  const removal = { at: "2026-12-11T12:00:00Z", quality: null, after_watching: false };
+
   it.each([
     [
-      { state: "available", monitored: false, has_file: true },
+      { state: "available", monitored: false, has_file: true, removal: null },
       { tone: "available", word: "Available" },
     ],
     [
-      { state: "missing", monitored: true, has_file: false },
+      { state: "missing", monitored: true, has_file: false, removal: null },
       { tone: "missing", word: "Missing" },
     ],
     [
-      { state: "upcoming", monitored: true, has_file: false },
+      { state: "missing", monitored: true, has_file: false, removal },
+      { tone: "missing", word: "Missing" },
+    ],
+    [
+      { state: "upcoming", monitored: true, has_file: false, removal: null },
       { tone: "upcoming", word: "Upcoming" },
     ],
     [
-      { state: "missing", monitored: false, has_file: false },
+      { state: "missing", monitored: false, has_file: false, removal },
+      { tone: "off", word: "Deleted" },
+    ],
+    [
+      { state: "missing", monitored: false, has_file: false, removal: null },
       { tone: "off", word: "Not monitored" },
     ],
     [
-      { state: "upcoming", monitored: false, has_file: false },
+      { state: "upcoming", monitored: false, has_file: false, removal: null },
       { tone: "off", word: "Not monitored" },
     ],
   ] as const)("words %o as %o", (episode, expected) => {

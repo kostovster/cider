@@ -98,9 +98,9 @@ pub struct SeriesMonitoredCounts {
 /// Series facets, returned by [`EpisodeRepo::list_facets_for_series`].
 ///
 /// A series' season count (distinct regular seasons that have any episode; the
-/// specials season is not counted) and the episode airing next across every
-/// season, keyed by `series_id`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// specials season is not counted), the episode airing next across every season
+/// and the season announced with no date, keyed by `series_id`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SeriesListFacets {
     /// Distinct regular seasons (specials excluded) that carry at least one
     /// episode.
@@ -108,6 +108,9 @@ pub struct SeriesListFacets {
     /// The episode airing next across every season (specials included), or
     /// `None` when no episode is yet to air.
     pub next_airing: Option<NextAiring>,
+    /// The number of the lowest regular season that lists episodes and a date
+    /// for none of them.
+    pub announced_season: Option<u16>,
 }
 
 /// The episode of a series that airs next.
@@ -723,14 +726,8 @@ impl<'a> EpisodeRepo<'a> {
             .collect()
     }
 
-    /// Series facets for `series_ids`: the distinct season count and the episode
-    /// airing next across the series, keyed by `series_id`.
-    ///
-    /// Neither a season with no episodes nor the specials season is counted.
-    /// `next_airing` is the episode with the earliest `aired_at` strictly greater
-    /// than `now_unix` across every season, specials included, `None` when every
-    /// episode has already aired (or has no air date). A series with no episodes (or one not
-    /// in the database) has no entry in the returned map.
+    /// The [`SeriesListFacets`] at `now_unix` of each of `series_ids`, by
+    /// `series_id`; a series with no episodes, or of no row, has no entry.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a count that does not fit `u32` or a
@@ -771,7 +768,15 @@ impl<'a> EpisodeRepo<'a> {
         builder.push(
             " THEN episodes.season_id END) AS season_count, \
                  next.aired_at AS next_airing_at, next.season_number AS next_season_number, \
-                 next.episode_number AS next_episode_number \
+                 next.episode_number AS next_episode_number, \
+                 MIN(CASE WHEN seasons.number <> ",
+        );
+        builder.push_bind(i64::from(SPECIALS_SEASON_NUMBER));
+        builder.push(
+            " AND NOT EXISTS ( \
+                     SELECT 1 FROM episodes dated \
+                     WHERE dated.season_id = seasons.id AND dated.aired_at IS NOT NULL \
+                 ) THEN seasons.number END) AS announced_season \
              FROM episodes JOIN seasons ON seasons.id = episodes.season_id \
              LEFT JOIN next ON next.series_id = episodes.series_id AND next.rank = 1 \
              WHERE episodes.series_id IN (",
@@ -782,12 +787,19 @@ impl<'a> EpisodeRepo<'a> {
         }
         builder.push(") GROUP BY episodes.series_id");
         let rows = builder
-            .build_query_as::<(i64, i64, Option<i64>, Option<i64>, Option<i64>)>()
+            .build_query_as::<(i64, i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>()
             .fetch_all(self.pool.read())
             .await?;
         rows.into_iter()
             .map(|row| {
-                let (series_id, season_count, next_airing_at, next_season, next_episode) = row;
+                let (
+                    series_id,
+                    season_count,
+                    next_airing_at,
+                    next_season,
+                    next_episode,
+                    announced_season,
+                ) = row;
                 let next_airing = match (next_airing_at, next_season, next_episode) {
                     (Some(at), Some(season), Some(episode)) => Some(NextAiring {
                         at: unix_to_datetime(at, "next_airing_at")?,
@@ -801,6 +813,9 @@ impl<'a> EpisodeRepo<'a> {
                     SeriesListFacets {
                         season_count: i64_to_u32(season_count, "season count")?,
                         next_airing,
+                        announced_season: announced_season
+                            .map(|number| i64_to_u16(number, "announced_season"))
+                            .transpose()?,
                     },
                 ))
             })
@@ -2098,6 +2113,56 @@ mod test {
         assert!(
             !facets.contains_key(&9_999),
             "an unknown series id has no entry",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_season_with_no_date_is_announced() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.episodes();
+        let (series_id, aired) = season(&storage, 1).await;
+        repo.create(&sample(series_id, aired, 1))
+            .await
+            .expect("an aired episode");
+        let undated = |season_id, number| NewEpisode {
+            aired_at: None,
+            ..sample(series_id, season_id, number)
+        };
+        repo.create(&undated(aired, 2))
+            .await
+            .expect("an undated episode of a season that aired");
+        let announced = || async {
+            repo.list_facets_for_series(&[series_id], 1_000_000)
+                .await
+                .expect("list_facets_for_series")[&series_id]
+                .announced_season
+        };
+
+        let mut read = vec![announced().await];
+        for number in [0, 4, 3, 2] {
+            let season_id = storage
+                .seasons()
+                .create(&NewSeason {
+                    series_id,
+                    number,
+                    monitored: false,
+                })
+                .await
+                .expect("season")
+                .id;
+            if number == 0 || 2 < number {
+                repo.create(&undated(season_id, 1))
+                    .await
+                    .expect("an undated episode");
+            }
+            read.push(announced().await);
+        }
+
+        assert_eq!(
+            vec![None, None, Some(4), Some(3), Some(3)],
+            read,
+            "neither a season with one date, the specials nor a season listing no episode \
+             is announced; of two that are, the first",
         );
     }
 

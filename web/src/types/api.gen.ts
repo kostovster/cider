@@ -352,8 +352,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-         *     albums' tracklists and search it for missing on a task of its own, which the
-         *     answer does not wait for.
+         *     monitored albums' tracklists and search it for missing on a task of its own,
+         *     which the answer does not wait for.
          */
         post: operations["add_artist"];
         delete?: never;
@@ -559,6 +559,33 @@ export interface paths {
          *     a ranked picker), returning the run tally.
          */
         post: operations["search_artist_missing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artists/{id}/studio-albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/artists/{id}/studio-albums` — get every studio album (type
+         *     `Album`) the artist's discography lists that is not monitored and lacks a
+         *     track list or a wanted track's file.
+         * @description The request names how many it expects to get; with any other number to get
+         *     nothing is monitored or started. Otherwise they are monitored in one write,
+         *     whatever the artist's metadata profile allows, and counted in the answer;
+         *     then their tracklists are filled and the artist searched for missing on a
+         *     task of its own, which the answer does not wait for. With none to get nothing
+         *     is started.
+         */
+        post: operations["get_studio_albums"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2348,7 +2375,10 @@ export interface paths {
         delete: operations["delete_series"];
         options?: never;
         head?: never;
-        /** `PATCH /api/series/{id}` — partial update of a series' editable placement. */
+        /**
+         * `PATCH /api/series/{id}` — partial update of a series' monitoring and
+         *     editable placement.
+         */
         patch: operations["update_series"];
         trace?: never;
     };
@@ -3150,14 +3180,15 @@ export interface components {
             /**
              * Format: int64
              * @description Metadata profile whose allowed release types drive which albums start
-             *     monitored.
+             *     monitored while no release group is picked.
              */
             metadata_profile_id: number;
             /**
              * @description Whether the artist starts monitored. Defaults to `true`. Top-level
              *     monitored is DERIVED from the albums (an artist is monitored iff any album
              *     is), so `false` here means monitor no album (children-all-unmonitored);
-             *     `true` lets the metadata profile's `allowed_release_types` decide per album.
+             *     `true` monitors the picked release group alone or, with none picked, lets
+             *     the metadata profile's `allowed_release_types` decide per album.
              */
             monitored?: boolean;
             /**
@@ -3167,9 +3198,10 @@ export interface components {
             quality_profile_id: number;
             /**
              * @description MusicBrainz release group (release-group MBID) the operator picked
-             *     among the artist's releases: it is monitored whatever the metadata
-             *     profile allows, unless `monitored` is `false`. MusicBrainz must credit
-             *     the artist with it (else `422`, nothing added).
+             *     among the artist's releases: the only one monitored, whatever the
+             *     metadata profile allows, unless `monitored` is `false`. MusicBrainz must
+             *     credit the artist with it (else `422`), and another artist's album must
+             *     not hold it (else `409`); either way nothing is added.
              */
             release_group_mb_id?: string | null;
             /**
@@ -3201,10 +3233,8 @@ export interface components {
         /** @description Body for `POST /api/series` — add a series by its TMDB id. */
         AddSeriesRequest: {
             /**
-             * @description Whether the series starts monitored. Top-level monitored is DERIVED from
-             *     the children (a series is monitored iff any season or episode is), so this
-             *     maps onto the season-monitor policy: `false` means monitor no season (the
-             *     series reads unmonitored); `true` applies `season_monitor`.
+             * @description Whether the series starts monitored: `false` monitors no season, now or
+             *     later (the series reads unmonitored); `true` applies `season_monitor`.
              */
             monitored: boolean;
             /**
@@ -3479,14 +3509,12 @@ export interface components {
              */
             artist_id: number;
             /**
-             * @description When cider stopped watching the album on its own because a grab's import
-             *     brought every wanted track to its quality profile's cutoff (RFC3339),
-             *     while that is why it is unmonitored; `null` for a monitored album, one
-             *     cider never unmonitored, one monitored again since, and one unmonitored
-             *     before this was recorded. `null` on the monitor-toggle
+             * @description Whether the album is unmonitored because cider stopped watching it on its
+             *     own, and every wanted track has a file meeting its artist's quality
+             *     profile's cutoff as it stands now; `false` on the monitor-toggle
              *     response, which reads neither this nor `edition_judged_at`.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * @description Cover Art Archive front-cover URL, derived from `mb_id`; `None` until
              *     derived at album create or a rescan refresh.
@@ -3697,6 +3725,13 @@ export interface components {
              *     empty when it brings nothing new.
              */
             new_release_types: string[];
+            /**
+             * Format: int64
+             * @description Studio albums (type `Album`) the artist's discography lists that are not
+             *     monitored and lack a track list or a wanted track's file: what
+             *     `POST /api/artists/{id}/studio-albums` would monitor.
+             */
+            studio_albums_lacking: number;
             /**
              * Format: int32
              * @description Every album's `track_count`, summed.
@@ -4065,8 +4100,9 @@ export interface components {
             /** @description The day it comes out (RFC3339). */
             date: string;
             /**
-             * @description The movie. Its `state` ignores downloads in flight, and its
-             *     `auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`.
+             * @description The movie. Its `state` ignores downloads in flight, its
+             *     `best_quality_reached` is `false`, and its `next_search_at` and
+             *     `search_tier` are `null`.
              */
             movie: components["schemas"]["MovieView"];
             /** @description The release that comes out. */
@@ -4590,6 +4626,26 @@ export interface components {
          * @enum {string}
          */
         EditionExtra: "optional" | "wanted";
+        /**
+         * @description What became of an episode's copy: gone, as good as cider will make it, or
+         *     sought better. `null` and `false` on the monitor-toggle response and in
+         *     calendar entries, which do not read it.
+         */
+        EpisodeCopyView: {
+            /**
+             * @description Whether the episode is unmonitored because cider stopped watching it on
+             *     its own, and its best file meets its series' quality profile's cutoff as
+             *     it stands now.
+             */
+            best_quality_reached: boolean;
+            removal: null | components["schemas"]["EpisodeRemovalView"];
+            /**
+             * @description Whether cider searches for a copy better than the episode's files: it is
+             *     monitored and aired, its best file is below its profile's cutoff under a
+             *     profile with upgrades on, and no open grab or failure backoff holds it.
+             */
+            seeks_better_copy: boolean;
+        };
         /** @description Read view of one imported episode file. */
         EpisodeFileView: {
             /**
@@ -4638,6 +4694,15 @@ export interface components {
             /** @description The release title involved, when relevant. */
             release_title?: string | null;
         };
+        /** @description The removal of an episode's file. */
+        EpisodeRemovalView: {
+            /** @description Whether cleanup removed it after the episode was watched. */
+            after_watching: boolean;
+            /** @description When the file was removed (RFC3339). */
+            at: string;
+            /** @description The removed file's quality tier, when it was known. */
+            quality: string | null;
+        };
         /** @description The season an episode belongs to. */
         EpisodeSeasonView: {
             /**
@@ -4654,7 +4719,7 @@ export interface components {
             number: number;
         };
         /** @description Read view of one episode. */
-        EpisodeView: {
+        EpisodeView: components["schemas"]["EpisodeCopyView"] & {
             /**
              * Format: int32
              * @description Series-absolute episode number, when the provider tracks one.
@@ -4662,15 +4727,6 @@ export interface components {
             absolute_number?: number | null;
             /** @description First-aired timestamp (RFC3339), when known. */
             aired_at?: string | null;
-            /**
-             * @description When cider stopped watching the episode on its own because a grab's
-             *     import brought it to its quality profile's cutoff (RFC3339), while that
-             *     is why it is unmonitored; `null` for a monitored episode, one cider
-             *     never unmonitored, one monitored again since, and one unmonitored before
-             *     this was recorded. `null` on the monitor-toggle response and
-             *     in calendar entries, which do not read it.
-             */
-            auto_unmonitored_at: string | null;
             /**
              * @description Whether at least one file is attached to the episode (the "downloaded"
              *     marker the series-detail UI shows per episode).
@@ -4694,19 +4750,11 @@ export interface components {
              *     calendar entries, which do not read it.
              */
             quality: string | null;
-            removed_after_watching: null | components["schemas"]["RemovedAfterWatchingView"];
             /**
              * Format: int64
              * @description Owning season.
              */
             season_id: number;
-            /**
-             * @description Whether cider searches for a copy better than the episode's files: it is
-             *     monitored and aired, its best file is below its profile's cutoff under a
-             *     profile with upgrades on, and no open grab or failure backoff holds it.
-             *     `false` on the monitor-toggle response and in calendar entries.
-             */
-            seeks_better_copy: boolean;
             /**
              * Format: int64
              * @description Owning series.
@@ -4817,6 +4865,19 @@ export interface components {
              * @description Their total size in bytes.
              */
             size_bytes: number;
+        };
+        /**
+         * @description Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the
+         *     artist lacks.
+         */
+        GetStudioAlbumsRequest: {
+            /**
+             * Format: int64
+             * @description How many albums the caller expects to get, as the artist's
+             *     `studio_albums_lacking` names them. With any other number to get, nothing
+             *     is monitored (`409`).
+             */
+            albums: number;
         };
         /** @description Acknowledgement returned by `SearchService::grab`. */
         GrabAck: {
@@ -5763,16 +5824,14 @@ export interface components {
         MovieView: {
             /** @description When the movie was added (RFC3339). */
             added_at: string;
-            /**
-             * @description When cider stopped watching the movie on its own because a grab's import
-             *     brought it to its quality profile's cutoff (RFC3339), while that is why
-             *     it is unmonitored; `null` for a monitored movie, one cider never
-             *     unmonitored, one monitored again since, and one unmonitored before this
-             *     was recorded. `null` on the add response.
-             */
-            auto_unmonitored_at: string | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
+            /**
+             * @description Whether the movie is unmonitored because cider stopped watching it on its
+             *     own, and its best file meets its quality profile's cutoff as it stands
+             *     now; `false` on the add response and in the calendar.
+             */
+            best_quality_reached: boolean;
             /** @description Digital release date (RFC3339), when known. */
             digital_release_at?: string | null;
             /** @description TMDB genre names. */
@@ -5883,6 +5942,17 @@ export interface components {
          * @enum {string}
          */
         NameMatchView: "exact" | "starts" | "words";
+        /** @description What happens to a series' seasons that have not started. */
+        NewSeasonsView: {
+            /** @description Whether they download when they air. */
+            monitored: boolean;
+            /**
+             * Format: int32
+             * @description The first of them this holds for: a listed season, else the one after the
+             *     last listed.
+             */
+            season_number: number;
+        };
         /** @description The episode of a series that airs next. */
         NextAiringView: {
             /** @description Its air date (RFC3339). */
@@ -6464,13 +6534,6 @@ export interface components {
             size_bytes: number;
             /** @description Raw release title. */
             title: string;
-        };
-        /** @description A file cleanup removed after its episode was watched. */
-        RemovedAfterWatchingView: {
-            /** @description When cleanup removed the file (RFC3339). */
-            at: string;
-            /** @description The removed file's quality tier, when it was known. */
-            quality: string | null;
         };
         /**
          * @description What a requester can do with a request of their own.
@@ -7153,13 +7216,11 @@ export interface components {
         /** @description Read view of one season paired with its episode counts (series detail). */
         SeasonDetailView: {
             /**
-             * @description When cider stopped watching the season on its own because every episode
-             *     of the ended series' season reached its quality profile's cutoff
-             *     (RFC3339), while that is why it is unmonitored; `null` for a monitored
-             *     season, one cider never unmonitored, one monitored again since, and one
-             *     unmonitored before this was recorded.
+             * @description Whether the season is unmonitored because cider stopped watching it on
+             *     its own, and every episode of it has a file meeting its series' quality
+             *     profile's cutoff as it stands now.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * Format: int32
              * @description Episodes with at least one attached file.
@@ -7397,6 +7458,7 @@ export interface components {
          *     history.
          */
         SeriesDetailView: {
+            new_seasons: null | components["schemas"]["NewSeasonsView"];
             /** @description Recent episode history across the series, newest first. */
             recent_history: components["schemas"]["EpisodeHistoryView"][];
             /** @description The series' seasons, each with its episode counts. */
@@ -7466,6 +7528,13 @@ export interface components {
              *     set.
              */
             aliases: components["schemas"]["SeriesAliasView"][];
+            /**
+             * Format: int32
+             * @description The first regular season listed with episodes and a date for none of
+             *     them; `null` with none, for an ended series, and on the add, update,
+             *     release-name and refresh responses.
+             */
+            announced_season: number | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
             /**
@@ -7489,7 +7558,10 @@ export interface components {
              *     not downloading now.
              */
             missing_episodes: number;
-            /** @description Whether the search loop includes this series. */
+            /**
+             * @description Whether cider follows this series: a season or an episode of it is
+             *     monitored, or it has not ended and its new seasons are.
+             */
             monitored: boolean;
             /** @description Originating network / broadcaster, when known. */
             network?: string | null;
@@ -7761,6 +7833,14 @@ export interface components {
             target: null | components["schemas"]["GrabTargetView"];
             /** @description The release title at grab time. */
             title: string;
+        };
+        /** @description Result of getting an artist's studio albums. */
+        StudioAlbumsView: {
+            /**
+             * Format: int64
+             * @description Albums the request monitored.
+             */
+            albums: number;
         };
         /** @description The recent delivery health of a subscriber. */
         SubscriberHealthView: {
@@ -8290,7 +8370,8 @@ export interface components {
             stall_ttl_secs: number;
         };
         /**
-         * @description Body for `PATCH /api/series/{id}` — partial update of editable placement.
+         * @description Body for `PATCH /api/series/{id}` — partial update of monitoring and
+         *     editable placement.
          *
          *     An absent field leaves the column unchanged; a present field replaces it.
          *     Identity (`tvdb_id`), metadata, and file-derived state are not editable here.
@@ -8298,12 +8379,17 @@ export interface components {
         UpdateSeriesRequest: {
             /**
              * @description Set the series monitored (`true`) or unmonitored (`false`), or absent to
-             *     leave unchanged. Top-level monitored is DERIVED from the seasons, so this
-             *     is a BULK fan-out: it sets EVERY season and episode of the series to the
-             *     given value in one transaction (the field name is kept for compatibility;
-             *     its meaning is the fan-out).
+             *     leave unchanged. It sets every season and episode of the series, and
+             *     whether the seasons it gains later are monitored, to the given value.
              */
             monitored?: boolean | null;
+            /**
+             * @description Whether the seasons that have not started download when they air, those
+             *     the series gains later included; absent to leave unchanged. A season that
+             *     has started is never changed. Turning it on first reads the series'
+             *     metadata again, and changes nothing when that fails.
+             */
+            new_seasons?: boolean | null;
             /**
              * Format: int64
              * @description New quality profile, or absent to leave unchanged. Must reference an
@@ -8661,6 +8747,13 @@ export interface operations {
             };
             /** @description Request is not pending */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The metadata provider does not list a season asked for; the request stays pending */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9348,7 +9441,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Artist already tracked; add one of its albums with POST /api/artists/{id}/albums */
+            /** @description Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9961,6 +10054,61 @@ export interface operations {
             };
             /** @description No download client / grab failure */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Music library disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_studio_albums: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artist id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetStudioAlbumsRequest"];
+            };
+        };
+        responses: {
+            /** @description How many albums were monitored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioAlbumsView"];
+                };
+            };
+            /** @description No number of albums or an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such artist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The artist has another number of studio albums to get than the request names; nothing changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13447,7 +13595,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such series */
+            /** @description No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13937,6 +14085,13 @@ export interface operations {
             };
             /** @description No such series */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata provider failure while turning new seasons on; nothing changed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -9,10 +9,9 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 
 use cider_core::Movie;
-use cider_metadata::{
-    Freshness, MetadataError, MovieMetadataProviderCore, SeriesMetadataProviderCore,
-};
-use cider_storage::{MovieMetadataPatch, SeriesMetadataPatch, Storage, WebhooksSettings};
+use cider_import::ImportError;
+use cider_metadata::{Freshness, MetadataError, MovieMetadataProviderCore};
+use cider_storage::{MovieMetadataPatch, Storage, WebhooksSettings};
 
 use crate::movies::MovieCollaborators;
 use crate::tv::TvCollaborators;
@@ -218,25 +217,19 @@ pub async fn run_series_art_backfill_loop(collaborators: Arc<TvCollaborators>) {
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
         (),
         move |_settings: WebhooksSettings, ()| async move {
-            let series = collaborators.series();
-            let _metrics =
-                series_backfill_once(collaborators.storage(), &*series, Timestamp::now()).await;
+            let _metrics = series_backfill_once(collaborators, Timestamp::now()).await;
         },
     )
     .await;
 }
 
-/// One series art-backfill tick over `service` at `now`, returning the per-tick
-/// metrics (also logged).
-///
-/// The refresh is **metadata-only** — it
-/// does NOT reconcile seasons/episodes: the backfill loop's purpose
-/// is art healing, and episode sync reconciles the children.
+/// One series art-backfill tick at `now`, a whole refresh of each candidate,
+/// returning the per-tick metrics (also logged).
 pub async fn series_backfill_once(
-    storage: &Storage,
-    series_metadata: &dyn SeriesMetadataProviderCore,
+    collaborators: &TvCollaborators,
     now: Timestamp,
 ) -> BackfillMetrics {
+    let storage = collaborators.storage();
     let mut metrics = BackfillMetrics::default();
     let candidates = match storage.series().list_art_backfill_candidates().await {
         Ok(candidates) => candidates,
@@ -247,25 +240,12 @@ pub async fn series_backfill_once(
     };
     metrics.considered = candidates.len();
     for series in candidates {
-        match series_metadata
-            .get_series(series.tvdb_id, Freshness::Cached)
+        match collaborators
+            .refresh_series_from(series.id, now, Freshness::Cached)
             .await
         {
-            Ok(detail) => {
-                let patch = SeriesMetadataPatch::from(&detail);
-                match storage
-                    .series()
-                    .update_metadata(series.id, &patch, now)
-                    .await
-                {
-                    Ok(_) => metrics.refreshed += 1,
-                    Err(err) => {
-                        tracing::warn!(series_id = series.id, error = %err, "art backfill: series refresh persist failed");
-                        metrics.errored += 1;
-                    }
-                }
-            }
-            Err(MetadataError::NotFound) => {
+            Ok(_) => metrics.refreshed += 1,
+            Err(ImportError::Metadata(MetadataError::NotFound)) => {
                 match storage
                     .series()
                     .mark_metadata_refreshed(series.id, now)
@@ -277,6 +257,10 @@ pub async fn series_backfill_once(
                         metrics.errored += 1;
                     }
                 }
+            }
+            Err(err @ ImportError::Storage(_)) => {
+                tracing::warn!(series_id = series.id, error = %err, "art backfill: series refresh persist failed");
+                metrics.errored += 1;
             }
             Err(err) => {
                 tracing::debug!(series_id = series.id, error = %err, "art backfill: series provider error; leaving candidate to retry");
@@ -771,14 +755,20 @@ mod test {
 #[cfg(test)]
 mod series_test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use cider_core::{MediaType, QualityTier, Series, SeriesDetail, SeriesStatus, TvdbId};
-    use cider_metadata::SeriesMetadataProviderCore;
+    use std::sync::Arc;
+
+    use cider_core::{
+        EpisodeDetail, MediaType, QualityTier, Series, SeriesDetail, SeriesStatus, TvdbId,
+    };
+    use cider_events::{BusConfig, EventBus};
+    use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{NewSeries, Storage};
     use cider_test_support::FakeFailure;
     use cider_test_support::fake_series_metadata::{FakeSeriesMetadataProvider, SeriesCall};
 
     use super::series_backfill_once;
+    use crate::tv::TvCollaborators;
 
     const SERIES_TVDB: u32 = 81_189;
 
@@ -832,35 +822,53 @@ mod series_test {
         Transport,
     }
 
-    fn service(outcome: StubOutcome) -> Box<dyn SeriesMetadataProviderCore> {
+    fn collaborators(storage: &Storage, outcome: StubOutcome) -> TvCollaborators {
         let id = TvdbId::try_from(SERIES_TVDB).expect("tvdb");
         let fake = FakeSeriesMetadataProvider::new();
-        let fake = match outcome {
-            StubOutcome::Poster => fake.with_series(
-                id,
-                SeriesDetail {
-                    title: "Breaking Bad (Remastered)".to_owned(),
-                    original_title: None,
-                    year: Some(2008),
-                    status: SeriesStatus::Continuing,
-                    overview: Some("Refreshed synopsis.".to_owned()),
-                    imdb_id: None,
-                    tmdb_id: None,
-                    tvdb_id: Some(id),
-                    genres: Vec::new(),
-                    network: Some("Netflix".to_owned()),
-                    poster_url: url::Url::parse("https://image.example/new-poster.jpg").ok(),
-                    backdrop_url: None,
-                    original_language: None,
-                    trailer_key: None,
-                    cast: Vec::new(),
-                    certification: None,
-                },
-            ),
+        let provider = match outcome {
+            StubOutcome::Poster => fake
+                .with_episodes(
+                    id,
+                    vec![EpisodeDetail {
+                        season_number: 6,
+                        episode_number: 1,
+                        absolute_number: None,
+                        title: None,
+                        aired_at: None,
+                        overview: None,
+                    }],
+                )
+                .with_series(
+                    id,
+                    SeriesDetail {
+                        title: "Breaking Bad (Remastered)".to_owned(),
+                        original_title: None,
+                        year: Some(2008),
+                        status: SeriesStatus::Continuing,
+                        overview: Some("Refreshed synopsis.".to_owned()),
+                        imdb_id: None,
+                        tmdb_id: None,
+                        tvdb_id: Some(id),
+                        genres: Vec::new(),
+                        network: Some("Netflix".to_owned()),
+                        poster_url: url::Url::parse("https://image.example/new-poster.jpg").ok(),
+                        backdrop_url: None,
+                        original_language: None,
+                        trailer_key: None,
+                        cast: Vec::new(),
+                        certification: None,
+                    },
+                ),
             StubOutcome::NotFound => fake,
             StubOutcome::Transport => fake.failing(SeriesCall::Series, FakeFailure::RateLimited),
         };
-        Box::new(fake)
+        let (bus, _handles) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
+        TvCollaborators::from_parts(
+            storage.clone(),
+            Arc::new(provider),
+            Arc::new(bus),
+            AdapterCache::default(),
+        )
     }
 
     async fn is_candidate(storage: &Storage, series_id: i64) -> bool {
@@ -913,7 +921,7 @@ mod series_test {
         let series = seed_series(&storage, SERIES_TVDB, None, root, profile).await;
 
         let metrics =
-            series_backfill_once(&storage, &*service(StubOutcome::Poster), at(9_000)).await;
+            series_backfill_once(&collaborators(&storage, StubOutcome::Poster), at(9_000)).await;
 
         assert_eq!(1, metrics.refreshed, "the candidate was refreshed");
         assert!(
@@ -923,13 +931,37 @@ mod series_test {
     }
 
     #[tokio::test]
+    async fn a_series_the_backfill_brings_back_from_ended_follows_its_new_season() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let series = seed_series(&storage, SERIES_TVDB, None, root, profile).await;
+        storage
+            .series()
+            .set_new_seasons_monitored(series.id, true, at(3))
+            .await
+            .expect("the switch goes on");
+
+        series_backfill_once(&collaborators(&storage, StubOutcome::Poster), at(9_000)).await;
+
+        let seasons: Vec<(u16, bool)> = storage
+            .seasons()
+            .by_series(series.id)
+            .await
+            .expect("seasons")
+            .iter()
+            .map(|season| (season.number, season.monitored))
+            .collect();
+        assert_eq!(vec![(6, true)], seasons);
+    }
+
+    #[tokio::test]
     async fn series_backfill_stamps_terminally_on_provider_not_found() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let series = seed_series(&storage, SERIES_TVDB, None, root, profile).await;
 
         let metrics =
-            series_backfill_once(&storage, &*service(StubOutcome::NotFound), at(9_000)).await;
+            series_backfill_once(&collaborators(&storage, StubOutcome::NotFound), at(9_000)).await;
 
         assert_eq!(
             1, metrics.stamped_not_found,
@@ -949,7 +981,7 @@ mod series_test {
         let series = seed_series(&storage, SERIES_TVDB, None, root, profile).await;
 
         let metrics =
-            series_backfill_once(&storage, &*service(StubOutcome::Transport), at(9_000)).await;
+            series_backfill_once(&collaborators(&storage, StubOutcome::Transport), at(9_000)).await;
 
         assert_eq!(1, metrics.errored, "a transport error is counted");
         assert_eq!(0, metrics.refreshed);

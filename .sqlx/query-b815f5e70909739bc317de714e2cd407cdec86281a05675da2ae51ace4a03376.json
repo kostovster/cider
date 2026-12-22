@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO albums\n                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\n               RETURNING\n                   id AS \"id!: i64\",\n                   artist_id AS \"artist_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   title,\n                   release_type,\n                   released_at AS \"released_at?: i64\",\n                   monitored AS \"monitored!: bool\",\n                   cover_art_url AS \"cover_art_url?: String\"",
+  "query": "INSERT INTO albums\n                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url,\n                    left_out_of_discography)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)\n               RETURNING\n                   id AS \"id!: i64\",\n                   artist_id AS \"artist_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   title,\n                   release_type,\n                   released_at AS \"released_at?: i64\",\n                   monitored AS \"monitored!: bool\",\n                   cover_art_url AS \"cover_art_url?: String\"",
   "describe": {
     "columns": [
       {
@@ -93,7 +93,7 @@
       }
     ],
     "parameters": {
-      "Right": 7
+      "Right": 8
     },
     "nullable": [
       null,
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "b1d156853371d610c3dc0d8c46249c625c980d0a9366fe6dcf0dbc4af723d399"
+  "hash": "b815f5e70909739bc317de714e2cd407cdec86281a05675da2ae51ace4a03376"
 }

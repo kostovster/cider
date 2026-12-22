@@ -219,7 +219,10 @@ export function albumStateChip(
 
 const EPISODES = { one: "episode", many: "episodes" } as const;
 
-function seriesHolding(series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">): string {
+/** How many of its episodes a series holds, the specials not counted: "Complete", "1 of 39 episodes". */
+export function seriesHolding(
+  series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">,
+): string {
   const { downloaded_episodes: held, total_episodes: total } = series;
   if (total === 0) {
     return "No episodes yet";
@@ -251,13 +254,22 @@ export function seriesChip(
   return chip(held === 0 ? "off" : "available", seriesHolding(series));
 }
 
-/** The chip of an episode's file: Not monitored for an unmonitored episode with no file, else its served state. */
-export function episodeChip(
-  episode: Pick<EpisodeView, "state" | "monitored" | "has_file">,
-): ChipStatus {
-  return !episode.has_file && !episode.monitored
-    ? chip("off", NOT_MONITORED)
-    : libraryChip(episode.state);
+type EpisodeStatus = Pick<EpisodeView, "state" | "monitored" | "has_file" | "removal">;
+
+/** Whether an episode's file was deleted and cider is not getting it again. */
+export function isDeleted(episode: EpisodeStatus): boolean {
+  return !episode.monitored && episode.state === "missing" && episode.removal !== null;
+}
+
+/**
+ * The chip of an episode's file: for an unmonitored episode with no file Deleted once it aired
+ * and held one, else Not monitored; for any other its served state.
+ */
+export function episodeChip(episode: EpisodeStatus): ChipStatus {
+  if (episode.has_file || episode.monitored) {
+    return libraryChip(episode.state);
+  }
+  return chip("off", isDeleted(episode) ? "Deleted" : NOT_MONITORED);
 }
 
 const IN_CINEMAS = { tone: "upcoming", word: "In cinemas" } as const satisfies Entry;
@@ -1032,12 +1044,5 @@ export function requestLine(
   return unservedLine(subject);
 }
 
-/**
- * The note for an item cider stopped watching on its own — a grab's import
- * brought it to its quality profile's cutoff, so it was unmonitored —
- * from its served `auto_unmonitored_at`: "Stopped watching on
- * 1 Oct: best quality reached".
- */
-export function stoppedWatchingText(at: string, nowMs: number = Date.now()): string {
-  return `Stopped watching on ${formatDayMonth(at, nowMs)}: best quality reached`;
-}
+/** What a page says of a title, season or album served `best_quality_reached`. */
+export const BEST_QUALITY = "Best quality reached";

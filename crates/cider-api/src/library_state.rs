@@ -107,7 +107,7 @@ pub(crate) async fn read_queue(
     read: QueueRead,
 ) -> Result<Vec<QueueItemView>, SearchServiceError> {
     let queue = match hub
-        .latest_queue_fresh()
+        .latest_queue_fresh(storage)
         .and_then(|snapshot| read.accept(snapshot))
     {
         Some(items) => Ok(items),
@@ -361,6 +361,7 @@ mod test {
     #![allow(clippy::expect_used)]
     use std::collections::{BTreeSet, HashMap};
 
+    use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind};
     use cider_search::{AdapterCache, QueueItemView, QueueSnapshot, QueueStateView};
     use cider_storage::test_util::{TestStorage, seed_title, storage};
@@ -371,7 +372,8 @@ mod test {
     use super::{downloading_progress, in_flight_handles, is_in_flight};
 
     async fn downloading(storage: &Storage, hub: &EventHub) -> HashMap<(GrabTargetKind, i64), f32> {
-        let handles = in_flight_handles(storage, &AdapterCache::default(), hub).await;
+        let clients = AdapterCache::with_policy(EgressPolicy::new(true));
+        let handles = in_flight_handles(storage, &clients, hub).await;
         downloading_progress(storage, &handles)
             .await
             .expect("open grabs read")
@@ -468,12 +470,15 @@ mod test {
         for (handle, _, movie_id) in &items {
             open_grab(&storage, handle, *movie_id).await;
         }
-        hub.publish_queue(QueueSnapshot::Complete(
-            items
-                .into_iter()
-                .map(|(handle, state, _)| queue_item(handle, state))
-                .collect(),
-        ));
+        hub.publish_queue(
+            QueueSnapshot::Complete(
+                items
+                    .into_iter()
+                    .map(|(handle, state, _)| queue_item(handle, state))
+                    .collect(),
+            ),
+            storage.grab_mark(),
+        );
 
         assert_eq!(
             BTreeSet::from([1, 2, 3, 4].map(|id| (GrabTargetKind::Movie, id))),
@@ -482,6 +487,89 @@ mod test {
                 .into_keys()
                 .collect::<BTreeSet<_>>(),
             "queued, downloading, paused and relocating are in flight",
+        );
+    }
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    async fn qbittorrent_listing(storage: &Storage, hash: &str) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "hash": hash, "name": "Just.Grabbed", "category": "cider", "progress": 0.01,
+                    "state": "downloading", "size": 1000, "downloaded": 10, "dlspeed": 1,
+                    "eta": 60, "save_path": "/downloads", "content_path": "/downloads/Just.Grabbed"
+                }])),
+            )
+            .mount(&server)
+            .await;
+        storage
+            .download_clients()
+            .create(&NewDownloadClient {
+                downloads_dir: None,
+                name: "qbittorrent".to_owned(),
+                kind: DownloadClientKind::Qbittorrent,
+                url: server.uri(),
+                auth_kind: DownloadClientAuthKind::Subnet,
+                username: None,
+                password: None,
+                path_mappings: Vec::new(),
+                enabled: true,
+                created_at: 1,
+            })
+            .await
+            .expect("download client");
+        server
+    }
+
+    #[tokio::test]
+    async fn a_title_grabbed_after_the_snapshot_was_taken_downloads_at_once() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let _client = qbittorrent_listing(&storage, HASH).await;
+        let hub = EventHub::new();
+        hub.publish_queue(QueueSnapshot::Complete(Vec::new()), storage.grab_mark());
+
+        let registration = storage.grab_registration();
+        open_grab(&storage, HASH, 1).await;
+        drop(registration);
+
+        assert_eq!(
+            vec![(GrabTargetKind::Movie, 1)],
+            downloading(&storage, &hub)
+                .await
+                .into_keys()
+                .collect::<Vec<_>>(),
+            "the clients are read, since the cached snapshot is older than the grab",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_no_grab_followed_is_served_without_asking_the_client() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let client = qbittorrent_listing(&storage, HASH).await;
+        let registration = storage.grab_registration();
+        open_grab(&storage, "cached", 1).await;
+        drop(registration);
+        let hub = EventHub::new();
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![queue_item("cached", QueueStateView::Downloading)]),
+            storage.grab_mark(),
+        );
+
+        let served = downloading(&storage, &hub).await;
+
+        assert_eq!(
+            (vec![(GrabTargetKind::Movie, 1)], 0),
+            (
+                served.into_keys().collect::<Vec<_>>(),
+                client
+                    .received_requests()
+                    .await
+                    .expect("the stand-in records its requests")
+                    .len(),
+            ),
+            "the cached snapshot answers, and the client is not read",
         );
     }
 

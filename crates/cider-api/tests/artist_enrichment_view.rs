@@ -36,6 +36,7 @@ fn detail(artist: Artist) -> ArtistDetail {
         albums: Vec::new(),
         history: Vec::new(),
         album_facets: HashMap::new(),
+        studio_albums_lacking: 0,
     }
 }
 

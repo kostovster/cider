@@ -186,6 +186,15 @@ pub enum ImportError {
         id: i64,
     },
 
+    /// A TV operation named a season its series does not list.
+    #[error("series {series_id} lists no season {number}")]
+    SeasonNotFound {
+        /// The series asked about.
+        series_id: i64,
+        /// The season number it does not list.
+        number: u16,
+    },
+
     /// A music album operation referenced an album / artist row that does not
     /// exist (an FK target vanished between match and load).
     #[error("album {id} not found")]
@@ -256,14 +265,26 @@ pub enum ImportError {
         release_group: String,
     },
 
-    /// An album add named a release group another artist's album holds, so
-    /// nothing was added.
+    /// An add named a release group another artist's album holds, so nothing was
+    /// added.
     #[error(
         "release group {release_group} is another artist's album in the library; nothing was added"
     )]
     ReleaseGroupHeldByAnotherArtist {
         /// The release group the add named.
         release_group: String,
+    },
+
+    /// A request to get an artist's studio albums named another number of them
+    /// than the artist lacks, so nothing was monitored.
+    #[error(
+        "the number of studio albums to get is now {lacking}, not {named}, so nothing was changed"
+    )]
+    StudioAlbumsChanged {
+        /// The number the request named.
+        named: u64,
+        /// The number the artist lacks.
+        lacking: u64,
     },
 
     /// Monitoring was asked for an artist holding albums none of which both its

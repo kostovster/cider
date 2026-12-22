@@ -28,7 +28,7 @@ use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use axum::response::{IntoResponse, Response};
 use cider_core::{MediaType, RootFolder, RootFolderKey};
 use cider_search::{QueueItemView, QueueSnapshot};
-use cider_storage::Storage;
+use cider_storage::{GrabMark, Storage};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -266,7 +266,7 @@ pub enum LibraryAction {
     Added,
     /// A row was deleted.
     Removed,
-    /// A file was recorded under the row.
+    /// What the row's page shows changed: its files, its tracklists or a search of it that ended.
     Changed,
 }
 
@@ -295,7 +295,12 @@ impl LibraryChange {
 }
 
 // A cached queue snapshot stamped with the [`Instant`] it was written, so REST consumers can reject one that has gone stale.
-type StampedQueue = (Instant, QueueSnapshot);
+#[derive(Clone)]
+struct StampedQueue {
+    written_at: Instant,
+    mark: Option<GrabMark>,
+    snapshot: QueueSnapshot,
+}
 
 /// In-process fan-out hub for [`ServerEvent`]s.
 ///
@@ -354,9 +359,16 @@ impl EventHub {
     /// Publish a queue snapshot: cache it for late joiners and broadcast its
     /// items to every current subscriber. A send with no live receivers is not
     /// an error — the snapshot is still cached for the next connection.
-    pub fn publish_queue(&self, snapshot: QueueSnapshot) {
+    ///
+    /// `mark` is the storage's grab mark from before the clients were read;
+    /// a snapshot without one answers no later read.
+    pub fn publish_queue(&self, snapshot: QueueSnapshot, mark: Option<GrabMark>) {
         let items = snapshot.items().to_vec();
-        let stamped = (Instant::now(), snapshot);
+        let stamped = StampedQueue {
+            written_at: Instant::now(),
+            mark,
+            snapshot,
+        };
         match self.latest_queue.lock() {
             Ok(mut guard) => *guard = Some(stamped),
             Err(poisoned) => *poisoned.into_inner() = Some(stamped),
@@ -540,20 +552,21 @@ impl EventHub {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        stamped.map(|(_, snapshot)| snapshot.into_items())
+        stamped.map(|stamped| stamped.snapshot.into_items())
     }
 
-    /// The cached queue snapshot while it is at most two poll intervals old, else
-    /// `None`.
+    /// The cached queue snapshot while it is at most two poll intervals old and
+    /// no grab of `storage` started since its clients were read, else `None`.
     #[must_use]
-    pub fn latest_queue_fresh(&self) -> Option<QueueSnapshot> {
+    pub fn latest_queue_fresh(&self, storage: &Storage) -> Option<QueueSnapshot> {
         let stamped = match self.latest_queue.lock() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        stamped.and_then(|(written_at, snapshot)| {
-            (written_at.elapsed() <= QUEUE_CACHE_MAX_STALENESS).then_some(snapshot)
-        })
+        stamped
+            .filter(|stamped| stamped.written_at.elapsed() <= QUEUE_CACHE_MAX_STALENESS)
+            .filter(|stamped| stamped.mark.is_some_and(|mark| storage.no_grab_since(mark)))
+            .map(|stamped| stamped.snapshot)
     }
 }
 
@@ -726,6 +739,7 @@ mod test {
     use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
     use cider_core::MediaType;
     use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_storage::test_util::{TestStorage, storage};
     use jiff::Timestamp;
     use serde_json::Value;
 
@@ -756,8 +770,8 @@ mod test {
     fn backdate(hub: &EventHub, age: Duration) {
         let written_at = Instant::now().checked_sub(age).expect("backdated instant");
         let mut guard = hub.latest_queue.lock().expect("lock");
-        if let Some((stamp, _)) = guard.as_mut() {
-            *stamp = written_at;
+        if let Some(stamped) = guard.as_mut() {
+            stamped.written_at = written_at;
         }
     }
 
@@ -836,43 +850,56 @@ mod test {
     fn publish_caches_latest_for_late_joiners() {
         let hub = EventHub::new();
         assert!(hub.latest_queue().is_none());
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
+        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
         let cached = hub.latest_queue().expect("snapshot cached");
         assert_eq!(1, cached.len());
         assert_eq!("abc", cached[0].id);
     }
 
-    #[test]
-    fn latest_queue_fresh_is_none_on_cold_cache() {
+    #[tokio::test]
+    async fn latest_queue_fresh_is_none_on_cold_cache() {
+        let TestStorage { storage, dir: _dir } = storage().await;
         let hub = EventHub::new();
-        assert!(hub.latest_queue_fresh().is_none());
+        assert!(hub.latest_queue_fresh(&storage).is_none());
     }
 
-    #[test]
-    fn latest_queue_fresh_serves_a_just_written_snapshot() {
+    #[tokio::test]
+    async fn latest_queue_fresh_serves_a_just_written_snapshot() {
+        let TestStorage { storage, dir: _dir } = storage().await;
         let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![sample_item()]),
+            storage.grab_mark(),
+        );
         let cached = hub
-            .latest_queue_fresh()
+            .latest_queue_fresh(&storage)
             .expect("fresh snapshot")
             .into_items();
         assert_eq!("abc", cached[0].id);
     }
 
-    #[test]
-    fn latest_queue_fresh_serves_within_the_staleness_bound() {
+    #[tokio::test]
+    async fn latest_queue_fresh_serves_within_the_staleness_bound() {
+        let TestStorage { storage, dir: _dir } = storage().await;
         let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![sample_item()]),
+            storage.grab_mark(),
+        );
         backdate(&hub, QUEUE_CACHE_MAX_STALENESS / 2);
-        assert!(hub.latest_queue_fresh().is_some());
+        assert!(hub.latest_queue_fresh(&storage).is_some());
     }
 
-    #[test]
-    fn latest_queue_fresh_is_none_past_the_staleness_bound() {
+    #[tokio::test]
+    async fn latest_queue_fresh_is_none_past_the_staleness_bound() {
+        let TestStorage { storage, dir: _dir } = storage().await;
         let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![sample_item()]),
+            storage.grab_mark(),
+        );
         backdate(&hub, QUEUE_CACHE_MAX_STALENESS + Duration::from_secs(1));
-        assert!(hub.latest_queue_fresh().is_none());
+        assert!(hub.latest_queue_fresh(&storage).is_none());
         assert!(
             hub.latest_queue().is_some(),
             "the ws push path still sees the stale snapshot"
@@ -880,10 +907,32 @@ mod test {
     }
 
     #[tokio::test]
+    async fn latest_queue_fresh_is_none_once_a_grab_started_or_when_one_was_registering() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let snapshot = || QueueSnapshot::Complete(vec![sample_item()]);
+        let after = EventHub::new();
+        after.publish_queue(snapshot(), storage.grab_mark());
+        let registering = storage.grab_registration();
+        let during = EventHub::new();
+        during.publish_queue(snapshot(), storage.grab_mark());
+        drop(registering);
+
+        assert_eq!(
+            [(true, false), (true, false)],
+            [&after, &during].map(|hub| (
+                hub.latest_queue().is_some(),
+                hub.latest_queue_fresh(&storage).is_some()
+            )),
+            "a snapshot from before a grab, and one read while a grab was registering, may lack \
+             its download, so neither answers a read; a late joiner still gets both",
+        );
+    }
+
+    #[tokio::test]
     async fn subscriber_receives_published_event() {
         let hub = EventHub::new();
         let mut rx = hub.subscribe();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
+        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]), None);
         let event = rx.recv().await.expect("event");
         assert_eq!(ServerEvent::QueueUpdate(vec![sample_item()]), event);
     }

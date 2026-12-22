@@ -6,6 +6,7 @@ import { ShieldX, type LucideIcon } from "lucide-react";
 import {
   ConfirmCancelledError,
   useConfirmDialog,
+  type ConfirmOptions,
   type ConfirmRequest,
   type UseConfirmDialog,
 } from "@/components/primitives/confirm-dialog";
@@ -154,6 +155,27 @@ describe("useConfirmDialog", () => {
     expect(confirm).toHaveClass("bg-destructive", "text-background");
     expect(confirm).not.toHaveClass("bg-status-failed-soft");
     expect(confirm).toHaveAttribute("data-variant", "default");
+  });
+
+  it("renders the primary blue confirm button for what gets something, also while loading", async () => {
+    const user = userEvent.setup();
+    const load = gate<ConfirmOptions>();
+    render(
+      <RequestHarness
+        onResult={vi.fn()}
+        request={() => ({ title: "Get all?", tone: "primary", load: () => load.wait })}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const loading = screen.getByRole("button", { name: "Confirm" });
+    expect(loading).toHaveClass("bg-primary", "text-primary-foreground");
+    expect(loading).not.toHaveClass("bg-destructive");
+    load.open({ title: "Get 64?", tone: "primary", confirmLabel: "Get 64" });
+
+    const confirm = await screen.findByRole("button", { name: "Get 64" });
+    expect(confirm).toHaveClass("bg-primary", "text-primary-foreground", "font-semibold");
+    expect(confirm).not.toHaveClass("bg-destructive");
   });
 
   it("renders the cancel button as an outline", async () => {
@@ -308,6 +330,62 @@ describe("useConfirmDialog", () => {
 
       await screen.findByRole("alert");
       expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    });
+
+    it("asks again when the action resolves to another question", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      const second = vi.fn(() => Promise.resolve());
+      const next = gate<ConfirmOptions>();
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({ title: "Get 1?", confirmLabel: "Get 1", action: () => next.wait })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Get 1" }));
+      next.open({ title: "Get 66?", confirmLabel: "Get 66", action: second });
+
+      const again = await screen.findByRole("dialog", { name: "Get 66?" });
+      expect(again).toHaveAttribute("aria-busy", "false");
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+      expect(second).not.toHaveBeenCalled();
+      expect(onResult).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Get 66" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(onResult).toHaveBeenCalledTimes(1);
+      expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    });
+
+    it("rejects as cancelled when the second question is cancelled", async () => {
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      render(
+        <RequestHarness
+          onResult={onResult}
+          request={() => ({
+            title: "Get 1?",
+            confirmLabel: "Get 1",
+            action: () => Promise.resolve({ title: "Get 66?" }),
+          })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Get 1" }));
+      await screen.findByRole("dialog", { name: "Get 66?" });
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith({
+          ok: false,
+          error: expect.any(ConfirmCancelledError),
+        }),
+      );
     });
 
     it("shows a generic message for a failure that is not a server error", async () => {
@@ -471,6 +549,28 @@ describe("useConfirmDialog", () => {
       await user.click(screen.getByRole("button", { name: "Delete" }));
 
       await waitFor(() => expect(screen.getByText("fallback")).toHaveFocus());
+    });
+
+    it.each([
+      [
+        "a cancel while loading",
+        () => new Promise<ConfirmOptions>(() => {}),
+        (user: ReturnType<typeof userEvent.setup>) =>
+          user.click(screen.getByRole("button", { name: "Cancel" })),
+      ],
+      ["a failed load", () => Promise.reject(new Error("lookup failed")), () => Promise.resolve()],
+    ])("focuses the loader's target after %s", async (_name, load, end) => {
+      const user = userEvent.setup();
+      renderWithTargets(() => ({
+        title: "Get all?",
+        load,
+        returnFocus: () => screen.getByText("row menu"),
+      }));
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await end(user);
+
+      await waitFor(() => expect(screen.getByText("row menu")).toHaveFocus());
     });
 
     it("focuses its unconfirmed target when Close follows a failure", async () => {

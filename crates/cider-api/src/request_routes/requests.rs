@@ -276,7 +276,7 @@ pub async fn create_movie_request(
         (status = 401, description = "No active request session"),
         (status = 403, description = "CSRF check failed"),
         (status = 409, description = "The series, or a season asked for, is not open to request (held, downloading or already requested)"),
-        (status = 422, description = "No such series"),
+        (status = 422, description = "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"),
         (status = 502, description = "Metadata provider failure, or a library add failure on auto-approve"),
         (status = 503, description = "TV library disabled, or missing its root folder or quality profile on auto-approve")
     )
@@ -507,6 +507,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         let view = RequestView::new(request, None, None);
         assert_eq!("Breaking Bad", view.title);
@@ -532,6 +533,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         let movie = RequestTarget::Movie {
             tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),
@@ -696,27 +698,30 @@ mod test {
             })
             .await
             .expect("open grab");
-        hub.publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
-            id: "h".to_owned(),
-            client_id: 1,
-            name: "Fight.Club.1999.1080p".to_owned(),
-            client: "qbittorrent".to_owned(),
-            category: "cider".to_owned(),
-            progress: 0.4,
-            state: QueueStateView::Downloading,
-            size_bytes: 1000,
-            downloaded_bytes: 400,
-            speed_bytes_per_sec: 0,
-            eta_secs: None,
-            save_path: "/dl".to_owned(),
-            movie_id: Some(movie_id),
-            series_id: None,
-            poster_url: None,
-            album_id: None,
-            artist_id: None,
-            title: None,
-            artist: None,
-        }]));
+        hub.publish_queue(
+            QueueSnapshot::Complete(vec![QueueItemView {
+                id: "h".to_owned(),
+                client_id: 1,
+                name: "Fight.Club.1999.1080p".to_owned(),
+                client: "qbittorrent".to_owned(),
+                category: "cider".to_owned(),
+                progress: 0.4,
+                state: QueueStateView::Downloading,
+                size_bytes: 1000,
+                downloaded_bytes: 400,
+                speed_bytes_per_sec: 0,
+                eta_secs: None,
+                save_path: "/dl".to_owned(),
+                movie_id: Some(movie_id),
+                series_id: None,
+                poster_url: None,
+                album_id: None,
+                artist_id: None,
+                title: None,
+                artist: None,
+            }]),
+            storage.grab_mark(),
+        );
 
         let resp = app
             .oneshot(authed_mutation(

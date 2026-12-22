@@ -9485,6 +9485,109 @@ mod test {
         pool.close().await;
     }
 
+    fn new_seasons_version() -> i64 {
+        MIGRATOR
+            .iter()
+            .find(|migration| migration.description == "series new seasons")
+            .expect("the migration of the New seasons switch")
+            .version
+    }
+
+    // A series with its regular seasons monitored, one with a lone episode
+    // monitored under a season that is not, and one with nothing monitored.
+    async fn new_seasons_pool(dir: &TempDir) -> Pool {
+        let pool = whole_series_request_pool(dir).await;
+        apply_through_version(&pool, new_seasons_version() - 1).await;
+        sqlx::query(
+            "UPDATE episodes SET monitored = 1
+             WHERE id = (SELECT max(episodes.id) FROM episodes
+                         JOIN series ON series.id = episodes.series_id
+                         WHERE series.tvdb_id = 318970)",
+        )
+        .execute(pool.write())
+        .await
+        .expect("a lone episode is monitored");
+        pool
+    }
+
+    async fn new_seasons_switches(pool: &Pool) -> Vec<(i64, i64)> {
+        sqlx::query_as("SELECT tvdb_id, monitors_new_seasons FROM series ORDER BY tvdb_id")
+            .fetch_all(pool.read())
+            .await
+            .expect("the switches read")
+    }
+
+    async fn requests_that_turned_it_on(pool: &Pool) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM requests WHERE turned_on_new_seasons <> 0")
+            .fetch_one(pool.read())
+            .await
+            .expect("the requests read")
+    }
+
+    #[tokio::test]
+    async fn new_seasons_start_on_exactly_where_a_season_is_monitored() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = new_seasons_pool(&dir).await;
+        let before = season_monitoring(&pool).await;
+
+        run(&pool).await.expect("the migration applies");
+        let third_value = sqlx::query("UPDATE series SET monitors_new_seasons = 2")
+            .execute(pool.write())
+            .await;
+
+        assert_eq!(
+            (
+                vec![(81189, 1), (305_288, 0), (318_970, 0)],
+                before,
+                0,
+                true
+            ),
+            (
+                new_seasons_switches(&pool).await,
+                season_monitoring(&pool).await,
+                requests_that_turned_it_on(&pool).await,
+                third_value.is_err(),
+            ),
+            "the switch starts on for the one series with a monitored season, a lone monitored \
+             episode is no follow, no season or episode changes, no stored request turned it on, \
+             and it takes only a yes or a no",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_soft_rollback_of_the_new_seasons_switch_keeps_every_series_and_request() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = new_seasons_pool(&dir).await;
+        let before = (
+            applied_versions(&pool).await,
+            schema_objects(&pool).await,
+            season_monitoring(&pool).await,
+        );
+        run(&pool).await.expect("the migration applies");
+        sqlx::query("UPDATE series SET monitors_new_seasons = 1")
+            .execute(pool.write())
+            .await
+            .expect("every switch is turned on");
+
+        let version = u32::try_from(new_seasons_version()).expect("a small version");
+        run_soft_rollback(&pool, &soft_rollback_through(version)).await;
+        let rolled_back = (
+            applied_versions(&pool).await,
+            schema_objects(&pool).await,
+            season_monitoring(&pool).await,
+        );
+        run(&pool).await.expect("the migration applies again");
+
+        assert_eq!(
+            (before, vec![(81189, 1), (305_288, 0), (318_970, 0)]),
+            (rolled_back, new_seasons_switches(&pool).await),
+            "the rollback leaves the versions, the schema and every flag as they were, and a \
+             redeploy starts each switch from its seasons again",
+        );
+        pool.close().await;
+    }
+
     fn unread_since_version() -> i64 {
         MIGRATOR
             .iter()

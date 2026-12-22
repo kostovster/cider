@@ -1,6 +1,7 @@
 import type { SeriesView } from "@/lib/api";
 import { formatCount, formatCountOf, formatDayHeading } from "@/lib/format";
 import type { SearchedName } from "@/lib/names";
+import { seasonName } from "@/lib/seasons";
 import { broadcastWord, episodeCode } from "@/lib/seriesMeta";
 import { isMissing } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
@@ -39,9 +40,16 @@ function byTitle(a: SeriesView, b: SeriesView): number {
 }
 
 function byNextAiring(a: SeriesView, b: SeriesView): number {
-  const left = a.next_airing ? Date.parse(a.next_airing.at) : Number.POSITIVE_INFINITY;
-  const right = b.next_airing ? Date.parse(b.next_airing.at) : Number.POSITIVE_INFINITY;
-  return left === right ? byTitle(a, b) : left - right;
+  if (a.next_airing && b.next_airing) {
+    return Date.parse(a.next_airing.at) - Date.parse(b.next_airing.at) || byTitle(a, b);
+  }
+  const rank = (series: SeriesView) => {
+    if (series.next_airing) {
+      return 0;
+    }
+    return series.announced_season === null ? 2 : 1;
+  };
+  return rank(a) - rank(b) || byTitle(a, b);
 }
 
 export function sortSeries(series: readonly SeriesView[], sort: SeriesSort): SeriesView[] {
@@ -74,9 +82,21 @@ export function nextAiringLine(next: NonNullable<SeriesView["next_airing"]>, now
   return `${episodeCode(next.season_number, next.episode_number)} · ${formatDayHeading(new Date(next.at), now)}`;
 }
 
-/** What the table says when nothing is announced: "Ended" for an ended series, else "None announced". */
-export function noAiringWord(series: Pick<SeriesView, "status">): string {
-  return series.status === "ended" ? broadcastWord("ended") : "None announced";
+/** An announced season as the list reads it: "Season 5, no date"; `null` with none. */
+export function announcedWord(series: Pick<SeriesView, "announced_season">): string | null {
+  return series.announced_season === null
+    ? null
+    : `${seasonName(series.announced_season)}, no date`;
+}
+
+/**
+ * What the table says of a series with no episode dated to air: its announced season, else
+ * "Ended" for an ended series, else "None announced".
+ */
+export function noAiringWord(series: Pick<SeriesView, "status" | "announced_season">): string {
+  return (
+    announcedWord(series) ?? (series.status === "ended" ? broadcastWord("ended") : "None announced")
+  );
 }
 
 export function seasonsLabel(series: Pick<SeriesView, "season_count">): string {

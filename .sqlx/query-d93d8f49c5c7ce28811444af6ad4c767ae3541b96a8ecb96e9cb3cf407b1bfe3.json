@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE seasons SET monitored = ?2 WHERE seasons.series_id = ?1 AND seasons.number <> ?4 AND NOT EXISTS (SELECT 1 FROM episodes WHERE episodes.season_id = seasons.id AND episodes.aired_at <= ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "d93d8f49c5c7ce28811444af6ad4c767ae3541b96a8ecb96e9cb3cf407b1bfe3"
+}

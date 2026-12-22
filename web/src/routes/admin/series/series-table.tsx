@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  announcedWord,
   nextAiringCell,
   nextAiringLine,
   noAiringWord,
@@ -128,6 +129,10 @@ function SeriesTable({
 function phoneLead(series: SeriesView, now: Date): LinePart {
   if (series.next_airing) {
     return { cut: nextAiringLine(series.next_airing, now) };
+  }
+  const announced = announcedWord(series);
+  if (announced !== null) {
+    return { cut: announced };
   }
   return series.network ? { cut: series.network } : seasonsLabel(series);
 }
