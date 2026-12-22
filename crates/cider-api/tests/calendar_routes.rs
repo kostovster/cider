@@ -13,8 +13,8 @@ use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{RouterDeps, build_router};
 use cider_common::rfc3339;
 use cider_core::{Episode, Series, SeriesStatus, TvdbId};
-use cider_storage::Storage;
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
+use cider_storage::{NewTrack, Storage};
 use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -998,6 +998,56 @@ async fn the_monitored_calendar_keeps_a_held_album_cider_stopped_watching() {
             })
             .collect::<Vec<_>>(),
         "an album unmonitored once its files arrived stays on the calendar: {body}",
+    );
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn the_calendar_and_the_feed_count_every_track_of_an_album_of_optional_tracks_alone() {
+    let harness = harness_disabled().await;
+    let released_at = whole_second(Timestamp::now() + SignedDuration::from_hours(24 * 3));
+    let (album, _artist) = seed_album_releasing_on(&harness.storage, released_at).await;
+    let tracks = harness.storage.tracks();
+    let mut ids = Vec::new();
+    for track_number in 1..=2 {
+        let track = tracks
+            .create(&NewTrack {
+                album_id: album,
+                mb_id: None,
+                disc_number: 1,
+                track_number,
+                title: format!("Remix {track_number}"),
+                duration_ms: None,
+            })
+            .await
+            .expect("track");
+        ids.push(track.id);
+    }
+    tracks
+        .mark_edition_extras(album, &ids, Timestamp::now())
+        .await
+        .expect("mark");
+    let (_status, minted) = harness
+        .send("POST", "/api/calendar/tokens", Some(serde_json::json!({})))
+        .await;
+    let token = minted["token"].as_str().expect("token").to_owned();
+
+    let (status, body) = harness
+        .send("GET", &format!("/api/calendar?{}", calendar_window()), None)
+        .await;
+    let (_status, _ct, doc) = harness.fetch_ics(&format!("?token={token}")).await;
+
+    assert_eq!(StatusCode::OK, status, "calendar: {body}");
+    assert_eq!(serde_json::json!(2), body[0]["track_count"], "{body}");
+    assert_eq!(
+        vec![vec![
+            format!("UID:album-{album}@cider.local"),
+            format!("DTSTART;VALUE=DATE:{}", day_of(released_at)),
+            "SUMMARY:Axel Boman - Low Season".to_owned(),
+            "DESCRIPTION:2 tracks".to_owned(),
+        ]],
+        events(&doc),
+        "{doc}",
     );
     harness.close().await;
 }

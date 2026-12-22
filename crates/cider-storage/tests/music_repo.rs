@@ -2702,18 +2702,17 @@ async fn an_album_title_that_is_not_utf8_fails_the_list_not_the_task() {
 }
 
 #[tokio::test]
-async fn album_releases_between_lists_the_window_with_artist_and_track_count() {
+async fn album_releases_between_lists_the_window_with_the_artist() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let artist = seed_artist(&storage, ARTIST_MB, "Axel Boman").await;
     let albums = storage.albums();
-    let mut ids = Vec::new();
     for (mb, title, released, monitored) in [
         (ALBUM_MB, "Before", 99, true),
         (ALBUM_MB_2, "Low Season", 150, true),
         (ALBUM_MB_3, "Quiet", 100, false),
         (TRACK_MB, "Window end", 200, true),
     ] {
-        let album = albums
+        albums
             .create(&NewAlbum {
                 released_at: Some(at(released)),
                 monitored,
@@ -2721,39 +2720,22 @@ async fn album_releases_between_lists_the_window_with_artist_and_track_count() {
             })
             .await
             .expect("album");
-        ids.push(album.id);
-    }
-    for number in 1..=4 {
-        storage
-            .tracks()
-            .create(&new_track(ids[1], None, 1, number, "Track"))
-            .await
-            .expect("track");
     }
 
-    let titles = |releases: Vec<cider_storage::AlbumRelease>| {
-        releases
-            .into_iter()
-            .map(|release| {
-                (
-                    release.album.title,
-                    release.artist_name,
-                    release.track_count,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let every = albums
+    let releases = albums
         .releases_between(at(100), at(200))
         .await
-        .expect("every");
+        .expect("releases");
 
     assert_eq!(
         vec![
-            ("Quiet".to_owned(), "Axel Boman".to_owned(), 0),
-            ("Low Season".to_owned(), "Axel Boman".to_owned(), 4),
+            ("Quiet".to_owned(), "Axel Boman".to_owned()),
+            ("Low Season".to_owned(), "Axel Boman".to_owned()),
         ],
-        titles(every),
+        releases
+            .into_iter()
+            .map(|release| (release.album.title, release.artist_name))
+            .collect::<Vec<_>>(),
     );
 }
 

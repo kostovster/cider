@@ -2045,7 +2045,7 @@
             "type": "string"
           },
           "track_count": {
-            "description": "Its tracks, not counting those off its standard edition.",
+            "description": "Its tracks, an optional one (not on the standard edition) not counted\nunless every track is one.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"

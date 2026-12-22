@@ -54,7 +54,7 @@ fn holds_file(movie: &TrackedMovie) -> bool {
     movie.last_imported_at.is_some()
 }
 
-/// An album's release, with how many of its tracks cider holds.
+/// An album's release, with its track facets.
 pub struct AlbumDay {
     pub release: AlbumRelease,
     pub facets: AlbumTrackFacets,

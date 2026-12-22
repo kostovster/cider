@@ -3906,7 +3906,8 @@ export interface components {
             title: string;
             /**
              * Format: int32
-             * @description Its tracks, not counting those off its standard edition.
+             * @description Its tracks, an optional one (not on the standard edition) not counted
+             *     unless every track is one.
              */
             track_count: number;
         };

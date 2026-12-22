@@ -40,7 +40,7 @@ impl CalendarItemView {
                 artist_id: release.album.artist_id,
                 artist_name: release.artist_name,
                 date: rfc3339::print(release.released_at),
-                track_count: release.track_count,
+                track_count: facets.total,
             }),
         }
     }
@@ -157,7 +157,8 @@ pub struct CalendarAlbumView {
     pub artist_name: String,
     /// The day it releases (RFC3339).
     pub date: String,
-    /// Its tracks, not counting those off its standard edition.
+    /// Its tracks, an optional one (not on the standard edition) not counted
+    /// unless every track is one.
     pub track_count: u32,
     /// Its library state, ignoring downloads in flight.
     pub state: LibraryStateView,

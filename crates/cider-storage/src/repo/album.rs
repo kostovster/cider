@@ -139,15 +139,12 @@ pub struct AlbumWithArtist {
     pub last_search_at: Option<Timestamp>,
 }
 
-/// An album released inside a window, with its artist's name and how many
-/// tracks it has.
+/// An album released inside a window, with its artist's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlbumRelease {
     pub album: Album,
     pub released_at: Timestamp,
     pub artist_name: String,
-    /// Its tracks, not counting those off its standard edition.
-    pub track_count: u32,
 }
 
 #[derive(FromRow)]
@@ -176,7 +173,6 @@ struct AlbumReleaseRow {
     album: AlbumRow,
     released_at: i64,
     artist_name: String,
-    track_count: i64,
 }
 
 /// Persistence for the `albums` table.
@@ -473,7 +469,7 @@ impl<'a> AlbumRepo<'a> {
     }
 
     /// Albums released in `[start, end)`, oldest release first, each with its
-    /// artist's name and track count.
+    /// artist's name.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
@@ -485,13 +481,7 @@ impl<'a> AlbumRepo<'a> {
     ) -> Result<Vec<AlbumRelease>, StorageError> {
         let mut builder = QueryBuilder::new(
             "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
-                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name, \
-                 (SELECT COUNT(*) FROM tracks t \
-                  WHERE t.album_id = a.id AND t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(
-            ") AS track_count \
+                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name \
              FROM albums a \
              JOIN artists ar ON a.artist_id = ar.id \
              WHERE a.released_at >= ",
@@ -510,7 +500,6 @@ impl<'a> AlbumRepo<'a> {
                     album: Self::decode_row(row.album)?,
                     released_at: unix_to_datetime(row.released_at, "released_at")?,
                     artist_name: row.artist_name,
-                    track_count: i64_to_u32(row.track_count, "album track count")?,
                 })
             })
             .collect()
