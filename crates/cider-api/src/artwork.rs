@@ -285,8 +285,8 @@ impl ArtworkCache {
         let client = self.client().await?;
         let mut current = initial.clone();
         for _hop in 0..=MAX_REDIRECT_HOPS {
-            if let Some(reason) = self.guard.literal_block_reason(&current) {
-                return Err(CiderError::BadRequest(reason));
+            if let Some(refused) = self.guard.literal_refusal(&current) {
+                return Err(CiderError::BadRequest(refused.reason().to_owned()));
             }
             let response = client
                 .get(current.as_str())

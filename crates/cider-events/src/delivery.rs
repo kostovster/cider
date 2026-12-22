@@ -81,11 +81,11 @@ pub async fn deliver(
                 );
                 break DeliveryOutcome::Delivered;
             }
-            Err(HttpError::EgressRefused(reason)) => {
+            Err(HttpError::EgressRefused(refused)) => {
                 tracing::warn!(
                     subscriber = %subscriber.name,
                     event_type = %event.event_type,
-                    error = %redact::log_excerpt(&reason),
+                    error = %redact::log_excerpt(refused.reason()),
                     "webhook destination refused by cider's egress policy (non-retryable)",
                 );
                 break DeliveryOutcome::Rejected;

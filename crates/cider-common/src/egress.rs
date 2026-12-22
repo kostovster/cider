@@ -31,6 +31,13 @@ impl AddressClass {
         }
     }
 
+    /// Whether an address of this class is on this machine or a home network,
+    /// the ones the operator's local-network switch admits.
+    #[must_use]
+    pub const fn is_local(self) -> bool {
+        matches!(self, Self::Loopback | Self::Private)
+    }
+
     const fn of_ipv4(addr: Ipv4Addr) -> Self {
         // The whole block, not just `0.0.0.0`: RFC 1122 reserves it for "this network" and several stacks route it to the local host.
         const THIS_NETWORK_FIRST_OCTET: u8 = 0;
@@ -167,6 +174,36 @@ mod tests {
         ] {
             let ip: IpAddr = raw.parse().expect("valid ip literal");
             assert_eq!(expected, AddressClass::of(ip), "class of {raw}");
+        }
+    }
+
+    #[test]
+    fn only_this_machine_and_the_home_network_are_local() {
+        for (raw, expected) in [
+            ("127.0.0.1", true),
+            ("::1", true),
+            ("::ffff:127.0.0.1", true),
+            ("::7f00:1", true),
+            ("10.0.0.5", true),
+            ("172.16.0.1", true),
+            ("192.168.1.20", true),
+            ("100.64.0.1", true),
+            ("fd00::1", true),
+            ("::ffff:192.168.1.20", true),
+            ("169.254.169.254", false),
+            ("::ffff:169.254.169.254", false),
+            ("::a9fe:a9fe", false),
+            ("fe80::1", false),
+            ("0.0.0.0", false),
+            ("::", false),
+            ("224.0.0.1", false),
+            ("255.255.255.255", false),
+            ("ff02::1", false),
+            ("93.184.216.34", false),
+            ("2606:4700::1111", false),
+        ] {
+            let ip: IpAddr = raw.parse().expect("valid ip literal");
+            assert_eq!(expected, AddressClass::of(ip).is_local(), "{raw}");
         }
     }
 

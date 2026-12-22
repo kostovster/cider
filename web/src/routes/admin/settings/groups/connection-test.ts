@@ -73,7 +73,7 @@ export function useConnectionTests<T extends Connection>({
     const result = await runProbe(() => run(target));
     if (result.ok) {
       toast.success(passed(target));
-    } else if (result.tone === "slowed") {
+    } else if (result.cause === "slowed") {
       setNote(target.id, { kind: "slowed", text: `${target.name} is slowed down by the site` });
     } else {
       setNote(target.id, {

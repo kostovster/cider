@@ -6,14 +6,16 @@
 //! probe lives here, in an orchestrator that already composes those
 //! adapters via their traits.
 
+use std::error::Error as StdError;
 use std::fmt::Display;
 use std::time::{Duration, Instant};
 
 use cider_common::redact::redact_url_for_display;
 use cider_common::settings_validation::{EgressPolicy, INDEXER_URL_LABEL};
-use cider_core::{Health, IndexerTimeout, TrackerKind};
-use cider_download::{CategoryWrites, build as build_download};
+use cider_core::{IndexerTimeout, TrackerKind};
+use cider_download::{CategoryWrites, DownloadClient, build as build_download};
 use cider_http::cache::CacheStatus;
+use cider_http::egress;
 use cider_indexers::{Indexer, IndexerError, SearchRequest, build as build_tracker};
 use cider_storage::{
     ClientVerdict, DownloadClientRecord, IndexerRecord, Judge, ProbeReport, ProbeVerdict, Prober,
@@ -32,6 +34,10 @@ pub enum ProbeOutcome {
     Healthy,
     /// It failed (unreachable, auth, …). Carries the reason for the operator.
     Unhealthy(String),
+    /// Its address is on this machine or the home network, and only the
+    /// operator's local-network switch keeps cider from it. Carries the
+    /// guard's wording.
+    LocalNetworkRefused(String),
 }
 
 /// What probing an indexer found: a health verdict, or its site's rate limit,
@@ -63,20 +69,31 @@ pub struct StoredProbe {
 }
 
 impl ProbeOutcome {
+    /// Why it failed, or `None` when it passed.
     #[must_use]
-    pub const fn health(&self) -> Health {
+    pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::Healthy => Health::Healthy,
-            Self::Unhealthy(_) => Health::Unhealthy,
+            Self::Healthy => None,
+            Self::Unhealthy(reason) | Self::LocalNetworkRefused(reason) => Some(reason),
         }
     }
 
-    /// The failure detail, or `None` on a healthy probe.
-    #[must_use]
-    pub fn health_detail(&self) -> Option<String> {
-        match self {
-            Self::Healthy => None,
-            Self::Unhealthy(reason) => Some(reason.clone()),
+    // What `policy` answers for `url` before any dial, when it refuses it.
+    fn refused_by(policy: &EgressPolicy, url: &str) -> Option<Self> {
+        policy
+            .block_reason(url, INDEXER_URL_LABEL)
+            .map(|reason| Self::failed(&reason, policy.refuses_as_local(url)))
+    }
+
+    fn failed<T>(reason: &T, refused_locally: bool) -> Self
+    where
+        T: Display + ?Sized,
+    {
+        let reason = redacted_reason(reason);
+        if refused_locally {
+            Self::LocalNetworkRefused(reason)
+        } else {
+            Self::Unhealthy(reason)
         }
     }
 }
@@ -101,9 +118,9 @@ pub async fn probe_stored_indexer(
     policy: &EgressPolicy,
     by: Prober,
 ) -> Result<StoredProbe, StorageError> {
-    if let Some(reason) = policy.block_reason(&record.url, INDEXER_URL_LABEL) {
+    if let Some(refused) = ProbeOutcome::refused_by(policy, &record.url) {
         return Ok(StoredProbe {
-            probe: IndexerProbe::Verdict(unhealthy(&reason)),
+            probe: IndexerProbe::Verdict(refused),
             change: SitOutChange::Unchanged,
         });
     }
@@ -167,11 +184,10 @@ where
     redact_url_for_display(&reason.to_string())
 }
 
-fn unhealthy<T>(reason: &T) -> ProbeOutcome
-where
-    T: Display + ?Sized,
-{
-    ProbeOutcome::Unhealthy(redacted_reason(reason))
+// Whether the guard refused the record's own host, once its name resolved, for
+// an address the operator's switch admits.
+fn refused_locally(err: &(dyn StdError + 'static), url: &str) -> bool {
+    egress::refusal(err).is_some_and(|refused| refused.is_local_host_of(url))
 }
 
 // Under `ApiRequest` a budget from `fanout_deadline` stays under 30s, so the on-demand `POST /test` probe never rides cider-api's 30s router layer.
@@ -201,7 +217,7 @@ impl Probed {
         }
     }
 
-    fn of_error(judge: Judge, err: &IndexerError) -> Self {
+    fn of_error(judge: Judge, url: &str, err: &IndexerError) -> Self {
         match (FailureKind::of(err), judge) {
             (FailureKind::RateLimited { retry_after }, _) => {
                 let reason = redacted_reason(err);
@@ -225,7 +241,10 @@ impl Probed {
             (FailureKind::Cut | FailureKind::TimedOut, _) => {
                 Self::failed(timeout_cause(judge), err)
             }
-            (FailureKind::Failed(cause), _) => Self::failed(cause, err),
+            (FailureKind::Failed(cause), _) => Self {
+                probe: IndexerProbe::Verdict(ProbeOutcome::failed(err, refused_locally(err, url))),
+                ..Self::failed(cause, err)
+            },
         }
     }
 }
@@ -238,7 +257,7 @@ const fn timeout_cause(judge: Judge) -> SourceCause {
     }
 }
 
-async fn health_with_budget<F>(judge: Judge, budget: Duration, probe: F) -> Probed
+async fn health_with_budget<F>(judge: Judge, url: &str, budget: Duration, probe: F) -> Probed
 where
     F: Future<Output = Result<Option<CacheStatus>, IndexerError>>,
 {
@@ -249,7 +268,7 @@ where
                 cache: cache.map(service::answer_cache),
             },
         },
-        Ok(Err(err)) => Probed::of_error(judge, &err),
+        Ok(Err(err)) => Probed::of_error(judge, url, &err),
         Err(reason) => Probed::failed(timeout_cause(judge), &reason),
     }
 }
@@ -258,8 +277,8 @@ where
 ///
 /// The stored URL is checked against `policy` **before** the tracker is built.
 pub async fn probe_indexer(record: &IndexerRecord, policy: EgressPolicy) -> IndexerProbe {
-    if let Some(reason) = policy.block_reason(&record.url, INDEXER_URL_LABEL) {
-        return IndexerProbe::Verdict(unhealthy(&reason));
+    if let Some(refused) = ProbeOutcome::refused_by(&policy, &record.url) {
+        return IndexerProbe::Verdict(refused);
     }
     probe_as(record, &policy, Judge::Probe, SearchContext::ApiRequest)
         .await
@@ -290,7 +309,7 @@ async fn probe_built(
     let budget = probe_budget(judge, record, indexer, context);
     match judge {
         Judge::Probe => {
-            health_with_budget(judge, budget, async {
+            health_with_budget(judge, &record.url, budget, async {
                 indexer.health().await.map(|()| None)
             })
             .await
@@ -302,7 +321,7 @@ async fn probe_built(
                 limit: Some(TEST_SEARCH_LIMIT),
                 tv: None,
             };
-            health_with_budget(judge, budget, async {
+            health_with_budget(judge, &record.url, budget, async {
                 indexer.search(request).await.map(|answer| answer.cache)
             })
             .await
@@ -334,6 +353,9 @@ pub enum ClientProbe {
     NoAnswer {
         /// Why it failed, for the operator.
         reason: String,
+        /// Whether only the operator's local-network switch keeps cider from
+        /// its address, on this machine or the home network.
+        refused_locally: bool,
     },
     /// It failed, though cider reads its queue.
     Faulty {
@@ -343,29 +365,12 @@ pub enum ClientProbe {
 }
 
 impl ClientProbe {
-    #[must_use]
-    pub const fn health(&self) -> Health {
-        match self {
-            Self::Answers => Health::Healthy,
-            Self::NoAnswer { .. } | Self::Faulty { .. } => Health::Unhealthy,
-        }
-    }
-
-    /// Why it failed, or `None` when it passed.
-    #[must_use]
-    pub fn reason(&self) -> Option<&str> {
-        match self {
-            Self::Answers => None,
-            Self::NoAnswer { reason } | Self::Faulty { reason } => Some(reason),
-        }
-    }
-
     /// What to record of it on the client.
     #[must_use]
     pub fn verdict(&self) -> ClientVerdict {
         match self {
             Self::Answers => ClientVerdict::Healthy,
-            Self::NoAnswer { reason } => ClientVerdict::Unread {
+            Self::NoAnswer { reason, .. } => ClientVerdict::Unread {
                 reason: reason.clone(),
             },
             Self::Faulty { reason } => ClientVerdict::Faulty {
@@ -374,12 +379,13 @@ impl ClientProbe {
         }
     }
 
-    fn no_answer<T>(reason: &T) -> Self
+    fn no_answer<T>(reason: &T, refused_locally: bool) -> Self
     where
         T: Display + ?Sized,
     {
         Self::NoAnswer {
             reason: redacted_reason(reason),
+            refused_locally,
         }
     }
 }
@@ -395,13 +401,16 @@ pub async fn probe_download_client(
 ) -> ClientProbe {
     let mut config = match service::download_client_config(record, &policy) {
         Ok(config) => config,
-        Err(err) => return ClientProbe::no_answer(&err),
+        Err(err) => return ClientProbe::no_answer(&err, policy.refuses_as_local(&record.url)),
     };
     config.category_writes = writes;
-    let client = match build_download(record.kind, config) {
-        Ok(client) => client,
-        Err(err) => return ClientProbe::no_answer(&err),
-    };
+    match build_download(record.kind, config) {
+        Ok(client) => probe_built_client(client.as_ref(), &record.url).await,
+        Err(err) => ClientProbe::no_answer(&err, false),
+    }
+}
+
+async fn probe_built_client(client: &dyn DownloadClient, url: &str) -> ClientProbe {
     let budget = fanout_deadline(None, SearchContext::ApiRequest);
     let deadline = Instant::now() + budget;
     match within_budget(budget, client.health()).await {
@@ -415,10 +424,10 @@ pub async fn probe_download_client(
                     reason: redacted_reason(&err),
                 }
             } else {
-                ClientProbe::no_answer(&err)
+                ClientProbe::no_answer(&err, refused_locally(&err, url))
             }
         }
-        Err(timed_out) => ClientProbe::no_answer(&timed_out),
+        Err(timed_out) => ClientProbe::no_answer(&timed_out, false),
     }
 }
 
@@ -433,19 +442,22 @@ pub async fn download_client_answers(
 ) -> Result<(), String> {
     match probe_download_client(record, policy, CategoryWrites::Never).await {
         ClientProbe::Answers | ClientProbe::Faulty { .. } => Ok(()),
-        ClientProbe::NoAnswer { reason } => Err(reason),
+        ClientProbe::NoAnswer { reason, .. } => Err(reason),
     }
 }
 
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::net::IpAddr;
     use std::time::Duration;
 
     use cider_core::{
         ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, FormLoginCredential,
         IndexerAuth, IndexerTimeout, TrackerKind,
     };
+    use cider_http::cache::CacheStatus;
+    use cider_http::egress::EgressGuard;
     use cider_http::error::HttpError;
     use cider_indexers::IndexerError;
     use cider_storage::test_util::{self, TestStorage, storage};
@@ -465,7 +477,7 @@ mod test {
     use crate::service;
 
     use super::{
-        CategoryWrites, ClientProbe, IndexerProbe, ProbeOutcome, StoredProbe,
+        CategoryWrites, ClientProbe, IndexerProbe, ProbeOutcome, Probed, StoredProbe,
         download_client_answers, probe_download_client, probe_indexer,
     };
 
@@ -590,6 +602,13 @@ mod test {
         );
     }
 
+    async fn health_with_budget<F>(judge: Judge, budget: Duration, probe: F) -> Probed
+    where
+        F: Future<Output = Result<Option<CacheStatus>, IndexerError>>,
+    {
+        super::health_with_budget(judge, "http://indexer.example/", budget, probe).await
+    }
+
     fn indexer_record(kind: TrackerKind, url: &str) -> IndexerRecord {
         IndexerRecord {
             id: 1,
@@ -692,11 +711,9 @@ mod test {
         let IndexerProbe::Verdict(outcome) = probe_indexer(&record, permissive()).await else {
             panic!("a challenge is no rate limit");
         };
-        let detail = outcome
-            .health_detail()
-            .expect("an unhealthy probe has a detail");
         assert_eq!(
-            "indexer behind a bot challenge (403 Forbidden)", detail,
+            Some("indexer behind a bot challenge (403 Forbidden)"),
+            outcome.reason(),
             "a challenged login probes with the challenge's detail"
         );
     }
@@ -745,15 +762,6 @@ mod test {
                 (run.cause(), run.judge(), run.until() - run.since())
             ),
         );
-    }
-
-    #[test]
-    fn health_verdicts_and_detail_match_the_persisted_contract() {
-        assert_eq!("healthy", ProbeOutcome::Healthy.health().as_str());
-        assert_eq!(None, ProbeOutcome::Healthy.health_detail());
-        let unhealthy = ProbeOutcome::Unhealthy("boom".to_owned());
-        assert_eq!("unhealthy", unhealthy.health().as_str());
-        assert_eq!(Some("boom".to_owned()), unhealthy.health_detail());
     }
 
     #[tokio::test]
@@ -869,7 +877,7 @@ mod test {
 
     #[tokio::test]
     async fn a_cut_test_search_answers_a_cut_not_an_unhealthy_verdict() {
-        let probed = super::health_with_budget(Judge::Search, Duration::from_secs(96), async {
+        let probed = health_with_budget(Judge::Search, Duration::from_secs(96), async {
             Err(IndexerError::TurnTimedOut)
         })
         .await;
@@ -898,7 +906,7 @@ mod test {
         }
         let run = stored(&storage, id).await.sit_out;
 
-        let verdict = super::health_with_budget(Judge::Search, Duration::from_secs(96), async {
+        let verdict = health_with_budget(Judge::Search, Duration::from_secs(96), async {
             Err(IndexerError::TurnTimedOut)
         })
         .await
@@ -940,15 +948,14 @@ mod test {
     async fn a_health_probe_s_timeout_reads_unreachable_and_a_test_search_s_a_timeout() {
         let cause = async |judge, timed_out: bool| {
             let probed = if timed_out {
-                super::health_with_budget(judge, Duration::from_secs(15), async {
+                health_with_budget(judge, Duration::from_secs(15), async {
                     Err(IndexerError::Unreachable {
                         source: HttpError::Timeout,
                     })
                 })
                 .await
             } else {
-                super::health_with_budget(judge, Duration::from_secs(15), std::future::pending())
-                    .await
+                health_with_budget(judge, Duration::from_secs(15), std::future::pending()).await
             };
             match probed.verdict {
                 ProbeVerdict::Failed { cause, .. } => cause,
@@ -1313,7 +1320,7 @@ mod test {
             Judge::Probe,
             SearchContext::ApiRequest,
         );
-        match super::health_with_budget(Judge::Probe, budget, std::future::pending())
+        match health_with_budget(Judge::Probe, budget, std::future::pending())
             .await
             .probe
         {
@@ -1339,7 +1346,7 @@ mod test {
                 SearchContext::ApiRequest,
             )
         };
-        match super::health_with_budget(Judge::Probe, budget(Some(25)), std::future::pending())
+        match health_with_budget(Judge::Probe, budget(Some(25)), std::future::pending())
             .await
             .probe
         {
@@ -1350,7 +1357,7 @@ mod test {
             other => panic!("expected Unhealthy, got {other:?}"),
         }
         // No configured timeout falls back to the 15s floor.
-        match super::health_with_budget(Judge::Probe, budget(None), std::future::pending())
+        match health_with_budget(Judge::Probe, budget(None), std::future::pending())
             .await
             .probe
         {
@@ -1595,7 +1602,8 @@ mod test {
             ClientProbe::NoAnswer {
                 reason: "download-client url host must not be a loopback or private address \
                          unless Allow local-network addresses is turned on in Settings → Network"
-                    .to_owned()
+                    .to_owned(),
+                refused_locally: true,
             },
             probe_download_client(&record, EgressPolicy::new(false), CategoryWrites::Never).await,
             "the probe reports the egress guard's own wording, not a dial failure",
@@ -1606,13 +1614,151 @@ mod test {
     async fn a_blocked_indexer_url_is_reported_unhealthy_without_being_dialled() {
         let record = indexer_record(TrackerKind::Newznab, "http://127.0.0.1:1/api");
         match probe_indexer(&record, EgressPolicy::new(false)).await {
-            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason)) => assert_eq!(
+            IndexerProbe::Verdict(ProbeOutcome::LocalNetworkRefused(reason)) => assert_eq!(
                 "indexer url host must not be a loopback or private address unless \
                  Allow local-network addresses is turned on in Settings → Network",
                 reason,
                 "the probe reports the egress guard's own wording, not a dial failure",
             ),
-            other => panic!("expected Unhealthy, got {other:?}"),
+            other => panic!("expected the local network's refusal, got {other:?}"),
+        }
+    }
+
+    // Refused in every case: with the switch off, or for good.
+    const TYPED_ADDRESSES: [(&str, bool, bool); 11] = [
+        ("http://192.168.1.20:8080/", false, true),
+        ("http://localhost:8080/", false, true),
+        ("http://[::ffff:10.0.0.5]:8080/", false, true),
+        ("http://[fd00::1]:8080/", false, true),
+        ("http://169.254.169.254/", false, false),
+        ("http://169.254.169.254/", true, false),
+        ("http://[::ffff:169.254.169.254]/", false, false),
+        ("http://[::ffff:169.254.169.254]/", true, false),
+        ("http://[fe80::1]/", true, false),
+        ("http://0.0.0.0:8080/", false, false),
+        ("not a url", false, false),
+    ];
+
+    const RESOLVED_ADDRESSES: [(&[&str], bool); 6] = [
+        (&["192.168.1.20"], true),
+        (&["127.0.0.1", "::1"], true),
+        (&["93.184.216.34", "172.18.0.3"], true),
+        (&["169.254.169.254"], false),
+        (&["172.18.0.3", "169.254.169.254"], false),
+        (&["::ffff:169.254.169.254"], false),
+    ];
+
+    const NAMED_URL: &str = "http://server.example:8080/";
+
+    fn guard_resolving_to(addresses: &[&str]) -> EgressGuard {
+        let addresses: Vec<IpAddr> = addresses
+            .iter()
+            .map(|address| address.parse().expect("a literal address parses"))
+            .collect();
+        EgressGuard::for_policy(EgressPolicy::new(false), "server url").with_lookup(move |_name| {
+            let addresses = addresses.clone();
+            Box::pin(async move { Ok(addresses) })
+        })
+    }
+
+    fn is_local(probe: &IndexerProbe) -> bool {
+        match probe {
+            IndexerProbe::Verdict(ProbeOutcome::LocalNetworkRefused(_)) => true,
+            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(_)) => false,
+            other => panic!("a refused address fails the probe, got {other:?}"),
+        }
+    }
+
+    fn is_local_client(probe: &ClientProbe) -> bool {
+        match probe {
+            ClientProbe::NoAnswer {
+                refused_locally, ..
+            } => *refused_locally,
+            other => panic!("a refused address gives no answer, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_typed_address_is_local_only_where_the_switch_alone_refuses_it() {
+        for (url, allow_private, expected) in TYPED_ADDRESSES {
+            let policy = || EgressPolicy::new(allow_private);
+            let indexer = probe_indexer(&indexer_record(TrackerKind::Newznab, url), policy()).await;
+            let client = probe_download_client(
+                &download_record(DownloadClientKind::Qbittorrent, url),
+                policy(),
+                CategoryWrites::Never,
+            )
+            .await;
+            assert_eq!(
+                (expected, expected),
+                (is_local(&indexer), is_local_client(&client)),
+                "{url}, switch on: {allow_private}",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_is_local_only_where_every_refused_address_is_for_every_indexer_kind() {
+        for kind in TrackerKind::ALL {
+            let auth = match kind {
+                TrackerKind::Newznab | TrackerKind::Torznab | TrackerKind::Soulseek => {
+                    IndexerAuth::ApiKey(ApiKeyCredential::new("k".to_owned()))
+                }
+                TrackerKind::Rutracker => IndexerAuth::FormLogin(FormLoginCredential::new(
+                    "alice".to_owned(),
+                    "hunter2".to_owned(),
+                )),
+                TrackerKind::ThePirateBay | TrackerKind::InternetArchive => IndexerAuth::None,
+            };
+            let record = IndexerRecord {
+                auth,
+                ..indexer_record(kind, NAMED_URL)
+            };
+            for (addresses, expected) in RESOLVED_ADDRESSES {
+                let mut config =
+                    service::tracker_config(&record, None, &EgressPolicy::new(false)).expect("url");
+                config.egress = guard_resolving_to(addresses);
+                let indexer = cider_indexers::build(kind, config).expect("the indexer builds");
+                let probed = super::probe_built(
+                    indexer.as_ref(),
+                    &record,
+                    Judge::Probe,
+                    SearchContext::ApiRequest,
+                )
+                .await;
+                assert_eq!(
+                    expected,
+                    is_local(&probed.probe),
+                    "{kind:?} at {addresses:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_is_local_only_where_every_refused_address_is_for_every_client_kind() {
+        let downloads = tempfile::tempdir().expect("downloads directory");
+        for kind in DownloadClientKind::ALL {
+            let record = DownloadClientRecord {
+                auth_kind: kind.auth_kinds()[0],
+                username: Some("alice".to_owned()),
+                password: Some("hunter2".to_owned()),
+                downloads_dir: Some(downloads.path().display().to_string()),
+                ..download_record(kind, NAMED_URL)
+            };
+            for (addresses, expected) in RESOLVED_ADDRESSES {
+                let mut config =
+                    service::download_client_config(&record, &EgressPolicy::new(false))
+                        .expect("a name is left to its resolution");
+                config.egress = guard_resolving_to(addresses);
+                let client = cider_download::build(kind, config).expect("the client builds");
+                let probe = super::probe_built_client(client.as_ref(), &record.url).await;
+                assert_eq!(
+                    expected,
+                    is_local_client(&probe),
+                    "{kind:?} at {addresses:?}"
+                );
+            }
         }
     }
 

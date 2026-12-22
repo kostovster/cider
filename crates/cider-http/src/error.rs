@@ -13,6 +13,8 @@ use serde_json::Value;
 use thiserror::Error;
 use url::{Url, form_urlencoded};
 
+use crate::egress::{self, EgressRefused};
+
 /// Upper bound on retained upstream-error body bytes.
 ///
 /// Anything larger is truncated to keep error logs and memory bounded —
@@ -108,9 +110,9 @@ pub enum HttpError {
     },
 
     /// The client's egress guard refused the resolved address or a redirect
-    /// hop ([`crate::egress`]); nothing was sent. Carries the guard's wording.
+    /// hop ([`crate::egress`]); nothing was sent.
     #[error("{0}")]
-    EgressRefused(String),
+    EgressRefused(#[source] EgressRefused),
 }
 
 impl HttpError {
@@ -270,8 +272,8 @@ fn tag_len(tag: &str) -> Option<usize> {
 impl From<reqwest::Error> for HttpError {
     fn from(err: reqwest::Error) -> Self {
         let err = err.without_url();
-        if let Some(refused) = crate::egress::refusal(&err) {
-            return Self::EgressRefused(refused.reason().to_owned());
+        if let Some(refused) = egress::refusal(&err) {
+            return Self::EgressRefused(refused.clone());
         }
         err.status().map_or_else(
             || {

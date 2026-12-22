@@ -15,6 +15,7 @@ use thiserror::Error;
 use crate::redact;
 
 pub(crate) const CODE_BAD_REQUEST: &str = "bad_request";
+pub(crate) const CODE_LOCAL_NETWORK_REFUSED: &str = "local_network_refused";
 pub(crate) const CODE_UNAUTHORIZED: &str = "unauthorized";
 pub(crate) const CODE_FORBIDDEN: &str = "forbidden";
 pub(crate) const CODE_NOT_FOUND: &str = "not_found";
@@ -49,6 +50,11 @@ pub enum CiderError {
     /// 400 — caller sent malformed input.
     #[error("bad request: {0}")]
     BadRequest(String),
+
+    /// 400 — the address is on this machine or the home network, and only the
+    /// operator's local-network switch keeps cider from it.
+    #[error("local network refused: {0}")]
+    LocalNetworkRefused(String),
 
     /// 401 — caller is not authenticated.
     #[error("unauthorized")]
@@ -117,7 +123,7 @@ impl CiderError {
     #[must_use]
     pub const fn status(&self) -> StatusCode {
         match self {
-            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::BadRequest(_) | Self::LocalNetworkRefused(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
@@ -136,6 +142,7 @@ impl CiderError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => CODE_BAD_REQUEST,
+            Self::LocalNetworkRefused(_) => CODE_LOCAL_NETWORK_REFUSED,
             Self::Unauthorized => CODE_UNAUTHORIZED,
             Self::Forbidden => CODE_FORBIDDEN,
             Self::NotFound => CODE_NOT_FOUND,
@@ -158,9 +165,10 @@ impl CiderError {
     #[must_use]
     pub fn public_message(&self) -> String {
         match self {
-            Self::BadRequest(message) | Self::Conflict(message) | Self::Unprocessable(message) => {
-                message.clone()
-            }
+            Self::BadRequest(message)
+            | Self::LocalNetworkRefused(message)
+            | Self::Conflict(message)
+            | Self::Unprocessable(message) => message.clone(),
             Self::Unavailable(message) => (*message).to_owned(),
             Self::Internal(_) | Self::StoredData { .. } => INTERNAL_PUBLIC_MESSAGE.to_owned(),
             Self::Upstream(_) => UPSTREAM_PUBLIC_MESSAGE.to_owned(),
@@ -273,9 +281,9 @@ impl IntoResponse for ThirdPartyFailure {
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
-        CODE_BAD_REQUEST, CODE_INTERNAL, CODE_METHOD_NOT_ALLOWED, CODE_NOT_FOUND,
-        CODE_RATE_LIMITED, CODE_UPSTREAM, CiderError, ErrorBody, INTERNAL_PUBLIC_MESSAGE,
-        NotCiderFailure, ThirdPartyFailure, UPSTREAM_PUBLIC_MESSAGE,
+        CODE_BAD_REQUEST, CODE_INTERNAL, CODE_LOCAL_NETWORK_REFUSED, CODE_METHOD_NOT_ALLOWED,
+        CODE_NOT_FOUND, CODE_RATE_LIMITED, CODE_UPSTREAM, CiderError, ErrorBody,
+        INTERNAL_PUBLIC_MESSAGE, NotCiderFailure, ThirdPartyFailure, UPSTREAM_PUBLIC_MESSAGE,
     };
     use axum::http::StatusCode;
     use axum::response::IntoResponse as _;
@@ -285,6 +293,10 @@ mod test {
         assert_eq!(
             StatusCode::BAD_REQUEST,
             CiderError::BadRequest("x".into()).status()
+        );
+        assert_eq!(
+            StatusCode::BAD_REQUEST,
+            CiderError::LocalNetworkRefused("x".into()).status()
         );
         assert_eq!(StatusCode::UNAUTHORIZED, CiderError::Unauthorized.status());
         assert_eq!(StatusCode::FORBIDDEN, CiderError::Forbidden.status());
@@ -326,6 +338,10 @@ mod test {
     #[test]
     fn code_is_machine_readable_snake_case() {
         assert_eq!(CODE_BAD_REQUEST, CiderError::BadRequest("x".into()).code());
+        assert_eq!(
+            CODE_LOCAL_NETWORK_REFUSED,
+            CiderError::LocalNetworkRefused("x".into()).code()
+        );
         assert_eq!(CODE_NOT_FOUND, CiderError::NotFound.code());
         assert_eq!(CODE_METHOD_NOT_ALLOWED, CiderError::MethodNotAllowed.code());
         assert_eq!(CODE_RATE_LIMITED, CiderError::RateLimited.code());
@@ -420,6 +436,10 @@ mod test {
             (
                 CiderError::BadRequest("missing field 'x'".into()),
                 "bad request: missing field 'x'",
+            ),
+            (
+                CiderError::LocalNetworkRefused("the address is private".into()),
+                "local network refused: the address is private",
             ),
             (
                 CiderError::Conflict("name already taken".into()),

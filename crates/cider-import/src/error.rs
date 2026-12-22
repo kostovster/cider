@@ -409,7 +409,9 @@ mod test {
     #[test]
     fn a_download_client_the_egress_guard_refused_is_egress_blocked() {
         let refused = ImportError::from(DownloadError::Unreachable {
-            source: cider_http::Error::EgressRefused("download-client url: private".to_owned()),
+            source: cider_http::Error::EgressRefused(cider_http::test_util::egress_refused(
+                "download-client url: private",
+            )),
         });
         assert!(
             matches!(&refused, ImportError::EgressBlocked { detail }

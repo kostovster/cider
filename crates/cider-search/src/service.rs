@@ -3722,8 +3722,8 @@ async fn fetch_torrent(
             .map(Served::File)
             .map_err(|err| match err {
                 cider_indexers::IndexerError::Unreachable {
-                    source: HttpError::EgressRefused(reason),
-                } => SearchServiceError::ReleaseEgressBlocked(reason),
+                    source: HttpError::EgressRefused(refused),
+                } => SearchServiceError::ReleaseEgressBlocked(refused.reason().to_owned()),
                 cider_indexers::IndexerError::Unreachable { ref source }
                     if source
                         .status()
@@ -4713,7 +4713,9 @@ where
         // full URL — without this the credential would reach the grab-error log
         // / API envelope.
         .map_err(|err| match HttpError::from(err.without_url()) {
-            HttpError::EgressRefused(reason) => SearchServiceError::ReleaseEgressBlocked(reason),
+            HttpError::EgressRefused(refused) => {
+                SearchServiceError::ReleaseEgressBlocked(refused.reason().to_owned())
+            }
             other => SearchServiceError::Fetch(file.failure(url, &other.to_string())),
         })?;
     if !response.status().is_success() {

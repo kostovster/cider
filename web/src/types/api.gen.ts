@@ -6041,17 +6041,13 @@ export interface components {
         ProbeResult: {
             /** @description Human-readable detail on a non-healthy probe, or `None`. */
             detail?: string | null;
-            /**
-             * @description `"healthy"`, `"unhealthy"`, or for an indexer whose site answered with
-             *     a rate limit, `"rate_limited"`.
-             */
             status: components["schemas"]["ProbeStatus"];
         };
         /**
          * @description A `/test` probe's verdict.
          * @enum {string}
          */
-        ProbeStatus: "healthy" | "unhealthy" | "rate_limited";
+        ProbeStatus: "healthy" | "unhealthy" | "rate_limited" | "local_network_refused";
         /**
          * @description What placed a file on the track proposed for it.
          * @enum {string}
@@ -10469,7 +10465,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10943,7 +10939,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;

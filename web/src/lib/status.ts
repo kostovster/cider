@@ -411,7 +411,7 @@ export function healthChip(health: string | null | undefined): ChipStatus {
 
 /** The chip of a `/test` probe: its message on the probe's tone. */
 export function probeChip(result: NormalizedProbe): ChipStatus {
-  const tone = result.ok ? "available" : result.tone === undefined ? "failed" : "missing";
+  const tone = result.ok ? "available" : result.cause === "slowed" ? "missing" : "failed";
   return chip(tone, result.message);
 }
 

@@ -6419,8 +6419,7 @@
             ]
           },
           "status": {
-            "$ref": "#/components/schemas/ProbeStatus",
-            "description": "`\"healthy\"`, `\"unhealthy\"`, or for an indexer whose site answered with\na rate limit, `\"rate_limited\"`."
+            "$ref": "#/components/schemas/ProbeStatus"
           }
         },
         "required": [
@@ -6433,7 +6432,8 @@
         "enum": [
           "healthy",
           "unhealthy",
-          "rate_limited"
+          "rate_limited",
+          "local_network_refused"
         ],
         "type": "string"
       },
@@ -13550,7 +13550,7 @@
                 }
               }
             },
-            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled"
+            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled"
           },
           "404": {
             "description": "No such download client"
@@ -14134,7 +14134,7 @@
                 }
               }
             },
-            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled"
+            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled"
           },
           "404": {
             "description": "No such indexer"

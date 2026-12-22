@@ -62,8 +62,8 @@ impl Runner {
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, HttpError>>,
     {
-        match guard.literal_block_reason(url.as_url()) {
-            Some(reason) => Err(HttpError::EgressRefused(reason)),
+        match guard.literal_refusal(url.as_url()) {
+            Some(refused) => Err(HttpError::EgressRefused(refused)),
             None => self.run(url.host(), op).await,
         }
     }
@@ -194,7 +194,7 @@ mod test {
             })
             .await;
         assert!(
-            matches!(&outcome, Err(HttpError::EgressRefused(reason)) if reason == "192.168.1.10 is refused"),
+            matches!(&outcome, Err(HttpError::EgressRefused(refused)) if refused.reason() == "192.168.1.10 is refused"),
             "the guard's refusal is returned: {outcome:?}"
         );
         assert_eq!(0, attempts.load(Ordering::SeqCst), "no attempt was made");

@@ -105,13 +105,50 @@ impl EgressPolicy {
         egress_block_reason(url, self.allow_private(), label)
     }
 
+    /// Whether this policy refuses `url` and the operator's opt-in alone would
+    /// admit it. Always false for a hostname that is not `localhost`, whose
+    /// addresses are judged when it resolves.
+    #[must_use]
+    pub fn refuses_as_local(&self, url: &str) -> bool {
+        matches!(
+            classify_egress_url(url, self.allow_private(), ""),
+            Err(Refusal::Local(_))
+        )
+    }
+
     /// The reason this policy refuses a connection to the address `ip`, or
     /// `None` when it permits it — the verdict [`Self::block_reason`] gives a
     /// URL whose host is that literal address, for a guard that resolves a
     /// hostname and must judge every address it resolves to.
     #[must_use]
     pub fn address_block_reason(&self, ip: IpAddr, label: &str) -> Option<String> {
-        classify_egress_address(ip, self.allow_private(), label).err()
+        classify_egress_address(ip, self.allow_private(), label)
+            .err()
+            .map(Refusal::into_reason)
+    }
+}
+
+enum Refusal {
+    // Only the operator's local-network switch stands in the way.
+    Local(String),
+    // No setting admits it.
+    Always(String),
+}
+
+impl Refusal {
+    fn into_reason(self) -> String {
+        match self {
+            Self::Local(reason) | Self::Always(reason) => reason,
+        }
+    }
+}
+
+impl From<Refusal> for CiderError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Local(reason) => Self::LocalNetworkRefused(reason),
+            Refusal::Always(reason) => Self::BadRequest(reason),
+        }
     }
 }
 
@@ -182,9 +219,7 @@ pub fn duration_secs(secs: u64, field: &str) -> Result<i64, CiderError> {
 /// is not required (unlike the artwork allowlist).
 ///
 /// # Errors
-/// [`CiderError::BadRequest`] on a malformed URL, a non-`http(s)` scheme, a
-/// missing host, a link-local / cloud-metadata IP host, or (without
-/// `allow_private`) a loopback / private IP host.
+/// As [`validate_egress_url`].
 pub fn validate_plex_url(url: &str, allow_private: bool) -> Result<(), CiderError> {
     validate_egress_url(url, allow_private, PLEX_URL_LABEL)
 }
@@ -193,9 +228,7 @@ pub fn validate_plex_url(url: &str, allow_private: bool) -> Result<(), CiderErro
 /// with a host, or whose IP-literal host is a blocked egress target.
 ///
 /// # Errors
-/// [`CiderError::BadRequest`] on a malformed URL, a non-`http(s)` scheme, a
-/// missing host, a link-local / cloud-metadata IP host, or (without
-/// `allow_private`) a loopback / private IP host or a `localhost` name.
+/// As [`validate_egress_url`].
 pub fn validate_jellyfin_url(url: &str, allow_private: bool) -> Result<(), CiderError> {
     validate_egress_url(url, allow_private, JELLYFIN_URL_LABEL)
 }
@@ -251,16 +284,19 @@ pub fn validate_jellyfin_api_key(key: &str) -> Result<(), CiderError> {
 /// connect time by the HTTP client's egress guard (`cider_http::egress`).
 ///
 /// # Errors
-/// [`CiderError::BadRequest`] on a malformed URL, a non-`http(s)` scheme, a
-/// missing host, a link-local / cloud-metadata IP host, or (without
-/// `allow_private`) a loopback / private IP host or a `localhost` name.
+/// [`CiderError::LocalNetworkRefused`] on a loopback / private IP host or a
+/// `localhost` name without `allow_private`; [`CiderError::BadRequest`] on a
+/// malformed URL, a non-`http(s)` scheme, a missing host, or an IP host no
+/// setting admits.
 pub fn validate_egress_url(url: &str, allow_private: bool, label: &str) -> Result<(), CiderError> {
-    classify_egress_url(url, allow_private, label).map_err(CiderError::BadRequest)
+    classify_egress_url(url, allow_private, label).map_err(CiderError::from)
 }
 
 /// Why `url` is refused as an egress target, or `None` when it is permitted.
 pub fn egress_block_reason(url: &str, allow_private: bool, label: &str) -> Option<String> {
-    classify_egress_url(url, allow_private, label).err()
+    classify_egress_url(url, allow_private, label)
+        .err()
+        .map(Refusal::into_reason)
 }
 
 /// Reject a URL that carries a username or password, naming `fix` as the way
@@ -283,19 +319,26 @@ pub fn refuse_url_credentials(url: &str, label: &str, fix: &str) -> Result<(), C
     }
 }
 
-fn classify_egress_url(url: &str, allow_private: bool, label: &str) -> Result<(), String> {
-    let parsed = url::Url::parse(url).map_err(|_err| format!("{label} is not a valid url"))?;
+fn classify_egress_url(url: &str, allow_private: bool, label: &str) -> Result<(), Refusal> {
+    let parsed = url::Url::parse(url)
+        .map_err(|_err| Refusal::Always(format!("{label} is not a valid url")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("{label} scheme must be http or https"));
+        return Err(Refusal::Always(format!(
+            "{label} scheme must be http or https"
+        )));
     }
     parsed.host().map_or_else(
-        || Err(format!("{label} has no host")),
+        || Err(Refusal::Always(format!("{label} has no host"))),
         |host| classify_egress_host(&host, allow_private, label),
     )
 }
 
 // Any other domain passes (its address is unknown until DNS resolves).
-fn classify_egress_host(host: &Host<&str>, allow_private: bool, label: &str) -> Result<(), String> {
+fn classify_egress_host(
+    host: &Host<&str>,
+    allow_private: bool,
+    label: &str,
+) -> Result<(), Refusal> {
     match host {
         Host::Domain(name) => classify_egress_domain(name, allow_private, label),
         Host::Ipv4(addr) => classify_egress_address(IpAddr::V4(*addr), allow_private, label),
@@ -304,13 +347,13 @@ fn classify_egress_host(host: &Host<&str>, allow_private: bool, label: &str) -> 
 }
 
 // `url` keeps trailing dots, and the resolver treats `localhost.` (or `localhost..`) as `localhost`, so every trailing dot is stripped before the reserved-name check; a name that is only dots is no host.
-fn classify_egress_domain(name: &str, allow_private: bool, label: &str) -> Result<(), String> {
+fn classify_egress_domain(name: &str, allow_private: bool, label: &str) -> Result<(), Refusal> {
     const LOCALHOST_NAME: &str = "localhost";
     const LOCALHOST_SUFFIX: &str = ".localhost";
     let lower = name.to_ascii_lowercase();
     let name = lower.trim_end_matches('.');
     if name.is_empty() {
-        return Err(format!("{label} has no host"));
+        return Err(Refusal::Always(format!("{label} has no host")));
     }
     if name == LOCALHOST_NAME || name.ends_with(LOCALHOST_SUFFIX) {
         return classify_egress_address(IpAddr::V4(Ipv4Addr::LOCALHOST), allow_private, label);
@@ -319,18 +362,18 @@ fn classify_egress_domain(name: &str, allow_private: bool, label: &str) -> Resul
 }
 
 // Loopback stays gated on `allow_private` because an indexer, download client, or Plex server legitimately runs on `127.0.0.1` here.
-fn classify_egress_address(ip: IpAddr, allow_private: bool, label: &str) -> Result<(), String> {
+fn classify_egress_address(ip: IpAddr, allow_private: bool, label: &str) -> Result<(), Refusal> {
     match AddressClass::of(ip) {
-        AddressClass::LinkLocal => Err(format!(
+        AddressClass::LinkLocal => Err(Refusal::Always(format!(
             "{label} host must not be a link-local or cloud-metadata address"
-        )),
-        AddressClass::Unroutable => Err(format!(
+        ))),
+        AddressClass::Unroutable => Err(Refusal::Always(format!(
             "{label} host must not be an unspecified, broadcast, or multicast address"
-        )),
-        AddressClass::Loopback | AddressClass::Private if !allow_private => Err(format!(
+        ))),
+        class if class.is_local() && !allow_private => Err(Refusal::Local(format!(
             "{label} host must not be a loopback or private address unless \
              Allow local-network addresses is turned on in Settings → Network"
-        )),
+        ))),
         AddressClass::Loopback | AddressClass::Private | AddressClass::Public => Ok(()),
     }
 }
@@ -731,9 +774,63 @@ mod tests {
             validate_egress_url("http://127.0.0.1:8082", false, DOWNLOAD_CLIENT_URL_LABEL)
                 .expect_err("the same url must fail the guard");
         assert!(
-            matches!(&rejection, CiderError::BadRequest(message) if *message == reason),
+            matches!(&rejection, CiderError::LocalNetworkRefused(message) if *message == reason),
             "the reported reason must be the guard's own wording verbatim, got {reason:?}"
         );
+    }
+
+    #[test]
+    fn only_a_refusal_the_switch_lifts_is_the_local_network_s() {
+        #[derive(Debug, PartialEq, Eq)]
+        enum Verdict {
+            Admitted,
+            Local,
+            Refused,
+        }
+        for (raw, expected) in [
+            ("http://192.168.1.20:8080", Verdict::Local),
+            ("http://10.0.0.5:9091", Verdict::Local),
+            ("http://172.16.0.1/", Verdict::Local),
+            ("http://100.64.0.1/", Verdict::Local),
+            ("http://127.0.0.1:8082", Verdict::Local),
+            ("http://2130706433/", Verdict::Local),
+            ("http://localhost:8082", Verdict::Local),
+            ("http://api.localhost./", Verdict::Local),
+            ("http://[::1]:8080/", Verdict::Local),
+            ("http://[fd00::1]/", Verdict::Local),
+            ("http://[::ffff:192.168.1.20]/", Verdict::Local),
+            ("http://[::7f00:1]/", Verdict::Local),
+            ("http://169.254.169.254/", Verdict::Refused),
+            ("http://[::ffff:169.254.169.254]/", Verdict::Refused),
+            ("http://[::a9fe:a9fe]/", Verdict::Refused),
+            ("http://2852039166/", Verdict::Refused),
+            ("http://[fe80::1]/", Verdict::Refused),
+            ("http://0.0.0.0/", Verdict::Refused),
+            ("http://[::]/", Verdict::Refused),
+            ("http://224.0.0.1/", Verdict::Refused),
+            ("http://[ff02::1]/", Verdict::Refused),
+            ("ftp://192.168.1.20/", Verdict::Refused),
+            ("192.168.1.20:8080", Verdict::Refused),
+            ("http://../", Verdict::Refused),
+            ("http://93.184.216.34/", Verdict::Admitted),
+            ("http://qbittorrent:8080/", Verdict::Admitted),
+        ] {
+            let verdict = match validate_egress_url(raw, false, DOWNLOAD_CLIENT_URL_LABEL) {
+                Ok(()) => Verdict::Admitted,
+                Err(CiderError::LocalNetworkRefused(_)) => Verdict::Local,
+                Err(CiderError::BadRequest(_)) => Verdict::Refused,
+                Err(other) => panic!("{raw}: an egress refusal is a 400, got {other:?}"),
+            };
+            assert_eq!(
+                (expected == Verdict::Local, false),
+                (
+                    EgressPolicy::new(false).refuses_as_local(raw),
+                    EgressPolicy::new(true).refuses_as_local(raw)
+                ),
+                "{raw}: the policy tells the same refusals, and none once opted in",
+            );
+            assert_eq!(expected, verdict, "{raw}");
+        }
     }
 
     #[test]

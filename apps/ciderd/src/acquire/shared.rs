@@ -1738,7 +1738,9 @@ pub mod test {
     fn a_grab_the_connect_time_guard_refuses_is_egress_blocked() {
         let err = map_push_error(PushError::Push(SearchServiceError::from(
             cider_download::DownloadError::Unreachable {
-                source: cider_http::Error::EgressRefused("download-client url: private".to_owned()),
+                source: cider_http::Error::EgressRefused(cider_http::test_util::egress_refused(
+                    "download-client url: private",
+                )),
             },
         )));
         assert!(

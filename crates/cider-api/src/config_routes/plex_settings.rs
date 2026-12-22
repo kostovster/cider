@@ -176,10 +176,7 @@ pub async fn update_plex_settings(
     body: AppJson<UpdatePlexSettingsRequest>,
 ) -> Result<Json<PlexSettingsView>, CiderError> {
     let update = checked_update(&storage, &policy, body.into_inner()).await?;
-    probe
-        .probe_plex(&update)
-        .await
-        .map_err(|err| CiderError::BadRequest(err.message().to_owned()))?;
+    probe.probe_plex(&update).await?;
     let stored = storage
         .plex_settings()
         .put(&update, Timestamp::now().as_second())
@@ -247,7 +244,7 @@ pub async fn list_plex_sections(
         .plex_sections(&update)
         .await
         .map(Json)
-        .map_err(|err| CiderError::BadRequest(err.message().to_owned()))
+        .map_err(CiderError::from)
 }
 
 #[cfg(test)]

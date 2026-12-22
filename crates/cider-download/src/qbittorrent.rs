@@ -1108,8 +1108,8 @@ mod test {
         assert!(
             matches!(
                 &err,
-                DownloadError::Unreachable { source: HttpError::EgressRefused(reason) }
-                    if reason.contains("link-local")
+                DownloadError::Unreachable { source: HttpError::EgressRefused(refused) }
+                    if refused.reason().contains("link-local")
             ),
             "refused by the egress guard: {err:?}",
         );

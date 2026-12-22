@@ -644,8 +644,8 @@ impl DownloadError {
     pub fn egress_refusal(&self) -> Option<&str> {
         match self {
             Self::Unreachable {
-                source: cider_http::Error::EgressRefused(reason),
-            } => Some(reason),
+                source: cider_http::Error::EgressRefused(refused),
+            } => Some(refused.reason()),
             _ => None,
         }
     }
