@@ -178,6 +178,7 @@ async fn a_merged_release_group_is_held_by_the_album_kept_in_its_place() {
 
     let holding = HoldingAlbum {
         id: kept,
+        artist_id: artist,
         monitored: false,
     };
     assert_eq!(

@@ -149,6 +149,7 @@ pub struct AlbumWithArtist {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoldingAlbum {
     pub id: i64,
+    pub artist_id: i64,
     pub monitored: bool,
 }
 
@@ -1199,8 +1200,8 @@ impl<'a> AlbumRepo<'a> {
         &self,
         mb_ids: &[&MbId],
     ) -> Result<HashMap<MbId, HoldingAlbum>, StorageError> {
-        sqlx::query_as::<_, (String, i64, bool)>(
-            "SELECT asked.value, albums.id, albums.monitored
+        sqlx::query_as::<_, (String, i64, i64, bool)>(
+            "SELECT asked.value, albums.id, albums.artist_id, albums.monitored
                FROM json_each(?1) AS asked
                JOIN albums ON albums.id = COALESCE(
                     (SELECT id FROM albums WHERE mb_id = asked.value),
@@ -1212,8 +1213,13 @@ impl<'a> AlbumRepo<'a> {
         .fetch_all(self.pool.read())
         .await?
         .into_iter()
-        .map(|(mb_id, id, monitored)| {
-            str_to_mb(mb_id).map(|mb_id| (mb_id, HoldingAlbum { id, monitored }))
+        .map(|(mb_id, id, artist_id, monitored)| {
+            let holding = HoldingAlbum {
+                id,
+                artist_id,
+                monitored,
+            };
+            str_to_mb(mb_id).map(|mb_id| (mb_id, holding))
         })
         .collect()
     }
