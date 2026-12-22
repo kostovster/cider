@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
@@ -39,6 +41,23 @@ pub fn plex_notifier(server: &MockServer, media: MediaType) -> Arc<dyn LibraryNo
         )
         .expect("plex client"),
     )
+}
+
+// Whether `import` finishes within more turns of the runtime than a free one needs.
+pub async fn finishes_unheld<F>(import: Pin<&mut F>) -> bool
+where
+    F: Future,
+{
+    const TURNS_A_FREE_IMPORT_NEEDS: usize = 100_000;
+    tokio::select! {
+        biased;
+        _ = import => true,
+        () = async {
+            for _ in 0..TURNS_A_FREE_IMPORT_NEEDS {
+                tokio::task::yield_now().await;
+            }
+        } => false,
+    }
 }
 
 // A silent 8 kHz 8-bit mono PCM stream.

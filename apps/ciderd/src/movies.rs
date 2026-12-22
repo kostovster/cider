@@ -4414,7 +4414,7 @@ mod search_loop_test {
     }
 
     #[tokio::test]
-    async fn a_hand_picked_copy_no_better_than_a_file_at_the_cutoff_ends_imported() {
+    async fn a_hand_picked_copy_replaces_a_better_file_at_the_cutoff() {
         let lib = TempDir::new().expect("library dir");
         let TestStorage { storage, dir: _db } = storage().await;
         let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
@@ -4461,8 +4461,8 @@ mod search_loop_test {
             (
                 GrabStatus::Imported,
                 vec![("hash-1".to_owned(), true)],
-                vec![QualityTier::WebDl2160p],
-                true,
+                vec![QualityTier::WebDl1080p],
+                false,
             ),
             (
                 removal_grab_status(&storage, "hash-1").await,
@@ -4470,8 +4470,8 @@ mod search_loop_test {
                 held_tiers(&storage, movie_id).await,
                 held.exists(),
             ),
-            "a hand-picked 1080p copy of a movie holding a file at its cutoff ends its grab as \
-             imported and leaves its client, the held file as it was",
+            "a hand-picked 1080p copy replaces the movie's 2160p file at its cutoff, its grab \
+             ends as imported and its download leaves the client",
         );
         storage.close().await;
     }

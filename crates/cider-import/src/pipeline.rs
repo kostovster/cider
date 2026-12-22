@@ -51,8 +51,9 @@ const PASSED_OVER_DETAIL_LIMIT: usize = 8;
 // The names come from inside a torrent, so their length is the uploader's choice.
 const PASSED_OVER_NAME_MAX_CHARS: usize = 80;
 
-// `replaced` are the held files the landing replaces and `previous_quality` the
-// best of their tiers; `beside` the held files it is kept with.
+// `replaced` are the held files the landing replaces and `beside` the held files
+// it is kept with; `previous_quality` is the best tier it upgrades, `None` for a
+// landing that is no upgrade.
 // `monitors_movie` makes the transaction that records the file also monitor the
 // movie.
 struct Landing<'a> {
@@ -113,16 +114,31 @@ struct Recorded {
     previous_quality: Option<QualityTier>,
 }
 
-// The movie's files outside any extras folder, read on the adoption turn.
+// The movie's files outside any extras folder and whether the operator picked
+// this copy, read on the adoption turn.
 struct Arrival {
     quality: QualityTier,
     profile: QualityProfile,
     held: Vec<MovieFile>,
+    is_picked: bool,
 }
 
 impl Arrival {
-    fn refusal(&self) -> Option<landing::RejectImport> {
+    fn gate(&self) -> Option<landing::RejectImport> {
         landing::upgrade_decision(self.quality, video::held_tiers(&self.held), &self.profile)
+    }
+
+    // The gate is for the copies cider chose; a picked one always lands.
+    fn refusal(&self) -> Option<landing::RejectImport> {
+        if self.is_picked { None } else { self.gate() }
+    }
+
+    fn takes_a_held_files_name(&self, destination: &Path) -> bool {
+        self.is_picked
+            && self
+                .held
+                .iter()
+                .any(|held| Path::new(&held.path) == destination)
     }
 
     fn beside_held(self, passed_over: &[String], grab_id: Option<i64>) -> Landing<'_> {
@@ -132,11 +148,19 @@ impl Arrival {
         }
     }
 
-    // The copy the gate admitted replaces every held file the profile ranks.
+    // A picked copy replaces every held file, and is an upgrade only when the
+    // gate would have admitted it.
     fn replacing(self, passed_over: &[String], grab_id: Option<i64>) -> Landing<'_> {
-        let replacing = video::Replacing::of(self.held, &self.profile);
+        let is_upgrade = self.gate().is_none();
+        let replacing = if self.is_picked {
+            video::Replacing::all(self.held)
+        } else {
+            video::Replacing::of(self.held, &self.profile)
+        };
         Landing {
-            previous_quality: replacing.previous_quality(&self.profile),
+            previous_quality: is_upgrade
+                .then(|| replacing.previous_quality(&self.profile))
+                .flatten(),
             replaced: replacing.replaced,
             beside: replacing.beside,
             ..Landing::alone(passed_over, grab_id)
@@ -235,7 +259,8 @@ fn runtime_plausibility(
 /// Outcome of importing a single file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportOutcome {
-    /// A fresh file landed in the library.
+    /// A file landed in the library that is no upgrade: a fresh one, or an
+    /// operator's pick the upgrade gate would have refused.
     Imported {
         /// The stored movie-file row.
         file: MovieFile,
@@ -446,9 +471,9 @@ impl<'a> ImportPipeline<'a> {
     // The movie's files are read on the turn, so the gate and the replacement
     // see what a settle that held it left. A destination that already exists
     // short-circuits before the upgrade gate: byte-identical content is an
-    // idempotent retry skip, different content is a conflict, so a re-run of
-    // the exact same completed download is a no-op, not a "not-an-upgrade"
-    // rejection.
+    // idempotent retry skip, different content is a conflict (unless a picked
+    // copy replaces that very file), so a re-run of the exact same completed
+    // download is a no-op, not a "not-an-upgrade" rejection.
     async fn land(
         &self,
         arriving: &Arriving<'_>,
@@ -467,8 +492,22 @@ impl<'a> ImportPipeline<'a> {
             quality: arriving.quality,
             profile,
             held,
+            is_picked: landing::picked_grab(self.storage, arriving.grab_id)
+                .await?
+                .is_some(),
         };
-        let at_destination = if fs::exists(&destination).await? {
+        let exists = fs::exists(&destination).await?;
+        if exists
+            && arrival.takes_a_held_files_name(&destination)
+            && DestinationRecord::Ours
+                .judge(arriving.source, &destination)
+                .await?
+                == CollisionVerdict::Conflict
+        {
+            let landing = arrival.replacing(arriving.passed_over, arriving.grab_id);
+            return self.land_over(arriving, &destination, landing).await;
+        }
+        let at_destination = if exists {
             Some(
                 self.collision(arriving.movie, arriving.source, &destination, arriving.now)
                     .await?,
@@ -583,9 +622,51 @@ impl<'a> ImportPipeline<'a> {
         let persisted = self
             .persist_import(movie, destination, size_bytes, quality, &landing, now)
             .await?;
+        Ok(self.retire_replaced(landing, persisted, destination).await)
+    }
+
+    async fn land_over(
+        &self,
+        arriving: &Arriving<'_>,
+        destination: &Path,
+        landing: Landing<'_>,
+    ) -> Result<Landed, ImportError> {
+        let persisted = landing::land_over(
+            self.storage,
+            MediaType::Movies,
+            arriving.source,
+            destination,
+            |size_bytes| {
+                self.persist_import(
+                    arriving.movie,
+                    destination,
+                    size_bytes,
+                    arriving.quality,
+                    &landing,
+                    arriving.now,
+                )
+            },
+        )
+        .await?;
+        Ok(Landed::Recorded(
+            self.retire_replaced(landing, persisted, destination).await,
+        ))
+    }
+
+    // The landed file already took the place of a replaced file at its own name.
+    async fn retire_replaced(
+        &self,
+        landing: Landing<'_>,
+        persisted: RecordedMovieImport,
+        destination: &Path,
+    ) -> Recorded {
         // A row removed while the upgrade copied (an operator delete keeping the
         // file) leaves its file alone: it is no longer the upgrade's.
-        for previous in &landing.replaced {
+        for previous in landing
+            .replaced
+            .iter()
+            .filter(|previous| Path::new(&previous.path) != destination)
+        {
             if persisted.removed_replaced_ids.contains(&previous.id) {
                 landing::delete_superseded(
                     self.storage,
@@ -602,10 +683,10 @@ impl<'a> ImportPipeline<'a> {
                 );
             }
         }
-        Ok(Recorded {
+        Recorded {
             file: persisted.file,
             previous_quality: landing.previous_quality,
-        })
+        }
     }
 
     // A destination is taken over only while no row of any title records it.

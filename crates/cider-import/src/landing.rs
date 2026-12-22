@@ -1,11 +1,12 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use cider_core::{HeldStays, MediaType, QualityProfile, QualityTier};
 use cider_download::{DownloadClient, QueueItem};
-use cider_storage::Storage;
+use cider_storage::{GrabRecord, GrabbedBy, Storage};
 
 use crate::error::ImportError;
-use crate::fs::{self, FileOpError};
+use crate::fs::{self, FileOpError, Move};
 use crate::settle::video;
 
 // Matched case-insensitively against the file name, so a sample clip is never
@@ -187,8 +188,63 @@ pub fn preference_rank(tier: QualityTier, profile: &QualityProfile) -> usize {
         .unwrap_or(profile.preferred_order.len())
 }
 
-// A held file the landing at `destination` replaces (one of a tier the profile
-// ranks, the upgrade gate having admitted the landing), once the landing's
+// The grab `grab_id` names when the operator picked its release from a release
+// list, `None` for one cider chose and for a download no grab is behind.
+pub async fn picked_grab(
+    storage: &Storage,
+    grab_id: Option<i64>,
+) -> Result<Option<GrabRecord>, ImportError> {
+    match grab_id {
+        Some(id) => Ok(storage
+            .grab_history()
+            .by_id(id)
+            .await?
+            .filter(|grab| matches!(grab.by, GrabbedBy::Operator))),
+        None => Ok(None),
+    }
+}
+
+// Land `source` at `destination`, a name one of the files it replaces holds:
+// staged beside it, recorded at the staged copy's size, then renamed over it. A
+// failed record leaves the held file and no staged copy; a failed rename leaves
+// the held file under the new row, which the download's next pass lands again.
+pub async fn land_over<R, F, Recording>(
+    storage: &Storage,
+    media: MediaType,
+    source: &Path,
+    destination: &Path,
+    record: F,
+) -> Result<R, ImportError>
+where
+    F: FnOnce(u64) -> Recording,
+    Recording: Future<Output = Result<R, ImportError>>,
+{
+    let roots = storage.root_folders().paths_for(media).await?;
+    let onto = Move::new(source.to_path_buf(), destination.to_path_buf());
+    let onto = match fs::identity(destination).await? {
+        Some(held) => onto.replacing(held),
+        None => onto,
+    };
+    let pending = fs::stage_moves(roots, vec![onto]).await?;
+    let size_bytes = match pending.first() {
+        Some(staged) => staged.size_bytes(),
+        None => file_size(destination).await?,
+    };
+    match record(size_bytes).await {
+        Ok(recorded) => {
+            fs::commit_replacements(pending).await?;
+            Ok(recorded)
+        }
+        Err(err) => {
+            if let Err(kept) = fs::discard_replacements(pending).await {
+                tracing::warn!(path = %destination.display(), error = %kept, "a staged copy stays for the orphan sweep");
+            }
+            Err(err)
+        }
+    }
+}
+
+// A held file the landing at `destination` replaces, once the landing's
 // transaction removed its row: deleted inside the roots of `media`
 // only while the landed file stands apart from it and no other row records it.
 // Best-effort: the new file landed and its row is durable, so a failure is only

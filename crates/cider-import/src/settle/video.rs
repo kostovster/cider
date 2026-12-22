@@ -1,8 +1,8 @@
 //! Settling a video file the library scan adopts against the files its movie
 //! or episode set already holds: a copy as good or worse is deleted, a better
 //! copy replaces the held file, any other version is recorded beside it, and a
-//! kept copy takes the scheme's name in the title's folder when it is free. A
-//! movie or TV import's better copy replaces every held file the profile ranks.
+//! kept copy takes the scheme's name in the title's folder when it is free. Also
+//! which held files a movie or TV import's copy replaces.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -268,7 +268,7 @@ where
 {
     held.iter()
         .filter(|row| !is_extra(Path::new(row.path())))
-        .map(|row| settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path())))
+        .map(row_tier)
 }
 
 /// The better copy `episode` may take under `profile` over the files of `held`
@@ -309,8 +309,8 @@ where
         .collect()
 }
 
-/// The held files a better copy the upgrade gate admitted replaces, the ones of
-/// an effective tier the profile ranks, and the rest, which stay beside it.
+/// The held files a landing replaces and the rest, which stay beside it, of rows
+/// outside every extras folder.
 pub struct Replacing<Row> {
     pub replaced: Vec<Row>,
     pub beside: Vec<Row>,
@@ -320,23 +320,64 @@ impl<Row> Replacing<Row>
 where
     Row: VideoRow,
 {
-    /// Split `held`, rows outside every extras folder, by whether `profile`
-    /// ranks their effective tier.
+    /// A copy the upgrade gate admitted replaces the files of an effective tier
+    /// `profile` ranks.
     pub fn of(held: Vec<Row>, profile: &QualityProfile) -> Self {
-        let (replaced, beside) = held.into_iter().partition(|row| {
-            profile.ranks(settle::effective_tier(
-                Some(row.recorded_tier()),
-                Path::new(row.path()),
-            ))
+        let (replaced, beside) = held
+            .into_iter()
+            .partition(|row| profile.ranks(row_tier(row)));
+        Self { replaced, beside }
+    }
+
+    /// A single copy the operator picked replaces every file.
+    pub const fn all(held: Vec<Row>) -> Self {
+        Self {
+            replaced: held,
+            beside: Vec::new(),
+        }
+    }
+
+    /// A copy of tier `candidate` from a pack the operator picked replaces every
+    /// file but the better ones: those `profile` ranks above it, or ranks while
+    /// it does not rank the copy.
+    pub fn no_better_than(
+        candidate: QualityTier,
+        held: Vec<Row>,
+        profile: &QualityProfile,
+    ) -> Self {
+        let rank = |tier| {
+            profile
+                .ranks(tier)
+                .then(|| profile.preference_rank(tier))
+                .flatten()
+        };
+        let candidate = rank(candidate);
+        let (beside, replaced) = held.into_iter().partition(|row| {
+            rank(row_tier(row)).is_some_and(|held| candidate.is_none_or(|copy| held < copy))
         });
         Self { replaced, beside }
     }
 
-    /// The best tier, by `profile`'s order, among the replaced files; `None`
-    /// when none is replaced.
-    pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
-        profile.best_held(held_tiers(&self.replaced))
+    /// The replaced files of an effective tier `profile` ranks.
+    pub fn ranked(&self, profile: &QualityProfile) -> Vec<&Row> {
+        self.replaced
+            .iter()
+            .filter(|row| profile.ranks(row_tier(*row)))
+            .collect()
     }
+
+    /// The best tier, by `profile`'s order, among the replaced files of a tier it
+    /// ranks; `None` when it replaces none.
+    pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
+        profile.best_held(self.ranked(profile).into_iter().map(row_tier))
+    }
+}
+
+fn row_tier<Row>(row: &Row) -> QualityTier
+where
+    Row: VideoRow,
+{
+    settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path()))
 }
 
 /// Delete `replaced`, the file a landing at `kept` replaced, inside `roots`
