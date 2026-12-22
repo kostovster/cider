@@ -141,8 +141,10 @@ impl MissingSearchProgress {
 }
 
 /// Start the search-missing of the `media` title `id` just added, got or given a
-/// new release name, on a task of its own: the write never waits for it nor
-/// fails with it, and a failed search is logged at WARN.
+/// new release name, on a task of its own.
+///
+/// The write never waits for it nor fails with it, and a failed search is logged
+/// at WARN.
 pub fn start_after_add<F>(media: MediaType, id: i64, search: F)
 where
     F: Future<Output = Result<Option<SearchMissingSummary>, ImportError>> + Send + 'static,
