@@ -56,6 +56,21 @@ function Page({
   );
 }
 
+function OpenedByKey() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <h1 tabIndex={-1}>Page</h1>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogTitle>Command palette</DialogTitle>
+          <DialogDescription>Search your library</DialogDescription>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 async function close(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("dialog");
   await user.keyboard("{Escape}");
@@ -137,17 +152,29 @@ describe("what a closed dialog gives the focus", () => {
     expect(screen.getByRole("heading", { name: "Page" })).toHaveFocus();
   });
 
-  it("is nothing of the page before once another page is shown", async () => {
+  it("is the title of the page the dialog opened, whatever was used there before", async () => {
     const user = userEvent.setup();
     render(<Page />);
 
+    window.history.replaceState(null, "", "/admin/movies/1");
+    await user.click(screen.getByRole("button", { name: "First" }));
+    window.history.replaceState(null, "", "/");
     await user.click(screen.getByRole("button", { name: "Open" }));
     await screen.findByRole("dialog");
     window.history.replaceState(null, "", "/admin/movies/1");
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(document.body).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Page" })).toHaveFocus());
+  });
+
+  it("is the page's title when nothing on the page was used yet", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/admin/untouched");
+    render(<OpenedByKey />);
+    await screen.findByRole("dialog");
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Page" })).toHaveFocus());
   });
 });

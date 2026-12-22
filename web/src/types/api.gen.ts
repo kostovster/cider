@@ -189,8 +189,8 @@ export interface paths {
         post?: never;
         /**
          * `DELETE /api/albums/{album_id}/files/{file_id}` — remove one imported file.
-         * @description 404 when the file does not exist, when it holds a path other than the echoed
-         *     `path` (the id now names another file), when its track does not belong
+         * @description 404 when the file does not exist, when it is not the echoed one (the id now
+         *     names another file), when its track does not belong
          *     to the addressed album (an unknown album likewise cannot match any track),
          *     or when it is removed or replaced while the delete runs. With
          *     `delete_from_disk=true` the on-disk file is removed first, only when it lies
@@ -200,6 +200,11 @@ export interface paths {
          *     track / album / artist and their monitored state stay. A storage failure
          *     therefore leaves the database unchanged, though with `delete_from_disk=true`
          *     the file may already be gone from disk; retrying completes the delete.
+         *
+         *     `get_another_copy=true` monitors the album in that same commit and then
+         *     searches its missing tracks on a task of its own, which the answer does not
+         *     wait for. An optional track, which is never searched for, answers 409 with
+         *     nothing deleted.
          */
         delete: operations["delete_album_file"];
         options?: never;
@@ -1700,15 +1705,18 @@ export interface paths {
         /**
          * `DELETE /api/movies/{id}/files/{file_id}` — remove one imported file.
          * @description 404 when the movie does not exist, when the file does not exist, when the
-         *     file exists but belongs to a different movie or holds a path other than the
-         *     echoed `path` (the id now names another file), or when it is removed
-         *     or replaced while the delete runs. With `delete_from_disk=true` the on-disk
-         *     file is removed first, only when it lies in a movies root folder (409 with
-         *     nothing removed otherwise; a file already gone counts as removed); the row
-         *     delete, its `deleted` history row and any blocklist entry then commit
-         *     together or not at all. A storage failure therefore leaves the database
-         *     unchanged, though with `delete_from_disk=true` the file may already be gone
-         *     from disk; retrying completes the delete.
+         *     file exists but belongs to a different movie or is not the echoed one (the
+         *     id now names another file), or when it is removed or replaced while the
+         *     delete runs. With `delete_from_disk=true` the on-disk file is removed first,
+         *     only when it lies in a movies root folder (409 with nothing removed
+         *     otherwise; a file already gone counts as removed); the row delete, its
+         *     `deleted` history row and any blocklist entry then commit together or not at
+         *     all. A storage failure therefore leaves the database unchanged, though with
+         *     `delete_from_disk=true` the file may already be gone from disk; retrying
+         *     completes the delete.
+         *
+         *     `get_another_copy=true` monitors the movie in that same commit and then
+         *     searches it on a task of its own, which the answer does not wait for.
          */
         delete: operations["delete_movie_file"];
         options?: never;
@@ -2479,8 +2487,8 @@ export interface paths {
          * `DELETE /api/series/{id}/episodes/{episode_id}/files/{file_id}` — remove
          *     one imported file.
          * @description 404 when the series, episode, or file does not exist, when the episode
-         *     belongs to a different series, when the file holds a path other than the
-         *     echoed `path` (the id now names another file), when it does not back
+         *     belongs to a different series, when the file is not the echoed one (the id
+         *     now names another file), when it does not back
          *     the addressed episode, or when it is removed or replaced while the delete
          *     runs. With `delete_from_disk=true` the on-disk file is removed first, only
          *     when it lies in a TV root folder (409 with nothing removed otherwise; a file
@@ -2491,6 +2499,10 @@ export interface paths {
          *     storage failure therefore leaves the database unchanged, though with
          *     `delete_from_disk=true` the file may already be gone from disk; retrying
          *     completes the delete.
+         *
+         *     `get_another_copy=true` monitors every episode the file backed, never its
+         *     season, in that same commit and then searches the series' missing episodes on
+         *     a task of its own, which the answer does not wait for.
          */
         delete: operations["delete_episode_file"];
         options?: never;
@@ -4502,11 +4514,8 @@ export interface components {
          * @description What a file delete did, so an explicit operator opt-in cannot silently do
          *     nothing.
          *
-         *     The opt-in can fail to find anything to act on — a manually imported file, or
-         *     a grab predating the typed link, has no originating release. That outcome is
-         *     reported rather than swallowed behind a 204: the operator ticked a box, and
-         *     "the release is now blocked" and "there was no release to block" are
-         *     different answers.
+         *     The opt-in can fail to find anything to act on: a file no followed download
+         *     brought records no grab, so its release is unknown.
          */
         DeleteFileOutcome: {
             /**
@@ -8973,6 +8982,12 @@ export interface operations {
                  */
                 path: string;
                 /**
+                 * @description The `size_bytes` of the file the caller listed. Required: a copy that
+                 *     replaced the file can take both its id and its path. A row of another
+                 *     size answers 404 and nothing is deleted.
+                 */
+                size_bytes: number;
+                /**
                  * @description When `true`, also remove the file from disk; when absent or `false`,
                  *     only the database row is removed. Defaults to `false`.
                  */
@@ -8984,6 +8999,13 @@ export interface operations {
                  *     not poison the release.
                  */
                 blocklist_release?: boolean;
+                /**
+                 * @description When `true`, get another copy: the file leaves the disk and its release
+                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     episode the file backed or the track's album is monitored, and its
+                 *     search for missing starts on a task of its own. Defaults to `false`.
+                 */
+                get_another_copy?: boolean;
             };
             header?: never;
             path: {
@@ -9005,7 +9027,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteFileOutcome"];
                 };
             };
-            /** @description Missing or malformed query (path is required) */
+            /** @description Missing or malformed query (path and size_bytes are required) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9019,8 +9041,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The file lies outside every reachable music root folder; nothing deleted */
+            /** @description The file lies outside every reachable music root folder, or another copy of an optional track was asked for; nothing deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another copy was asked for and the music library is not configured; nothing deleted */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12499,6 +12528,12 @@ export interface operations {
                  */
                 path: string;
                 /**
+                 * @description The `size_bytes` of the file the caller listed. Required: a copy that
+                 *     replaced the file can take both its id and its path. A row of another
+                 *     size answers 404 and nothing is deleted.
+                 */
+                size_bytes: number;
+                /**
                  * @description When `true`, also remove the file from disk; when absent or `false`,
                  *     only the database row is removed. Defaults to `false`.
                  */
@@ -12510,6 +12545,13 @@ export interface operations {
                  *     not poison the release.
                  */
                 blocklist_release?: boolean;
+                /**
+                 * @description When `true`, get another copy: the file leaves the disk and its release
+                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     episode the file backed or the track's album is monitored, and its
+                 *     search for missing starts on a task of its own. Defaults to `false`.
+                 */
+                get_another_copy?: boolean;
             };
             header?: never;
             path: {
@@ -12531,7 +12573,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteFileOutcome"];
                 };
             };
-            /** @description Missing or malformed query (path is required) */
+            /** @description Missing or malformed query (path and size_bytes are required) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12547,6 +12589,13 @@ export interface operations {
             };
             /** @description The file lies outside every reachable movies root folder; nothing deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another copy was asked for and the movie library is not configured; nothing deleted */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14332,6 +14381,12 @@ export interface operations {
                  */
                 path: string;
                 /**
+                 * @description The `size_bytes` of the file the caller listed. Required: a copy that
+                 *     replaced the file can take both its id and its path. A row of another
+                 *     size answers 404 and nothing is deleted.
+                 */
+                size_bytes: number;
+                /**
                  * @description When `true`, also remove the file from disk; when absent or `false`,
                  *     only the database row is removed. Defaults to `false`.
                  */
@@ -14343,6 +14398,13 @@ export interface operations {
                  *     not poison the release.
                  */
                 blocklist_release?: boolean;
+                /**
+                 * @description When `true`, get another copy: the file leaves the disk and its release
+                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     episode the file backed or the track's album is monitored, and its
+                 *     search for missing starts on a task of its own. Defaults to `false`.
+                 */
+                get_another_copy?: boolean;
             };
             header?: never;
             path: {
@@ -14366,7 +14428,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteFileOutcome"];
                 };
             };
-            /** @description Missing or malformed query (path is required) */
+            /** @description Missing or malformed query (path and size_bytes are required) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14382,6 +14444,13 @@ export interface operations {
             };
             /** @description The file lies outside every reachable TV root folder; nothing deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another copy was asked for and the TV library is not configured; nothing deleted */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

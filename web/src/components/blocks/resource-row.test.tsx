@@ -1,4 +1,3 @@
-import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -60,24 +59,11 @@ describe("ResourceRowMenu", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
-  it("hands its trigger to menuTriggerRef, which takes focus back when the menu closes", async () => {
-    const user = userEvent.setup();
-    const triggerRef = createRef<HTMLButtonElement>();
-    render(
-      <ResourceRowMenu
-        actions={[action("Edit")]}
-        menuLabel="Actions for NZBgeek"
-        menuTriggerRef={triggerRef}
-      />,
-    );
+  it("gives its button the focus back when the menu closes", async () => {
+    const { user } = await openMenu([action("Edit")]);
 
-    const trigger = screen.getByRole("button", { name: "Actions for NZBgeek" });
-    expect(triggerRef.current).toBe(trigger);
-
-    await user.click(trigger);
-    await screen.findByRole("menu");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Actions for qBit" })).toHaveFocus();
   });
 });

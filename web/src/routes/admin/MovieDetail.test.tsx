@@ -102,6 +102,8 @@ const HELD = {
 
 describe("MovieDetail header", () => {
   it("names the movie, its year, genre and profile, and says both releases found are blocklisted", async () => {
+    // Between the movie's search at 10:12 and its next at 14:12.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW).setHours(11, 0) });
     stubDesktop();
     serveMovie();
     renderMovie();
@@ -738,6 +740,69 @@ describe("MovieDetail sections", () => {
     await waitFor(() =>
       expect(staleHomeReads(queryClient)).toEqual({ home: true, calendar: true }),
     );
+  });
+
+  it("gets another copy of its file, then reads that cider looks for one", async () => {
+    stubDesktop();
+    const held = makeMovie({
+      id: 5,
+      title: "Dune",
+      monitored: false,
+      best_quality_reached: true,
+      state: "available",
+      quality: "WebDl2160p",
+      last_imported_at: "2026-10-09T12:00:00Z",
+    });
+    const path = "/library/movies/Dune (2021)/Dune (2021) WEBDL-2160p.mkv";
+    let sent: unknown = null;
+    serveMovie({ movie: held, acquisition: makeAcquisitionStatus(), history: [] });
+    server.use(
+      http.get("/api/movies/5/files", () =>
+        HttpResponse.json([
+          {
+            id: 9,
+            movie_id: 5,
+            path,
+            quality: "WebDl2160p",
+            size_bytes: 18_400_000_000,
+            added_at: "2026-10-09T12:00:00Z",
+          },
+        ]),
+      ),
+      http.delete("/api/movies/5/files/9", ({ request }) => {
+        sent = Object.fromEntries(new URL(request.url).searchParams);
+        const gone = new Date(NOW.getTime() - 1000).toISOString();
+        serveMovie({
+          movie: {
+            ...held,
+            monitored: true,
+            best_quality_reached: false,
+            state: "missing",
+            quality: null,
+            last_imported_at: null,
+            last_outcome: null,
+          },
+          acquisition: makeAcquisitionStatus(),
+          history: [
+            { id: 2, movie_id: 5, event: "deleted", detail: null, created_at: gone },
+            { id: 1, movie_id: 5, event: "imported", detail: path, created_at: gone },
+          ],
+        });
+        return HttpResponse.json({ blocklisted: true, blocklist_unresolved: false });
+      }),
+    );
+    renderMovie(5);
+
+    await loaded("Dune");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Delete Dune (2021) WEBDL-2160p.mkv" }),
+    );
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Get another copy" }));
+    await userEvent.click(screen.getByRole("button", { name: "Get another copy" }));
+
+    expect(await screen.findByText("Looking for another copy")).toBeInTheDocument();
+    expect(sent).toEqual({ path, size_bytes: "18400000000", get_another_copy: "true" });
+    expect(screen.getByText("File deleted, searching for another copy")).toBeInTheDocument();
   });
 
   it("shows a failed read of the acquisition status where the blocklist goes", async () => {

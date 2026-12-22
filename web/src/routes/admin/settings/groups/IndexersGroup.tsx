@@ -38,7 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
-import { useConnectionTests, useMenuTriggers } from "./connection-test";
+import { useConnectionTests } from "./connection-test";
 
 function chipOf(indexer: IndexerView) {
   if (!indexer.enabled) {
@@ -110,7 +110,6 @@ function useOpenSoulseekOnAnchor(
 export function IndexersGroup() {
   const layout = useLayout();
   const { confirm, dialog } = useConfirmDialog();
-  const menuTriggers = useMenuTriggers();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const indexers = useQuery(queries.indexers());
@@ -163,9 +162,7 @@ export function IndexersGroup() {
           confirmLabel: "Delete",
           action: () => api.deleteIndexer(indexer.id),
           returnFocus: (deleted) =>
-            deleted
-              ? (addButton.current ?? document.getElementById("indexers"))
-              : menuTriggers.get(indexer.id),
+            deleted ? (addButton.current ?? document.getElementById("indexers")) : null,
         }),
       `Couldn't delete ${indexer.name}.`,
       { clearFirst: false },
@@ -211,7 +208,6 @@ export function IndexersGroup() {
         // Fire-and-forget is safe: the test shows every outcome itself.
         onTest={() => void tests.test(indexer)}
         testPending={tests.isTesting(indexer.id)}
-        menuTriggerRef={menuTriggers.ref(indexer.id)}
         open={open}
         onEdit={open ? editor.requestClose : () => editor.open({ stored: indexer })}
         pane={<IndexerPane editor={editor} satOut={indexer.sit_out !== null} />}
