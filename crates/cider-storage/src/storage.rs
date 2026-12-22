@@ -686,6 +686,7 @@ mod test {
     #[tokio::test]
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
         let TestStorage { storage, dir } = storage().await;
+        let shipped = migrations_applied(&storage).await;
         for statement in [
             "DROP INDEX idx_grab_history_picked_episode",
             "ALTER TABLE grab_history DROP COLUMN picked_episode_id",
@@ -702,8 +703,13 @@ mod test {
             sqlx::query(statement)
                 .execute(storage.pool().write())
                 .await
-                .expect("take the newest migrations back");
+                .expect("take five migrations back");
         }
+        assert_eq!(
+            shipped - 5,
+            migrations_applied(&storage).await,
+            "five are pending",
+        );
         storage.close().await;
         let before = files_in(dir.path());
         let folder = TempDir::new().expect("tempdir");
@@ -711,13 +717,10 @@ mod test {
         let copy = Storage::open_copy(&dir.path().join("cider.db"), folder.path())
             .await
             .expect("the copy opens");
-        let newest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(copy.pool().read())
-            .await
-            .expect("the copy's newest migration");
+        let applied = migrations_applied(&copy).await;
         copy.close().await;
 
-        assert_eq!(132, newest, "the copy is migrated");
+        assert_eq!(shipped, applied, "the copy is migrated");
         assert!(
             before == files_in(dir.path()),
             "no file beside the original is changed, added or gone: {:?}",
@@ -783,6 +786,13 @@ mod test {
             .into_iter()
             .map(|user| user.username)
             .collect()
+    }
+
+    async fn migrations_applied(storage: &Storage) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
+            .fetch_one(storage.pool().read())
+            .await
+            .expect("the applied migrations")
     }
 
     fn files_in(folder: &Path) -> BTreeMap<OsString, Vec<u8>> {
