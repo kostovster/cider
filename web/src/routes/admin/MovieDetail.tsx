@@ -29,7 +29,7 @@ import { runtimeLabel, searchStartsNote } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
 import { downloadProgressByMovie } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { movieReleasesSubject } from "@/lib/releaseHeading";
+import { movieReleasesSubject, pickReplaces } from "@/lib/releaseHeading";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
@@ -289,6 +289,7 @@ function useMovieActions(movie: MovieView) {
           target={picking ? { kind: "movie", id: movie.id } : null}
           subject={movieReleasesSubject(movie)}
           profileId={movie.quality_profile_id}
+          replaces={movie.last_imported_at == null ? undefined : pickReplaces(movie.quality)}
           onClose={() => setPicking(false)}
         />
       </>

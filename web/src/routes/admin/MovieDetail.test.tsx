@@ -17,6 +17,7 @@ import {
   makeAcquisitionStatus,
   makeMovie,
   makeReleaseSearch,
+  makeReleaseView,
   makeSearchMissingView as tally,
   makeWildHorseNineMockup,
   makeWildwoodMockup,
@@ -270,6 +271,35 @@ describe("MovieDetail header", () => {
 
     expect(await screen.findByRole("dialog")).toHaveTextContent("Wildwood · 2026");
     await waitFor(() => expect(searched).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    ["WebDl2160p", "A copy you pick replaces your WEB-DL 2160p."],
+    ["Unknown", "A copy you pick replaces your file."],
+    [null, null],
+  ])("says what a pick replaces: a held file of quality %s", async (quality, line) => {
+    stubDesktop();
+    serveMovie({
+      movie: {
+        ...WILDWOOD.movie,
+        quality,
+        last_imported_at: quality === null ? null : NOW.toISOString(),
+      },
+    });
+    server.use(
+      http.post(`/api/movies/${WILDWOOD.movie.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([makeReleaseView()])),
+      ),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderMovie();
+
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Find releases" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("1 release");
+    expect(within(dialog).queryByText(/replaces/)?.textContent ?? null).toBe(line);
   });
 
   it("switches monitoring off from the menu", async () => {

@@ -21,6 +21,8 @@ import {
   apiError,
   makeEpisodeView,
   makeMobLandMockup,
+  makeReleaseSearch,
+  makeReleaseView,
   makeSeasonDetailView,
   makeSeriesDetailView,
   makeSeriesView,
@@ -461,6 +463,51 @@ describe("Series page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription(/^MobLand · S2E9 · Nervous Breakdown/);
   });
+
+  function serveOneRelease() {
+    const answer = () => HttpResponse.json(makeReleaseSearch([makeReleaseView()]));
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([])),
+      http.post("/api/series/1/search", answer),
+      http.post("/api/series/1/seasons/:number/search", answer),
+      http.post("/api/series/1/episodes/:id/search", answer),
+    );
+  }
+
+  it.each([
+    ["Search E8", "A copy you pick replaces your WEB-DL 1080p."],
+    [
+      "Search season 2",
+      "A pack you pick fills what is missing and replaces your files that are no better.",
+    ],
+    ["Find releases", "A season or episode you pick can replace the files you have of it."],
+  ])("says what a pick replaces: %s", async (search, line) => {
+    stubDesktop();
+    serveSeries();
+    serveOneRelease();
+    renderAtRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: search }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Releases" });
+    expect(await within(dialog).findByText(line)).toBeInTheDocument();
+  });
+
+  it.each(["Search E9", "Search season pack"])(
+    "says nothing of replacing where no file is held: %s",
+    async (search) => {
+      stubDesktop();
+      serveSeries();
+      serveOneRelease();
+      renderAtRoute();
+
+      await userEvent.click(await screen.findByRole("button", { name: search }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Releases" });
+      await within(dialog).findByText("1 release");
+      expect(within(dialog).queryByText(/replace/)).toBeNull();
+    },
+  );
 
   it("opens the series' releases from Find releases", async () => {
     stubDesktop();

@@ -19,7 +19,12 @@ import { dotJoin, formatBytes, formatCount, upperFirst, wholePercent } from "@/l
 import { queries } from "@/lib/queries";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { episodeReleasesSubject } from "@/lib/releaseHeading";
+import {
+  PACK_REPLACES,
+  SERIES_PICK_REPLACES,
+  episodeReleasesSubject,
+  pickReplaces,
+} from "@/lib/releaseHeading";
 import { SPECIALS, seasonName } from "@/lib/seasons";
 import {
   airDay,
@@ -167,6 +172,7 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
         target={target}
         subject={pickerSubject(series, seasons, list, target)}
         profileId={series.quality_profile_id}
+        replaces={pickerReplaces(seasons, list, target)}
         onClose={() => setTarget(null)}
       />
       {actions.dialog}
@@ -363,6 +369,22 @@ function pickerSubject(
     }
   }
   return series.title;
+}
+
+function pickerReplaces(
+  seasons: readonly SeasonDetailView[],
+  episodes: readonly EpisodeView[],
+  target: ReleaseTarget | null,
+): string | undefined {
+  if (target?.kind === "episode") {
+    const episode = episodes.find((e) => e.id === target.episodeId);
+    return episode?.has_file ? pickReplaces(episode.quality) : undefined;
+  }
+  if (target?.kind === "season") {
+    const season = seasons.find((s) => s.number === target.seasonNumber);
+    return season && season.downloaded_episodes > 0 ? PACK_REPLACES : undefined;
+  }
+  return seasons.some((s) => s.downloaded_episodes > 0) ? SERIES_PICK_REPLACES : undefined;
 }
 
 const PHONE_HISTORY_SHOWN = 3;
