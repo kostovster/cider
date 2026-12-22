@@ -135,16 +135,14 @@ impl<'a> MovieFileRepo<'a> {
         insert_with(self.pool.write(), file).await
     }
 
-    /// Record a landed file in one transaction: delete each replaced row while it
-    /// still has the id, path and movie it was read with, insert the file, write
-    /// its `Imported` (`Upgraded`) history row and its `copy_settled` events,
-    /// monitor the movie when asked. A failed write records nothing.
+    /// Record a landed file, its history, events and monitoring in one
+    /// transaction, deleting each replaced row while it still has the id, path
+    /// and movie it was read with.
     ///
     /// # Errors
-    /// [`StorageError::AlreadyExists`] when a replaced file at the landed file's
-    /// own path is no longer recorded; [`StorageError::Json`],
-    /// [`StorageError::MalformedData`] or [`StorageError::Query`] when a write
-    /// or its read-back fails.
+    /// [`StorageError::AlreadyExists`] when the replaced file at the landed
+    /// file's own path is no longer recorded, else [`StorageError::Json`],
+    /// [`StorageError::MalformedData`] or [`StorageError::Query`].
     pub async fn record_import(
         &self,
         import: NewMovieImport<'_>,

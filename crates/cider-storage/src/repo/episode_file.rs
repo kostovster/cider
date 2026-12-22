@@ -192,13 +192,12 @@ impl<'a> EpisodeFileRepo<'a> {
         create_with(self.pool.write(), file).await
     }
 
-    /// Record a landed file, its history, its `copy_settled` events and its
-    /// monitoring in one transaction, deleting each superseded row and each
-    /// unlinked file's links to the landed episodes while the file still holds
-    /// the id and path it was read with. A failed write records nothing.
+    /// Record a landed file, its history, events and monitoring in one
+    /// transaction, deleting each superseded row and each unlinked file's links
+    /// while the file still has the id and path it was read with.
     ///
     /// # Errors
-    /// [`StorageError::AlreadyExists`] on a duplicate path or link, or when a
+    /// [`StorageError::AlreadyExists`] on a duplicate path or link, or when the
     /// superseded file at the landed file's own path is no longer recorded, else
     /// [`StorageError::Json`], [`StorageError::MalformedData`] or [`StorageError::Query`].
     pub async fn record_import(
