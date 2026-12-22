@@ -266,6 +266,18 @@ pub enum ImportError {
         release_group: String,
     },
 
+    /// A request to get an artist's studio albums named another number of them
+    /// than the artist lacks, so nothing was monitored.
+    #[error(
+        "the number of studio albums to get is now {lacking}, not {named}, so nothing was changed"
+    )]
+    StudioAlbumsChanged {
+        /// The number the request named.
+        named: u64,
+        /// The number the artist lacks.
+        lacking: u64,
+    },
+
     /// Monitoring was asked for an artist holding albums none of which both its
     /// metadata profile allows and its discography lists, so nothing was
     /// monitored.

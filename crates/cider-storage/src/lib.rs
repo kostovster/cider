@@ -65,9 +65,9 @@ pub use repo::{
     SeriesUpdate, SessionRecord, SessionRepo, SetAsideFile, SettledEpisodeCopy, SettledMovieCopy,
     SettledUnit, SetupSettings, SetupSettingsRepo, SitOut, SitOutChange, SitOutDetail, SitOutNote,
     SitOutRepo, SoulseekExpectationRepo, SourceCause, SourceNames, SourceTrack,
-    StoredSearchOutcome, StuckGrab, TRACK_DELETED_REASON, TargetSearchOutcome, TrackFileRepo,
-    TrackHistoryRepo, TrackRepo, TrackUpdate, TrackedMovie, UpsertChildrenCounts, UserDeletion,
-    UserProfile, UserRecord, UserRepo, UserUpdate, UserUpdateOutcome, WatchAccount,
+    StoredSearchOutcome, StuckGrab, StudioMonitoring, TRACK_DELETED_REASON, TargetSearchOutcome,
+    TrackFileRepo, TrackHistoryRepo, TrackRepo, TrackUpdate, TrackedMovie, UpsertChildrenCounts,
+    UserDeletion, UserProfile, UserRecord, UserRepo, UserUpdate, UserUpdateOutcome, WatchAccount,
     WebhooksSettings, WebhooksSettingsRepo, WebhooksSettingsUpdate,
 };
 pub use storage::Storage;

@@ -102,6 +102,16 @@ pub struct ShelfTotals {
     pub albums: u64,
 }
 
+/// What [`AlbumRepo::monitor_studio_albums`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioMonitoring {
+    /// As many albums as the caller named are now monitored.
+    Monitored,
+    /// The artist lacks another number of albums than the caller named, so
+    /// nothing was written.
+    CountChanged { lacking: u64 },
+}
+
 /// Per-album track facets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AlbumTrackFacets {
@@ -627,21 +637,29 @@ impl<'a> AlbumRepo<'a> {
             .await?)
     }
 
-    /// Monitor the studio albums [`Self::studio_albums_lacking`] counts, in one
-    /// write; returns how many there were.
+    /// Monitor every studio album `artist_id` lacks, provided there are exactly
+    /// `named` of them.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the id cannot be encoded, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn monitor_studio_albums(&self, artist_id: i64) -> Result<u64, StorageError> {
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn monitor_studio_albums(
+        &self,
+        artist_id: i64,
+        named: u64,
+    ) -> Result<StudioMonitoring, StorageError> {
         let mut builder = QueryBuilder::new("UPDATE albums SET monitored = 1 WHERE id IN (");
         push_studio_albums_lacking(&mut builder, artist_id)?;
         builder.push(")");
-        Ok(builder
-            .build()
-            .execute(self.pool.write())
-            .await?
-            .rows_affected())
+        let mut tx = self.pool.begin_immediate().await?;
+        let lacking = builder.build().execute(&mut *tx).await?.rows_affected();
+        if lacking == named {
+            tx.commit().await?;
+            Ok(StudioMonitoring::Monitored)
+        } else {
+            tx.rollback().await?;
+            Ok(StudioMonitoring::CountChanged { lacking })
+        }
     }
 
     /// Album counts for `artist_ids`, keyed by `artist_id`.

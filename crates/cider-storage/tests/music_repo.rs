@@ -10,7 +10,7 @@ use cider_storage::repo::{
     AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistUpdate, ArtistWrite,
     EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum, NewArtist,
     NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack, RecordingFile,
-    ShelfTotals, SourceTrack, TrackUpdate,
+    ShelfTotals, SourceTrack, StudioMonitoring, TrackUpdate,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
 use cider_storage::{
@@ -2110,41 +2110,101 @@ async fn studio_albums_lacking_counts_what_monitoring_them_changes() {
         .expect("the other artist's album, not monitored");
 
     let lacking = storage.albums().studio_albums_lacking(artist).await;
-    let monitored = storage.albums().monitor_studio_albums(artist).await;
-    let again = (
-        storage.albums().studio_albums_lacking(artist).await,
-        storage.albums().monitor_studio_albums(artist).await,
-    );
+    let monitored = storage.albums().monitor_studio_albums(artist, 3).await;
+    let left = storage.albums().studio_albums_lacking(artist).await;
 
-    let titles: BTreeSet<String> = storage
+    assert_eq!(
+        (
+            3,
+            StudioMonitoring::Monitored,
+            0,
+            BTreeSet::from(
+                ["Monitored", "No track list", "Nothing held", "Partly held"].map(str::to_owned)
+            ),
+        ),
+        (
+            lacking.expect("the count"),
+            monitored.expect("the albums monitored"),
+            left.expect("the count again"),
+            monitored_titles(&storage).await,
+        ),
+        "the write monitors exactly the counted albums: never one held in full but for optional \
+         tracks, an EP, a live record, one the artist page leaves out or another artist's",
+    );
+}
+
+async fn monitored_titles(storage: &Storage) -> BTreeSet<String> {
+    storage
         .albums()
         .monitored()
         .await
         .expect("monitored albums")
         .into_iter()
         .map(|album| album.title)
-        .collect();
+        .collect()
+}
+
+async fn artist_lacking_three_studio_albums(storage: &Storage) -> i64 {
+    let artist = seed_artist(storage, ARTIST_MB, "Brian Eno").await;
+    for (index, title) in ["Another Green World", "Discreet Music", "Nerve Net"]
+        .into_iter()
+        .enumerate()
+    {
+        StudioCase::album(title, 2, 0)
+            .store(
+                storage,
+                artist,
+                &format!("a1b2c3d4-0000-4000-8000-{index:012}"),
+            )
+            .await;
+    }
+    artist
+}
+
+#[tokio::test]
+async fn studio_albums_are_monitored_only_under_the_number_the_artist_lacks() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = artist_lacking_three_studio_albums(&storage).await;
+
+    for named in [0, 2, 4, u64::MAX] {
+        assert_eq!(
+            (
+                StudioMonitoring::CountChanged { lacking: 3 },
+                BTreeSet::new()
+            ),
+            (
+                storage
+                    .albums()
+                    .monitor_studio_albums(artist, named)
+                    .await
+                    .expect("a wrong number is no error"),
+                monitored_titles(&storage).await,
+            ),
+            "asked for {named} of 3, nothing is monitored and the answer says how many there are",
+        );
+    }
+}
+
+#[tokio::test]
+async fn of_two_requests_for_the_same_studio_albums_only_one_monitors_them() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = artist_lacking_three_studio_albums(&storage).await;
+    let albums = storage.albums();
+
+    let (first, second) = tokio::join!(
+        albums.monitor_studio_albums(artist, 3),
+        albums.monitor_studio_albums(artist, 3),
+    );
+
+    let mut answers = [first, second].map(|answer| answer.expect("the write"));
+    answers.sort_by_key(|answer| *answer != StudioMonitoring::Monitored);
     assert_eq!(
-        (
-            (3, 3),
-            (0, 0),
-            BTreeSet::from(
-                ["Monitored", "No track list", "Nothing held", "Partly held"].map(str::to_owned)
-            ),
-        ),
-        (
-            (
-                lacking.expect("the count"),
-                monitored.expect("the albums monitored"),
-            ),
-            (
-                again.0.expect("the count again"),
-                again.1.expect("nothing left to monitor"),
-            ),
-            titles,
-        ),
-        "the write monitors exactly the counted albums: never one held in full but for optional \
-         tracks, an EP, a live record, one the artist page leaves out or another artist's",
+        [
+            StudioMonitoring::Monitored,
+            StudioMonitoring::CountChanged { lacking: 0 },
+        ],
+        answers,
+        "the second finds none of its three left",
     );
 }
 

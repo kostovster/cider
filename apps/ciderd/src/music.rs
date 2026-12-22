@@ -49,7 +49,7 @@ use cider_search::{
 };
 use cider_storage::{
     AlbumCounts, AlbumUpdate, ArtistUpdate, ArtistWrite, GrabTarget, GrabbedBy, NewAlbum,
-    NewArtist, NewTrackHistory, Storage, StorageError,
+    NewArtist, NewTrackHistory, Storage, StorageError, StudioMonitoring,
 };
 
 use crate::acquire::query::SearchCategories;
@@ -876,17 +876,28 @@ impl ArtistLibrary for MusicCollaborators {
         addition.map(Some)
     }
 
-    async fn monitor_studio_albums(&self, id: i64) -> Result<Option<u64>, ImportError> {
+    async fn monitor_studio_albums(&self, id: i64, named: u64) -> Result<Option<u64>, ImportError> {
         if self.storage.artists().by_id(id).await?.is_none() {
             return Ok(None);
         }
-        let monitored = self.storage.albums().monitor_studio_albums(id).await?;
-        tracing::info!(
-            artist_id = id,
-            albums = monitored,
-            "music artist's lacking studio albums monitored",
-        );
-        Ok(Some(monitored))
+        match self
+            .storage
+            .albums()
+            .monitor_studio_albums(id, named)
+            .await?
+        {
+            StudioMonitoring::Monitored => {
+                tracing::info!(
+                    artist_id = id,
+                    albums = named,
+                    "music artist's lacking studio albums monitored",
+                );
+                Ok(Some(named))
+            }
+            StudioMonitoring::CountChanged { lacking } => {
+                Err(ImportError::StudioAlbumsChanged { named, lacking })
+            }
+        }
     }
 
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError> {
@@ -3227,9 +3238,9 @@ mod test {
         };
 
         let before = lacking().await;
-        let got = collaborators.monitor_studio_albums(artist_id).await;
+        let got = collaborators.monitor_studio_albums(artist_id, before).await;
         let after = lacking().await;
-        let unknown = collaborators.monitor_studio_albums(404).await;
+        let unknown = collaborators.monitor_studio_albums(404, 2).await;
 
         assert_eq!(
             (2, Some(2), 0, None, BTreeSet::from([ReleaseType::Album])),
@@ -3241,6 +3252,37 @@ mod test {
                 monitored_release_types(&storage, artist_id).await,
             ),
             "the count served is the count monitored, the EP left alone, and no artist answers none",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stale_number_of_studio_albums_monitors_nothing_and_names_todays() {
+        let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+        let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+        for (suffix, title) in [("01", "Animals"), ("02", "Meddle")] {
+            let album = album_meta(suffix, title, ReleaseType::Album);
+            held_album(&storage, artist_id, album).await;
+        }
+
+        let refused = adding(&storage, fake_provider())
+            .monitor_studio_albums(artist_id, 1)
+            .await;
+
+        assert!(
+            matches!(
+                refused,
+                Err(ImportError::StudioAlbumsChanged {
+                    named: 1,
+                    lacking: 2
+                })
+            ),
+            "one album was named and two lack: {refused:?}",
+        );
+        assert_eq!(
+            BTreeSet::new(),
+            monitored_release_types(&storage, artist_id).await,
+            "nothing is monitored",
         );
         storage.close().await;
     }
