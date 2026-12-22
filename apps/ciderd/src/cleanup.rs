@@ -187,8 +187,13 @@ pub async fn run_cleanup_loop(engine: CleanupEngine) {
     }
 }
 
-// Why a run planned nothing or its report is lost, in the words the operator
-// reads; the cause itself is only logged.
+// The run ended, and its report is not among the recorded runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("cider could not save the report. Its log says why.")]
+struct ReportUnsaved;
+
+// Why a run stopped with nothing planned, in the words its report carries; the
+// cause itself is only logged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 enum RunFailure {
     #[error("Plex did not accept cider's token. Check it under Settings → Media servers.")]
@@ -203,8 +208,6 @@ enum RunFailure {
     NoAccounts,
     #[error("cider could not match the watch history to the library. Its log says why.")]
     Planning,
-    #[error("cider could not save the report. Its log says why.")]
-    Record,
 }
 
 impl From<&PlexError> for RunFailure {
@@ -279,7 +282,7 @@ async fn run_once(
     library: &dyn LibraryPublisher,
     plex: &PlexClient,
     policy: &CleanupPolicy,
-) -> Result<(), RunFailure> {
+) -> Result<(), ReportUnsaved> {
     let now = Timestamp::now();
     let ran_at = now.as_second();
     let date = report_date(now);
@@ -299,10 +302,9 @@ async fn run_once(
                 ran_at,
                 &date,
                 mode,
-                aborted_report(Vec::new(), format!("plex sweep failed: {err}")),
+                aborted_report(Vec::new(), RunFailure::from(&err)),
             )
-            .await
-            .and_then(|()| Err(RunFailure::from(&err)));
+            .await;
         }
     };
     let account_views: Vec<CleanupAccount> = accounts
@@ -320,10 +322,9 @@ async fn run_once(
             ran_at,
             &date,
             mode,
-            aborted_report(account_views, "plex reported zero accounts".to_owned()),
+            aborted_report(account_views, RunFailure::NoAccounts),
         )
-        .await
-        .and(Err(RunFailure::NoAccounts));
+        .await;
     }
     let required = policy.required_watchers;
     let cutoff = ran_at - i64::from(policy.margin_hours) * 3600;
@@ -349,10 +350,9 @@ async fn run_once(
                 ran_at,
                 &date,
                 mode,
-                aborted_report(account_views, format!("planning failed: {err}")),
+                aborted_report(account_views, RunFailure::from(&err)),
             )
-            .await
-            .and_then(|()| Err(RunFailure::from(&err)));
+            .await;
         }
     };
     log_plan(mode, &plan);
@@ -395,7 +395,7 @@ async fn finish(
     date: &str,
     mode: &str,
     report: CleanupReport,
-) -> Result<(), RunFailure> {
+) -> Result<(), ReportUnsaved> {
     let saved = match serde_json::to_string(&report) {
         Ok(json) => storage
             .cleanup_runs()
@@ -407,11 +407,11 @@ async fn finish(
             .await
             .map_err(|err| {
                 tracing::warn!(error = %err, "[cleanup] run report persist failed");
-                RunFailure::Record
+                ReportUnsaved
             }),
         Err(err) => {
             tracing::warn!(error = %err, "[cleanup] run report serialize failed");
-            Err(RunFailure::Record)
+            Err(ReportUnsaved)
         }
     };
     publish(event_bus, report_to_event(date.to_owned(), mode, &report));
@@ -1064,13 +1064,13 @@ fn plan_report(
     }
 }
 
-fn aborted_report(accounts: Vec<CleanupAccount>, reason: String) -> CleanupReport {
+fn aborted_report(accounts: Vec<CleanupAccount>, failure: RunFailure) -> CleanupReport {
     CleanupReport {
         movies: Vec::new(),
         episodes: Vec::new(),
         accounts,
         skipped: 0,
-        reason: Some(reason),
+        reason: Some(failure.to_string()),
     }
 }
 
@@ -1175,11 +1175,11 @@ impl CleanupEngine {
             );
             return;
         };
-        // The run has logged a failure, and nobody else waits for this one.
+        // A report that was not saved is logged, and nobody else waits for this one.
         self.run(plex, &resolve_policy(&settings, None)).await.ok();
     }
 
-    async fn run(&self, plex: &PlexClient, policy: &CleanupPolicy) -> Result<(), RunFailure> {
+    async fn run(&self, plex: &PlexClient, policy: &CleanupPolicy) -> Result<(), ReportUnsaved> {
         run_once(&self.storage, &self.event_bus, &*self.library, plex, policy).await
     }
 
@@ -1191,15 +1191,15 @@ impl CleanupEngine {
     fn end_manual(
         &self,
         mode: CleanupRunMode,
-        ended: Result<(), RunFailure>,
+        ended: Result<(), ReportUnsaved>,
         turn: OwnedMutexGuard<()>,
     ) {
         let ended = match ended {
             Ok(()) => ManualCleanupRun::Idle,
-            Err(failure) => ManualCleanupRun::Failed {
+            Err(unsaved) => ManualCleanupRun::Unsaved {
                 mode,
-                failed_at: Timestamp::now().as_second(),
-                message: failure.to_string(),
+                ended_at: Timestamp::now().as_second(),
+                message: unsaved.to_string(),
             },
         };
         let mut manual = self.manual();
@@ -1287,7 +1287,7 @@ mod tests {
     };
     use cider_events::{
         BusConfig, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher,
-        NoopLibraryPublisher,
+        NoopLibraryPublisher, SafeWebhookUrl, Subscriber,
     };
     use cider_http::error::HttpError;
     use cider_http::test_util as http_test_util;
@@ -1466,7 +1466,7 @@ mod tests {
                 let subject = report_to_event(
                     date.clone(),
                     MODE_REPORT,
-                    &aborted_report(Vec::new(), "no accounts".to_owned()),
+                    &aborted_report(Vec::new(), RunFailure::NoAccounts),
                 )
                 .subject();
                 (date, subject)
@@ -1795,6 +1795,10 @@ mod tests {
     const REWATCHED_DAYS_AGO: i64 = 10;
 
     fn plex_for(server: &MockServer) -> PlexClient {
+        plex_asked(server, 2)
+    }
+
+    fn plex_asked(server: &MockServer, attempts: u32) -> PlexClient {
         PlexClient::create(
             PlexConfig::new(
                 BaseUrl::parse(&server.uri()).expect("uri"),
@@ -1803,7 +1807,7 @@ mod tests {
                 http_test_util::open_egress(),
             ),
             http_test_util::roomy_bucket(),
-            http_test_util::fast_retry(2),
+            http_test_util::fast_retry(attempts),
         )
         .expect("plex client")
     }
@@ -2062,7 +2066,9 @@ mod tests {
         plex: &PlexClient,
         policy: &CleanupPolicy,
     ) -> CleanupReport {
-        let _ended = super::run_once(storage, event_bus, library, plex, policy).await;
+        super::run_once(storage, event_bus, library, plex, policy)
+            .await
+            .expect("the report is saved");
         let recorded = storage.cleanup_runs().recent(1).await.expect("runs");
         serde_json::from_str(&recorded[0].report).expect("a recorded report reads back")
     }
@@ -3105,7 +3111,11 @@ mod tests {
         )
         .await;
 
-        assert!(report.reason.is_some(), "an aborted sweep carries a reason");
+        assert_eq!(
+            Some("cider could not read what it needs from Plex. Its log says why.".to_owned()),
+            report.reason,
+            "an aborted sweep carries a reason",
+        );
         let runs = storage.cleanup_runs().recent(10).await.expect("runs");
         assert_eq!(1, runs.len(), "even an aborted run is recorded");
         storage.close().await;
@@ -4551,60 +4561,201 @@ mod tests {
         storage.close().await;
     }
 
+    // An engine whose one attempt at each Plex request leaves no backoff to wait out.
+    fn engine_asking_once(storage: &Storage, server: &MockServer) -> CleanupEngine {
+        CleanupEngine::new(
+            storage.clone(),
+            event_bus(),
+            Arc::new(NoopLibraryPublisher),
+            Some(Arc::new(plex_asked(server, 1))),
+        )
+    }
+
+    // Lets the Plex client's own 10 s run out once Plex is asked.
+    async fn time_out_plex(asks: &mut UnboundedReceiver<String>) {
+        asks.recv().await.expect("the run asks Plex");
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::resume();
+    }
+
+    // The recorded runs' modes and reasons, newest first.
+    async fn recorded_reasons(storage: &Storage) -> Vec<(String, Option<String>)> {
+        storage
+            .cleanup_runs()
+            .recent(10)
+            .await
+            .expect("runs")
+            .into_iter()
+            .map(|run| {
+                let report: CleanupReport =
+                    serde_json::from_str(&run.report).expect("a recorded report reads back");
+                (run.mode, report.reason)
+            })
+            .collect()
+    }
+
     #[tokio::test]
-    async fn a_failed_run_keeps_its_mode_time_and_message_until_the_next_start() {
+    async fn a_started_run_plex_times_out_records_the_plain_reason_and_reads_idle() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let Paced {
+            server,
+            mut asks,
+            release: _held,
+        } = paced_plex().await;
+        let engine = engine_asking_once(&storage, &server);
+        engine
+            .start_run(CleanupRunMode::Report)
+            .await
+            .expect("the run starts");
+
+        time_out_plex(&mut asks).await;
+        ended(&engine).await;
+
+        assert_eq!(
+            (
+                ManualCleanupRun::Idle,
+                vec![(
+                    "report".to_owned(),
+                    Some("Plex took too long to answer.".to_owned()),
+                )],
+            ),
+            (engine.manual_run(), recorded_reasons(&storage).await),
+            "a stopped run is over and among the recorded ones, in cider's own words",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_run_plex_times_out_records_the_plain_reason() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        store_policy(&storage, true).await;
+        let Paced {
+            server,
+            mut asks,
+            release: _held,
+        } = paced_plex().await;
+        let scheduled = fired(&engine_asking_once(&storage, &server));
+
+        time_out_plex(&mut asks).await;
+        scheduled.await.expect("the scheduled run ends");
+
+        assert_eq!(
+            vec![(
+                "execute".to_owned(),
+                Some("Plex took too long to answer.".to_owned()),
+            )],
+            recorded_reasons(&storage).await,
+            "a scheduled run tells it in the words a started one does",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_stopped_run_tells_webhooks_the_plain_reason_and_nothing_plex_said() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let plex = MockServer::start().await;
+        Mock::given(path("/accounts"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("no such token"))
+            .mount(&plex)
+            .await;
+        let webhook = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&webhook)
+            .await;
+        let (bus, dispatcher) = EventBus::start(
+            BusConfig::default(),
+            vec![Subscriber::new(
+                "hook",
+                SafeWebhookUrl::from_url_trusted(webhook.uri().parse().expect("uri")),
+                None,
+                vec!["*".to_owned()],
+            )],
+        )
+        .expect("event bus");
+
+        run_once(
+            &storage,
+            &bus,
+            &NoopLibraryPublisher,
+            &plex_for(&plex),
+            &policy(true),
+        )
+        .await;
+        drop(bus);
+        dispatcher.await.expect("the bus delivers what it holds");
+
+        let told: Vec<serde_json::Value> = webhook
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|request| request.body_json::<serde_json::Value>().expect("json"))
+            .map(|event| event["data"]["reason"].clone())
+            .collect();
+        assert_eq!(
+            vec![serde_json::json!(
+                "Plex did not accept cider's token. Check it under Settings → Media servers."
+            )],
+            told,
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_report_cannot_be_saved_reads_unsaved_until_the_next_start() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let server = MockServer::start().await;
-        Mock::given(path("/accounts"))
-            .respond_with(ResponseTemplate::new(401).set_body_string("token secret-token refused"))
-            .up_to_n_times(1)
-            .mount(&server)
-            .await;
         mount_plex(&server, watched_by_quorum()).await;
         let engine = engine_for(&storage, &server);
+        cider_test_support::fail_inserts(&storage, "cleanup_runs").await;
         let before = Timestamp::now().as_second();
 
         engine
             .start_run(CleanupRunMode::Report)
             .await
             .expect("the run starts");
-        let ManualCleanupRun::Failed {
+        let ManualCleanupRun::Unsaved {
             mode,
-            failed_at,
+            ended_at,
             message,
         } = ended(&engine).await
         else {
-            panic!("a run Plex refuses fails");
+            panic!("a run with no recorded report reads unsaved");
         };
+        let listed = recorded_reasons(&storage).await;
+        cider_test_support::clear_insert_fault(&storage, "cleanup_runs").await;
         engine
             .start_run(CleanupRunMode::Report)
             .await
-            .expect("a failed run refuses no start");
+            .expect("an unsaved run refuses no start");
 
         assert_eq!(
             (
                 CleanupRunMode::Report,
-                "Plex did not accept cider's token. Check it under Settings → Media servers.",
+                "cider could not save the report. Its log says why.",
+                Vec::new(),
                 ManualCleanupRun::Idle,
             ),
-            (mode, message.as_str(), ended(&engine).await),
-            "the failure is in cider's own words, and the next run replaces it",
+            (mode, message.as_str(), listed, ended(&engine).await),
+            "the lost run is not in the list, and the next run replaces it",
         );
         assert!(
-            (before..=Timestamp::now().as_second()).contains(&failed_at),
-            "the failure is dated when it happened",
+            (before..=Timestamp::now().as_second()).contains(&ended_at),
+            "it is dated when it ended",
         );
         storage.close().await;
     }
 
     #[tokio::test]
-    async fn a_run_whose_report_cannot_be_saved_fails() {
+    async fn a_run_the_library_cannot_be_read_for_records_the_plain_reason() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let server = MockServer::start().await;
         mount_plex(&server, watched_by_quorum()).await;
-        cider_test_support::fail_inserts(&storage, "cleanup_runs").await;
+        cider_test_support::drop_table(&storage, "movies").await;
 
-        let run = super::run_once(
+        let report = run_once(
             &storage,
             &event_bus(),
             &NoopLibraryPublisher,
@@ -4613,12 +4764,24 @@ mod tests {
         )
         .await;
 
-        assert_eq!(Err(RunFailure::Record), run, "a lost report is no success");
+        assert_eq!(
+            CleanupReport {
+                movies: Vec::new(),
+                episodes: Vec::new(),
+                accounts: mounted_accounts(),
+                skipped: 0,
+                reason: Some(
+                    "cider could not match the watch history to the library. Its log says why."
+                        .to_owned()
+                ),
+            },
+            report,
+        );
         storage.close().await;
     }
 
     #[tokio::test]
-    async fn a_run_over_a_plex_with_no_accounts_fails() {
+    async fn a_run_over_a_plex_with_no_accounts_records_the_plain_reason() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let server = MockServer::start().await;
         Mock::given(path("/accounts"))
@@ -4634,7 +4797,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let run = super::run_once(
+        let report = run_once(
             &storage,
             &event_bus(),
             &NoopLibraryPublisher,
@@ -4643,7 +4806,10 @@ mod tests {
         )
         .await;
 
-        assert_eq!(Err(RunFailure::NoAccounts), run, "there is nobody to count");
+        assert_eq!(
+            Some("Plex lists no accounts, so there are no watches to count.".to_owned()),
+            report.reason,
+        );
         storage.close().await;
     }
 

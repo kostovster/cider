@@ -294,11 +294,11 @@ async fn a_start_while_a_run_lasts_is_a_409_saying_so() {
 }
 
 #[tokio::test]
-async fn a_failed_run_is_served_with_its_message() {
-    let h = serve(RecordingCleanup::at(ManualCleanupRun::Failed {
+async fn an_unsaved_run_is_served_with_its_message() {
+    let h = serve(RecordingCleanup::at(ManualCleanupRun::Unsaved {
         mode: CleanupRunMode::Execute,
-        failed_at: STARTED_AT,
-        message: "Plex took too long to answer.".to_owned(),
+        ended_at: STARTED_AT,
+        message: "cider could not save the report. Its log says why.".to_owned(),
     }))
     .await;
 
@@ -308,14 +308,14 @@ async fn a_failed_run_is_served_with_its_message() {
         (
             StatusCode::OK,
             json!({
-                "state": "failed",
+                "state": "unsaved",
                 "mode": "execute",
-                "failed_at": STARTED_AT,
-                "message": "Plex took too long to answer.",
+                "ended_at": STARTED_AT,
+                "message": "cider could not save the report. Its log says why.",
             }),
         ),
         read,
-        "the read says which run failed, when and why",
+        "the read says which run was not saved, when it ended and why",
     );
     h.storage.close().await;
 }

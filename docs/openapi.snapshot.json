@@ -2373,7 +2373,7 @@
             "type": "array"
           },
           "reason": {
-            "description": "Failure cause when the sweep aborted before planning, else `None`.",
+            "description": "Why the run stopped with nothing planned, as one sentence for the\noperator, else `None`.",
             "type": [
               "string",
               "null"
@@ -4395,9 +4395,9 @@
             "type": "object"
           },
           {
-            "description": "It ended with nothing planned, or its report could not be saved.",
+            "description": "It ended, and its report is not among the recorded runs.",
             "properties": {
-              "failed_at": {
+              "ended_at": {
                 "description": "When it ended, Unix seconds.",
                 "format": "int64",
                 "type": "integer"
@@ -4412,14 +4412,14 @@
               },
               "state": {
                 "enum": [
-                  "failed"
+                  "unsaved"
                 ],
                 "type": "string"
               }
             },
             "required": [
               "mode",
-              "failed_at",
+              "ended_at",
               "message",
               "state"
             ],
@@ -12697,7 +12697,7 @@
                 }
               }
             },
-            "description": "Idle, running or failed"
+            "description": "Idle, running or unsaved"
           }
         },
         "security": [

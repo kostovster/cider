@@ -80,12 +80,12 @@ const RUN_WORDS = {
   report: {
     running: "A report is running",
     next: "It shows under Last run once it is done.",
-    failed: "the report failed",
+    ended: "The report has ended. It shows under Last run.",
   },
   execute: {
     running: "A cleanup is running",
     next: "Its report shows under Last run once it is done.",
-    failed: "the cleanup failed",
+    ended: "The cleanup has ended. Its report shows under Last run.",
   },
 } as const;
 
@@ -399,7 +399,7 @@ function SummaryLastRun({ runs, report }: { runs: Runs; report: RunReport }) {
           </div>
         )}
       </WithLatestRun>
-      <RunStanding report={report} />
+      <RunStanding report={report} runs={runs} />
     </SummaryRow>
   );
 }
@@ -495,9 +495,22 @@ function RunRefusal({ report }: { report: RunReport }) {
   );
 }
 
-function RunStanding({ report }: { report: RunReport }) {
+type RunningCleanup = Extract<ManualCleanupRun, { state: "running" }>;
+
+function RunStanding({ report, runs }: { report: RunReport; runs: Runs }) {
   const { data: run, isError, error } = report.run;
   const nowMs = Date.now();
+  // The run this page last saw going: its end is told to a screen reader once it is recorded.
+  const [followed, setFollowed] = useState<RunningCleanup | null>(null);
+  if (run?.state === "running" && run !== followed) {
+    setFollowed(run);
+  }
+  const latest = shownRun(runs);
+  const hasEnded =
+    run?.state === "idle" &&
+    followed !== null &&
+    latest !== undefined &&
+    followed.since <= latest.ran_at;
   return (
     <div>
       <div role="status">
@@ -506,11 +519,10 @@ function RunStanding({ report }: { report: RunReport }) {
             {`${RUN_WORDS[run.mode].running}, started ${lowerFirst(formatUnixDayAt(run.since, nowMs))}. ${RUN_WORDS[run.mode].next}`}
           </p>
         ) : null}
+        {hasEnded ? <p className="sr-only">{RUN_WORDS[followed.mode].ended}</p> : null}
       </div>
-      {run?.state === "failed"
-        ? fieldError(
-            `${formatUnixDayAt(run.failed_at, nowMs)} · ${RUN_WORDS[run.mode].failed}: ${run.message}`,
-          )
+      {run?.state === "unsaved"
+        ? fieldError(`${formatUnixDayAt(run.ended_at, nowMs)} · ${run.message}`)
         : null}
       {isError ? (
         <RowError error={error} fallback="Couldn't check whether a report is running." />
@@ -1107,7 +1119,7 @@ export function CleanupPage() {
       <div>
         <RunReportButton report={runReport} className="h-11 w-full text-body-m font-medium" />
         <RunRefusal report={runReport} />
-        <RunStanding report={runReport} />
+        <RunStanding report={runReport} runs={queries.runs} />
       </div>
     </div>
   );

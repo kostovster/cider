@@ -129,6 +129,17 @@ const RUN_POLL_MS = 3_000;
 const REPORT_RUNNING =
   "A report is running, started today at 18:00. It shows under Last run once it is done.";
 const ALREADY_RUNNING = "A cleanup is already running. Try again once it has ended.";
+const STOPPED_RUN: CleanupRunView = {
+  ...run(1, "report", { ...report(0, 0), reason: "Plex took too long to answer." }),
+  ran_at: NOW_SECS,
+};
+const UNSAVED: ManualCleanupRun = {
+  state: "unsaved",
+  mode: "report",
+  ended_at: NOW_SECS,
+  message: "cider could not save the report. Its log says why.",
+};
+const UNSAVED_LINE = /^Today at 18:00 · cider could not save the report\. Its log says why\.$/;
 
 // Serves the run's state from `run`, which a start sets to running, and records what was asked.
 function serveManualRun(run: ManualCleanupRun) {
@@ -345,7 +356,7 @@ describe("CleanupCard from lg", () => {
       expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
     });
 
-    it("shows a failure in the card, not as a toast", async () => {
+    it("shows why a run stopped once, under Last run, and tells a screen reader it ended", async () => {
       stubReads();
       const manual = serveManualRun({ state: "running", mode: "report", since: NOW_SECS });
       renderWithProviders(
@@ -357,20 +368,52 @@ describe("CleanupCard from lg", () => {
       );
       await screen.findByText(REPORT_RUNNING);
 
-      manual.run = {
-        state: "failed",
-        mode: "report",
-        failed_at: NOW_SECS,
-        message: "Plex took too long to answer.",
-      };
+      server.use(http.get("/api/cleanup/runs", () => HttpResponse.json([STOPPED_RUN])));
+      manual.run = { state: "idle" };
+      await poll();
+
+      expect(
+        await screen.findByText("Today 18:00 · stopped: Plex took too long to answer."),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText(/Plex took too long to answer/)).toHaveLength(1);
+      const told = screen.getByText("The report has ended. It shows under Last run.");
+      expect(told).toHaveClass("sr-only");
+      expect(told.closest("[role=status]")).not.toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+      expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
+    });
+
+    it("says nothing ended when cider forgot the run and recorded none", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "running", mode: "report", since: NOW_SECS });
+      renderWithProviders(<CleanupCard />);
+      await screen.findByText(REPORT_RUNNING);
+
+      manual.run = { state: "idle" };
+      await poll();
+
+      await waitFor(() => expect(screen.queryByText(REPORT_RUNNING)).not.toBeInTheDocument());
+      expect(screen.queryByText(/has ended/)).not.toBeInTheDocument();
+    });
+
+    it("says in the card when a report could not be saved, until the next start", async () => {
+      stubReads();
+      const manual = serveManualRun({ state: "running", mode: "report", since: NOW_SECS });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithProviders(<CleanupCard />, [OPEN]);
+      await screen.findByText(REPORT_RUNNING);
+
+      manual.run = UNSAVED;
       await poll();
 
       const group = screen.getByRole("region", { name: "Watched-media cleanup" });
-      expect(await within(group).findByRole("alert")).toHaveTextContent(
-        "Today at 18:00 · the report failed: Plex took too long to answer.",
-      );
-      expect(document.querySelector("[data-sonner-toast]")).toBeNull();
-      expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
+      expect(await within(group).findByRole("alert")).toHaveTextContent(UNSAVED_LINE);
+      expect(screen.queryByText(/has ended/)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Run report now" }));
+      expect(await screen.findByText(REPORT_RUNNING)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("shows a run already going when the page opens, the form closed", async () => {
@@ -392,16 +435,16 @@ describe("CleanupCard from lg", () => {
         ),
       ).toBeInTheDocument();
 
-      manual.run = {
-        state: "failed",
-        mode: "execute",
-        failed_at: NOW_SECS,
-        message: "Plex took too long to answer.",
-      };
-      await poll();
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Today at 18:00 · the cleanup failed: Plex took too long to answer.",
+      server.use(
+        http.get("/api/cleanup/runs", () =>
+          HttpResponse.json([{ ...STOPPED_RUN, mode: "execute" }]),
+        ),
       );
+      manual.run = { state: "idle" };
+      await poll();
+      expect(
+        await screen.findByText("The cleanup has ended. Its report shows under Last run."),
+      ).toBeInTheDocument();
     });
 
     it("reads the state again only while a run is going", async () => {
@@ -954,7 +997,7 @@ describe("CleanupPage below lg", () => {
     expect(screen.getByText("Nothing deleted in the last 20 days")).toBeInTheDocument();
   });
 
-  it("says a report is running and then why it failed, beside its button", async () => {
+  it("says a report is running, then why it stopped, once, and that one was not saved", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     stubReads();
     const manual = serveManualRun({ state: "idle" });
@@ -970,17 +1013,22 @@ describe("CleanupPage below lg", () => {
     expect(await screen.findByText(REPORT_RUNNING)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Running…" })).toBeDisabled();
 
-    manual.run = {
-      state: "failed",
-      mode: "report",
-      failed_at: NOW_SECS,
-      message: "Plex took too long to answer.",
-    };
+    server.use(http.get("/api/cleanup/runs", () => HttpResponse.json([STOPPED_RUN])));
+    manual.run = { state: "idle" };
     await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Today at 18:00 · the report failed: Plex took too long to answer.",
-    );
+    expect(
+      await screen.findByText("Today at 18:00 · stopped: Plex took too long to answer."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Plex took too long to answer/)).toHaveLength(1);
+    expect(screen.getByText("The report has ended. It shows under Last run.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Run report now" }));
+    await screen.findByText(REPORT_RUNNING);
+    manual.run = UNSAVED;
+    await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED_LINE);
     expect(screen.getByRole("button", { name: "Run report now" })).toBeEnabled();
   });
 

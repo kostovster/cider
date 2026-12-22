@@ -4057,7 +4057,10 @@ export interface components {
             episodes: components["schemas"]["CleanupEpisode"][];
             /** @description Movies removed (or planned). */
             movies: components["schemas"]["CleanupMovie"][];
-            /** @description Failure cause when the sweep aborted before planning, else `None`. */
+            /**
+             * @description Why the run stopped with nothing planned, as one sentence for the
+             *     operator, else `None`.
+             */
             reason?: string | null;
             /**
              * Format: int32
@@ -5157,13 +5160,13 @@ export interface components {
              * Format: int64
              * @description When it ended, Unix seconds.
              */
-            failed_at: number;
+            ended_at: number;
             /** @description Why, as one sentence for the operator. */
             message: string;
             /** @description Whether it was to delete. */
             mode: components["schemas"]["CleanupRunMode"];
             /** @enum {string} */
-            state: "failed";
+            state: "unsaved";
         };
         /** @description A completed download of the album that a manual import can read. */
         ManualImportDownloadView: {
@@ -10015,7 +10018,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Idle, running or failed */
+            /** @description Idle, running or unsaved */
             200: {
                 headers: {
                     [name: string]: unknown;

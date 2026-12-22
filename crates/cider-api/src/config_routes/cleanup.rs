@@ -121,7 +121,8 @@ pub struct CleanupReport {
     pub accounts: Vec<CleanupAccount>,
     /// Eligible watch groups skipped because they did not resolve safely.
     pub skipped: u32,
-    /// Failure cause when the sweep aborted before planning, else `None`.
+    /// Why the run stopped with nothing planned, as one sentence for the
+    /// operator, else `None`.
     pub reason: Option<String>,
 }
 
@@ -163,12 +164,12 @@ pub enum ManualCleanupRun {
         /// When it started, Unix seconds.
         since: i64,
     },
-    /// It ended with nothing planned, or its report could not be saved.
-    Failed {
+    /// It ended, and its report is not among the recorded runs.
+    Unsaved {
         /// Whether it was to delete.
         mode: CleanupRunMode,
         /// When it ended, Unix seconds.
-        failed_at: i64,
+        ended_at: i64,
         /// Why, as one sentence for the operator.
         message: String,
     },
@@ -513,7 +514,7 @@ pub async fn run_cleanup(
 /// Read where the latest cleanup run started by hand stands.
 #[utoipa::path(
     get, path = "/api/cleanup/run", tag = "cleanup",
-    responses((status = 200, description = "Idle, running or failed", body = ManualCleanupRun)),
+    responses((status = 200, description = "Idle, running or unsaved", body = ManualCleanupRun)),
     security(("api_key" = []))
 )]
 // allow-reason: axum handlers must be async even when the body is sync.
