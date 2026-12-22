@@ -77,6 +77,10 @@ pub struct MovieView {
     /// yet; `null` once it is.
     #[schema(required = true)]
     pub release_gate: Option<ReleaseGateView>,
+    /// Since when the movie, while its state is missing, is out in cinemas
+    /// alone (RFC3339); `null` otherwise.
+    #[schema(required = true)]
+    pub only_in_cinemas_since: Option<String>,
     /// How the movie's last search ended; `null` when none is recorded, on the
     /// add response and in the calendar.
     #[schema(required = true)]
@@ -118,6 +122,12 @@ impl MovieView {
             last_outcome,
         } = searches;
         let release_gate = ReleaseGateView::of(&movie, now);
+        let only_in_cinemas_since = match state {
+            LibraryStateView::Missing => movie.release_dates().only_in_cinemas_since(now),
+            LibraryStateView::Available
+            | LibraryStateView::Downloading
+            | LibraryStateView::Upcoming => None,
+        };
         Self {
             id: movie.id,
             tmdb_id: movie.tmdb_id.get(),
@@ -143,6 +153,7 @@ impl MovieView {
             search_tier: next_search.map(|next| next.tier.into()),
             seeks_better_copy,
             release_gate,
+            only_in_cinemas_since: only_in_cinemas_since.map(rfc3339::print),
             last_outcome: last_outcome.map(LastSearchOutcomeView::from),
             last_imported_at: last_imported_at.map(rfc3339::print),
             size_bytes,

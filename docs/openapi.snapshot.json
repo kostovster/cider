@@ -5397,6 +5397,13 @@
               "null"
             ]
           },
+          "only_in_cinemas_since": {
+            "description": "Since when the movie, while its state is missing, is out in cinemas\nalone (RFC3339); `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "original_title": {
             "description": "Original-language title, when it differs.",
             "type": [
@@ -5524,6 +5531,7 @@
           "search_tier",
           "seeks_better_copy",
           "release_gate",
+          "only_in_cinemas_since",
           "last_outcome",
           "state"
         ],
@@ -5537,6 +5545,11 @@
             "minimum": 1,
             "type": "integer"
           },
+          "in_cinemas": {
+            "description": "Of them, the missing ones out in cinemas alone.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "waiting_for_release": {
             "description": "Of them, the upcoming ones: their release gate is still shut.",
             "minimum": 0,
@@ -5545,6 +5558,7 @@
         },
         "required": [
           "count",
+          "in_cinemas",
           "waiting_for_release"
         ],
         "type": "object"

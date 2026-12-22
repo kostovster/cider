@@ -159,6 +159,7 @@ export function makeMovie(overrides: Partial<MovieView> = {}): MovieView {
     id: 1,
     monitored: true,
     next_search_at: null,
+    only_in_cinemas_since: null,
     quality: null,
     quality_profile_id: 1,
     release_gate: null,
@@ -1345,7 +1346,7 @@ export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
   },
   grabs_failed: { albums_failed: 74, albums_imported: 53 },
   hardlinks_unavailable: [{ root_folder_id: 3, path: "/music", clients: ["qBittorrent"] }],
-  movies_missing: { count: 12, waiting_for_release: 8 },
+  movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
   albums_missing: { count: 194 },
 };
 

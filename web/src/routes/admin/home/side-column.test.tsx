@@ -87,7 +87,7 @@ describe("Home's Needs you", () => {
       home: makeHomeView({
         attention: {
           ...makeHomeView().attention,
-          movies_missing: { count: 12, waiting_for_release: 8 },
+          movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
         },
       }),
     });
@@ -206,7 +206,7 @@ describe("Home's Library panel", () => {
 
     const panel = await libraryPanel();
     const lines = [
-      [/^12 movies/, "12 movies wanted8 wait for a home release", "/admin/movies?lens=missing"],
+      [/^12 movies/, "12 movies wanted5 in cinemas · 3 not out yet", "/admin/movies?lens=missing"],
       [
         /^194 albums/,
         "194 albums missing trackscider keeps searching",

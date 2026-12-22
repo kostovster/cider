@@ -197,6 +197,8 @@ pub struct MoviesMissingView {
     /// Monitored movies whose state is missing or upcoming.
     #[schema(value_type = usize, minimum = 1)]
     pub count: NonZeroUsize,
+    /// Of them, the missing ones out in cinemas alone.
+    pub in_cinemas: usize,
     /// Of them, the upcoming ones: their release gate is still shut.
     pub waiting_for_release: usize,
 }
@@ -599,10 +601,20 @@ fn movies_missing(
     now: Timestamp,
 ) -> Option<MoviesMissingView> {
     let mut count = 0;
+    let mut in_cinemas = 0;
     let mut waiting_for_release = 0;
     for tracked in movies.iter().filter(|tracked| tracked.movie.monitored) {
         match crate::movie_routes::handlers::movie_library_state(tracked, downloading, now) {
-            LibraryStateView::Missing => count += 1,
+            LibraryStateView::Missing => {
+                count += 1;
+                in_cinemas += usize::from(
+                    tracked
+                        .movie
+                        .release_dates()
+                        .only_in_cinemas_since(now)
+                        .is_some(),
+                );
+            }
             LibraryStateView::Upcoming => {
                 count += 1;
                 waiting_for_release += 1;
@@ -612,6 +624,7 @@ fn movies_missing(
     }
     NonZeroUsize::new(count).map(|count| MoviesMissingView {
         count,
+        in_cinemas,
         waiting_for_release,
     })
 }

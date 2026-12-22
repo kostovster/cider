@@ -5641,6 +5641,11 @@ export interface components {
              *     or sought for a better copy with no grab open.
              */
             next_search_at: string | null;
+            /**
+             * @description Since when the movie, while its state is missing, is out in cinemas
+             *     alone (RFC3339); `null` otherwise.
+             */
+            only_in_cinemas_since: string | null;
             /** @description Original-language title, when it differs. */
             original_title?: string | null;
             /** @description Synopsis, when present. */
@@ -5707,6 +5712,8 @@ export interface components {
         MoviesMissingView: {
             /** @description Monitored movies whose state is missing or upcoming. */
             count: number;
+            /** @description Of them, the missing ones out in cinemas alone. */
+            in_cinemas: number;
             /** @description Of them, the upcoming ones: their release gate is still shut. */
             waiting_for_release: number;
         };

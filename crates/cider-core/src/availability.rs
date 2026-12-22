@@ -1,6 +1,9 @@
 use core::cmp::Ordering;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
+
+// TMDB lists no home date for many older films that have long been out at home.
+const CINEMA_ONLY_AT_MOST: SignedDuration = SignedDuration::from_hours(24 * 365 * 3);
 
 /// A movie's stored release dates, each when known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,18 @@ impl ReleaseDates {
     #[must_use]
     pub fn latest_out(self, now: Timestamp) -> Option<Timestamp> {
         self.days().map(|day| day.at).filter(|at| *at <= now).max()
+    }
+
+    /// Since when the movie is out in cinemas alone: its cinema date, once it
+    /// has come out and while no home release has. `None` for a cinema date
+    /// over three years old.
+    #[must_use]
+    pub fn only_in_cinemas_since(self, now: Timestamp) -> Option<Timestamp> {
+        self.cinema.filter(|&since| {
+            since <= now
+                && now.duration_since(since) <= CINEMA_ONLY_AT_MOST
+                && !self.home_release_out(now)
+        })
     }
 
     fn first_home_release(self) -> Option<ReleaseDate> {
@@ -197,6 +212,55 @@ mod test {
                 dates(Some(100), Some(800), Some(900)).latest_out(now),
                 dates(None, Some(800), None).latest_out(now),
                 dates(Some(900), Some(800), None).latest_out(now),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_movie_is_only_in_cinemas_from_its_cinema_day_until_a_home_release_is_out() {
+        let now = at(1_000);
+        let since = |cinemas, digital, physical| {
+            dates(cinemas, digital, physical).only_in_cinemas_since(now)
+        };
+        assert_eq!(
+            [
+                (None, "the day before"),
+                (Some(at(1_000)), "its cinema day"),
+                (Some(at(100)), "a home date still ahead"),
+                (None, "digital out"),
+                (None, "physical out"),
+                (None, "digital out before cinemas"),
+                (None, "no cinema date"),
+                (None, "no date"),
+            ],
+            [
+                (since(Some(1_001), None, None), "the day before"),
+                (since(Some(1_000), None, None), "its cinema day"),
+                (
+                    since(Some(100), Some(1_001), Some(2_000)),
+                    "a home date still ahead"
+                ),
+                (since(Some(100), Some(1_000), None), "digital out"),
+                (since(Some(100), Some(1_001), Some(900)), "physical out"),
+                (
+                    since(Some(900), Some(800), None),
+                    "digital out before cinemas"
+                ),
+                (since(None, Some(2_000), None), "no cinema date"),
+                (since(None, None, None), "no date"),
+            ],
+        );
+    }
+
+    #[test]
+    fn an_old_movie_with_no_home_date_is_not_only_in_cinemas() {
+        const THREE_YEARS_SECS: i64 = 1_095 * 86_400;
+        let old = dates(Some(100), None, None);
+        assert_eq!(
+            [Some(at(100)), None],
+            [
+                old.only_in_cinemas_since(at(100 + THREE_YEARS_SECS)),
+                old.only_in_cinemas_since(at(101 + THREE_YEARS_SECS)),
             ],
         );
     }
