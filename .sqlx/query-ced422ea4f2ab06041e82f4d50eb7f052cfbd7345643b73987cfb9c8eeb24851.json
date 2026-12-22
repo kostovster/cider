@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT\n                   eh.episode_id AS \"episode_id!: i64\",\n                   s.number AS \"season_number!: i64\",\n                   gh.external_id AS \"external_id?: String\"\n               FROM episode_history eh\n               JOIN episodes e ON e.id = eh.episode_id\n               JOIN seasons s ON s.id = e.season_id\n               JOIN grab_history gh ON gh.id = eh.grab_id\n               WHERE e.series_id = ?1 AND eh.kind = ?2 AND gh.status = 'grabbed'\n               ORDER BY eh.episode_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "episode_id"
+          }
+        }
+      },
+      {
+        "name": "season_number!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "external_id?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "external_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ced422ea4f2ab06041e82f4d50eb7f052cfbd7345643b73987cfb9c8eeb24851"
+}

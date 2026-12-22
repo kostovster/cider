@@ -3312,7 +3312,7 @@
         "type": "object"
       },
       "DownloadingLine": {
-        "description": "A download of the title is in flight.",
+        "description": "A download of the movie, or of an episode of the requested seasons, is in\nflight.",
         "properties": {
           "progress": {
             "description": "The highest completion fraction of its downloads, in `0.0..=1.0`.",
@@ -3639,7 +3639,7 @@
           {
             "properties": {
               "download_progress": {
-                "description": "The highest completion fraction of the series' downloads in flight, in\n`0.0..=1.0`; `null` when none is, or the downloads cannot be read.",
+                "description": "The highest completion fraction, in `0.0..=1.0`, of the downloads in\nflight that cover an episode of the requested seasons; `null` when none\ndoes, or the downloads cannot be read.",
                 "format": "float",
                 "type": [
                   "number",

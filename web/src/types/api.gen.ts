@@ -4762,7 +4762,10 @@ export interface components {
              */
             updated_at?: number | null;
         };
-        /** @description A download of the title is in flight. */
+        /**
+         * @description A download of the movie, or of an episode of the requested seasons, is in
+         *     flight.
+         */
         DownloadingLine: {
             /**
              * Format: float
@@ -4939,8 +4942,9 @@ export interface components {
         EpisodesLine: components["schemas"]["EpisodesReadyView"] & {
             /**
              * Format: float
-             * @description The highest completion fraction of the series' downloads in flight, in
-             *     `0.0..=1.0`; `null` when none is, or the downloads cannot be read.
+             * @description The highest completion fraction, in `0.0..=1.0`, of the downloads in
+             *     flight that cover an episode of the requested seasons; `null` when none
+             *     does, or the downloads cannot be read.
              */
             download_progress: number | null;
         };

@@ -9,7 +9,7 @@ use cider_core::{EpisodeHistory, EpisodeHistoryKind, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, QueryBuilder, Sqlite};
 
-use super::convert::{datetime_to_unix, str_to_quality_opt, unix_to_datetime};
+use super::convert::{datetime_to_unix, i64_to_u16, str_to_quality_opt, unix_to_datetime};
 use super::failure_backoff::{ConsecutiveFailures, EPISODE_STREAK_ENDS};
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -63,6 +63,8 @@ pub struct NewEpisodeHistory {
 pub struct EpisodeGrabCoverage {
     /// The episode an open grab covers.
     pub episode_id: i64,
+    /// The number of that episode's season.
+    pub season_number: u16,
     /// Client-side handle id (qBittorrent info-hash) of the covering open grab to
     /// intersect with the in-flight queue, or `None` when the client reported
     /// none.
@@ -326,6 +328,7 @@ impl<'a> EpisodeHistoryRepo<'a> {
     /// whose grab has gone terminal, or which has no open linked grab, is omitted.
     ///
     /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn open_grab_coverage_for_series(
         &self,
@@ -335,9 +338,11 @@ impl<'a> EpisodeHistoryRepo<'a> {
         let rows = sqlx::query!(
             r#"SELECT DISTINCT
                    eh.episode_id AS "episode_id!: i64",
+                   s.number AS "season_number!: i64",
                    gh.external_id AS "external_id?: String"
                FROM episode_history eh
                JOIN episodes e ON e.id = eh.episode_id
+               JOIN seasons s ON s.id = e.season_id
                JOIN grab_history gh ON gh.id = eh.grab_id
                WHERE e.series_id = ?1 AND eh.kind = ?2 AND gh.status = 'grabbed'
                ORDER BY eh.episode_id"#,
@@ -346,13 +351,15 @@ impl<'a> EpisodeHistoryRepo<'a> {
         )
         .fetch_all(self.pool.read())
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| EpisodeGrabCoverage {
-                episode_id: row.episode_id,
-                external_id: row.external_id,
+        rows.into_iter()
+            .map(|row| {
+                Ok(EpisodeGrabCoverage {
+                    episode_id: row.episode_id,
+                    season_number: i64_to_u16(row.season_number, "season_number")?,
+                    external_id: row.external_id,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// The episode ids whose `Grabbed` history row links to `grab_id` — exactly
@@ -1171,6 +1178,7 @@ mod test {
         assert_eq!(
             vec![EpisodeGrabCoverage {
                 episode_id: live_ep,
+                season_number: 1,
                 external_id: Some("rid-live".to_owned()),
             }],
             coverage,
