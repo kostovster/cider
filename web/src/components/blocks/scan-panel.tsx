@@ -1,19 +1,26 @@
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 import { ScanBar } from "@/components/blocks/attention-list";
 import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
-import { hasRun, isAlreadyRunning, useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
+import {
+  hasRun,
+  isAlreadyRunning,
+  scanCounts,
+  useScanStatus,
+  useStartScan,
+} from "@/hooks/useLibraryScan";
 import {
   errorMessage,
+  type LibraryMediaView,
   type MissingSetting,
   type ScanRootView,
   type ScanStatusView,
 } from "@/lib/api";
-import { ATTENTION_ROUTES, SETTING_NAMES } from "@/lib/attention";
+import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import {
   formatClock,
   formatCount,
@@ -26,18 +33,12 @@ import { MEDIA } from "@/lib/libraryMedia";
 import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
 import { factChip, isSkipped, skippedFolders, skippedWord } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
-import { settingsPlaceFor } from "@/routes/admin/settings/sections";
 
-const OUTCOMES = [
-  { key: "total_seen", label: "Seen" },
-  { key: "confident", label: "Adopted" },
-  { key: "needs_review", label: "Sent to review" },
-  { key: "no_match", label: "No match" },
-  { key: "deferred", label: "Deferred" },
-] as const satisfies readonly {
-  key: keyof ScanStatusView;
-  label: string;
-}[];
+const SOURCES = {
+  movies: "TMDB",
+  tv: "TMDB",
+  music: "MusicBrainz",
+} as const satisfies Record<LibraryMediaView, string>;
 
 function Cell({
   value,
@@ -69,29 +70,30 @@ function Cell({
 }
 
 function ScanOutcome({ view }: { view: ScanStatusView }) {
-  return (
-    <div className="grid grid-cols-2 lg:grid-cols-5">
-      {OUTCOMES.map((outcome, index) => (
+  const counts = scanCounts(view);
+  return counts.length === 0 ? null : (
+    <div className="grid grid-cols-2 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+      {counts.map(({ label, count }, index) => (
         <Cell
-          key={outcome.key}
-          value={formatCount(view[outcome.key])}
-          label={outcome.label}
+          key={label}
+          value={formatCount(count)}
+          label={label}
           index={index}
-          count={OUTCOMES.length}
+          count={counts.length}
         />
       ))}
     </div>
   );
 }
 
-function walkWord({ walk, done }: ScanRootView): string {
+function walkWord({ walk, done, media_type }: ScanRootView): string {
   if (isSkipped(walk)) {
     return skippedWord(walk.phase, done);
   }
   switch (walk.phase) {
     case "waiting":
       return walk.waiting_for === null
-        ? "Waiting for a metadata provider to answer"
+        ? `Waiting for ${SOURCES[media_type]} to answer`
         : `Waiting for ${SETTING_NAMES[walk.waiting_for].phrase}`;
     case "queued":
       return "Queued";
@@ -160,71 +162,56 @@ function missingSettings(view: ScanStatusView): MissingSetting[] {
   return [...new Set(settings)];
 }
 
-function WaitingNotice({ view }: { view: ScanStatusView }) {
-  const waitingOn = view.waiting_on;
-  if (waitingOn == null) {
-    return null;
-  }
-  const to = ATTENTION_ROUTES.scan_waiting;
-  const place = settingsPlaceFor(to.split("#")[0] ?? to);
-  const section = place.kind === "section" ? place.section.label : "Settings";
-  return (
-    <div
-      role="status"
-      className="grid grid-cols-[20px_minmax(0,1fr)] gap-3 rounded-lg border border-border bg-card px-4 py-3"
-    >
-      <TriangleAlert aria-hidden className="size-5 text-status-missing" />
-      <div className="flex flex-col gap-3">
-        <p className="text-small first-letter:uppercase">{waitingOn}</p>
-        {missingSettings(view).map((setting) => (
-          <Button
-            key={setting}
-            asChild
-            variant="outline"
-            className="h-11 w-full text-body-m font-medium lg:h-8 lg:w-auto lg:self-start lg:text-small"
-          >
-            <Link to={to}>{`${SETTING_NAMES[setting].action} in ${section}`}</Link>
-          </Button>
-        ))}
-      </div>
+function MissingSettings({ view }: { view: ScanStatusView }) {
+  const settings = missingSettings(view);
+  return settings.length === 0 ? null : (
+    <div className="flex flex-col gap-2 px-4 py-3 lg:flex-row">
+      {settings.map((setting) => (
+        <Button
+          key={setting}
+          asChild
+          variant="outline"
+          className="h-11 w-full text-body-m font-medium lg:h-8 lg:w-auto lg:text-small"
+        >
+          <Link to={SETTING_ROUTE}>{SETTING_NAMES[setting].action}</Link>
+        </Button>
+      ))}
     </div>
   );
 }
 
 /**
- * A running scan: since when and for how long, each root folder's walk with its
- * bar, the counts so far, and what it waits on.
+ * A running scan: since when and for how long, a button per setting it waits
+ * for, each root folder's walk with its bar, and the counts so far.
  */
 export function ScanRunning({ view, nowMs }: { view: ScanStatusView; nowMs: number }) {
   const started = view.started_at ?? Math.floor(nowMs / MS_PER_SECOND);
   const elapsed = Math.max(0, Math.floor(nowMs / MS_PER_SECOND) - started);
   const soFar = elapsed < SECS_PER_MINUTE ? elapsed : elapsed - (elapsed % SECS_PER_MINUTE);
   return (
-    <div className="flex flex-col gap-4">
-      <div className={SETTINGS_CARD}>
-        <div className="flex min-h-14 items-center gap-3 px-4 py-2.5 lg:min-h-16 lg:py-3">
-          <span
-            aria-hidden
-            className="grid size-9 shrink-0 place-items-center rounded-md bg-secondary max-lg:hidden"
-          >
-            <Spinner className="size-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-2 text-body font-medium">
-              <Spinner className="size-4 lg:hidden" />
-              Scanning since {formatClock(started)}
-            </p>
-            <p className="text-small text-muted-foreground">
-              {formatElapsed(soFar)} so far · you can review while it runs
-            </p>
-          </div>
+    <div className={SETTINGS_CARD}>
+      <div className="flex min-h-14 items-center gap-3 px-4 py-2.5 lg:min-h-16 lg:py-3">
+        <span
+          aria-hidden
+          className="grid size-9 shrink-0 place-items-center rounded-md bg-secondary max-lg:hidden"
+        >
+          <Spinner className="size-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 text-body font-medium">
+            <Spinner className="size-4 lg:hidden" />
+            Scanning since {formatClock(started)}
+          </p>
+          <p className="text-small text-muted-foreground">
+            {formatElapsed(soFar)} so far · you can review while it runs
+          </p>
         </div>
-        {view.roots.map((root) => (
-          <RootProgress key={root.path} root={root} />
-        ))}
-        <ScanOutcome view={view} />
       </div>
-      <WaitingNotice view={view} />
+      <MissingSettings view={view} />
+      {view.roots.map((root) => (
+        <RootProgress key={root.path} root={root} />
+      ))}
+      <ScanOutcome view={view} />
     </div>
   );
 }

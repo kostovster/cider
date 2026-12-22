@@ -42,3 +42,17 @@ export function isAlreadyRunning(err: unknown): boolean {
 export function hasRun(view: ScanStatusView): boolean {
   return view.started_at != null;
 }
+
+const COUNTS = [
+  { key: "total_seen", label: "Seen" },
+  { key: "confident", label: "Adopted" },
+  { key: "needs_review", label: "Sent to review" },
+  { key: "no_match", label: "No match" },
+] as const satisfies readonly { key: keyof ScanStatusView; label: string }[];
+
+/** A scan's counts in the order the screens show them, only the ones above zero. */
+export function scanCounts(view: ScanStatusView): { label: string; count: number }[] {
+  return COUNTS.map(({ key, label }) => ({ label, count: view[key] })).filter(
+    ({ count }) => count > 0,
+  );
+}

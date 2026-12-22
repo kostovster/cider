@@ -3,7 +3,7 @@ import { Link, Navigate } from "react-router";
 import { FolderSearch } from "lucide-react";
 
 import { ScanRunning, StartScanButton } from "@/components/blocks/scan-panel";
-import { useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
+import { scanCounts, useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -33,20 +33,12 @@ const SCAN_PAGE = `${LIBRARY_PATH}/scan`;
 
 type Pending = NonNullable<HomeView["attention"]["review_pending"]>;
 
-const COUNTS = [
-  { key: "total_seen", word: "seen" },
-  { key: "confident", word: "adopted" },
-  { key: "needs_review", word: "sent to review" },
-  { key: "no_match", word: "no match" },
-  { key: "deferred", word: "deferred" },
-] as const satisfies readonly { key: keyof ScanStatusView; word: string }[];
-
 // The review row names this many folders, then counts the rest.
 const NAMED_FOLDERS = 3;
 
 function countsLine(view: ScanStatusView): string {
-  const counts = COUNTS.filter(({ key }) => view[key] > 0).map(
-    ({ key, word }) => `${formatCount(view[key])} ${word}`,
+  const counts = scanCounts(view).map(
+    ({ label, count }) => `${formatCount(count)} ${label.toLowerCase()}`,
   );
   const took =
     view.started_at != null && view.finished_at != null
@@ -178,7 +170,7 @@ function ScanBody({ scan }: { scan: StartScan }) {
 }
 
 const SCAN_CAPTION =
-  "Adds what is already on disk. Keeps the best copy of an album and deletes the others.";
+  "Adds what is already in your folders. Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other for good.";
 
 /** Settings › Library's Library scan group from `lg`: the last run, and the review waiting. */
 export function ScanCard() {
