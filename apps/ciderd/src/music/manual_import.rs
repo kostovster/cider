@@ -6,6 +6,7 @@ use cider_import::music::{
     self as music_import, DownloadFile, FileMapping, MappedFile, MappedImport, MappedOutcome,
 };
 use cider_storage::{GrabRecord, GrabTarget, Storage};
+use futures_util::future::join_all;
 use jiff::Timestamp;
 
 use super::{DownloadKey, MusicCollaborators};
@@ -26,26 +27,17 @@ pub async fn downloads(
         .grab_history()
         .for_target(GrabTargetKind::Album, album_id)
         .await?;
-    let mut downloads = Vec::new();
-    for EnabledClient {
-        id: client_id,
-        client,
-        ..
-    } in enabled_download_clients(storage, &collaborators.adapter_cache).await?
-    {
-        if !grabs.iter().any(|grab| grab.download_client == client_id) {
-            continue;
-        }
-        let queue = match client.queue().await {
-            Ok(queue) => queue,
-            Err(err) => {
-                tracing::warn!(client_id, error = %err, "manual import could not read a download client's queue; its downloads are not listed");
-                continue;
-            }
-        };
-        let readable = readable_downloads(client_id, &queue, &grabs);
-        downloads.extend(with_files(client.as_ref(), readable).await);
-    }
+    let clients = enabled_download_clients(storage, &collaborators.adapter_cache).await?;
+    let mut downloads: Vec<ManualImportDownload> = join_all(
+        clients
+            .iter()
+            .filter(|enabled| grabs.iter().any(|grab| grab.download_client == enabled.id))
+            .map(|enabled| on_client(enabled, &grabs)),
+    )
+    .await
+    .into_iter()
+    .flatten()
+    .collect();
     downloads.sort_by_key(|download| {
         (
             std::cmp::Reverse(download.grabbed_at),
@@ -53,6 +45,19 @@ pub async fn downloads(
         )
     });
     Ok(downloads)
+}
+
+async fn on_client(enabled: &EnabledClient, grabs: &[GrabRecord]) -> Vec<ManualImportDownload> {
+    match enabled.client.prompt_queue().await {
+        Ok(queue) => {
+            let readable = readable_downloads(enabled.id, &queue, grabs);
+            with_files(enabled.client.as_ref(), readable).await
+        }
+        Err(err) => {
+            tracing::warn!(client_id = enabled.id, error = %err, "manual import could not read a download client's queue; its downloads are not listed");
+            Vec::new()
+        }
+    }
 }
 
 /// A completed download of an album grab its client lists, before its files

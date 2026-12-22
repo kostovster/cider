@@ -24,6 +24,7 @@ pub(crate) const CODE_CONFLICT: &str = "conflict";
 pub(crate) const CODE_UNPROCESSABLE: &str = "unprocessable";
 pub(crate) const CODE_RATE_LIMITED: &str = "rate_limited";
 pub(crate) const CODE_UPSTREAM: &str = "upstream";
+pub(crate) const CODE_NO_ANSWER: &str = "no_answer";
 pub(crate) const CODE_UNAVAILABLE: &str = "unavailable";
 pub(crate) const CODE_TIMED_OUT: &str = "timeout";
 pub(crate) const CODE_INTERNAL: &str = "internal";
@@ -88,6 +89,11 @@ pub enum CiderError {
     #[error("upstream: {0}")]
     Upstream(String),
 
+    /// 504 — a service of the operator's the request needs did not answer in
+    /// time. The sentence names it and reaches the wire verbatim.
+    #[error("no answer: {0}")]
+    NoAnswer(String),
+
     /// 503 — a configuration refusal: the surface is disabled until the
     /// operator configures it. The message is a constant operator sentence
     /// naming the setting to configure, and it reaches the wire verbatim. It
@@ -132,6 +138,7 @@ impl CiderError {
             Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
+            Self::NoAnswer(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Unavailable(_) | Self::TimedOut => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) | Self::StoredData { .. } => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -151,6 +158,7 @@ impl CiderError {
             Self::Unprocessable(_) => CODE_UNPROCESSABLE,
             Self::RateLimited => CODE_RATE_LIMITED,
             Self::Upstream(_) => CODE_UPSTREAM,
+            Self::NoAnswer(_) => CODE_NO_ANSWER,
             Self::Unavailable(_) => CODE_UNAVAILABLE,
             Self::TimedOut => CODE_TIMED_OUT,
             Self::Internal(_) | Self::StoredData { .. } => CODE_INTERNAL,
@@ -168,7 +176,8 @@ impl CiderError {
             Self::BadRequest(message)
             | Self::LocalNetworkRefused(message)
             | Self::Conflict(message)
-            | Self::Unprocessable(message) => message.clone(),
+            | Self::Unprocessable(message)
+            | Self::NoAnswer(message) => message.clone(),
             Self::Unavailable(message) => (*message).to_owned(),
             Self::Internal(_) | Self::StoredData { .. } => INTERNAL_PUBLIC_MESSAGE.to_owned(),
             Self::Upstream(_) => UPSTREAM_PUBLIC_MESSAGE.to_owned(),
@@ -320,6 +329,10 @@ mod test {
         assert_eq!(
             StatusCode::BAD_GATEWAY,
             CiderError::Upstream("u".into()).status()
+        );
+        assert_eq!(
+            StatusCode::GATEWAY_TIMEOUT,
+            CiderError::NoAnswer("n".into()).status()
         );
         assert_eq!(
             StatusCode::SERVICE_UNAVAILABLE,

@@ -5410,6 +5410,53 @@ mod test {
     }
 
     #[tokio::test]
+    async fn a_manual_import_waits_seconds_for_a_client_that_never_answers() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let (storage, album_id, _tracks, provider, _dirs) = seed_populated_album().await;
+        let edition = instrumental_edition(&[(1, "Pigs on the Wing 1 (Instrumental)")]);
+        let answering = qbit_listing(edition.0.path(), &edition.1).await;
+        let hanging = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_hours(1)))
+            .mount(&hanging)
+            .await;
+        let hash = Some(cider_test_support::mocks::QBIT_INFO_HASH);
+        let hangs = qbit_row(&storage, "Hangs", &hanging.uri(), true).await;
+        let answers = qbit_row(&storage, "Answers", &answering.uri(), true).await;
+        let on_hanging = grab_on(&storage, hangs, album_id, hash, 200).await;
+        let on_answering = grab_on(&storage, answers, album_id, hash, 100).await;
+        let collaborators = loopback_collaborators(&storage, provider);
+
+        let (listed, refused) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            tokio::join!(
+                super::manual_import::downloads(&collaborators, album_id),
+                super::manual_import::files(&collaborators, album_id, on_hanging),
+            )
+        })
+        .await
+        .expect("both answer within seconds");
+
+        let silence = format!(
+            "No answer from {}. Is qBittorrent running there? If cider runs in Docker, use the \
+             server's network address.",
+            hanging.address(),
+        );
+        assert_eq!(
+            (vec![on_answering], Some(silence)),
+            (
+                listed
+                    .expect("the downloads are listed")
+                    .into_iter()
+                    .map(|download| download.grab_id)
+                    .collect::<Vec<_>>(),
+                refused.err().and_then(|err| err.download_silence()),
+            ),
+            "the answering client's download is listed; the other's is refused in a Test's words",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
     async fn an_albums_readable_downloads_are_its_grabs_still_on_the_client() {
         let (storage, album_id, _tracks, _provider, _dirs) = seed_populated_album().await;
         let client = cider_test_support::FakeDownloadClient::new();

@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use cider_api::music_routes::test_fake::FakeArtistLibrary;
 use cider_api::test_util::{self, bearer, cookie, csrf};
-use cider_api::{EventHub, RouterDeps, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_core::Role;
-use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::Storage;
 use cider_storage::test_util::{TestStorage, storage};
 use serde_json::Value;
@@ -63,7 +63,6 @@ impl Harness {
     }
 }
 
-// A latchable queue snapshot so `GET /api/queue` can answer `200` from the warm cache without a live download-client fetch (a cold cache is a `422`).
 fn sample_queue_item() -> QueueItemView {
     QueueItemView {
         id: "abc".to_owned(),
@@ -107,10 +106,8 @@ async fn admin_session_reaches_queue_get() {
     let h = harness().await;
     let uid = h.seed_user("op", "pw", Role::Admin).await;
     let (sid, _csrf) = h.seed_session(uid).await;
-    h.hub.publish_queue(
-        QueueSnapshot::Complete(vec![sample_queue_item()]),
-        h.storage.grab_mark(),
-    );
+    h.hub
+        .publish_client_queue(1, ClientQueue::answering(vec![sample_queue_item()]));
     let (status, _body) = h.send("GET", "/api/queue", &[cookie(&sid)], None).await;
     assert_eq!(
         StatusCode::OK,

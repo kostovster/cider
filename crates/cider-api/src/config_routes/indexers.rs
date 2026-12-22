@@ -696,17 +696,13 @@ mod test {
                 .expect("a failed search");
         }
         let failing = || async {
-            home_routes::home(
-                State(storage.clone()),
-                State(AdapterCache::default()),
-                State(EventHub::new()),
-            )
-            .await
-            .expect("home")
-            .0
-            .attention
-            .source_sitting_out
-            .len()
+            home_routes::home(State(storage.clone()), State(EventHub::new()))
+                .await
+                .expect("home")
+                .0
+                .attention
+                .source_sitting_out
+                .len()
         };
         let before = failing().await;
 
@@ -1847,14 +1843,10 @@ mod test {
             .await
             .expect("the indexers list")
             .0;
-        let home = home_routes::home(
-            State(storage.clone()),
-            State(AdapterCache::default()),
-            State(EventHub::new()),
-        )
-        .await
-        .expect("home")
-        .0;
+        let home = home_routes::home(State(storage.clone()), State(EventHub::new()))
+            .await
+            .expect("home")
+            .0;
         Surfaces {
             sit_outs: views.into_iter().map(|view| view.sit_out).collect(),
             failing_sources: home.settings_health.failing_sources,

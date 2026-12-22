@@ -20,6 +20,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::config::{SECRET_DISPLAY, SecretString};
 use cider_common::hex;
 use cider_common::redact;
+use cider_core::DownloadClientKind;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use reqwest::{Client, StatusCode};
@@ -33,6 +34,7 @@ use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
     DownloadHandle, EnqueueRequest, NetworkSession, QueueItem, QueueState, WrongService,
 };
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
 use crate::http_client;
 use crate::nzb::{self, NzbUpload};
@@ -417,6 +419,10 @@ impl DownloadClient for NzbgetClient {
 
     fn name(&self) -> &str {
         self.name.as_str()
+    }
+
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(DownloadClientKind::Nzbget, &self.rpc_url)
     }
 
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {

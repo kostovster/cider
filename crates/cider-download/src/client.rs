@@ -19,7 +19,11 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use url::Url;
 
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::{FinishedOutput, KeptFiles};
+
+// Well inside the 30 s an API request has, and past what a busy client takes.
+const PROMPT_ANSWER: Duration = Duration::from_secs(5);
 
 const JOB_NAME_FALLBACK_PREFIX: &str = "cider-release-";
 const JOB_NAME_PUNCTUATION: [char; 8] = ['.', '-', '_', '(', ')', '[', ']', '+'];
@@ -554,6 +558,13 @@ pub enum DownloadError {
         #[source]
         source: cider_http::Error,
     },
+    /// The client gave a prompt read no answer: no connection, or its few
+    /// seconds passed. Its text is the operator's sentence.
+    #[error("{}", .endpoint.no_answer())]
+    NoAnswer {
+        /// Where it was asked.
+        endpoint: ClientEndpoint,
+    },
     /// The client refused the request (duplicate, invalid file, …).
     #[error("download client rejected request: {reason}")]
     Rejected {
@@ -646,6 +657,7 @@ impl DownloadError {
             Self::SelectionRefused { source, .. } => source.refusal_message(),
             Self::AuthFailed { .. }
             | Self::Unreachable { .. }
+            | Self::NoAnswer { .. }
             | Self::Offline { .. }
             | Self::Other { .. } => None,
         }
@@ -662,6 +674,16 @@ impl DownloadError {
             } => Some(refused.reason()),
             _ => None,
         }
+    }
+
+    pub(crate) const fn is_silence(&self) -> bool {
+        matches!(
+            self,
+            Self::NoAnswer { .. }
+                | Self::Unreachable {
+                    source: cider_http::Error::Timeout | cider_http::Error::Connect(_),
+                }
+        )
     }
 
     /// `err` as a client failure: a 401 or 403 is [`Self::AuthFailed`], any
@@ -691,6 +713,9 @@ pub trait DownloadClient: Send + Sync {
     /// Operator-facing display name.
     fn name(&self) -> &str;
 
+    /// Where the client answers.
+    fn endpoint(&self) -> ClientEndpoint;
+
     /// Send a release to the client, returning a tracking handle.
     ///
     /// # Errors
@@ -703,6 +728,21 @@ pub trait DownloadClient: Send + Sync {
     /// # Errors
     /// Returns [`DownloadError`] on auth or transport failure.
     async fn queue(&self) -> Result<Vec<QueueItem>, DownloadError>;
+
+    /// [`Self::queue`] for a caller that somebody waits on.
+    ///
+    /// # Errors
+    /// [`DownloadError::NoAnswer`] when the client takes no connection or more
+    /// than a few seconds, else as [`Self::queue`].
+    async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError> {
+        let no_answer = || DownloadError::NoAnswer {
+            endpoint: self.endpoint(),
+        };
+        tokio::time::timeout(PROMPT_ANSWER, self.queue())
+            .await
+            .map_err(|_elapsed| no_answer())?
+            .map_err(|err| if err.is_silence() { no_answer() } else { err })
+    }
 
     /// Pause a tracked item.
     ///

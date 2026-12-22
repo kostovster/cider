@@ -9,6 +9,7 @@ use bytes::Bytes;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::{SECRET_DISPLAY, SecretString};
 use cider_common::redact;
+use cider_core::DownloadClientKind;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use reqwest::multipart::{Form, Part};
@@ -22,6 +23,7 @@ use crate::client::{
     self, CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError,
     DownloadHandle, EnqueueRequest, JobName, NetworkSession, QueueItem, QueueState, WrongService,
 };
+use crate::endpoint::ClientEndpoint;
 use crate::factory::CategoryWrites;
 use crate::finished_output::{FinishedOutput, UnmappedNotice};
 use crate::http_client;
@@ -477,6 +479,10 @@ impl DownloadClient for SabnzbdClient {
 
     fn name(&self) -> &str {
         self.name.as_str()
+    }
+
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(DownloadClientKind::Sabnzbd, &self.api_url)
     }
 
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {

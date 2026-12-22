@@ -8,6 +8,7 @@
 
 mod client;
 mod confine;
+mod endpoint;
 mod factory;
 mod finished_output;
 mod http_client;
@@ -29,6 +30,7 @@ pub use client::{
     DownloadHandle, EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState,
     ReleaseUrl, TransferFailures, WantedFiles, WrongService,
 };
+pub use endpoint::ClientEndpoint;
 pub use factory::{CategoryWrites, DownloadClientConfig, build};
 pub use finished_output::{FinishedOutput, KeptFiles, ProtectedPaths};
 pub use path_mapping::{PathMapping, PathMappings};

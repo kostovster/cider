@@ -24,7 +24,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::path::sanitise_component;
 use cider_common::redact;
 use cider_common::slsk::{self, API_KEY_HEADER, SEPARATORS, SlskAddress, SlskdApplication};
-use cider_core::AudioFormat;
+use cider_core::{AudioFormat, DownloadClientKind};
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use jiff::civil::DateTime;
@@ -42,6 +42,7 @@ use crate::client::{
     TransferFailures, TransferOutcome, WrongService,
 };
 use crate::confine::{self, Entry, path_excerpt};
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::FinishedOutput;
 use crate::http_client;
 use crate::path_mapping::PathMappings;
@@ -798,6 +799,10 @@ impl DownloadClient for SoulseekClient {
 
     fn name(&self) -> &str {
         self.name.as_str()
+    }
+
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(DownloadClientKind::Soulseek, self.base_url.as_url())
     }
 
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {

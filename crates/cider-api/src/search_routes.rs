@@ -11,14 +11,13 @@ use cider_common::error::CiderError;
 use cider_core::IndexerCategory;
 use cider_search::{
     GrabAck, GrabRelease, MediaTarget, QueueItemView, ReleaseSearchView, SearchService,
-    default_profile,
+    SearchServiceError, default_profile,
 };
 use cider_storage::Storage;
 use jiff::Timestamp;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::library_state::{self, QueueRead};
 use crate::ws::EventHub;
 
 /// Query parameters for `GET /api/search`.
@@ -117,35 +116,22 @@ pub async fn grab(
     Ok((StatusCode::CREATED, Json(ack)))
 }
 
-/// `GET /api/queue` — the enabled download clients' current queue.
+/// `GET /api/queue` — the enabled download clients' queues, as last read.
 #[utoipa::path(
     get,
     path = "/api/queue",
     tag = "queue",
     responses(
-        (status = 200, description = "Current queue of every download client that answered (empty when no download client is configured)", body = [QueueItemView]),
+        (status = 200, description = "The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured)", body = [QueueItemView]),
     ),
     security(("api_key" = []))
 )]
-pub async fn list_queue(
-    State(storage): State<Storage>,
-    State(clients): State<cider_search::AdapterCache>,
-    State(hub): State<EventHub>,
-) -> Result<Json<Vec<QueueItemView>>, CiderError> {
-    library_state::read_queue(
-        &storage,
-        &clients,
-        &hub,
-        QueueRead::Degrading {
-            reader: "queue page",
-        },
-    )
-    .await
-    .map(Json)
-    .map_err(CiderError::from)
+pub async fn list_queue(State(hub): State<EventHub>) -> Json<Vec<QueueItemView>> {
+    Json(hub.client_queues().items().unwrap_or_default())
 }
 
-/// `GET /api/queue/{id}` — one queue item by its client-side handle id.
+/// `GET /api/queue/{id}` — one queue item by its client-side handle id, read
+/// from every enabled client.
 #[utoipa::path(
     get,
     path = "/api/queue/{id}",
@@ -153,18 +139,21 @@ pub async fn list_queue(
     params(("id" = String, Path, description = "Client-side handle id")),
     responses(
         (status = 200, description = "Queue item", body = QueueItemView),
-        (status = 404, description = "No such queue item")
+        (status = 404, description = "No such queue item"),
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
     ),
     security(("api_key" = []))
 )]
 pub async fn get_queue_item(
     State(storage): State<Storage>,
     State(clients): State<cider_search::AdapterCache>,
-    State(hub): State<EventHub>,
     Path(id): Path<String>,
 ) -> Result<Json<QueueItemView>, CiderError> {
-    library_state::read_queue(&storage, &clients, &hub, QueueRead::Strict)
-        .await?
+    let queue = match SearchService::new(&storage, clients).prompt_queue().await {
+        Err(SearchServiceError::NoDownloadClient) => Vec::new(),
+        queue => queue?,
+    };
+    queue
         .into_iter()
         .find(|item| item.id == id)
         .map(Json)
@@ -177,7 +166,10 @@ pub async fn get_queue_item(
     path = "/api/queue/{id}/pause",
     tag = "queue",
     params(("id" = String, Path, description = "Client-side handle id")),
-    responses((status = 204, description = "Paused")),
+    responses(
+        (status = 204, description = "Paused"),
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
+    ),
     security(("api_key" = []))
 )]
 pub async fn pause_queue_item(
@@ -195,7 +187,10 @@ pub async fn pause_queue_item(
     path = "/api/queue/{id}/resume",
     tag = "queue",
     params(("id" = String, Path, description = "Client-side handle id")),
-    responses((status = 204, description = "Resumed")),
+    responses(
+        (status = 204, description = "Resumed"),
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
+    ),
     security(("api_key" = []))
 )]
 pub async fn resume_queue_item(
@@ -216,7 +211,10 @@ pub async fn resume_queue_item(
         ("id" = String, Path, description = "Client-side handle id"),
         RemoveParams
     ),
-    responses((status = 204, description = "Removed")),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = 504, description = "A download client took no connection or did not answer within a few seconds")
+    ),
     security(("api_key" = []))
 )]
 pub async fn remove_queue_item(
@@ -259,16 +257,11 @@ mod test {
     use cider_storage::{NewDownloadClient, NewIndexer, Storage};
     use cider_test_support::mocks::{
         NEWZNAB_ERROR_REASON, QBIT_INFO_HASH, newznab_error_mock, newznab_mock, qbittorrent_mock,
-        qbittorrent_mock_preloaded,
     };
-    use wiremock::matchers::path;
-    use wiremock::{Mock, ResponseTemplate};
-
-    use crate::ws::EventHub;
     use serde_json::json;
     use wiremock::MockServer;
 
-    use super::{GrabBody, SearchParams, grab, list_queue, search};
+    use super::{GrabBody, SearchParams, grab, search};
 
     async fn store_indexer(storage: &Storage, name: &str, server: &MockServer) {
         storage
@@ -323,57 +316,6 @@ mod test {
                 wire["failures"].clone(),
             ),
             "the answering indexer's release is listed and the failed indexer named",
-        );
-        storage.close().await;
-    }
-
-    async fn store_qbittorrent(storage: &Storage, url: &str) {
-        storage
-            .download_clients()
-            .create(&NewDownloadClient {
-                name: url.to_owned(),
-                kind: DownloadClientKind::Qbittorrent,
-                url: url.to_owned(),
-                auth_kind: DownloadClientAuthKind::Subnet,
-                username: None,
-                password: None,
-                path_mappings: Vec::new(),
-                downloads_dir: None,
-                enabled: true,
-                created_at: 1,
-            })
-            .await
-            .expect("the download client is stored");
-    }
-
-    #[tokio::test]
-    async fn the_queue_lists_the_answering_clients_while_one_fails() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        let dead = MockServer::start().await;
-        Mock::given(path("/api/v2/torrents/info"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&dead)
-            .await;
-        let live = qbittorrent_mock_preloaded("cider", "Fight.Club.1999", "/downloads").await;
-        store_qbittorrent(&storage, &dead.uri()).await;
-        store_qbittorrent(&storage, &live.uri()).await;
-
-        let items = list_queue(
-            State(storage.clone()),
-            State(AdapterCache::with_policy(EgressPolicy::new(true))),
-            State(EventHub::new()),
-        )
-        .await
-        .expect("the queue answers");
-
-        assert_eq!(
-            vec![QBIT_INFO_HASH.to_owned()],
-            items
-                .0
-                .iter()
-                .map(|item| item.id.clone())
-                .collect::<Vec<_>>(),
-            "the answering client's download is listed",
         );
         storage.close().await;
     }

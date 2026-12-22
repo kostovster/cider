@@ -550,15 +550,15 @@ async fn seed_download_client(h: &AdminApi, url: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn queue_read_rejects_a_legacy_private_stored_download_client() {
+async fn queue_item_read_rejects_a_legacy_private_stored_download_client() {
     // The background dial: a row written before the write guard existed —
     // or while the opt-in was on — is dialled by the reconcile / queue-poll /
-    // RSS / import loops forever. `GET /api/queue` runs the same translator, so
-    // it is the observable proxy for that dial.
+    // RSS / import loops forever. `GET /api/queue/{id}` asks the clients through
+    // the same translator, so it is the observable proxy for that dial.
     let h = serve(false).await;
     seed_download_client(&h, "http://127.0.0.1:9/").await;
 
-    let (status, body) = h.request("GET", "/api/queue", None).await;
+    let (status, body) = h.request("GET", "/api/queue/abcdef", None).await;
 
     assert_eq!(
         StatusCode::BAD_REQUEST,
@@ -701,7 +701,7 @@ async fn a_loopback_download_client_still_dials_when_allow_private_is_set() {
     let h = serve(true).await;
     seed_download_client(&h, &qbit.uri()).await;
 
-    let (status, body) = h.request("GET", "/api/queue", None).await;
+    let (status, body) = h.request("GET", "/api/queue/abcdef", None).await;
 
     assert_eq!(
         StatusCode::OK,
@@ -709,9 +709,9 @@ async fn a_loopback_download_client_still_dials_when_allow_private_is_set() {
         "an opted-in loopback client must still be dialled: {body:?}"
     );
     assert_eq!(
-        1,
-        body.as_array().map_or(0, Vec::len),
-        "the live queue is served, not an empty degraded list: {body:?}"
+        Some("abcdef"),
+        body.get("id").and_then(Value::as_str),
+        "the client's own item is served: {body:?}"
     );
     h.storage.close().await;
 }

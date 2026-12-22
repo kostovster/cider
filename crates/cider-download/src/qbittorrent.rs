@@ -21,6 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
+use cider_core::DownloadClientKind;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use cider_http::retry::{self, RetryPolicy};
@@ -38,6 +39,7 @@ use crate::client::{
     EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl, WantedFiles,
     WrongService,
 };
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::FinishedOutput;
 use crate::path_mapping::PathMappings;
 
@@ -672,6 +674,13 @@ impl DownloadClient for QbitClient {
 
     fn name(&self) -> &str {
         self.name.as_str()
+    }
+
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(
+            DownloadClientKind::Qbittorrent,
+            self.config.base_url.as_url(),
+        )
     }
 
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {

@@ -22,7 +22,6 @@ use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
 use cider_requests::RequestService;
-use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -239,7 +238,6 @@ pub(super) fn season_numbers(partial: Option<SeasonPartial>) -> Vec<u16> {
 )]
 pub async fn create_movie_request(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
     State(event_bus): State<Arc<cider_events::EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
@@ -252,7 +250,6 @@ pub async fn create_movie_request(
     let target = RequestTarget::Movie { tmdb_id };
     create(
         &storage,
-        &clients,
         &hub,
         ops::request_service(&storage, &event_bus, ops),
         session.user_id,
@@ -283,7 +280,6 @@ pub async fn create_movie_request(
 )]
 pub async fn create_series_request(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
     State(event_bus): State<Arc<cider_events::EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
@@ -311,7 +307,6 @@ pub async fn create_series_request(
         });
     create(
         &storage,
-        &clients,
         &hub,
         ops::request_service(&storage, &event_bus, ops),
         session.user_id,
@@ -323,14 +318,13 @@ pub async fn create_series_request(
 
 async fn create(
     storage: &cider_storage::Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     service: RequestService<'_>,
     user_id: i64,
     target: RequestTarget,
     partial: Option<SeasonPartial>,
 ) -> Result<(StatusCode, Json<RequestView>), CiderError> {
-    let downloading = library_state::downloading_now(storage, clients, hub).await?;
+    let downloading = library_state::downloading_now(storage, hub).await?;
     let created = service
         .create_request(
             user_id,
@@ -340,7 +334,7 @@ async fn create(
             time::now_whole_second(),
         )
         .await?;
-    let reads = ProgressReads::read(storage, clients, hub, time::now_whole_second()).await;
+    let reads = ProgressReads::read(storage, hub, time::now_whole_second()).await;
     Ok((
         StatusCode::CREATED,
         Json(RequestView::read(created, &reads).await),
@@ -376,7 +370,6 @@ fn asked(request: &Request) -> (RequestTarget, Option<SeasonPartial>) {
 )]
 pub async fn my_requests(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
 ) -> Result<Json<Vec<RequestView>>, CiderError> {
@@ -384,7 +377,7 @@ pub async fn my_requests(
         .requests()
         .history(session.user_id, ME_HISTORY_LIMIT)
         .await?;
-    let reads = ProgressReads::read(&storage, &clients, &hub, time::now_whole_second()).await;
+    let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
     let mut listed = HashSet::new();
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
@@ -464,12 +457,13 @@ mod test {
         GrabStatus, GrabTargetKind, Request as CoreRequest, RequestStatus, RequestTarget, TmdbId,
         TvdbId,
     };
-    use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_search::{QueueItemView, QueueStateView};
     use cider_storage::test_util::{TestStorage, storage};
     use cider_storage::{GrabTarget, GrabbedBy, NewGrab};
     use std::sync::Arc;
     use tower::ServiceExt;
 
+    use crate::client_queues::ClientQueue;
     use crate::request_routes::test_harness::{
         PORTAL_SENTENCE, SESSION_COOKIE, json_body, router_with_portal, router_with_request_ops,
         seed_approved_movie_waiting_for_cinemas, seed_library_movie, seed_user_session,
@@ -698,8 +692,9 @@ mod test {
             })
             .await
             .expect("open grab");
-        hub.publish_queue(
-            QueueSnapshot::Complete(vec![QueueItemView {
+        hub.publish_client_queue(
+            1,
+            ClientQueue::answering(vec![QueueItemView {
                 id: "h".to_owned(),
                 client_id: 1,
                 name: "Fight.Club.1999.1080p".to_owned(),
@@ -720,7 +715,6 @@ mod test {
                 title: None,
                 artist: None,
             }]),
-            storage.grab_mark(),
         );
 
         let resp = app

@@ -283,9 +283,8 @@ impl<'a> UserRepo<'a> {
     /// revokes the user's sessions in the same transaction.
     ///
     /// # Errors
-    /// Returns [`StorageError::BlankUsername`] on a blank new login name,
-    /// [`StorageError::Query`] on a query failure, or
-    /// [`StorageError::MalformedData`] for a stored role outside the two.
+    /// [`StorageError::BlankUsername`] on a blank new login name, else a failed
+    /// query or a stored role outside the two.
     pub async fn update_guarded(
         &self,
         id: i64,
