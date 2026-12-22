@@ -1597,6 +1597,39 @@ async fn an_artist_delete_tells_open_lists_of_the_artist() {
 }
 
 #[tokio::test]
+async fn an_album_delete_tells_open_pages_of_its_artist() {
+    let h = harness(Arc::new(FakeArtistLibrary::default())).await;
+    let artist = seed_music_artist(&h.storage).await;
+    let album = seed_album(
+        &h.storage,
+        artist,
+        "11111111-1111-1111-1111-111111111111",
+        true,
+    )
+    .await;
+    let mut frames = h.hub.subscribe();
+
+    let (status, _body) = h
+        .send("DELETE", &format!("/api/albums/{album}"), None)
+        .await;
+
+    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
+        .map(|event| serde_json::to_value(event).expect("frame json"))
+        .collect();
+    assert_eq!(
+        (
+            StatusCode::NO_CONTENT,
+            vec![json!({
+                "type": "library.update",
+                "payload": {"media_type": "music", "action": "changed", "id": artist},
+            })],
+        ),
+        (status, sent),
+    );
+    h.close().await;
+}
+
+#[tokio::test]
 async fn add_artist_with_provider_unconfigured_is_503() {
     let h = harness_disabled().await;
     let (status, _body) = h

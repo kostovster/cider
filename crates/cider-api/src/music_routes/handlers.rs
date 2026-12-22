@@ -417,13 +417,24 @@ pub async fn get_album(
 )]
 pub async fn delete_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
+    State(hub): State<EventHub>,
     Path(id): Path<i64>,
     params: AppQuery<DeleteTitleParams>,
 ) -> Result<StatusCode, CiderError> {
-    require(library)?
+    let library = require(library)?;
+    let album = storage.albums().by_id(id).await?;
+    library
         .delete_album(id, params.into_inner().delete_files)
         .await
         .map_err(map_import_error)?;
+    if let Some(album) = album {
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            album.artist_id,
+        ));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

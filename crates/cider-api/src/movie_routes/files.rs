@@ -113,8 +113,9 @@ pub async fn delete_movie_file(
     )
     .await?;
     file_delete::trace("movie", id, file_id, &file.path, purpose, origin.as_ref());
+    let change = LibraryChange::new(MediaType::Movies, LibraryAction::Changed, id);
+    hub.publish_library(change.clone());
     if let Some(library) = searched_by {
-        let change = LibraryChange::new(MediaType::Movies, LibraryAction::Changed, id);
         file_delete::search_again(MediaType::Movies, id, hub, change, async move {
             library.search_missing(id, time::now_whole_second()).await
         });
@@ -819,19 +820,52 @@ mod test {
             "the answer comes while the search waits, and the search finds the file gone from \
              disk and library, its release blocklisted and the movie wanted",
         );
-        assert!(
-            frames.try_recv().is_err(),
-            "open pages are told once the search ended, not before"
+        assert_eq!(
+            (Ok(changed(movie_id)), true),
+            (frames.try_recv(), frames.try_recv().is_err()),
+            "open pages are told once of the file that went"
         );
         gate.add_permits(1);
         assert_eq!(
-            ServerEvent::LibraryUpdate(LibraryChange::new(
-                MediaType::Movies,
-                LibraryAction::Changed,
-                movie_id
-            )),
+            changed(movie_id),
             frames.recv().await.expect("a frame"),
+            "and again once the search ended"
         );
+    }
+
+    fn changed(movie_id: i64) -> ServerEvent {
+        ServerEvent::LibraryUpdate(LibraryChange::new(
+            MediaType::Movies,
+            LibraryAction::Changed,
+            movie_id,
+        ))
+    }
+
+    #[tokio::test]
+    async fn deleting_a_file_tells_open_pages_of_its_movie_and_a_refused_one_no_page() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+        let params = [
+            DeleteFileParams::echoing(false, false, "/elsewhere.mkv"),
+            listed(&storage, file_id, false).await,
+        ];
+
+        let mut told = Vec::new();
+        for params in params {
+            let _answer = super::delete_movie_file(
+                State(None),
+                State(storage.clone()),
+                State(hub.clone()),
+                Path((movie_id, file_id)),
+                params,
+            )
+            .await;
+            told.push(frames.try_recv().ok());
+        }
+
+        assert_eq!(vec![None, Some(changed(movie_id))], told);
     }
 
     #[tokio::test]

@@ -261,7 +261,7 @@ pub enum LibraryAction {
     Added,
     /// A row was deleted.
     Removed,
-    /// What the row's page shows changed: its files, its tracklists or a search of it that ended.
+    /// What the row's page shows changed.
     Changed,
 }
 

@@ -7,14 +7,14 @@
 
 use cider_core::MediaType;
 
-/// Whether a library row appeared, disappeared or gained a file.
+/// Whether a library row appeared, disappeared or changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryChangeAction {
     /// A row was created (movie / series / artist add).
     Added,
     /// A row was deleted.
     Removed,
-    /// A file was recorded under the row.
+    /// What the row's page shows changed.
     Changed,
 }
 

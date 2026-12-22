@@ -615,7 +615,10 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // Library file-row reconciliation: retire `*_files` rows whose file was
     // deleted out-of-band so the media goes file-less and re-acquirable again. Its
     // own slow, guarded sweep loop, independent of the grab reconciler above.
-    tokio::spawn(file_reconcile::run_file_reconcile_loop(storage.clone()));
+    tokio::spawn(file_reconcile::run_file_reconcile_loop(
+        storage.clone(),
+        Arc::clone(&loop_publisher),
+    ));
     tokio::spawn(requests::run_removal_reconcile_loop(removal_reconcile));
     // Background indexer health re-probe, so a dead indexer is found without a
     // manual `/test`.

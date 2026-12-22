@@ -148,8 +148,9 @@ pub async fn delete_album_file(
         purpose,
         origin.as_ref(),
     );
+    let change = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
+    hub.publish_library(change.clone());
     if let Some(library) = searched_by {
-        let change = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
         file_delete::search_again(MediaType::Music, album_id, hub, change, async move {
             library
                 .search_album_missing(album_id, time::now_whole_second())
@@ -430,11 +431,7 @@ mod test {
                 None,
                 true,
                 [Some(format!("album {album}")), None],
-                ServerEvent::LibraryUpdate(LibraryChange::new(
-                    MediaType::Music,
-                    LibraryAction::Changed,
-                    artist,
-                )),
+                [changed(artist), changed(artist)],
             ),
             (
                 outcome.0,
@@ -442,11 +439,50 @@ mod test {
                 storage.track_files().by_id(file_id).await.expect("by_id"),
                 is_monitored(&storage, album).await,
                 searched,
-                frames.recv().await.expect("a frame"),
+                [
+                    frames.recv().await.expect("a frame"),
+                    frames.recv().await.expect("a frame"),
+                ],
             ),
             "the file goes, its album is wanted, only that album is searched, and open pages \
-             are told of the artist once the search ended",
+             are told of the artist at once and when the search ended",
         );
+    }
+
+    fn changed(artist: i64) -> ServerEvent {
+        ServerEvent::LibraryUpdate(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            artist,
+        ))
+    }
+
+    #[tokio::test]
+    async fn deleting_a_file_tells_open_pages_of_its_artist() {
+        let TestStorage { storage, dir } = storage().await;
+        let (album, track) = seeded_album(&storage).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        let artist = storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .artist_id;
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+
+        let _outcome = super::delete_album_file(
+            State(None),
+            State(storage.clone()),
+            State(hub),
+            Path((album, file_id)),
+            DeleteFileParams::echoing(false, false, &path.to_string_lossy()),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(Ok(changed(artist)), frames.try_recv());
     }
 
     #[tokio::test]

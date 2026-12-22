@@ -174,8 +174,9 @@ pub async fn delete_episode_file(
         purpose,
         origin.as_ref(),
     );
+    let change = LibraryChange::new(MediaType::Tv, LibraryAction::Changed, id);
+    hub.publish_library(change.clone());
     if let Some(library) = searched_by {
-        let change = LibraryChange::new(MediaType::Tv, LibraryAction::Changed, id);
         file_delete::search_again(MediaType::Tv, id, hub, change, async move {
             library.search_missing(id, time::now_whole_second()).await
         });
@@ -458,11 +459,7 @@ mod test {
                 [true, true],
                 false,
                 Some(format!("search {series}")),
-                ServerEvent::LibraryUpdate(LibraryChange::new(
-                    MediaType::Tv,
-                    LibraryAction::Changed,
-                    series,
-                )),
+                [changed(series), changed(series)],
             ),
             (
                 outcome.0,
@@ -480,11 +477,43 @@ mod test {
                     .expect("the season")
                     .monitored,
                 steps.recv().await,
-                frames.recv().await.expect("a frame"),
+                [
+                    frames.recv().await.expect("a frame"),
+                    frames.recv().await.expect("a frame"),
+                ],
             ),
             "the one file goes for both its episodes, both are wanted again, their season stays \
-             as it was, and open pages are told once the series' search ended",
+             as it was, and open pages are told at once and when the series' search ended",
         );
+    }
+
+    fn changed(series: i64) -> ServerEvent {
+        ServerEvent::LibraryUpdate(LibraryChange::new(
+            MediaType::Tv,
+            LibraryAction::Changed,
+            series,
+        ))
+    }
+
+    #[tokio::test]
+    async fn deleting_a_file_tells_open_pages_of_its_series() {
+        let TestStorage { storage, dir } = storage().await;
+        let (series, e1, _e2) = seeded_series(&storage).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "one.mkv", &[e1]).await;
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+
+        let _outcome = super::delete_episode_file(
+            State(None),
+            State(storage.clone()),
+            State(hub),
+            Path((series, e1, file_id)),
+            DeleteFileParams::echoing(false, false, &path.to_string_lossy()),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(Ok(changed(series)), frames.try_recv());
     }
 
     #[tokio::test]
