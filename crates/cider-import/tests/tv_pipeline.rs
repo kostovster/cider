@@ -4211,10 +4211,60 @@ async fn a_picked_grab_keeps_the_gate_for_an_episode_it_does_not_cover() {
 }
 
 #[tokio::test]
+async fn a_picked_episode_keeps_the_gate_for_a_double_file_it_covers_only_in_part() {
+    let season = HeldSeason::seed(&[7, 8]).await;
+    let better = "Breaking Bad - S03E08 - Episode 8 Bluray-1080p.mkv";
+    season.hold(better, QualityTier::BluRay1080p, &[8]).await;
+
+    let outcomes = season
+        .import(
+            "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP",
+            &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
+            GrabbedBy::Operator,
+            &[7],
+        )
+        .await
+        .expect("the download is judged");
+
+    assert!(
+        matches!(outcomes.as_slice(), [TvImportOutcome::NotAnUpgrade { .. }]),
+        "a file that also holds an episode nobody picked is weighed as any: {outcomes:?}",
+    );
+    assert_eq!(
+        vec![file(better, &[8], HELD)],
+        season.files().await,
+        "the better copy of the episode nobody picked stays",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_pack_keeps_the_gate_for_a_double_file_it_covers_only_in_part() {
+    let season = HeldSeason::seed(&[7, 8]).await;
+    let held = "Breaking Bad - S03E08 - Episode 8 WEBDL-1080p.mkv";
+    season.hold(held, QualityTier::WebDl1080p, &[8]).await;
+
+    season
+        .import(
+            "Breaking.Bad.S03.1080p.WEB-DL.x264-GRP",
+            &["Breaking.Bad.S03E07E08.1080p.WEB-DL.x264-GRP"],
+            GrabbedBy::Operator,
+            &[7],
+        )
+        .await
+        .expect("the download is judged");
+
+    assert_eq!(
+        vec![file(held, &[8], HELD)],
+        season.files().await,
+        "the copy of the episode the pack does not cover stays, as good as the pack's",
+    );
+}
+
+#[tokio::test]
 async fn a_picked_grab_that_covers_nothing_keeps_the_gate() {
     let season = HeldSeason::seed(&[7]).await;
-    let held = "Breaking Bad - S03E07 - Episode 7 Bluray-1080p.mkv";
-    season.hold(held, QualityTier::BluRay1080p, &[7]).await;
+    let held = "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv";
+    season.hold(held, QualityTier::WebDl1080p, &[7]).await;
 
     season
         .import(
@@ -4229,7 +4279,7 @@ async fn a_picked_grab_that_covers_nothing_keeps_the_gate() {
     assert_eq!(
         vec![file(held, &[7], HELD)],
         season.files().await,
-        "a pick whose title names no season covers no episode, so it replaces no better file",
+        "a pick whose title names no season covers no episode, so it replaces no file as good",
     );
 }
 
@@ -4279,6 +4329,42 @@ async fn a_picked_grab_keeps_the_gate_for_a_file_of_another_series() {
             recorded_paths(&season.storage, other_episode).await.len()
         ),
         "the other series keeps its better file",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_episode_under_another_name_whose_record_fails_leaves_the_held_file() {
+    let season = HeldSeason::seed(&[7]).await;
+    let name = "Breaking Bad - S03E07 - Episode 7 Bluray-1080p.mkv";
+    season.hold(name, QualityTier::BluRay1080p, &[7]).await;
+    sqlx::query(
+        "CREATE TRIGGER refuse_history BEFORE INSERT ON episode_history
+         BEGIN SELECT RAISE(ABORT, 'history refused'); END",
+    )
+    .execute(season.storage.pool().write())
+    .await
+    .expect("fail the import's record");
+    let release = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-GRP";
+
+    let refused = season
+        .import(release, &[release], GrabbedBy::Operator, &[7])
+        .await;
+
+    assert!(
+        matches!(refused, Err(ImportError::Storage(_))),
+        "the failed record fails the import: {refused:?}",
+    );
+    assert_eq!(
+        vec![
+            file(name, &[7], HELD),
+            file(
+                "Breaking Bad - S03E07 - Episode 7 WEBDL-1080p.mkv",
+                &[],
+                PICKED
+            ),
+        ],
+        season.files().await,
+        "the held file keeps its bytes and its row beside the copy the next pass takes over",
     );
 }
 

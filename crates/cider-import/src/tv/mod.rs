@@ -498,15 +498,15 @@ impl<'a> TvImportPipeline<'a> {
         }
     }
 
-    // A pick speaks for the episodes its grab covers in its own series; any
-    // other file of its download is weighed as one cider chose.
+    // A pick speaks for a file whose every episode its grab covers, so of the
+    // grab's own series; any other file of its download, one that also holds an
+    // episode nobody picked included, is weighed as one cider chose.
     async fn chosen(&self, arriving: &Arriving<'_>) -> Result<Chosen, ImportError> {
         let covering = arriving.grab.filter(|grab| {
-            grab.series_id == arriving.series.id
-                && arriving
-                    .episode_ids
-                    .iter()
-                    .any(|id| grab.covered_episode_ids.contains(id))
+            arriving
+                .episode_ids
+                .iter()
+                .all(|id| grab.covered_episode_ids.contains(id))
         });
         let picked = landing::picked_grab(self.storage, covering.map(|grab| grab.grab_id)).await?;
         Ok(match picked {

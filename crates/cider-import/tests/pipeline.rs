@@ -2671,6 +2671,41 @@ async fn a_picked_copy_whose_record_fails_leaves_the_held_file_and_no_staged_cop
 }
 
 #[tokio::test]
+async fn a_picked_copy_under_another_name_whose_record_fails_leaves_the_held_file() {
+    let movie = HeldMovie::seed().await;
+    let name = "Heat (1999) WEBDL-2160p.mkv";
+    movie.hold(name, QualityTier::WebDl2160p).await;
+    sqlx::query(
+        "CREATE TRIGGER refuse_history BEFORE INSERT ON movie_history
+         BEGIN SELECT RAISE(ABORT, 'history refused'); END",
+    )
+    .execute(movie.storage.pool().write())
+    .await
+    .expect("fail the import's record");
+
+    let refused = movie
+        .import("Heat.1999.1080p.WEB-DL.x264-GRP", GrabbedBy::Operator)
+        .await;
+
+    assert!(
+        matches!(refused, Err(cider_import::ImportError::Storage(_))),
+        "the failed record fails the import: {refused:?}",
+    );
+    let state = movie.state().await;
+    assert_eq!(
+        (
+            vec![(name.to_owned(), QualityTier::WebDl2160p)],
+            vec![
+                ("Heat (1999) WEBDL-1080p.mkv".to_owned(), PICKED),
+                (name.to_owned(), HELD),
+            ],
+        ),
+        (state.recorded, state.on_disk),
+        "the held file keeps its bytes and its row beside the copy the next pass takes over",
+    );
+}
+
+#[tokio::test]
 async fn a_picked_copy_never_takes_a_name_its_movie_does_not_record() {
     let movie = HeldMovie::seed().await;
     movie
