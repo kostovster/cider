@@ -155,7 +155,7 @@ export function SeriesList({
     return <SeriesTable series={series} sort={sort} progress={progress} now={now} />;
   }
   return (
-    <ul aria-label="Series" className="-mx-4 border-t border-border">
+    <ul aria-label="Series" className="-mx-[16px] border-t border-border">
       {series.map((row) => (
         <ListRow
           key={row.id}

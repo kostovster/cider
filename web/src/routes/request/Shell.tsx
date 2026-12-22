@@ -4,6 +4,7 @@ import { Inbox, LogOut, Search, User, UserRound, type LucideIcon } from "lucide-
 
 import { useOnTheWayCount, useRequestIdentity } from "@/hooks/useRequestPortal";
 import { BrandMark } from "@/components/shell/brand-mark";
+import { TabBar } from "@/components/shell/tab-bar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,48 +46,20 @@ function portalSectionFor(pathname: string): PortalSection | null {
   return null;
 }
 
-const TAB =
-  "relative flex h-(--tab-bar-height) min-w-11 flex-1 flex-col items-center justify-center gap-1 text-caption font-medium text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none focus-visible:ring-inset aria-[current=page]:text-link";
-
 const HEADER_LINK =
   "inline-flex h-9 items-center gap-2 rounded-md px-3 text-body font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-foreground";
 
-function CountBadge({ count, className }: { count: number; className?: string }) {
-  return (
-    <span
-      className={cn(
-        "inline-grid h-4.5 min-w-4.5 place-items-center rounded-full bg-foreground px-1.25 text-caption font-semibold text-background",
-        className,
-      )}
-    >
-      {count}
-    </span>
-  );
-}
-
 function PortalTabBar({ selected, open }: { selected: PortalSection | null; open: number }) {
   return (
-    <nav
-      aria-label="Tabs"
-      data-slot="tab-bar"
-      data-visual-scope
-      data-visual-part="shell"
-      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-sidebar-border bg-sidebar pr-(--inset-right) pb-(--inset-bottom) pl-(--inset-left) lg:hidden"
-    >
-      {TABS.map(({ section, to, label, icon: Icon }) => {
-        const current = section === selected;
-        const badge = section === "requests" ? open : 0;
-        return (
-          <Link key={section} to={to} aria-current={current ? "page" : undefined} className={TAB}>
-            <Icon className="size-6" strokeWidth={2} aria-hidden />
-            <span>{label}</span>
-            {badge > 0 ? (
-              <CountBadge count={badge} className="absolute top-1 left-[calc(50%+6px)]" />
-            ) : null}
-          </Link>
-        );
-      })}
-    </nav>
+    <TabBar
+      tabs={TABS.map(({ section, to, label, icon }) => ({
+        to,
+        label,
+        icon,
+        badge: section === "requests" ? open : 0,
+        current: section === selected,
+      }))}
+    />
   );
 }
 
@@ -155,7 +128,9 @@ function PortalHeader({
           >
             {label}
             {section === "requests" && open > 0 ? (
-              <CountBadge count={open} className="h-5 min-w-5 px-1.5" />
+              <span className="inline-grid h-5 min-w-5 place-items-center rounded-full bg-foreground px-1.5 text-caption font-semibold text-background">
+                {open}
+              </span>
             ) : null}
           </Link>
         ))}

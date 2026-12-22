@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
-import { ChevronLeft } from "lucide-react";
 
-import { Heading } from "@/components/primitives/heading";
+import { BackLink } from "@/components/primitives/back-link";
+import { PageTitle } from "@/components/primitives/page-title";
 import { PhoneSearchButton } from "@/components/primitives/phone-search";
 import { cn } from "@/lib/utils";
 
@@ -35,23 +34,16 @@ export function PageHeader({
     <header className="flex flex-wrap items-end gap-x-4 gap-y-3">
       {back ? (
         <div className="flex basis-full max-lg:-mb-3">
-          <Link
-            to={back.to}
-            className="-ml-2 inline-flex h-11 items-center gap-0.5 rounded-sm pr-2 text-body-m text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:ml-0 lg:h-5 lg:gap-1 lg:pr-0 lg:text-small lg:text-muted-foreground"
-          >
-            <ChevronLeft className="size-6 lg:size-4" aria-hidden />
-            {back.label}
-          </Link>
+          <BackLink {...back} />
         </div>
       ) : null}
       <div data-visual-part="shell" className="min-w-0 flex-1 basis-full lg:basis-0">
         <div className="mt-1 flex min-h-13 items-center gap-1 lg:mt-0 lg:min-h-0">
-          <Heading
-            level={1}
+          <PageTitle
             className={cn("min-w-0 flex-1", mono && "font-mono font-medium tracking-normal")}
           >
             {title}
-          </Heading>
+          </PageTitle>
           <div className="flex shrink-0 items-center gap-1 empty:hidden lg:hidden">
             {back ? null : <PhoneSearchButton />}
             {phoneActions}

@@ -5,8 +5,10 @@ import { QueueSocketProvider } from "@/routes/admin/queueSocket";
 import { AddTitleModalHost } from "@/components/blocks/add-title-modal-host";
 import { CommandPaletteHost } from "@/components/blocks/command-palette-host";
 import { PhoneSearchContext } from "@/components/primitives/phone-search-context";
+import { TabBar } from "@/components/shell/tab-bar";
 import { Sidebar } from "@/routes/admin/shell/sidebar";
-import { TabBar } from "@/routes/admin/shell/tab-bar";
+import { NAV_ITEMS, useNavBadges } from "@/routes/admin/shell/nav-items";
+import { navSectionFor } from "@/routes/admin/shell/nav-section";
 import { PHONE_GUTTER } from "@/routes/admin/shell/gutter";
 import { TaskScreenContext } from "@/routes/admin/shell/task-screen";
 import { useUiStore } from "@/store";
@@ -48,8 +50,25 @@ const MAIN_BOTTOM_PADDING = {
   task: "pb-0",
 } as const;
 
+function AdminTabBar() {
+  const { pathname } = useLocation();
+  const selected = navSectionFor(pathname, "phone");
+  const badges = useNavBadges();
+  return (
+    <TabBar
+      tabs={NAV_ITEMS.map(({ section, to, label, icon }) => ({
+        to,
+        label,
+        icon,
+        badge: badges[section] ?? 0,
+        current: section === selected,
+      }))}
+    />
+  );
+}
+
 /**
- * The signed-in operator's layout: the sidebar from `lg` (1024 px), the phone tab
+ * The signed-in operator's layout:the sidebar from `lg` (1024 px), the phone tab
  * bar below it, hidden on a task screen.
  */
 export function AdminShell() {
@@ -98,7 +117,7 @@ export function AdminShell() {
             </TaskScreenContext.Provider>
           </PhoneSearchContext.Provider>
         </main>
-        {taskScreen ? null : <TabBar />}
+        {taskScreen ? null : <AdminTabBar />}
       </div>
       <AddTitleModalHost />
       <CommandPaletteHost />

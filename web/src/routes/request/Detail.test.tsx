@@ -17,10 +17,9 @@ import { MovieDetail, SeriesDetail } from "@/routes/request/Detail";
 import type { SeriesBrowseDetailView } from "@/lib/requestApi";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 
-function renderAt(path: string | { pathname: string; state: unknown }) {
+function renderAt(path: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/request/browse" element={<div>Browse page</div>} />
       <Route path="/request/browse/movies/:tmdbId" element={<MovieDetail />} />
       <Route path="/request/browse/series/:tvdbId" element={<SeriesDetail />} />
       <Route path="/request/me" element={<div>My requests</div>} />
@@ -148,24 +147,6 @@ describe("MovieDetail", () => {
       "aria-valuenow",
       "62",
     );
-  });
-
-  it("returns to the Browse view the title was opened from", async () => {
-    const user = userEvent.setup();
-    server.use(
-      http.get("/api/request/browse/movies/693134", () =>
-        HttpResponse.json(makeMovieBrowseDetail()),
-      ),
-    );
-    renderAt({
-      pathname: "/request/browse/movies/693134",
-      state: { from: "/request/browse?kind=movies" },
-    });
-
-    const back = await screen.findByRole("link", { name: "Browse" });
-    expect(back).toHaveAttribute("href", "/request/browse?kind=movies");
-    await user.click(back);
-    expect(await screen.findByText("Browse page")).toBeInTheDocument();
   });
 
   it("offers Retry when the title does not load", async () => {

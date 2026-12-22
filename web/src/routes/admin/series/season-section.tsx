@@ -31,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
 const ICON_TARGET =
-  "grid size-11 shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "grid size-[44px] shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 const EPISODE_GRID =
   "grid grid-cols-[28px_1fr_44px_44px] items-center gap-x-3 lg:grid-cols-[40px_1fr_112px_152px_80px_44px_44px]";
 
@@ -276,7 +276,11 @@ function EpisodeLine({ episode, now, phone }: { episode: EpisodeView; now: Date;
   if (line === null || (Array.isArray(line) && line.length === 0)) {
     return null;
   }
-  return <span className="block truncate text-small text-muted-foreground">{line}</span>;
+  return (
+    <span className="block truncate text-small text-muted-foreground @max-[20rem]:whitespace-normal">
+      {line}
+    </span>
+  );
 }
 
 function EpisodeRow({
@@ -314,7 +318,7 @@ function EpisodeRow({
   const upcoming = episode.state === "upcoming";
   const title = (
     <>
-      <span className="block truncate text-body-m font-medium lg:text-body">
+      <span className="block truncate text-body-m font-medium lg:text-body @max-[20rem]:line-clamp-2 @max-[20rem]:whitespace-normal">
         {episode.title ?? episodeCode(seasonNumber, episode.number)}
       </span>
       <EpisodeLine episode={episode} now={now} phone={phone} />
@@ -324,7 +328,7 @@ function EpisodeRow({
     <li
       ref={rowRef}
       aria-current={linked ? "true" : undefined}
-      className={cn("group/row border-t border-border pr-1 pl-4", linked && "bg-accent")}
+      className={cn("group/row @container border-t border-border pr-1 pl-4", linked && "bg-accent")}
     >
       <div className={cn(EPISODE_GRID, "min-h-15.75 py-1.5 group-last/row:min-h-16")}>
         <span className="text-small text-muted-foreground tabular-nums lg:text-body">
@@ -438,7 +442,7 @@ export function SeasonSection({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="overflow-hidden border-y border-border bg-card max-lg:-mx-4 lg:rounded-lg lg:border-x lg:shadow-card"
+      className="overflow-hidden border-y border-border bg-card max-lg:-mx-[16px] lg:rounded-lg lg:border-x lg:shadow-card"
     >
       <SeasonHeader
         seriesId={seriesId}

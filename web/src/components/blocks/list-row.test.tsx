@@ -49,6 +49,17 @@ describe("ListRow", () => {
     );
   });
 
+  it("stacks the title, the line and the chip once the text leaves the row under 20 rem", () => {
+    renderRow({ status: libraryChip("available", { word: "17 of 18 complete" }) });
+
+    const title = screen.getByText("Space Is the Place");
+    expect(screen.getByRole("listitem")).toHaveClass("@container");
+    expect(title).toHaveClass("@max-[20rem]:line-clamp-2", "@max-[20rem]:whitespace-normal");
+    expect(title.parentElement).toHaveClass("@max-[20rem]:contents");
+    expect(screen.getByText("17 of 18 complete")).toHaveClass("@max-[20rem]:order-last");
+    expect(title.parentElement?.nextElementSibling).toHaveClass("@max-[20rem]:whitespace-normal");
+  });
+
   it("puts its action beside the link, never inside it, as a 44 px button", async () => {
     const onSelect = vi.fn();
     renderRow({ action: { label: "Search", icon: Search, onSelect, busy: false } });
@@ -148,11 +159,11 @@ describe("RowThumb", () => {
   it("draws a poster 40×60 in a row and 32×48 in a table cell, its glyph with no image", () => {
     const thumb = { shape: "poster", src: null, alt: "", fallback: "film" } as const;
     const row = render(<RowThumb thumb={thumb} />);
-    expect(row.container.firstElementChild).toHaveClass("h-15", "w-10", "rounded-sm");
+    expect(row.container.firstElementChild).toHaveClass("h-[60px]", "w-[40px]", "rounded-sm");
     expect(row.container.querySelector("svg")).toHaveClass("lucide-film");
 
     const cell = render(<RowThumb thumb={{ ...thumb, fallback: "tv" }} place="cell" />);
-    expect(cell.container.firstElementChild).toHaveClass("h-12", "w-8");
+    expect(cell.container.firstElementChild).toHaveClass("h-[48px]", "w-[32px]");
     expect(cell.container.querySelector("svg")).toHaveClass("lucide-tv");
   });
 
@@ -162,7 +173,7 @@ describe("RowThumb", () => {
     );
 
     expect(container.firstElementChild).toHaveTextContent("A");
-    expect(container.firstElementChild).toHaveClass("rounded-full", "size-10");
+    expect(container.firstElementChild).toHaveClass("rounded-full", "size-[40px]");
   });
 
   it("falls back from an image that fails to load", () => {

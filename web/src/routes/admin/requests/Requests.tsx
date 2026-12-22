@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
 import { api, type AdminRequestView, type UserView } from "@/lib/api";
@@ -8,6 +8,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { requestLine, type RequestCondition, type RequestLine } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { useLayout, type Layout } from "@/hooks/useLayout";
+import { useOpenParts } from "@/hooks/useOpenParts";
 import { REQUESTS_POLL_MS } from "@/hooks/useRequestPortal";
 import { QueryBand } from "@/components/blocks/query-band";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
@@ -22,6 +23,8 @@ import {
   type RequestStatus,
 } from "@/routes/admin/requests/request-row";
 
+// The parts that open on request, as the address names them.
+const PARTS = { completed: "completed", declined: "declined" } as const;
 const COMPLETED_SHOWN: Record<Layout, number> = { desktop: 4, phone: 2 };
 const MORE_TEXT: Record<Layout, { card: string; line: string }> = {
   desktop: { card: "min-h-11 text-body", line: "text-small" },
@@ -237,9 +240,9 @@ function CompletedList({
   layout,
   nowMs,
 }: ListProps & { requests: readonly AdminRequestView[]; nowMs: number }) {
-  const [all, setAll] = useState(false);
+  const { isOpen, setOpen } = useOpenParts();
   const ordered = completedInOrder(requests);
-  const shown = all ? ordered : ordered.slice(0, COMPLETED_SHOWN[layout]);
+  const shown = isOpen(PARTS.completed) ? ordered : ordered.slice(0, COMPLETED_SHOWN[layout]);
   return (
     <div className={CARD_SURFACE}>
       <ul>
@@ -258,7 +261,7 @@ function CompletedList({
           label={`Show all ${formatCount(ordered.length)}`}
           layout={layout}
           inCard
-          onClick={() => setAll(true)}
+          onClick={() => setOpen(PARTS.completed, true)}
         />
       ) : null}
     </div>
@@ -316,8 +319,8 @@ function Declined({
   layout,
   othersFailed,
 }: ListProps & { declined: UseQueryResult<AdminRequestView[]>; othersFailed: boolean }) {
-  const [open, setOpen] = useState(false);
-  if (declined.isError || open) {
+  const { isOpen, setOpen } = useOpenParts();
+  if (declined.isError || isOpen(PARTS.declined)) {
     return <DeclinedList declined={declined} nameOf={nameOf} layout={layout} />;
   }
   // A page with a failed list leads with its Retry, not a link to the declined.
@@ -330,7 +333,7 @@ function Declined({
         label={`${formatCount(declined.data.length)} declined`}
         layout={layout}
         inCard={false}
-        onClick={() => setOpen(true)}
+        onClick={() => setOpen(PARTS.declined, true)}
       />
     </p>
   );
