@@ -520,7 +520,7 @@ describe("ArtistDetail actions", () => {
     await loaded();
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Grabbed 1 missing album")).toBeInTheDocument();
+    expect(await screen.findByText(`Downloading 1 album by ${NAME}`)).toBeInTheDocument();
   });
 
   it("shows a failed Search missing under the header", async () => {

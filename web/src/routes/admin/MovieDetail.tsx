@@ -241,7 +241,12 @@ function MovieSections({
 function useMovieMutations(movie: MovieView) {
   const queryClient = useQueryClient();
   const reread = () => void invalidateLibrary(queryClient, "movies");
-  const search = useSearchMissing({ kind: "movie", id: movie.id });
+  const search = useSearchMissing({
+    kind: "movie",
+    id: movie.id,
+    title: movie.title,
+    seeks: movie.state === "available" ? "better_copy" : "file",
+  });
   const monitor = useMutation({
     mutationFn: () => api.updateMovie(movie.id, { monitored: !movie.monitored }),
     onSuccess: reread,

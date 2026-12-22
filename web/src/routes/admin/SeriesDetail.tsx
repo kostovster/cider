@@ -470,7 +470,7 @@ function refreshMessage(result: SeriesRefreshView): string {
 
 function useSeriesActions(series: SeriesView) {
   const queryClient = useQueryClient();
-  const search = useSearchMissing({ kind: "series", id: series.id });
+  const search = useSearchMissing({ kind: "series", id: series.id, title: series.title });
   const refresh = useMutation({
     mutationFn: () => api.refreshSeries(series.id),
     onSuccess: (result) => {

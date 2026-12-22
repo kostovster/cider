@@ -1,19 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
 
 import { errorMessage } from "@/lib/api";
+import type { SearchMissingTarget } from "@/lib/searchMissing";
 import {
   SEARCH_FAILED,
   useSearchMissing,
   type SearchMissingOptions,
-  type SearchMissingTarget,
 } from "@/hooks/useSearchMissing";
 import { apiError, makeSearchMissingView as tally } from "@/test/fixtures";
+import { renderWithProviders, testQueryClient } from "@/test/render";
 import { server } from "@/test/server";
+import { Location } from "@/test/where";
 
 function Harness({
   target,
@@ -35,53 +36,69 @@ function Harness({
 }
 
 function renderHarness(target: SearchMissingTarget, options: SearchMissingOptions = {}) {
-  const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const queryClient = testQueryClient();
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-  render(
-    <QueryClientProvider client={queryClient}>
+  renderWithProviders(
+    <>
       <Harness target={target} options={options} />
+      <Location />
       <Toaster />
-    </QueryClientProvider>,
+    </>,
+    ["/admin/artists/7"],
+    { queryClient },
   );
   return { invalidate, user: userEvent.setup() };
 }
 
+const ARTIST = { kind: "artist", id: 7, title: "Kaskade" } as const;
 const ALBUM = { kind: "album", id: 31, title: "Take a Look Around (Remixes)" } as const;
+const MOVIE = { kind: "movie", id: 4, title: "Furiosa", seeks: "file" } as const;
+
+async function notice(text: string): Promise<HTMLElement> {
+  const toast = (await screen.findByText(text)).closest("li");
+  if (toast === null) {
+    throw new Error(`no notice around ${text}`);
+  }
+  return toast;
+}
 
 describe("useSearchMissing", () => {
-  it("runs an artist's search and confirms its tally", async () => {
+  it("opens Downloads from the notice's Show", async () => {
     server.use(
       http.post("/api/artists/7/search-missing", () =>
         HttpResponse.json(tally({ considered: 2, grabbed: 1 })),
       ),
     );
-    const { user } = renderHarness({ kind: "artist", id: 7 });
+    const { user } = renderHarness(ARTIST);
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
+    const found = await notice("Downloading 1 album by Kaskade");
+    expect(found).toHaveAttribute("data-type", "success");
+    await user.click(within(found).getByRole("button", { name: "Show" }));
 
-    expect(await screen.findByText("Grabbed 1 missing album")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/downloads$/);
   });
 
-  it("runs one album's search and names the album", async () => {
-    server.use(
-      http.post("/api/albums/31/search-missing", () => HttpResponse.json(tally({ grabbed: 1 }))),
-    );
+  it("raises a plain notice with no button when nothing was found", async () => {
+    server.use(http.post("/api/albums/31/search-missing", () => HttpResponse.json(tally())));
     const { user } = renderHarness(ALBUM);
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Grabbed Take a Look Around (Remixes)")).toBeInTheDocument();
+    const found = await notice("Nothing found for “Take a Look Around (Remixes)”");
+    expect(found).not.toHaveAttribute("data-type", "success");
+    expect(within(found).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("runs a movie's search, refetches the movies and Home, and fails on any error", async () => {
+  it("runs a movie's search and refetches the movies and Home", async () => {
     server.use(
       http.post("/api/movies/4/search-missing", () => HttpResponse.json(tally({ grabbed: 1 }))),
     );
-    const { user, invalidate } = renderHarness({ kind: "movie", id: 4 });
+    const { user, invalidate } = renderHarness(MOVIE);
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading “Furiosa”")).toBeInTheDocument();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["movies"],
       ["calendar"],
@@ -90,18 +107,17 @@ describe("useSearchMissing", () => {
     ]);
   });
 
-  it("leads its toast with the caller's subject and refetches the caller's queries too", async () => {
+  it("refetches the caller's queries too", async () => {
     server.use(
       http.post("/api/movies/4/search-missing", () => HttpResponse.json(tally({ grabbed: 1 }))),
     );
-    const { user, invalidate } = renderHarness(
-      { kind: "movie", id: 4 },
-      { subject: "Furiosa", alsoInvalidates: [["admin-requests", "approved"]] },
-    );
+    const { user, invalidate } = renderHarness(MOVIE, {
+      alsoInvalidates: [["admin-requests", "approved"]],
+    });
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Furiosa: Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("done")).toBeInTheDocument();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["movies"],
       ["calendar"],
@@ -117,10 +133,9 @@ describe("useSearchMissing", () => {
         HttpResponse.json(tally({ considered: 1, errored: 1 })),
       ),
     );
-    const { user, invalidate } = renderHarness(
-      { kind: "movie", id: 4 },
-      { subject: "Furiosa", alsoInvalidates: [["admin-requests", "approved"]] },
-    );
+    const { user, invalidate } = renderHarness(MOVIE, {
+      alsoInvalidates: [["admin-requests", "approved"]],
+    });
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
@@ -136,7 +151,7 @@ describe("useSearchMissing", () => {
         HttpResponse.json(tally({ errored: 1, grabbed: 1 })),
       ),
     );
-    const { user } = renderHarness({ kind: "movie", id: 4 });
+    const { user } = renderHarness(MOVIE);
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
@@ -147,11 +162,11 @@ describe("useSearchMissing", () => {
     server.use(
       http.post("/api/series/2/search-missing", () => HttpResponse.json(tally({ grabbed: 2 }))),
     );
-    const { user, invalidate } = renderHarness({ kind: "series", id: 2 });
+    const { user, invalidate } = renderHarness({ kind: "series", id: 2, title: "MobLand" });
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Grabbed 2 missing episodes")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading 2 releases for “MobLand”")).toBeInTheDocument();
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       ["series"],
       ["calendar"],
@@ -197,7 +212,7 @@ describe("useSearchMissing", () => {
         apiError(503, "unavailable", "No download client is enabled."),
       ),
     );
-    const { user } = renderHarness({ kind: "artist", id: 7 });
+    const { user } = renderHarness(ARTIST);
 
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 

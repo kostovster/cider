@@ -129,7 +129,7 @@ function useDeleteArtist(detail: ArtistDetailView) {
 function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
   const queryClient = useQueryClient();
-  const search = useSearchMissing({ kind: "artist", id: artist.id });
+  const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
   const monitor = useMutation({
     mutationFn: () => api.updateArtist(artist.id, { monitored: !artist.monitored }),
     onSuccess: () => void invalidateLibrary(queryClient, "music"),

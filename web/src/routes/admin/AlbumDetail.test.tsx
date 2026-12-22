@@ -451,7 +451,7 @@ describe("AlbumDetail actions", () => {
     await loaded();
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText(`Grabbed ${TITLE}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Downloading “${TITLE}”`)).toBeInTheDocument();
   });
 
   it("shows a failed search under the header, not in a toast", async () => {
@@ -469,7 +469,7 @@ describe("AlbumDetail actions", () => {
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
-    expect(screen.queryByText(new RegExp(`for ${TITLE}`))).not.toBeInTheDocument();
+    expect(screen.queryByText(`Nothing found for “${TITLE}”`)).not.toBeInTheDocument();
   });
 
   it("does not show one album's failed search under another album's header", async () => {

@@ -88,6 +88,12 @@ async function loaded(title = WILDWOOD.movie.title) {
   return screen.findByRole("heading", { level: 1, name: title });
 }
 
+const HELD = {
+  state: "available",
+  quality: "BluRay1080p",
+  last_imported_at: "2026-11-01T12:00:00Z",
+} as const;
+
 describe("MovieDetail header", () => {
   it("names the movie, its year, genre and profile, and says both releases found are blocklisted", async () => {
     stubDesktop();
@@ -161,14 +167,7 @@ describe("MovieDetail header", () => {
   });
 
   it.each([
-    [
-      {
-        state: "available" as const,
-        quality: "BluRay1080p",
-        last_imported_at: "2026-11-01T12:00:00Z",
-      },
-      "Available in Blu-ray 1080p",
-    ],
+    [HELD, "Available in Blu-ray 1080p"],
     [
       { state: "missing" as const, last_outcome: null, last_search_at: null, next_search_at: null },
       "Not searched yet",
@@ -234,7 +233,23 @@ describe("MovieDetail header", () => {
     await loaded();
     await userEvent.click(screen.getByRole("button", { name: "Search now" }));
 
-    expect(await screen.findByText("Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading “Wildwood”")).toBeInTheDocument();
+  });
+
+  it("names the better copy a held movie's Search now looks for", async () => {
+    stubDesktop();
+    serveMovie({ movie: { ...WILDWOOD.movie, ...HELD }, acquisition: makeAcquisitionStatus() });
+    server.use(
+      http.post(`/api/movies/${WILDWOOD.movie.id}/search-missing`, () =>
+        HttpResponse.json(tally()),
+      ),
+    );
+    renderMovie();
+
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Search now" }));
+
+    expect(await screen.findByText("No better copy of “Wildwood” found")).toBeInTheDocument();
   });
 
   it("shows a failed Search now under the header, not in a toast", async () => {

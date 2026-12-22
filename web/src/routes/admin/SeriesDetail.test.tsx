@@ -619,7 +619,7 @@ describe("Series page", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByText("Grabbed 2 missing episodes")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading 2 releases for “MobLand”")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
