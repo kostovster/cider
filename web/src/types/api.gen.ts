@@ -4517,11 +4517,8 @@ export interface components {
          * @description What a file delete did, so an explicit operator opt-in cannot silently do
          *     nothing.
          *
-         *     The opt-in can fail to find anything to act on — a manually imported file, or
-         *     a grab predating the typed link, has no originating release. That outcome is
-         *     reported rather than swallowed behind a 204: the operator ticked a box, and
-         *     "the release is now blocked" and "there was no release to block" are
-         *     different answers.
+         *     The opt-in can fail to find anything to act on: a file no followed download
+         *     brought records no grab, so its release is unknown.
          */
         DeleteFileOutcome: {
             /**

@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::{EditionExtra, GrabTargetKind, MediaType, Track, TrackHistoryKind};
+use cider_core::{EditionExtra, MediaType, Track, TrackHistoryKind};
 use cider_storage::{NewTrackHistory, Storage};
 
 use crate::config_routes::time;
@@ -119,18 +119,7 @@ pub async fn delete_album_file(
     if purpose.gets_another() {
         refuse_unsearched(&storage, &track).await?;
     }
-    // A row that records its landing grab resolves through that grab alone.
-    // An unlinked row (recorded before files kept the link, or landed
-    // by no grab) keeps the album-grained inference: the album's newest
-    // imported grab, which is the deleted file's own only while the album
-    // holds files from one landed release.
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, || async {
-        storage
-            .grab_history()
-            .latest_imported_for_target(GrabTargetKind::Album, album_id)
-            .await
-    })
-    .await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Music,
@@ -322,7 +311,7 @@ mod test {
 
     // The seeded files live in `dir`; a delete removes a file from disk only
     // from a root folder.
-    async fn library_root(storage: &Storage, dir: &TempDir) {
+    pub(super) async fn library_root(storage: &Storage, dir: &TempDir) {
         storage
             .root_folders()
             .create(&NewRootFolder {
@@ -336,6 +325,70 @@ mod test {
 
     fn keep_on_disk(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
         DeleteFileParams::echoing(false, false, &listed.to_string_lossy())
+    }
+
+    // Its steps end once the delete dropped the library without searching it.
+    pub(super) fn searching_library() -> (Arc<dyn ArtistLibrary>, UnboundedReceiver<String>) {
+        let (steps_tx, steps) = unbounded_channel();
+        (
+            Arc::new(FakeArtistLibrary::default().report_steps(steps_tx)),
+            steps,
+        )
+    }
+
+    async fn unmonitor(storage: &Storage, album: i64) {
+        storage
+            .albums()
+            .set_monitored(album, false)
+            .await
+            .expect("unmonitor");
+    }
+
+    async fn is_monitored(storage: &Storage, album: i64) -> bool {
+        storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .monitored
+    }
+
+    // A delete that asks for no other copy needs no library configured.
+    pub(super) async fn delete_album_file(
+        storage: State<Storage>,
+        target: Path<(i64, i64)>,
+        params: AppQuery<DeleteFileParams>,
+    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
+        super::delete_album_file(State(None), storage, State(EventHub::new()), target, params).await
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct DeleteFootprint {
+        file: Option<TrackFile>,
+        history: Vec<TrackHistory>,
+        blocklist: Vec<BlocklistEntry>,
+    }
+
+    // Read back whole so "the delete applied nothing" is one comparison.
+    async fn delete_footprint(storage: &Storage, file_id: i64, track_id: i64) -> DeleteFootprint {
+        DeleteFootprint {
+            file: storage
+                .track_files()
+                .by_id(file_id)
+                .await
+                .expect("track file reads back"),
+            history: storage
+                .track_history()
+                .by_track(track_id)
+                .await
+                .expect("track history reads back"),
+            blocklist: storage
+                .blocklist()
+                .list()
+                .await
+                .expect("blocklist reads back"),
+        }
     }
 
     #[tokio::test]
@@ -534,70 +587,6 @@ mod test {
                 delete_footprint(&storage, file_id, track).await,
             ),
         );
-    }
-
-    // Its steps end once the delete dropped the library without searching it.
-    fn searching_library() -> (Arc<dyn ArtistLibrary>, UnboundedReceiver<String>) {
-        let (steps_tx, steps) = unbounded_channel();
-        (
-            Arc::new(FakeArtistLibrary::default().report_steps(steps_tx)),
-            steps,
-        )
-    }
-
-    async fn unmonitor(storage: &Storage, album: i64) {
-        storage
-            .albums()
-            .set_monitored(album, false)
-            .await
-            .expect("unmonitor");
-    }
-
-    async fn is_monitored(storage: &Storage, album: i64) -> bool {
-        storage
-            .albums()
-            .by_id(album)
-            .await
-            .expect("by_id")
-            .expect("the album")
-            .monitored
-    }
-
-    // A delete that asks for no other copy needs no library configured.
-    pub(super) async fn delete_album_file(
-        storage: State<Storage>,
-        target: Path<(i64, i64)>,
-        params: AppQuery<DeleteFileParams>,
-    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
-        super::delete_album_file(State(None), storage, State(EventHub::new()), target, params).await
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    struct DeleteFootprint {
-        file: Option<TrackFile>,
-        history: Vec<TrackHistory>,
-        blocklist: Vec<BlocklistEntry>,
-    }
-
-    // Read back whole so "the delete applied nothing" is one comparison.
-    async fn delete_footprint(storage: &Storage, file_id: i64, track_id: i64) -> DeleteFootprint {
-        DeleteFootprint {
-            file: storage
-                .track_files()
-                .by_id(file_id)
-                .await
-                .expect("track file reads back"),
-            history: storage
-                .track_history()
-                .by_track(track_id)
-                .await
-                .expect("track history reads back"),
-            blocklist: storage
-                .blocklist()
-                .list()
-                .await
-                .expect("blocklist reads back"),
-        }
     }
 
     #[tokio::test]
@@ -965,8 +954,11 @@ mod blocklist_grain_test {
     use cider_storage::{GrabTarget, GrabbedBy, NewGrab, NewTrack, Storage};
     use cider_test_support::file_grab_link::FileTable;
 
-    use super::test::{delete_album_file, seeded_album, seeded_file};
+    use super::test::{
+        delete_album_file, library_root, searching_library, seeded_album, seeded_file,
+    };
     use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
+    use crate::ws::EventHub;
 
     const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
         blocklisted: true,
@@ -978,40 +970,17 @@ mod blocklist_grain_test {
     };
     const MISSING_GRAB_ID: i64 = 999;
 
-    async fn landed_album_grab(storage: &Storage, album_id: i64, release_id: &str) {
-        storage
-            .grab_history()
-            .insert(&NewGrab {
-                release_id: release_id.to_owned(),
-                title: format!("{release_id} title"),
-                indexer: Some("mixtapetorrent".to_owned()),
-                download_client: 1,
-                external_id: Some(format!("hash-{release_id}")),
-                target: None,
-                media_target: Some(GrabTarget {
-                    kind: GrabTargetKind::Album,
-                    id: album_id,
-                }),
-                by: GrabbedBy::Cider,
-                status: GrabStatus::Imported,
-                grabbed_at: 1_000,
-            })
-            .await
-            .expect("grab");
-    }
-
     fn blocklisting(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
         DeleteFileParams::echoing(false, true, &listed.to_string_lossy())
     }
 
     #[tokio::test]
     async fn deleting_a_track_file_blocklists_the_albums_release() {
-        // One release carries the whole track list, so the album's own grab is
-        // the release the operator is rejecting.
         let TestStorage { storage, dir } = storage().await;
         let (album, track) = seeded_album(&storage).await;
-        landed_album_grab(&storage, album, "rid-album").await;
+        let landed = album_grab(&storage, album, "rid-album", GrabStatus::Imported, 1_000).await;
         let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        link_file(&storage, file_id, Some(landed)).await;
 
         let outcome = delete_album_file(
             State(storage.clone()),
@@ -1058,8 +1027,9 @@ mod blocklist_grain_test {
     async fn a_failed_blocklist_write_rolls_back_the_row_delete_and_history() {
         let TestStorage { storage, dir } = storage().await;
         let (album, track) = seeded_album(&storage).await;
-        landed_album_grab(&storage, album, "rid-album").await;
+        let landed = album_grab(&storage, album, "rid-album", GrabStatus::Imported, 1_000).await;
         let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        link_file(&storage, file_id, Some(landed)).await;
         let before = (
             storage.track_files().by_id(file_id).await.expect("by_id"),
             storage
@@ -1128,27 +1098,39 @@ mod blocklist_grain_test {
     }
 
     #[tokio::test]
-    async fn an_unlinked_track_file_blocklists_the_albums_newest_landed_release() {
-        // A row written before files recorded their grab keeps today's inference.
+    async fn a_track_file_that_names_no_grab_never_blames_the_release_of_another_track() {
         let TestStorage { storage, dir } = storage().await;
-        let (album, track) = seeded_album(&storage).await;
-        album_grab(&storage, album, "rid-first", GrabStatus::Imported, 1_000).await;
-        album_grab(&storage, album, "rid-second", GrabStatus::Imported, 2_000).await;
-        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
-        link_file(&storage, file_id, None).await;
+        library_root(&storage, &dir).await;
+        let (album, scanned_track) = seeded_album(&storage).await;
+        let landed_track = seeded_second_track(&storage, album).await;
+        let landed = album_grab(&storage, album, "rid-landed", GrabStatus::Imported, 1_000).await;
+        let (landed_file, _path) = seeded_file(&storage, &dir, "02.flac", landed_track).await;
+        link_file(&storage, landed_file, Some(landed)).await;
+        let (first, first_path) = seeded_file(&storage, &dir, "01.flac", scanned_track).await;
+        let (second, second_path) = seeded_file(&storage, &dir, "01b.flac", scanned_track).await;
+        let (library, _steps) = searching_library();
 
-        let outcome = delete_album_file(
+        let plain = delete_album_file(
             State(storage.clone()),
-            Path((album, file_id)),
-            blocklisting(&path),
+            Path((album, first)),
+            blocklisting(&first_path),
+        )
+        .await
+        .expect("delete");
+        let another = super::delete_album_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((album, second)),
+            DeleteFileParams::getting_another(&second_path.to_string_lossy(), 5),
         )
         .await
         .expect("delete");
 
         assert_eq!(
-            (BLOCKLISTED, vec!["rid-second".to_owned()]),
-            (outcome.0, blocklisted_releases(&storage).await),
-            "an unlinked file still blocklists the album's newest landed release",
+            (UNRESOLVED, UNRESOLVED, Vec::<String>::new()),
+            (plain.0, another.0, blocklisted_releases(&storage).await),
+            "the release that landed the other track is not blamed, and the caller is told",
         );
     }
 

@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, MediaType, MovieHistoryKind};
+use cider_core::{MediaType, MovieHistoryKind};
 use cider_storage::{NewMovieHistory, Storage};
 
 use crate::config_routes::time;
@@ -91,18 +91,7 @@ pub async fn delete_movie_file(
         .await?
         .filter(|file| file.movie_id == id && params.echo(&file.path, file.size_bytes))
         .ok_or(CiderError::NotFound)?;
-    // A row that records its landing grab resolves through that grab alone.
-    // An unlinked row (recorded before files kept the link, or landed
-    // by no grab) keeps the movie-grained inference: the movie's newest
-    // imported grab, which is the deleted file's own only while the movie
-    // holds files from one landed release.
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, || async {
-        storage
-            .grab_history()
-            .latest_imported_for_target(GrabTargetKind::Movie, id)
-            .await
-    })
-    .await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Movies,
@@ -348,26 +337,36 @@ mod test {
     }
 
     #[tokio::test]
-    async fn opting_in_on_an_unlinked_file_blocklists_the_movies_newest_landed_release() {
-        // A row written before files recorded their grab keeps today's inference.
+    async fn a_file_that_names_no_grab_blocklists_nothing_whatever_else_its_movie_landed() {
         let TestStorage { storage, dir } = storage().await;
-        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
-        movie_grab(&storage, movie_id, "rid-first", GrabStatus::Imported, 2).await;
-        movie_grab(&storage, movie_id, "rid-second", GrabStatus::Imported, 3).await;
-        link_file(&storage, file_id, None).await;
-
-        let outcome = delete_movie_file(
+        let (movie_id, scanned) = seeded_movie_with_file(&storage, &dir).await;
+        let second = seeded_second_file(&storage, &dir, movie_id).await;
+        let landed = movie_grab(&storage, movie_id, "rid-landed", GrabStatus::Imported, 2).await;
+        link_file(&storage, second, Some(landed)).await;
+        let plain = delete_movie_file(
             State(storage.clone()),
-            Path((movie_id, file_id)),
-            listed(&storage, file_id, true).await,
+            Path((movie_id, scanned)),
+            listed(&storage, scanned, true).await,
+        )
+        .await
+        .expect("delete");
+        let rescanned = movie_file_at(&storage, movie_id, &dir.path().join("rescanned.mkv")).await;
+        let (library, _steps) = searching_library();
+
+        let another = super::delete_movie_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((movie_id, rescanned)),
+            DeleteFileParams::getting_another(&file_path(&storage, rescanned).await, 5),
         )
         .await
         .expect("delete");
 
         assert_eq!(
-            (BLOCKLISTED, vec!["rid-second".to_owned()]),
-            (outcome.0, blocklisted_releases(&storage).await),
-            "an unlinked file still blocklists the movie's newest landed release",
+            (UNRESOLVED, UNRESOLVED, Vec::<String>::new()),
+            (plain.0, another.0, blocklisted_releases(&storage).await),
+            "the release that landed the other file is not blamed, and the caller is told",
         );
     }
 
@@ -764,174 +763,6 @@ mod test {
         );
     }
 
-    async fn file_path(storage: &Storage, file_id: i64) -> String {
-        storage
-            .movie_files()
-            .by_id(file_id)
-            .await
-            .expect("file reads back")
-            .expect("the seeded file row exists")
-            .path
-    }
-
-    // Seed one movie with one imported file; return `(movie_id, file_id)`.
-    async fn seeded_movie_with_file(storage: &Storage, dir: &TempDir) -> (i64, i64) {
-        let root_folder_id = storage
-            .root_folders()
-            .create(&NewRootFolder {
-                path: dir.path().to_string_lossy().into_owned(),
-                media_type: MediaType::Movies,
-                created_at: at(1),
-            })
-            .await
-            .expect("root folder")
-            .id;
-        let quality_profile_id = storage
-            .quality_profiles()
-            .list()
-            .await
-            .expect("profiles")
-            .into_iter()
-            .find(|profile| profile.profile.media_type == MediaType::Movies)
-            .expect("seeded movie quality profile")
-            .id;
-        let movie = storage
-            .movies()
-            .create(&NewMovie {
-                tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),
-                imdb_id: None,
-                title: "The Odyssey".to_owned(),
-                original_title: None,
-                original_language: None,
-                year: Some(2026),
-                runtime_minutes: Some(173),
-                overview: None,
-                genres: Vec::new(),
-                poster_url: None,
-                backdrop_url: None,
-                monitored: true,
-                root_folder_id,
-                quality_profile_id,
-                in_cinemas_at: None,
-                digital_release_at: None,
-                physical_release_at: None,
-                added_at: at(1),
-            })
-            .await
-            .expect("movie");
-        let path = dir.path().join("the-odyssey.mkv");
-        std::fs::write(&path, b"video").expect("write fixture file");
-        let file = storage
-            .movie_files()
-            .insert(&cider_storage::test_util::movie_file(
-                movie.id,
-                path.to_string_lossy().into_owned(),
-                5,
-                QualityTier::WebDl1080p,
-                at(2),
-            ))
-            .await
-            .expect("movie file");
-        (movie.id, file.id)
-    }
-
-    async fn seeded_imported_grab(storage: &Storage, movie_id: i64) {
-        storage
-            .grab_history()
-            .insert(&NewGrab {
-                release_id: RELEASE_ID.to_owned(),
-                title: RELEASE_TITLE.to_owned(),
-                indexer: None,
-                download_client: 1,
-                external_id: Some("hash".to_owned()),
-                target: None,
-                media_target: Some(GrabTarget {
-                    kind: GrabTargetKind::Movie,
-                    id: movie_id,
-                }),
-                by: GrabbedBy::Cider,
-                status: GrabStatus::Imported,
-                grabbed_at: 2,
-            })
-            .await
-            .expect("grab");
-    }
-
-    async fn seeded_second_file(storage: &Storage, dir: &TempDir, movie_id: i64) -> i64 {
-        let path = dir.path().join("the-odyssey-bluray.mkv");
-        std::fs::write(&path, b"video").expect("write fixture file");
-        storage
-            .movie_files()
-            .insert(&cider_storage::test_util::movie_file(
-                movie_id,
-                path.to_string_lossy().into_owned(),
-                5,
-                QualityTier::BluRay1080p,
-                at(3),
-            ))
-            .await
-            .expect("second movie file")
-            .id
-    }
-
-    async fn movie_grab(
-        storage: &Storage,
-        movie_id: i64,
-        release_id: &str,
-        status: GrabStatus,
-        grabbed_at: i64,
-    ) -> i64 {
-        storage
-            .grab_history()
-            .insert(&NewGrab {
-                release_id: release_id.to_owned(),
-                title: format!("{release_id} title"),
-                indexer: None,
-                download_client: 1,
-                external_id: Some(format!("hash-{release_id}")),
-                target: None,
-                media_target: Some(GrabTarget {
-                    kind: GrabTargetKind::Movie,
-                    id: movie_id,
-                }),
-                by: GrabbedBy::Cider,
-                status,
-                grabbed_at,
-            })
-            .await
-            .expect("grab")
-            .id
-    }
-
-    async fn link_file(storage: &Storage, file_id: i64, grab_id: Option<i64>) {
-        cider_test_support::file_grab_link::link_file_to_grab(
-            storage,
-            FileTable::Movie,
-            file_id,
-            grab_id,
-        )
-        .await;
-    }
-
-    async fn blocklisted_releases(storage: &Storage) -> Vec<String> {
-        storage
-            .blocklist()
-            .list()
-            .await
-            .expect("blocklist")
-            .into_iter()
-            .map(|entry| entry.release_id)
-            .collect()
-    }
-
-    async fn listed(
-        storage: &Storage,
-        file_id: i64,
-        blocklist_release: bool,
-    ) -> AppQuery<DeleteFileParams> {
-        DeleteFileParams::echoing(false, blocklist_release, &file_path(storage, file_id).await)
-    }
-
     #[tokio::test]
     async fn getting_another_copy_deletes_blocklists_monitors_and_then_searches() {
         let TestStorage { storage, dir } = storage().await;
@@ -1169,6 +1000,183 @@ mod test {
                 steps.recv().await,
             ),
         );
+    }
+
+    async fn file_path(storage: &Storage, file_id: i64) -> String {
+        storage
+            .movie_files()
+            .by_id(file_id)
+            .await
+            .expect("file reads back")
+            .expect("the seeded file row exists")
+            .path
+    }
+
+    // Seed one movie with one imported file; return `(movie_id, file_id)`.
+    async fn seeded_movie_with_file(storage: &Storage, dir: &TempDir) -> (i64, i64) {
+        let root_folder_id = storage
+            .root_folders()
+            .create(&NewRootFolder {
+                path: dir.path().to_string_lossy().into_owned(),
+                media_type: MediaType::Movies,
+                created_at: at(1),
+            })
+            .await
+            .expect("root folder")
+            .id;
+        let quality_profile_id = storage
+            .quality_profiles()
+            .list()
+            .await
+            .expect("profiles")
+            .into_iter()
+            .find(|profile| profile.profile.media_type == MediaType::Movies)
+            .expect("seeded movie quality profile")
+            .id;
+        let movie = storage
+            .movies()
+            .create(&NewMovie {
+                tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),
+                imdb_id: None,
+                title: "The Odyssey".to_owned(),
+                original_title: None,
+                original_language: None,
+                year: Some(2026),
+                runtime_minutes: Some(173),
+                overview: None,
+                genres: Vec::new(),
+                poster_url: None,
+                backdrop_url: None,
+                monitored: true,
+                root_folder_id,
+                quality_profile_id,
+                in_cinemas_at: None,
+                digital_release_at: None,
+                physical_release_at: None,
+                added_at: at(1),
+            })
+            .await
+            .expect("movie");
+        let path = dir.path().join("the-odyssey.mkv");
+        std::fs::write(&path, b"video").expect("write fixture file");
+        let file = storage
+            .movie_files()
+            .insert(&cider_storage::test_util::movie_file(
+                movie.id,
+                path.to_string_lossy().into_owned(),
+                5,
+                QualityTier::WebDl1080p,
+                at(2),
+            ))
+            .await
+            .expect("movie file");
+        (movie.id, file.id)
+    }
+
+    // The grab that landed every file the movie holds so far.
+    async fn seeded_imported_grab(storage: &Storage, movie_id: i64) {
+        let grab = storage
+            .grab_history()
+            .insert(&NewGrab {
+                release_id: RELEASE_ID.to_owned(),
+                title: RELEASE_TITLE.to_owned(),
+                indexer: None,
+                download_client: 1,
+                external_id: Some("hash".to_owned()),
+                target: None,
+                media_target: Some(GrabTarget {
+                    kind: GrabTargetKind::Movie,
+                    id: movie_id,
+                }),
+                by: GrabbedBy::Cider,
+                status: GrabStatus::Imported,
+                grabbed_at: 2,
+            })
+            .await
+            .expect("grab");
+        for file in storage
+            .movie_files()
+            .by_movie(movie_id)
+            .await
+            .expect("files")
+        {
+            link_file(storage, file.id, Some(grab.id)).await;
+        }
+    }
+
+    async fn seeded_second_file(storage: &Storage, dir: &TempDir, movie_id: i64) -> i64 {
+        let path = dir.path().join("the-odyssey-bluray.mkv");
+        std::fs::write(&path, b"video").expect("write fixture file");
+        storage
+            .movie_files()
+            .insert(&cider_storage::test_util::movie_file(
+                movie_id,
+                path.to_string_lossy().into_owned(),
+                5,
+                QualityTier::BluRay1080p,
+                at(3),
+            ))
+            .await
+            .expect("second movie file")
+            .id
+    }
+
+    async fn movie_grab(
+        storage: &Storage,
+        movie_id: i64,
+        release_id: &str,
+        status: GrabStatus,
+        grabbed_at: i64,
+    ) -> i64 {
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                release_id: release_id.to_owned(),
+                title: format!("{release_id} title"),
+                indexer: None,
+                download_client: 1,
+                external_id: Some(format!("hash-{release_id}")),
+                target: None,
+                media_target: Some(GrabTarget {
+                    kind: GrabTargetKind::Movie,
+                    id: movie_id,
+                }),
+                by: GrabbedBy::Cider,
+                status,
+                grabbed_at,
+            })
+            .await
+            .expect("grab")
+            .id
+    }
+
+    async fn link_file(storage: &Storage, file_id: i64, grab_id: Option<i64>) {
+        cider_test_support::file_grab_link::link_file_to_grab(
+            storage,
+            FileTable::Movie,
+            file_id,
+            grab_id,
+        )
+        .await;
+    }
+
+    async fn blocklisted_releases(storage: &Storage) -> Vec<String> {
+        storage
+            .blocklist()
+            .list()
+            .await
+            .expect("blocklist")
+            .into_iter()
+            .map(|entry| entry.release_id)
+            .collect()
+    }
+
+    async fn listed(
+        storage: &Storage,
+        file_id: i64,
+        blocklist_release: bool,
+    ) -> AppQuery<DeleteFileParams> {
+        DeleteFileParams::echoing(false, blocklist_release, &file_path(storage, file_id).await)
     }
 
     // Its steps end once the delete dropped the library without searching it.

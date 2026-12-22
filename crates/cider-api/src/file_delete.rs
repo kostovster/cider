@@ -182,19 +182,16 @@ impl DeleteFileParams {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseOrigin {
     /// The grab the file row records as its landing grab, no longer open.
-    Linked(GrabRecord),
-    /// The file row records no grab, and the caller's per-media inference
-    /// found this one.
-    Inferred(GrabRecord),
+    Linked(Box<GrabRecord>),
     /// No release to blocklist.
     Unresolved(Unresolved),
 }
 
 impl ReleaseOrigin {
     #[must_use]
-    const fn grab(&self) -> Option<&GrabRecord> {
+    fn grab(&self) -> Option<&GrabRecord> {
         match self {
-            Self::Linked(grab) | Self::Inferred(grab) => Some(grab),
+            Self::Linked(grab) => Some(grab),
             Self::Unresolved(_) => None,
         }
     }
@@ -203,8 +200,7 @@ impl ReleaseOrigin {
 /// Why a delete that asked to blocklist found no release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unresolved {
-    /// The file records grab `grab_id`, but no grab row carries that id. The
-    /// link names the file's own release, so no other grab is inferred.
+    /// The file records grab `grab_id`, but no grab row carries that id.
     LinkedGrabMissing {
         /// The grab id the file row records.
         grab_id: i64,
@@ -216,50 +212,33 @@ pub enum Unresolved {
         /// The grab id the file row records.
         grab_id: i64,
     },
-    /// The file records no grab and the inference found none.
-    NoneInferred,
+    /// The file records no grab.
+    NoGrabRecorded,
 }
 
-/// The release a deleted file came from, `None` unless `purpose` blocklists
-/// it.
-///
-/// A file linked to grab `grab_id` resolves through that grab alone:
-/// [`ReleaseOrigin::Linked`] once it has left the open state, else
-/// [`ReleaseOrigin::Unresolved`]; an unlinked one through `infer`, run only then.
+/// The release of a deleted file whose row records `grab_id`, `None` unless
+/// `purpose` blocklists it: [`ReleaseOrigin::Linked`] once that grab has left
+/// the open state, else [`ReleaseOrigin::Unresolved`].
 ///
 /// # Errors
-/// The [`StorageError`] of the grab read, or the one `infer` returns.
-pub async fn resolve_origin<Infer, Inference>(
+/// The [`StorageError`] of the grab read.
+pub async fn resolve_origin(
     storage: &Storage,
     purpose: DeletePurpose,
     grab_id: Option<i64>,
-    infer: Infer,
-) -> Result<Option<ReleaseOrigin>, StorageError>
-where
-    Infer: FnOnce() -> Inference,
-    Inference: Future<Output = Result<Option<GrabRecord>, StorageError>>,
-{
+) -> Result<Option<ReleaseOrigin>, StorageError> {
     if !purpose.blocklists() {
         return Ok(None);
     }
-    match grab_id {
-        Some(grab_id) => storage
-            .grab_history()
-            .by_id(grab_id)
-            .await
-            .map(|grab| match grab {
-                Some(grab) if grab.is_terminal() => ReleaseOrigin::Linked(grab),
-                Some(_open) => ReleaseOrigin::Unresolved(Unresolved::LinkedGrabOpen { grab_id }),
-                None => ReleaseOrigin::Unresolved(Unresolved::LinkedGrabMissing { grab_id }),
-            }),
-        None => infer().await.map(|grab| {
-            grab.map_or(
-                ReleaseOrigin::Unresolved(Unresolved::NoneInferred),
-                ReleaseOrigin::Inferred,
-            )
-        }),
-    }
-    .map(Some)
+    let Some(grab_id) = grab_id else {
+        return Ok(Some(ReleaseOrigin::Unresolved(Unresolved::NoGrabRecorded)));
+    };
+    let origin = match storage.grab_history().by_id(grab_id).await? {
+        Some(grab) if grab.is_terminal() => ReleaseOrigin::Linked(Box::new(grab)),
+        Some(_open) => ReleaseOrigin::Unresolved(Unresolved::LinkedGrabOpen { grab_id }),
+        None => ReleaseOrigin::Unresolved(Unresolved::LinkedGrabMissing { grab_id }),
+    };
+    Ok(Some(origin))
 }
 
 /// Commit a resolved file delete: the file's removal from disk when `purpose`
@@ -301,8 +280,7 @@ where
 /// Start the search for another copy of the title `id` a deleted file was of,
 /// on a task of its own, and publish `change` once it ended.
 ///
-/// Call it only once the delete has committed, so the search finds the title
-/// wanted and its release blocklisted.
+/// Call it only once the delete has committed.
 pub(crate) fn search_again<F>(
     media: MediaType,
     id: i64,
@@ -353,12 +331,15 @@ pub fn trace(
         "operator deleted an imported file"
     );
     match origin {
-        Some(ReleaseOrigin::Linked(grab)) => {
-            trace_blocklisted(media, file_id, path, "linked", grab);
-        }
-        Some(ReleaseOrigin::Inferred(grab)) => {
-            trace_blocklisted(media, file_id, path, "inferred", grab);
-        }
+        Some(ReleaseOrigin::Linked(grab)) => tracing::info!(
+            media,
+            file_id,
+            path,
+            resolution = "linked",
+            grab_id = grab.id,
+            release_id = %grab.release_id,
+            "blocklisted the deleted file's release at the operator's request"
+        ),
         Some(ReleaseOrigin::Unresolved(reason)) => tracing::info!(
             media,
             file_id,
@@ -369,18 +350,6 @@ pub fn trace(
         ),
         None => {}
     }
-}
-
-fn trace_blocklisted(media: &str, file_id: i64, path: &str, resolution: &str, grab: &GrabRecord) {
-    tracing::info!(
-        media,
-        file_id,
-        path,
-        resolution,
-        grab_id = grab.id,
-        release_id = %grab.release_id,
-        "blocklisted the deleted file's release at the operator's request"
-    );
 }
 
 fn blocklist_origin(
@@ -447,11 +416,8 @@ pub fn require_committed(
 /// What a file delete did, so an explicit operator opt-in cannot silently do
 /// nothing.
 ///
-/// The opt-in can fail to find anything to act on — a manually imported file, or
-/// a grab predating the typed link, has no originating release. That outcome is
-/// reported rather than swallowed behind a 204: the operator ticked a box, and
-/// "the release is now blocked" and "there was no release to block" are
-/// different answers.
+/// The opt-in can fail to find anything to act on: a file no followed download
+/// brought records no grab, so its release is unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 pub struct DeleteFileOutcome {
     /// Whether the originating release was blocklisted. Always `false` when the

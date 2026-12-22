@@ -40,22 +40,22 @@ async fn a_linked_file_logs_that_its_own_grab_resolved_the_release() {
 }
 
 #[tokio::test]
-async fn an_unlinked_file_logs_that_the_inference_resolved_the_release() {
+async fn a_file_that_names_no_grab_logs_that_its_release_is_unknown() {
     let capture = LogCapture::ciderd();
     let TestStorage { storage, dir: _dir } = storage().await;
     let movie_id = movie(&storage).await;
-    grab(&storage, movie_id, "rid-inferred", GrabStatus::Imported).await;
-    let file_id = file(&storage, movie_id, "/data/MARK_inferred.mkv", None).await;
+    grab(&storage, movie_id, "rid-another", GrabStatus::Imported).await;
+    let file_id = file(&storage, movie_id, "/data/MARK_unlinked.mkv", None).await;
 
     delete(&storage, movie_id, file_id).await;
 
     assert!(
         capture.has_line_with(&[
-            "MARK_inferred.mkv",
-            "resolution=\"inferred\"",
-            "release_id=rid-inferred",
+            "MARK_unlinked.mkv",
+            "resolution=\"unresolved\"",
+            "reason=NoGrabRecorded",
         ]),
-        "an unlinked file's delete logs the release the inference found; log:\n{}",
+        "a delete that blocklists nothing logs why; log:\n{}",
         capture.text(),
     );
 }

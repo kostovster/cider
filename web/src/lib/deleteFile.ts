@@ -4,9 +4,8 @@ import { formatCountOf } from "@/lib/format";
 /**
  * The toast a completed file delete shows.
  *
- * The blocklist opt-in can find no originating release — a manually imported
- * file, or a grab predating the typed target link — and an explicit operator
- * choice that did nothing must not read as if it worked.
+ * The release of a file that records no download is unknown, and an explicit
+ * operator choice that did nothing must not read as if it worked.
  */
 export function deleteFileMessage(
   outcome: DeleteFileOutcome,

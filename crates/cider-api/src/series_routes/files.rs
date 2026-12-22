@@ -139,23 +139,7 @@ pub async fn delete_episode_file(
     if !backed.contains(&episode_id) {
         return Err(CiderError::NotFound);
     }
-    // A row that records its landing grab resolves through that grab alone.
-    // An unlinked row (recorded before files kept the link, or landed
-    // by no grab) keeps the episode-grained inference: a TV grab targets the
-    // SERIES, and an ongoing series lands many releases, so the series' newest
-    // imported grab is almost never the one that produced this file; the
-    // episode's own newest landed `Grabbed` row narrows it.
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, || async {
-        match storage
-            .episode_history()
-            .latest_imported_grab_for_episode(episode_id)
-            .await?
-        {
-            Some(grab_id) => storage.grab_history().by_id(grab_id).await,
-            None => Ok(None),
-        }
-    })
-    .await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Tv,
@@ -349,7 +333,7 @@ mod test {
 
     // The seeded files live in `dir`; a delete removes a file from disk only
     // from a root folder.
-    async fn library_root(storage: &Storage, dir: &TempDir) {
+    pub(super) async fn library_root(storage: &Storage, dir: &TempDir) {
         storage
             .root_folders()
             .create(&NewRootFolder {
@@ -363,6 +347,83 @@ mod test {
 
     fn keep_on_disk(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
         DeleteFileParams::echoing(false, false, &listed.to_string_lossy())
+    }
+
+    // Its steps end once the delete dropped the library without searching it.
+    pub(super) fn searching_library() -> (Arc<dyn SeriesLibrary>, UnboundedReceiver<String>) {
+        let (steps_tx, steps) = unbounded_channel();
+        (
+            Arc::new(FakeSeriesLibrary::default().report_steps(steps_tx)),
+            steps,
+        )
+    }
+
+    async fn unmonitor_season_of(storage: &Storage, episode_id: i64) -> i64 {
+        let season = storage
+            .episodes()
+            .by_id(episode_id)
+            .await
+            .expect("by_id")
+            .expect("the episode")
+            .season_id;
+        storage
+            .seasons()
+            .set_monitored_with_episodes(season, false)
+            .await
+            .expect("unmonitor");
+        season
+    }
+
+    async fn is_monitored(storage: &Storage, episode_id: i64) -> bool {
+        storage
+            .episodes()
+            .by_id(episode_id)
+            .await
+            .expect("by_id")
+            .expect("the episode")
+            .monitored
+    }
+
+    // A delete that asks for no other copy needs no library configured.
+    pub(super) async fn delete_episode_file(
+        storage: State<Storage>,
+        target: Path<(i64, i64, i64)>,
+        params: AppQuery<DeleteFileParams>,
+    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
+        super::delete_episode_file(State(None), storage, State(EventHub::new()), target, params)
+            .await
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct DeleteFootprint {
+        file: Option<EpisodeFile>,
+        history: Vec<EpisodeHistory>,
+        blocklist: Vec<BlocklistEntry>,
+    }
+
+    // Read back whole so "the delete applied nothing" is one comparison.
+    pub(super) async fn delete_footprint(
+        storage: &Storage,
+        file_id: i64,
+        episode_id: i64,
+    ) -> DeleteFootprint {
+        DeleteFootprint {
+            file: storage
+                .episode_files()
+                .by_id(file_id)
+                .await
+                .expect("episode file reads back"),
+            history: storage
+                .episode_history()
+                .by_episode(episode_id)
+                .await
+                .expect("episode history reads back"),
+            blocklist: storage
+                .blocklist()
+                .list()
+                .await
+                .expect("blocklist reads back"),
+        }
     }
 
     #[tokio::test]
@@ -496,83 +557,6 @@ mod test {
                 delete_footprint(&storage, file_id, e1).await,
             ),
         );
-    }
-
-    // Its steps end once the delete dropped the library without searching it.
-    fn searching_library() -> (Arc<dyn SeriesLibrary>, UnboundedReceiver<String>) {
-        let (steps_tx, steps) = unbounded_channel();
-        (
-            Arc::new(FakeSeriesLibrary::default().report_steps(steps_tx)),
-            steps,
-        )
-    }
-
-    async fn unmonitor_season_of(storage: &Storage, episode_id: i64) -> i64 {
-        let season = storage
-            .episodes()
-            .by_id(episode_id)
-            .await
-            .expect("by_id")
-            .expect("the episode")
-            .season_id;
-        storage
-            .seasons()
-            .set_monitored_with_episodes(season, false)
-            .await
-            .expect("unmonitor");
-        season
-    }
-
-    async fn is_monitored(storage: &Storage, episode_id: i64) -> bool {
-        storage
-            .episodes()
-            .by_id(episode_id)
-            .await
-            .expect("by_id")
-            .expect("the episode")
-            .monitored
-    }
-
-    // A delete that asks for no other copy needs no library configured.
-    pub(super) async fn delete_episode_file(
-        storage: State<Storage>,
-        target: Path<(i64, i64, i64)>,
-        params: AppQuery<DeleteFileParams>,
-    ) -> Result<Json<DeleteFileOutcome>, CiderError> {
-        super::delete_episode_file(State(None), storage, State(EventHub::new()), target, params)
-            .await
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    pub(super) struct DeleteFootprint {
-        file: Option<EpisodeFile>,
-        history: Vec<EpisodeHistory>,
-        blocklist: Vec<BlocklistEntry>,
-    }
-
-    // Read back whole so "the delete applied nothing" is one comparison.
-    pub(super) async fn delete_footprint(
-        storage: &Storage,
-        file_id: i64,
-        episode_id: i64,
-    ) -> DeleteFootprint {
-        DeleteFootprint {
-            file: storage
-                .episode_files()
-                .by_id(file_id)
-                .await
-                .expect("episode file reads back"),
-            history: storage
-                .episode_history()
-                .by_episode(episode_id)
-                .await
-                .expect("episode history reads back"),
-            blocklist: storage
-                .blocklist()
-                .list()
-                .await
-                .expect("blocklist reads back"),
-        }
     }
 
     #[tokio::test]
@@ -999,8 +983,12 @@ mod blocklist_grain_test {
     use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab, Storage};
     use cider_test_support::file_grab_link::FileTable;
 
-    use super::test::{delete_episode_file, delete_footprint, seeded_file, seeded_series};
+    use super::test::{
+        delete_episode_file, delete_footprint, library_root, searching_library, seeded_file,
+        seeded_series,
+    };
     use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
+    use crate::ws::EventHub;
 
     const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
         blocklisted: true,
@@ -1015,17 +1003,12 @@ mod blocklist_grain_test {
 
     #[tokio::test]
     async fn deleting_an_episode_file_blocklists_that_episodes_release() {
-        // Resolving through the SERIES target returned the
-        // series' newest imported grab, so deleting a bad early episode
-        // blocklisted whatever landed most recently and left the bad release
-        // fully acquirable.
         let TestStorage { storage, dir } = storage().await;
         let (series, episode_1, episode_2) = seeded_series(&storage).await;
-        landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
-        // A later, unrelated release for the same series — the one the old
-        // series-grained lookup would have picked.
+        let landed = landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
         landed_grab(&storage, series, episode_2, "rid-episode-2", 2_000).await;
         let (file_id, path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
+        link_file(&storage, file_id, Some(landed)).await;
 
         let outcome = delete_episode_file(
             State(storage.clone()),
@@ -1078,8 +1061,9 @@ mod blocklist_grain_test {
     async fn a_failed_blocklist_write_rolls_back_the_row_delete_and_history() {
         let TestStorage { storage, dir } = storage().await;
         let (series, episode_1, _episode_2) = seeded_series(&storage).await;
-        landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
+        let landed = landed_grab(&storage, series, episode_1, "rid-episode-1", 1_000).await;
         let (file_id, path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
+        link_file(&storage, file_id, Some(landed)).await;
         let before = delete_footprint(&storage, file_id, episode_1).await;
         cider_test_support::fail_inserts(&storage, "download_blocklist").await;
 
@@ -1132,28 +1116,36 @@ mod blocklist_grain_test {
     }
 
     #[tokio::test]
-    async fn an_unlinked_episode_file_blocklists_the_episodes_newest_landed_release() {
-        // A row written before files recorded their grab keeps today's per-episode
-        // inference.
+    async fn an_episode_file_that_names_no_grab_blocklists_nothing_the_episode_landed() {
         let TestStorage { storage, dir } = storage().await;
+        library_root(&storage, &dir).await;
         let (series, episode_1, _episode_2) = seeded_series(&storage).await;
-        landed_grab(&storage, series, episode_1, "rid-first", 1_000).await;
-        landed_grab(&storage, series, episode_1, "rid-second", 2_000).await;
-        let (file_id, path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
-        link_file(&storage, file_id, None).await;
+        landed_grab(&storage, series, episode_1, "rid-landed", 1_000).await;
+        let (first, first_path) = seeded_file(&storage, &dir, "e1.mkv", &[episode_1]).await;
+        let (second, second_path) = seeded_file(&storage, &dir, "e1b.mkv", &[episode_1]).await;
+        let (library, _steps) = searching_library();
 
-        let outcome = delete_episode_file(
+        let plain = delete_episode_file(
             State(storage.clone()),
-            Path((series, episode_1, file_id)),
-            blocklisting(&path),
+            Path((series, episode_1, first)),
+            blocklisting(&first_path),
+        )
+        .await
+        .expect("delete");
+        let another = super::delete_episode_file(
+            State(Some(library)),
+            State(storage.clone()),
+            State(EventHub::new()),
+            Path((series, episode_1, second)),
+            DeleteFileParams::getting_another(&second_path.to_string_lossy(), 5),
         )
         .await
         .expect("delete");
 
         assert_eq!(
-            (BLOCKLISTED, vec!["rid-second".to_owned()]),
-            (outcome.0, blocklisted_releases(&storage).await),
-            "an unlinked file still blocklists the episode's newest landed release",
+            (UNRESOLVED, UNRESOLVED, Vec::<String>::new()),
+            (plain.0, another.0, blocklisted_releases(&storage).await),
+            "the release the episode once landed is not blamed, and the caller is told",
         );
     }
 

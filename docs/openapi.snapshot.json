@@ -3114,7 +3114,7 @@
         "type": "object"
       },
       "DeleteFileOutcome": {
-        "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on — a manually imported file, or\na grab predating the typed link, has no originating release. That outcome is\nreported rather than swallowed behind a 204: the operator ticked a box, and\n\"the release is now blocked\" and \"there was no release to block\" are\ndifferent answers.",
+        "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on: a file no followed download\nbrought records no grab, so its release is unknown.",
         "properties": {
           "blocklist_unresolved": {
             "description": "Whether the caller asked to blocklist but no originating release could be\nresolved — the request succeeded, the opt-in did not apply.",
