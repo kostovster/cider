@@ -122,8 +122,8 @@ impl Drop for GrabRegistration<'_> {
     }
 }
 
-/// Taken before an import loop reads a download client's queue, at a moment no
-/// grab was registering.
+/// Taken before a loop reads a download client's queue, at a moment no grab was
+/// registering.
 #[must_use = "a queue snapshot counts only once confirmed"]
 pub struct SettledGrabs<'gate> {
     gate: &'gate GrabGate,
