@@ -24,9 +24,10 @@ export const HEADER_ACTION =
   "h-9 px-3.5 py-0 text-body font-medium has-[>svg]:px-3.5 [&_svg:not([class*='size-'])]:size-4";
 /** An icon-only header action from `lg`: 36 px square. */
 export const HEADER_ICON = "size-9 [&_svg:not([class*='size-'])]:size-4";
-// A header action below `lg`: a 44 px button that takes the row's free width.
+// A header action below `lg`: a 44 px button that takes the row's free width. Its padding is
+// only the least it keeps, so the longest words stand beside three icons on a 375 px screen.
 const PHONE_HEADER_ACTION =
-  "h-11 flex-1 px-4 text-body-m font-medium [&_svg:not([class*='size-'])]:size-5";
+  "h-11 flex-1 px-2 text-body-m font-medium has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-5";
 /** An icon-only header action below `lg`: 44 px square. */
 export const PHONE_HEADER_ICON = "size-11 [&_svg:not([class*='size-'])]:size-5";
 interface DetailHeaderProps {

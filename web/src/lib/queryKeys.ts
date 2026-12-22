@@ -5,6 +5,7 @@ import type {
   MovieListFilters,
   SeriesListFilters,
 } from "@/lib/api";
+import type { TitleKind } from "@/lib/titlePath";
 
 /** A connection Settings › Media servers probes. */
 export type ConnectionTarget = "plex" | "jellyfin" | "tmdb" | "musicbrainz";
@@ -96,6 +97,9 @@ export const queryKeys = {
   rootFolders: () => ["root-folders"] as const,
   qualityProfiles: () => ["quality-profiles"] as const,
   browse: (path: string) => ["fs-browse", path] as const,
+
+  /** Where a title opens in Plex, outside every library's keys. */
+  plexLink: (kind: TitleKind, id: number) => ["plex-link", kind, id] as const,
 
   /** A release picker's search, outside every library's keys. */
   releasePicker: {

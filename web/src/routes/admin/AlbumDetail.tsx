@@ -27,6 +27,7 @@ import { invalidateLibrary } from "@/lib/ws";
 import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
+import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -42,6 +43,7 @@ import {
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { ManualImportDialog } from "@/components/blocks/manual-import-dialog";
+import { PlexHeaderButton } from "@/components/blocks/plex-button";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -327,8 +329,10 @@ function useAlbumActions(detail: AlbumDetailView) {
   const mutations = useAlbumMutations(detail);
   const { handleDelete, dialog } = useDeleteAlbum(detail);
   const manualImport = useManualImport(detail.album.id);
+  const plexListing = usePlexLink("album", detail.album.id, detail.album.have_track_count > 0);
   return {
     ...mutations,
+    plexListing,
     handleDelete,
     manualImport,
     dialogs: (
@@ -384,13 +388,14 @@ function AlbumActionRow({
   monitored,
   onFindReleases,
 }: ActionRowProps & { phone: boolean }) {
-  const { monitor, refresh, manualImport, handleDelete } = actions;
+  const { plexListing, monitor, refresh, manualImport, handleDelete } = actions;
   // Get album monitors the album itself, so nothing else offers to beside it.
   const offersMonitor = main?.kind !== "get";
   const handleMonitor = () => monitor.mutate();
   return (
     <>
       {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
+      <PlexHeaderButton phone={phone} kind="album" listing={plexListing} />
       <FindReleasesButton phone={phone} leads={main === null} onFind={onFindReleases} />
       <HeaderButton
         phone={phone}

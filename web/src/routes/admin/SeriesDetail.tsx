@@ -43,6 +43,7 @@ import { EPISODE_PARAM } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { useLayout, type Layout } from "@/hooks/useLayout";
+import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -56,6 +57,7 @@ import {
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { HISTORY_SHOWN, HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
+import { PlexHeaderButton } from "@/components/blocks/plex-button";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { SeriesAliasesDialog } from "@/components/blocks/series-aliases-dialog";
@@ -490,6 +492,7 @@ function refreshMessage(result: SeriesRefreshView): string {
 function useSeriesActions(series: SeriesView) {
   const queryClient = useQueryClient();
   const search = useSearchMissing({ kind: "series", id: series.id, title: series.title });
+  const plexListing = usePlexLink("series", series.id, series.downloaded_episodes > 0);
   const refresh = useMutation({
     mutationFn: () => api.refreshSeries(series.id),
     onSuccess: (result) => {
@@ -515,7 +518,14 @@ function useSeriesActions(series: SeriesView) {
       leave: { to: "/admin/series", titleKey: queryKeys.series(series.id), media: "tv" },
     });
   };
-  return { search, refresh, handleDelete, openNames: () => setNaming(true), dialog };
+  return {
+    search,
+    plexListing,
+    refresh,
+    handleDelete,
+    openNames: () => setNaming(true),
+    dialog,
+  };
 }
 
 type SeriesActions = ReturnType<typeof useSeriesActions>;
@@ -576,7 +586,7 @@ function SeriesActionRow({
   phone: boolean;
   onFind: (target: ReleaseTarget) => void;
 }): ReactNode {
-  const { search } = actions;
+  const { search, plexListing } = actions;
   const missing = series.missing_episodes > 0;
   const handleFind = () => onFind({ kind: "series", id: series.id });
   return (
@@ -590,6 +600,7 @@ function SeriesActionRow({
           onAct={() => search.mutate()}
         />
       ) : null}
+      <PlexHeaderButton phone={phone} kind="series" listing={plexListing} />
       <FindReleasesButton phone={phone} leads={!missing} onFind={handleFind} />
       <SeriesMenu
         className={phone ? PHONE_HEADER_ICON : HEADER_ICON}

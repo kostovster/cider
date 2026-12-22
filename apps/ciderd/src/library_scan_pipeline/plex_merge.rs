@@ -1,7 +1,8 @@
-use cider_core::MediaType;
-use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, HeldAlbum, PlexClient};
+use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, PlexClient};
 use cider_storage::{Storage, StorageError};
 use jiff::{SignedDuration, Timestamp};
+
+use crate::plex_links;
 
 const MERGE_SITE: &str = "split_album_merge";
 
@@ -30,25 +31,11 @@ pub async fn merge_moved_albums(
         .albums_last_moved_between(now - MOVE_WINDOW, now - SETTLE_DELAY)
         .await?;
     if !moved.is_empty() {
-        let albums = held_albums(storage, &moved).await?;
+        let albums = plex_links::held_albums(storage, &moved).await?;
         plex.merge_split_albums(&albums, DEFAULT_REFRESH_TIMEOUT, MERGE_SITE)
             .await;
     }
     Ok(())
-}
-
-async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, StorageError> {
-    let roots = storage.root_folders().paths_for(MediaType::Music).await?;
-    let mut titles = storage.albums().titles_for(ids).await?;
-    let mut albums = Vec::with_capacity(ids.len());
-    for id in ids {
-        // An album deleted since the read takes its events with it.
-        if let Some(album) = titles.remove(id) {
-            let files = storage.track_files().own_file_paths(*id).await?;
-            albums.push(HeldAlbum::new(album.title, album.artist, &files, &roots));
-        }
-    }
-    Ok(albums)
 }
 
 #[cfg(test)]
