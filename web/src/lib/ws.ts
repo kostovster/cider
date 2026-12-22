@@ -10,11 +10,13 @@ import type {
   ScanStatusView,
 } from "@/lib/api";
 import { libraryMediaOf } from "@/lib/libraryMedia";
+import { forgetInLookups, REMOVED_KIND } from "@/lib/lookups";
 import { queryKeys } from "@/lib/queryKeys";
 
 const WS_MARKER = "cider.v1";
 const EVENT_QUEUE_UPDATE = "queue.update";
 const EVENT_LIBRARY_UPDATE = "library.update";
+const ACTION_REMOVED = "removed";
 const EVENT_SCAN_PROGRESS = "scan.progress";
 const EVENT_MISSING_SEARCH_PROGRESS = "missing_search.progress";
 const RECONNECT_BASE_MS = 1000;
@@ -117,8 +119,9 @@ const LIBRARY_KEYS: Readonly<Record<LibraryMediaView, readonly QueryKey[]>> = {
 
 /**
  * Re-reads what a change to one of `media`'s titles can move: that library's
- * lists and pages, the search over the library, the calendar, Home and the quality
- * profiles' title counts. Never rejects: a failed re-read lands in that query's error state.
+ * lists and pages, the search over the library, the calendar, Home, Downloads, the
+ * blocklist, the root folders' free space and the settings that count titles. Never
+ * rejects: a failed re-read lands in that query's error state.
  */
 export async function invalidateLibrary(
   queryClient: QueryClient,
@@ -129,7 +132,12 @@ export async function invalidateLibrary(
     queryKeys.librarySearchAll(),
     queryKeys.calendarAll(),
     queryKeys.home(),
+    queryKeys.downloads(),
+    queryKeys.activityAll(),
+    queryKeys.blocklist(),
+    queryKeys.rootFolders(),
     queryKeys.qualityProfiles(),
+    queryKeys.cutoffPreview(),
   ];
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }
@@ -137,9 +145,13 @@ export async function invalidateLibrary(
 function applyLibraryChange(queryClient: QueryClient, change: LibraryChange): void {
   // A library this build predates invalidates nothing.
   const media = libraryMediaOf(change.media_type);
-  if (media !== null) {
-    void invalidateLibrary(queryClient, media);
+  if (media === null) {
+    return;
   }
+  if (change.action === ACTION_REMOVED) {
+    forgetInLookups(queryClient, { kind: REMOVED_KIND[media], id: change.id });
+  }
+  void invalidateLibrary(queryClient, media);
 }
 
 const TERMINAL_SCAN_STATES = new Set(["completed", "cancelled", "failed"]);

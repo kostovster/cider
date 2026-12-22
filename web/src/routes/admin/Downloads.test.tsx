@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse, ws } from "msw";
 
@@ -90,6 +90,40 @@ describe("Downloads", () => {
     expect(await section("History")).toHaveTextContent("Last 30 days: 37 titles got nothing");
     expect(screen.queryByRole("region", { name: /^Needs a hand/ })).toBeNull();
     expect(screen.queryByText(/need a hand/)).toBeNull();
+  });
+
+  it("follows by itself what a frame says changed: History, its count and the stuck downloads", async () => {
+    let ended = false;
+    const [imported, ...earlier] = makeHistoryMockup(NOW);
+    serveDownloads({
+      downloads: () =>
+        HttpResponse.json(
+          ended ? { stuck: [], titles_got_nothing: 38 } : { ...makeDownloadsMockup(NOW) },
+        ),
+      history: () =>
+        HttpResponse.json({ items: ended ? [imported, ...earlier] : earlier, nextCursor: null }),
+      queue: [],
+    });
+    let send: (data: string) => void = () => undefined;
+    server.use(
+      queueSocket.addEventListener("connection", ({ client }) => {
+        send = (data) => client.send(data);
+      }),
+    );
+    renderDownloads();
+    const history = await section("History");
+    expect(await within(history).findAllByRole("listitem")).toHaveLength(earlier.length);
+    expect(await section("Downloading")).toHaveTextContent(/^Downloading3/);
+
+    ended = true;
+    const change = { media_type: "music", action: "changed", id: 7 };
+    act(() => send(JSON.stringify({ type: "library.update", payload: change })));
+
+    await waitFor(() =>
+      expect(within(history).getAllByRole("listitem")).toHaveLength(earlier.length + 1),
+    );
+    expect(history).toHaveTextContent("Last 30 days: 38 titles got nothing");
+    expect(await section("Downloading")).toHaveTextContent(/^Downloading(?!3)/);
   });
 
   it("links back to Home with no search button and keeps Home the selected item", async () => {
