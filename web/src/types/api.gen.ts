@@ -3843,6 +3843,8 @@ export interface components {
             reason: string;
             /** @description Stable content-derived release identifier — the blocklist key. */
             release_id: string;
+            /** @description The artist of the album the target names; `null` for any other target. */
+            target_artist: string | null;
             /**
              * Format: int64
              * @description Library row id of that target, or `None` when there is no target.

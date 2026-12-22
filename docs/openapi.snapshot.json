@@ -1885,6 +1885,13 @@
             "description": "Stable content-derived release identifier — the blocklist key.",
             "type": "string"
           },
+          "target_artist": {
+            "description": "The artist of the album the target names; `null` for any other target.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "target_id": {
             "description": "Library row id of that target, or `None` when there is no target.",
             "format": "int64",
@@ -1918,6 +1925,7 @@
         "required": [
           "id",
           "release_id",
+          "target_artist",
           "reason",
           "blocklisted_at",
           "kind"

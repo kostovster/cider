@@ -102,6 +102,7 @@ pub fn after_delete(rows: GrabRows, doomed: &[GrabTarget]) -> GrabRows {
                     BlocklistEntry {
                         target: None,
                         target_title: None,
+                        target_artist: None,
                         ..entry
                     }
                 } else {
