@@ -106,7 +106,9 @@ pub use activity::{
     ActivityPage, ActivityRecord, ActivityRepo, Arrivals, ArrivedEpisodes, ArrivedMovie,
     ArrivedSeries,
 };
-pub use activity_days::DayOffset;
+pub use activity_days::{
+    DayAbout, DayOffset, DayOutcome, DayShow, DayTitle, TitleDay, TitleDaysPage, TriedReason,
+};
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
     CutoffSweep, SetAsideFile, StoredSearchOutcome,

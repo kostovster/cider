@@ -17,7 +17,7 @@
 
 use std::fmt;
 
-use cider_core::{EpisodeHistoryKind, MovieHistoryKind, TrackHistoryKind};
+use cider_core::{EpisodeHistoryKind, GrabTargetKind, MovieHistoryKind, TrackHistoryKind};
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::error::StorageError;
@@ -104,6 +104,16 @@ impl ActivityMedia {
     }
 }
 
+impl From<ActivityMedia> for GrabTargetKind {
+    fn from(media: ActivityMedia) -> Self {
+        match media {
+            ActivityMedia::Movie => Self::Movie,
+            ActivityMedia::Series => Self::Series,
+            ActivityMedia::Album => Self::Album,
+        }
+    }
+}
+
 // The source ranks the arms write, in tie-break order: 0 grab, 1 movie, 2
 // episode, 3 track, 4 activity event, 5 cleanup run, 6 failed grab.
 const SOURCE_RANKS: std::ops::RangeInclusive<i64> = 0..=6;
@@ -112,9 +122,9 @@ const SOURCE_RANKS: std::ops::RangeInclusive<i64> = 0..=6;
 /// form `<time>.<source>.<id>` is the opaque page cursor clients pass back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActivityCursor {
-    at: i64,
-    source: i64,
-    id: i64,
+    pub(super) at: i64,
+    pub(super) source: i64,
+    pub(super) id: i64,
 }
 
 impl ActivityCursor {
@@ -337,7 +347,7 @@ pub(super) const UNION_SQL: &str = "\
 
 /// The read-only activity timeline.
 pub struct ActivityRepo<'a> {
-    pool: &'a Pool,
+    pub(super) pool: &'a Pool,
 }
 
 impl<'a> ActivityRepo<'a> {
@@ -535,7 +545,7 @@ fn record(row: &sqlx::sqlite::SqliteRow) -> Result<ActivityRecord, StorageError>
 }
 
 // A row the arms' literals make impossible, surfaced as a query error.
-fn malformed(what: &str) -> StorageError {
+pub(super) fn malformed(what: &str) -> StorageError {
     StorageError::Query {
         source: sqlx::Error::Decode(format!("unknown activity {what}").into()),
     }
