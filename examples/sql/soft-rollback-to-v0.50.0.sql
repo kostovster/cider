@@ -10,13 +10,17 @@
 -- 3. Read the newest migration it holds:
 --      sqlite3 data/cider.db "SELECT max(version) FROM _sqlx_migrations"
 --    Each -- NNNN line below heads the steps that undo migration NNNN. When the
---    newest one is below 132, delete every step above its line and keep BEGIN.
---    When it is above 132, this file does not cover it.
+--    newest one is below 133, delete every step above its line and keep BEGIN.
+--    When it is above 133, this file does not cover it.
 -- 4. Run it, all or nothing:
 --      sqlite3 -bail data/cider.db < examples/sql/soft-rollback-to-v0.50.0.sql
 -- 5. Start the v0.50.0 image.
 PRAGMA foreign_keys=OFF;
 BEGIN;
+-- 0133
+ALTER TABLE requests DROP COLUMN turned_on_new_seasons;
+ALTER TABLE series DROP COLUMN monitors_new_seasons;
+DELETE FROM _sqlx_migrations WHERE version = 133;
 -- 0132
 DROP INDEX idx_grab_history_picked_episode;
 ALTER TABLE grab_history DROP COLUMN picked_episode_id;

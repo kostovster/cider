@@ -6,7 +6,10 @@
 use jiff::Timestamp;
 use std::collections::HashMap;
 
-use cider_core::{GrabTargetKind, LanguageCode, Series, SeriesAlias, SeriesStatus, SeriesTitleKey};
+use cider_core::{
+    GrabTargetKind, LanguageCode, SPECIALS_SEASON_NUMBER, Series, SeriesAlias, SeriesStatus,
+    SeriesTitleKey,
+};
 use sqlx::{Executor, FromRow, QueryBuilder, Sqlite};
 
 use super::convert::{
@@ -376,7 +379,7 @@ impl<'a> SeriesRepo<'a> {
     ///
     /// The whole add is atomic: the series row, every season, and every episode
     /// commit together or not at all. No orphan `series` row is left to block a retry on the unique
-    /// `tvdb_id` constraint.
+    /// `tvdb_id` constraint. The seasons it gains later arrive unmonitored.
     ///
     /// The
     /// `season_id` carried on every [`NewEpisode`] is ignored and replaced with
@@ -392,6 +395,31 @@ impl<'a> SeriesRepo<'a> {
         &self,
         series: &NewSeries,
         seasons: &[NewSeasonWithEpisodes],
+    ) -> Result<Series, StorageError> {
+        self.create_tree(series, seasons, false).await
+    }
+
+    /// Insert a series together with its seasons and episodes in one
+    /// transaction, its new seasons monitored: those it gains later and each of
+    /// `seasons` yet to start at its `added_at`, whatever that season's own flag
+    /// says.
+    ///
+    /// # Errors
+    /// [`StorageError::AlreadyExists`], [`StorageError::MalformedData`] or
+    /// [`StorageError::Query`], as [`Self::create_with_children`].
+    pub async fn create_with_new_seasons(
+        &self,
+        series: &NewSeries,
+        seasons: &[NewSeasonWithEpisodes],
+    ) -> Result<Series, StorageError> {
+        self.create_tree(series, seasons, true).await
+    }
+
+    async fn create_tree(
+        &self,
+        series: &NewSeries,
+        seasons: &[NewSeasonWithEpisodes],
+        new_seasons_monitored: bool,
     ) -> Result<Series, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
 
@@ -416,6 +444,10 @@ impl<'a> SeriesRepo<'a> {
                 };
                 episode::insert_with(&mut *tx, &new_episode).await?;
             }
+        }
+        if new_seasons_monitored {
+            set_new_seasons_switch_tx(&mut tx, series_id, true).await?;
+            season::set_yet_to_start_monitored(&mut tx, series_id, true, series.added_at).await?;
         }
 
         tx.commit()
@@ -501,7 +533,8 @@ impl<'a> SeriesRepo<'a> {
     }
 
     /// List every monitored series (one with at least one monitored season or
-    /// episode), least-recently-searched first (NULL `last_search_at` — never
+    /// episode, or one not ended whose new seasons are monitored),
+    /// least-recently-searched first (NULL `last_search_at` — never
     /// searched — sorts first; `id` breaks ties).
     ///
     /// # Errors
@@ -555,14 +588,12 @@ impl<'a> SeriesRepo<'a> {
         row.map(Self::decode_row).transpose()
     }
 
-    /// Set the series' top-level monitored state by fanning out to ALL of its
-    /// children in one transaction: every season's `monitored`, and (mirroring the
-    /// per-season toggle cascade) every episode's `monitored`, are set to
-    /// `monitored`. Returns the refreshed series with its now-derived `monitored`,
-    /// or `None` when no row has `id`.
+    /// Set `monitored` on every season and episode of the series, and on the
+    /// seasons it gains later, in one transaction. Returns the refreshed series
+    /// with its now-derived `monitored`, or `None` when no row has `id`.
     ///
-    /// A series with no seasons stays `false` after a `true`
-    /// request (there is nothing to monitor).
+    /// An ended series with no seasons stays `false` after a `true` request
+    /// (there is nothing to monitor).
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
@@ -573,12 +604,7 @@ impl<'a> SeriesRepo<'a> {
         monitored: bool,
     ) -> Result<Option<Series>, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        if sqlx::query("SELECT 1 FROM series WHERE id = ?1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_none()
-        {
+        if !set_new_seasons_switch_tx(&mut tx, id, monitored).await? {
             return Ok(None);
         }
         sqlx::query("UPDATE seasons SET monitored = ?2 WHERE series_id = ?1")
@@ -593,6 +619,74 @@ impl<'a> SeriesRepo<'a> {
             .await?;
         tx.commit().await?;
         self.by_id(id).await
+    }
+
+    /// Whether the seasons series `id` gains later arrive monitored, or `None`
+    /// if no row has `id`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn monitors_new_seasons(&self, id: i64) -> Result<Option<bool>, StorageError> {
+        sqlx::query_scalar("SELECT monitors_new_seasons FROM series WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(self.pool.read())
+            .await
+            .map_err(StorageError::from)
+    }
+
+    /// Set whether the seasons series `id` gains later arrive monitored, and with
+    /// it `monitored` on each listed season yet to start at `now` and on its
+    /// episodes. A season that has started and the specials keep theirs. A no-op
+    /// when no row has `id`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn set_new_seasons_monitored(
+        &self,
+        id: i64,
+        monitored: bool,
+        now: Timestamp,
+    ) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        set_new_seasons_switch_tx(&mut tx, id, monitored).await?;
+        season::set_yet_to_start_monitored(&mut tx, id, monitored, now).await?;
+        tx.commit().await.map_err(StorageError::from)
+    }
+
+    /// Monitor every regular season of series `id` with its episodes, and the
+    /// seasons it gains later. Returns whether those were not monitored before.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn monitor_whole_series(&self, id: i64) -> Result<bool, StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        let specials = i64::from(SPECIALS_SEASON_NUMBER);
+        let turned_on = sqlx::query!(
+            "UPDATE series SET monitors_new_seasons = 1
+              WHERE id = ?1 AND monitors_new_seasons = 0",
+            id,
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        sqlx::query!(
+            "UPDATE seasons SET monitored = 1 WHERE series_id = ?1 AND number <> ?2",
+            id,
+            specials,
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "UPDATE episodes SET monitored = 1
+              WHERE season_id IN (SELECT id FROM seasons WHERE series_id = ?1 AND number <> ?2)",
+            id,
+            specials,
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(turned_on)
     }
 
     /// Overwrite a series' metadata-derived columns from `patch` and stamp
@@ -732,8 +826,9 @@ impl<'a> SeriesRepo<'a> {
     /// one transaction, inserting absent rows and updating present ones in place.
     /// Returns the counts of the rows it *inserted*.
     ///
-    /// - A newly-inserted season takes `new_season_monitored`;
-    ///   a newly-inserted episode inherits its parent season's monitored flag.
+    /// - A newly-inserted season is monitored when the series monitors its new
+    ///   seasons, the specials never; a newly-inserted episode inherits its parent
+    ///   season's monitored flag. The input's `monitored` flags are ignored.
     /// - An existing episode's `title` / `aired_at` / `absolute_number` are
     ///   updated in place — its surrogate id never changes, so its
     ///   `episode_file_episodes` links survive. Existing `monitored` flags (on
@@ -745,9 +840,13 @@ impl<'a> SeriesRepo<'a> {
         &self,
         series_id: i64,
         children: &[NewSeasonWithEpisodes],
-        new_season_monitored: bool,
     ) -> Result<UpsertChildrenCounts, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
+        let monitors_new_seasons: bool =
+            sqlx::query_scalar("SELECT monitors_new_seasons FROM series WHERE id = ?1")
+                .bind(series_id)
+                .fetch_one(&mut *tx)
+                .await?;
 
         // The stored tree read once, inside the same transaction: seasons keyed by
         // number → (surrogate id, monitored flag), and the present (season_id,
@@ -783,7 +882,7 @@ impl<'a> SeriesRepo<'a> {
 
         for group in children {
             // Resolve the season: an existing season keeps its stored id +
-            // monitored flag; a new one takes `new_season_monitored`.
+            // monitored flag; a new regular one follows the series' switch.
             let (season_id, season_monitored) =
                 if let Some(&resolved) = seasons.get(&group.season.number) {
                     resolved
@@ -792,7 +891,7 @@ impl<'a> SeriesRepo<'a> {
                         &mut tx,
                         series_id,
                         group.season.number,
-                        new_season_monitored,
+                        monitors_new_seasons && group.season.number != SPECIALS_SEASON_NUMBER,
                     )
                     .await?;
                     if resolved.inserted {
@@ -1125,6 +1224,23 @@ async fn replace_aliases_tx(
     Ok(())
 }
 
+// Whether a row has `id`.
+async fn set_new_seasons_switch_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: i64,
+    monitored: bool,
+) -> Result<bool, StorageError> {
+    sqlx::query!(
+        "UPDATE series SET monitors_new_seasons = ?2 WHERE id = ?1",
+        id,
+        monitored,
+    )
+    .execute(&mut **tx)
+    .await
+    .map(|written| written.rows_affected() == 1)
+    .map_err(StorageError::from)
+}
+
 async fn insert_with<'executor, E>(executor: E, series: &NewSeries) -> Result<Series, StorageError>
 where
     E: Executor<'executor, Database = Sqlite>,
@@ -1234,8 +1350,8 @@ mod test {
     use crate::where_builder::SeriesFilter;
     use cider_core::{
         GrabTargetKind, ImdbId, LanguageCode, MediaType, ProfileLanguage, QualityProfile,
-        QualityTier, Series, SeriesAlias, SeriesAliasError, SeriesDetail, SeriesStatus, TmdbId,
-        TvdbId,
+        QualityTier, SeasonAirDates, Series, SeriesAlias, SeriesAliasError, SeriesDetail,
+        SeriesStatus, TmdbId, TvdbId,
     };
     use std::collections::BTreeSet;
 
@@ -1899,7 +2015,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn set_series_monitored_true_on_a_childless_show_stays_unmonitored() {
+    async fn set_series_monitored_true_on_an_ended_childless_show_stays_unmonitored() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
         let created = storage
@@ -1979,7 +2095,7 @@ mod test {
             storage.pool(),
             storage
                 .series()
-                .upsert_children(series.id, &[season_group(1, true, 2)], true),
+                .upsert_children(series.id, &[season_group(1, true, 2)]),
         )
         .await;
         assert_eq!(
@@ -3006,7 +3122,7 @@ mod test {
 
         let counts = storage
             .series()
-            .upsert_children(series.id, &[season_group(1, true, 2)], true)
+            .upsert_children(series.id, &[season_group(1, true, 2)])
             .await
             .expect("upsert_children");
 
@@ -3039,66 +3155,390 @@ mod test {
         );
     }
 
-    // A season new to the library takes `new_season_monitored` (the caller
-    // passes `series.monitored`), NOT the monitored flag on the input rows — and
-    // its new episodes inherit that season flag. Here the input season carries
-    // monitored=true but the passed flag is false, so the stored season and its
-    // episodes must land unmonitored.
+    fn dated_group(
+        number: u16,
+        monitored: bool,
+        aired_at: &[Option<i64>],
+    ) -> NewSeasonWithEpisodes {
+        let mut group = season_group(number, monitored, 1);
+        let episode = group.episodes[0].clone();
+        group.episodes = (1..)
+            .zip(aired_at)
+            .map(|(number, aired_at)| NewEpisode {
+                number,
+                aired_at: aired_at.map(at),
+                ..episode.clone()
+            })
+            .collect();
+        group
+    }
+
+    // Each season's (number, monitored, its episodes' monitored), by number.
+    async fn season_flags(storage: &Storage, series_id: i64) -> Vec<(u16, bool, Vec<bool>)> {
+        let episodes = storage
+            .episodes()
+            .by_series(series_id)
+            .await
+            .expect("episodes");
+        storage
+            .seasons()
+            .by_series(series_id)
+            .await
+            .expect("seasons")
+            .into_iter()
+            .map(|season| {
+                let flags = episodes
+                    .iter()
+                    .filter(|episode| episode.season_id == season.id)
+                    .map(|episode| episode.monitored)
+                    .collect();
+                (season.number, season.monitored, flags)
+            })
+            .collect()
+    }
+
+    fn continuing(tvdb: u32, title: &str, root: i64, profile: i64) -> NewSeries {
+        NewSeries {
+            status: SeriesStatus::Continuing,
+            tmdb_id: None,
+            imdb_id: None,
+            ..sample(tvdb, title, root, profile)
+        }
+    }
+
     #[tokio::test]
-    async fn upsert_children_new_season_and_episodes_take_the_passed_monitored_flag() {
+    async fn a_new_season_takes_the_switch_not_the_other_seasons() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let (root, profile) = fixtures(&storage).await;
-        let series = storage
-            .series()
+        let repo = storage.series();
+        let mut flags = Vec::new();
+        for (tvdb, held_monitored, switch) in [(1, true, false), (2, false, true)] {
+            let series = repo
+                .create_with_children(
+                    &continuing(tvdb, &format!("Series {tvdb}"), root, profile),
+                    &[season_group(1, held_monitored, 1)],
+                )
+                .await
+                .expect("create");
+            repo.set_new_seasons_monitored(series.id, switch, at(2_000))
+                .await
+                .expect("set the switch");
+            let counts = repo
+                .upsert_children(
+                    series.id,
+                    &[season_group(1, !switch, 2), season_group(2, !switch, 1)],
+                )
+                .await
+                .expect("upsert_children");
+            assert_eq!(
+                UpsertChildrenCounts {
+                    new_seasons: 1,
+                    new_episodes: 2,
+                },
+                counts,
+            );
+            flags.push(season_flags(&storage, series.id).await);
+        }
+
+        assert_eq!(
+            vec![
+                vec![(1, true, vec![true, true]), (2, false, vec![false])],
+                vec![(1, false, vec![false, false]), (2, true, vec![true])],
+            ],
+            flags,
+            "a new season follows the switch alone, whatever the held season and the input say, \
+             and a new episode of a held season follows that season",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_specials_season_arrives_unmonitored() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let series = repo
+            .create_with_new_seasons(&continuing(1, "Show", root, profile), &[])
+            .await
+            .expect("create");
+        repo.upsert_children(
+            series.id,
+            &[season_group(0, true, 1), season_group(1, false, 1)],
+        )
+        .await
+        .expect("upsert_children");
+
+        assert_eq!(
+            vec![(0, false, vec![false]), (1, true, vec![true])],
+            season_flags(&storage, series.id).await,
+        );
+    }
+
+    const NOW: i64 = 5_000;
+
+    // The specials, a season that started with one episode still to air, one that
+    // starts later, and one with no date.
+    fn started_dated_and_undated(monitored: bool) -> Vec<NewSeasonWithEpisodes> {
+        vec![
+            dated_group(0, monitored, &[Some(NOW + 1), None]),
+            dated_group(1, monitored, &[Some(NOW), Some(NOW + 1), None]),
+            dated_group(2, monitored, &[Some(NOW + 1), None]),
+            dated_group(3, monitored, &[None]),
+        ]
+    }
+
+    #[tokio::test]
+    async fn the_switch_sets_only_the_seasons_yet_to_start() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let mut flags = Vec::new();
+        for (tvdb, switch) in [(1, true), (2, false)] {
+            let series = repo
+                .create_with_children(
+                    &continuing(tvdb, &format!("Series {tvdb}"), root, profile),
+                    &started_dated_and_undated(!switch),
+                )
+                .await
+                .expect("create");
+            repo.set_new_seasons_monitored(series.id, switch, at(NOW))
+                .await
+                .expect("set the switch");
+            flags.push((
+                repo.monitors_new_seasons(series.id).await.expect("read"),
+                season_flags(&storage, series.id).await,
+            ));
+        }
+
+        let after = |switch: bool| {
+            (
+                Some(switch),
+                vec![
+                    (0, !switch, vec![!switch; 2]),
+                    (1, !switch, vec![!switch; 3]),
+                    (2, switch, vec![switch; 2]),
+                    (3, switch, vec![switch]),
+                ],
+            )
+        };
+        assert_eq!(
+            vec![after(true), after(false)],
+            flags,
+            "either way a season that has started and the specials keep every flag",
+        );
+    }
+
+    #[tokio::test]
+    async fn yet_to_start_reads_as_the_air_dates_do() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let series = repo
             .create_with_children(
-                &sample(81189, "Breaking Bad", root, profile),
-                &[season_group(1, true, 2)],
+                &continuing(1, "Show", root, profile),
+                &started_dated_and_undated(false),
             )
             .await
             .expect("create");
-
-        let counts = storage
-            .series()
-            .upsert_children(
-                series.id,
-                &[season_group(1, true, 2), season_group(2, true, 3)],
-                false,
-            )
+        repo.set_new_seasons_monitored(series.id, true, at(NOW))
             .await
-            .expect("upsert_children");
-        assert_eq!(
-            UpsertChildrenCounts {
-                new_seasons: 1,
-                new_episodes: 3,
-            },
-            counts,
-        );
+            .expect("set the switch");
 
+        let episodes = storage
+            .episodes()
+            .by_series(series.id)
+            .await
+            .expect("episodes");
+        let dates = SeasonAirDates::from_episodes(&episodes);
         let seasons = storage
             .seasons()
             .by_series(series.id)
             .await
             .expect("seasons");
-        let season_two = seasons
-            .iter()
-            .find(|season| season.number == 2)
-            .expect("season 2");
-        assert!(
-            !season_two.monitored,
-            "the new season takes the passed flag (false), not the input's (true)",
+        assert_eq!(
+            seasons
+                .iter()
+                .map(|season| season.number != 0
+                    && !dates.airing(season.id, None).has_aired(at(NOW)))
+                .collect::<Vec<_>>(),
+            seasons
+                .iter()
+                .map(|season| season.monitored)
+                .collect::<Vec<_>>(),
+            "the switch sets the seasons the page calls yet to start, and no other",
         );
-        let season_two_episodes: Vec<_> = storage
-            .episodes()
-            .by_series(series.id)
+    }
+
+    #[tokio::test]
+    async fn a_series_created_with_its_new_seasons_monitors_those_yet_to_start() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let series = repo
+            .create_with_new_seasons(
+                &NewSeries {
+                    added_at: at(NOW),
+                    ..continuing(1, "Show", root, profile)
+                },
+                &started_dated_and_undated(false),
+            )
             .await
-            .expect("episodes")
-            .into_iter()
-            .filter(|episode| episode.season_id == season_two.id)
-            .collect();
-        assert!(
-            season_two_episodes.iter().all(|episode| !episode.monitored),
-            "new episodes inherit the passed season flag (unmonitored)",
+            .expect("create");
+
+        assert_eq!(
+            (
+                true,
+                Some(true),
+                vec![
+                    (0, false, vec![false; 2]),
+                    (1, false, vec![false; 3]),
+                    (2, true, vec![true; 2]),
+                    (3, true, vec![true]),
+                ],
+            ),
+            (
+                series.monitored,
+                repo.monitors_new_seasons(series.id).await.expect("read"),
+                season_flags(&storage, series.id).await,
+            ),
         );
+    }
+
+    #[tokio::test]
+    async fn a_followed_series_is_monitored_and_due_a_sync_with_no_season_on() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let followed = series_with_flags(
+            &storage,
+            &continuing(1, "Followed", root, profile),
+            false,
+            false,
+        )
+        .await;
+        series_with_flags(&storage, &continuing(2, "Not", root, profile), false, false).await;
+        repo.set_new_seasons_monitored(followed, true, at(NOW))
+            .await
+            .expect("set the switch");
+
+        let filtered = SeriesFilter {
+            monitored: Some(true),
+            ..SeriesFilter::default()
+        };
+        assert_eq!(
+            [vec![followed], vec![followed], vec![followed]],
+            [
+                ids(repo.list_monitored().await.expect("list_monitored")),
+                ids(repo.list(&filtered).await.expect("list")),
+                ids(repo
+                    .list_episode_sync_candidates(at(NOW), 10)
+                    .await
+                    .expect("candidates")),
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ended_series_ignores_the_switch() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let ended =
+            series_with_flags(&storage, &sample(1, "Ended", root, profile), false, false).await;
+        repo.set_new_seasons_monitored(ended, true, at(NOW))
+            .await
+            .expect("set the switch");
+
+        assert_eq!(
+            (Some(false), Vec::new()),
+            (
+                repo.by_id(ended)
+                    .await
+                    .expect("by_id")
+                    .map(|series| series.monitored),
+                ids(repo.list_monitored().await.expect("list_monitored")),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn unmonitoring_a_series_turns_its_new_seasons_off() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let series = repo
+            .create_with_new_seasons(
+                &continuing(1, "Show", root, profile),
+                &[season_group(1, true, 1)],
+            )
+            .await
+            .expect("create");
+        let off = repo
+            .set_series_monitored(series.id, false)
+            .await
+            .expect("unmonitor")
+            .expect("the series");
+        let off = (
+            off.monitored,
+            repo.monitors_new_seasons(series.id).await.expect("read"),
+        );
+        repo.set_series_monitored(series.id, true)
+            .await
+            .expect("monitor");
+
+        assert_eq!(
+            ((false, Some(false)), Some(true)),
+            (
+                off,
+                repo.monitors_new_seasons(series.id).await.expect("read")
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn monitoring_a_whole_series_leaves_the_specials_and_says_whether_it_followed() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let (root, profile) = fixtures(&storage).await;
+        let repo = storage.series();
+        let series = repo
+            .create_with_children(
+                &continuing(1, "Show", root, profile),
+                &started_dated_and_undated(false),
+            )
+            .await
+            .expect("create");
+
+        let first = repo.monitor_whole_series(series.id).await.expect("first");
+        let again = repo.monitor_whole_series(series.id).await.expect("again");
+
+        assert_eq!(
+            (
+                (true, false, Some(true)),
+                vec![
+                    (0, false, vec![false; 2]),
+                    (1, true, vec![true; 3]),
+                    (2, true, vec![true; 2]),
+                    (3, true, vec![true]),
+                ],
+            ),
+            (
+                (
+                    first,
+                    again,
+                    repo.monitors_new_seasons(series.id).await.expect("read"),
+                ),
+                season_flags(&storage, series.id).await,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn the_switch_of_an_unknown_series_reads_and_writes_nothing() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.series();
+        repo.set_new_seasons_monitored(9_999, true, at(NOW))
+            .await
+            .expect("a no-op");
+        assert_eq!(None, repo.monitors_new_seasons(9_999).await.expect("read"));
     }
 
     // An episode already in the library has its title / aired_at /
@@ -3160,7 +3600,7 @@ mod test {
         };
         let counts = storage
             .series()
-            .upsert_children(series.id, &[renamed], true)
+            .upsert_children(series.id, &[renamed])
             .await
             .expect("upsert_children");
         assert_eq!(
@@ -3197,8 +3637,8 @@ mod test {
     }
 
     // An in-place update never touches an existing row's monitored flag —
-    // neither the input rows' monitored nor `new_season_monitored` may flip the
-    // stored season / episode flags.
+    // neither the input rows' monitored nor the series' switch, off here, may flip
+    // the stored season / episode flags.
     #[tokio::test]
     async fn upsert_children_never_touches_existing_monitored_flags() {
         let TestStorage { storage, dir: _dir } = storage().await;
@@ -3222,7 +3662,7 @@ mod test {
 
         storage
             .series()
-            .upsert_children(series.id, &[season_group(1, false, 1)], false)
+            .upsert_children(series.id, &[season_group(1, false, 1)])
             .await
             .expect("upsert_children");
 
@@ -3268,7 +3708,7 @@ mod test {
         // Reconcile against ONLY season 1's first episode.
         storage
             .series()
-            .upsert_children(series.id, &[season_group(1, true, 1)], true)
+            .upsert_children(series.id, &[season_group(1, true, 1)])
             .await
             .expect("upsert_children");
 
@@ -3313,7 +3753,7 @@ mod test {
 
         let counts = storage
             .series()
-            .upsert_children(series.id, &[dupey], true)
+            .upsert_children(series.id, &[dupey])
             .await
             .expect("a duplicate-containing input must not abort");
         assert_eq!(

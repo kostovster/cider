@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE series\n                   SET imdb_id = ?2, title = ?3, original_title = ?4, year = ?5,\n                       status = ?6, overview = ?7, network = ?8, poster_url = ?9,\n                       backdrop_url = ?10, metadata_refreshed_at = ?11,\n                       original_language = COALESCE(?12, original_language)\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   tvdb_id AS \"tvdb_id!: i64\",\n                   tmdb_id AS \"tmdb_id?: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   status,\n                   overview AS \"overview?: String\",\n                   network AS \"network?: String\",\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1)) AS \"monitored!: bool\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   path AS \"path?: String\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT json_group_array(json_object('title', series_aliases.title, 'year', series_aliases.year)\n                           ORDER BY series_aliases.id)\n                      FROM series_aliases WHERE series_aliases.series_id = series.id) AS \"aliases!: String\"",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   tvdb_id AS \"tvdb_id!: i64\",\n                   tmdb_id AS \"tmdb_id?: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   status,\n                   overview AS \"overview?: String\",\n                   network AS \"network?: String\",\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) OR (series.monitors_new_seasons = 1 AND series.status <> 'ended')) AS \"monitored!: bool\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   path AS \"path?: String\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT json_group_array(json_object('title', series_aliases.title, 'year', series_aliases.year)\n                           ORDER BY series_aliases.id)\n                      FROM series_aliases WHERE series_aliases.series_id = series.id) AS \"aliases!: String\"\n               FROM series\n               WHERE poster_url IS NULL AND metadata_refreshed_at IS NULL\n               ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -215,7 +215,7 @@
       }
     ],
     "parameters": {
-      "Right": 12
+      "Right": 0
     },
     "nullable": [
       false,
@@ -240,5 +240,5 @@
       true
     ]
   },
-  "hash": "7d904d4ad511699a0c9745646bab834fc61f318bf28e69ec444396b21acc9a8f"
+  "hash": "67deaf030c4c478396e61ccf68347b7fc23f4fd550b55664972f211a48ba316e"
 }

@@ -86,12 +86,14 @@ impl SeriesLibrary for TvCollaborators {
         // season/episode number, an FK violation, any DB error) rolls the whole
         // add back, so no orphan series row is left to block a retry on the
         // unique `tvdb_id` constraint.
-        let series = self
-            .storage()
-            .series()
-            .create_with_children(&new_series, &seasons)
-            .await?;
-        Ok(series)
+        let repo = self.storage().series();
+        match policy {
+            SeasonMonitor::None => repo.create_with_children(&new_series, &seasons).await,
+            SeasonMonitor::LatestOnly | SeasonMonitor::All => {
+                repo.create_with_new_seasons(&new_series, &seasons).await
+            }
+        }
+        .map_err(ImportError::from)
     }
 
     async fn list(&self, filter: &SeriesFilter) -> Result<Vec<SeriesWithCounts>, ImportError> {
@@ -473,26 +475,12 @@ impl TvCollaborators {
             .update_metadata(id, &patch, now)
             .await?
             .ok_or(ImportError::SeriesNotFound { id })?;
-        // A newly-discovered season follows the show: if ANY existing season is
-        // monitored the show is being followed, so a new season arrives
-        // monitored; otherwise it arrives unmonitored. This reads the seasons,
-        // not the derived `series.monitored`: an episode switched on under a
-        // season left off makes the series monitored but is a pick,
-        // not a follow, and must not queue whole new seasons. Existing rows are
-        // never touched.
-        let follows_new_seasons = self
-            .storage()
-            .seasons()
-            .by_series(id)
-            .await?
-            .iter()
-            .any(|season| season.monitored);
         // The reconcile ignores the `monitored` placeholders, so none is set.
         let children = season_groups(&full, SeasonMonitor::None);
         let counts = self
             .storage()
             .series()
-            .upsert_children(id, &children, follows_new_seasons)
+            .upsert_children(id, &children)
             .await?;
         Ok(SeriesRefresh {
             series: refreshed,
@@ -1317,6 +1305,75 @@ mod test {
             collaborators.storage().close().await;
         }
 
+        // Season 1 has aired and season 2 is listed with no date, as an announced
+        // one is.
+        #[tokio::test]
+        async fn an_add_follows_new_seasons_unless_it_monitors_none() {
+            let tvdb = TvdbId::try_from(RESOLVED_TVDB).expect("tvdb");
+            let listed = |season_number, aired_at| EpisodeDetail {
+                season_number,
+                episode_number: 1,
+                absolute_number: None,
+                title: None,
+                aired_at,
+                overview: None,
+            };
+            let mut stored = Vec::new();
+            for (monitored, season_monitor) in [
+                (true, SeasonMonitor::LatestOnly),
+                (true, SeasonMonitor::All),
+                (true, SeasonMonitor::None),
+                (false, SeasonMonitor::All),
+            ] {
+                let fake = add_fake(true, 1).with_episodes(
+                    tvdb,
+                    vec![listed(1, Some(Timestamp::UNIX_EPOCH)), listed(2, None)],
+                );
+                let seeded = collaborators_over(fake).await;
+                let series = seeded
+                    .collaborators
+                    .add(
+                        &AddSeries {
+                            monitored,
+                            season_monitor,
+                            ..add_request(TMDB_ID, seeded.root_id, seeded.profile_id)
+                        },
+                        Timestamp::now(),
+                    )
+                    .await
+                    .expect("add");
+                let storage = seeded.collaborators.storage();
+                let seasons = storage
+                    .seasons()
+                    .by_series(series.id)
+                    .await
+                    .expect("seasons");
+                stored.push((
+                    storage
+                        .series()
+                        .monitors_new_seasons(series.id)
+                        .await
+                        .expect("the switch"),
+                    seasons
+                        .iter()
+                        .map(|season| season.monitored)
+                        .collect::<Vec<_>>(),
+                ));
+                storage.close().await;
+            }
+
+            assert_eq!(
+                vec![
+                    (Some(true), vec![true, true]),
+                    (Some(true), vec![true, true]),
+                    (Some(false), vec![false, false]),
+                    (Some(false), vec![false, false]),
+                ],
+                stored,
+                "the latest season that aired and the one still to come, all of them, or none",
+            );
+        }
+
         #[tokio::test]
         async fn add_by_tmdb_id_without_a_cross_ref_is_a_clear_error() {
             let (collaborators, root_id, profile_id, _dir) = collaborators(false).await;
@@ -1673,45 +1730,32 @@ mod test {
             collaborators.storage().close().await;
         }
 
-        // A show followed by season — season 1 is monitored — takes a newly
-        // discovered season monitored too.
+        // Season 1 is unmonitored here: the switch alone decides.
         #[tokio::test]
-        async fn refresh_monitors_a_new_season_of_a_show_followed_by_season() {
+        async fn refresh_monitors_a_new_season_while_new_seasons_is_on() {
             let (collaborators, series, _dir) = seed(new_season_stub()).await;
+            let repo = collaborators.storage().series();
+            repo.set_series_monitored(series.id, false)
+                .await
+                .expect("every season goes off");
+            repo.set_new_seasons_monitored(series.id, true, Timestamp::now())
+                .await
+                .expect("the switch goes on");
 
             assert!(
                 new_season_monitored_after_refresh(&collaborators, series.id).await,
-                "a followed show's new season arrives monitored",
+                "the new season arrives monitored",
             );
             collaborators.storage().close().await;
         }
 
-        // An episode switched on under a season left off makes the series
-        // monitored, but it is a pick, not a follow: a newly discovered
-        // season stays unmonitored rather than queueing a whole season.
         #[tokio::test]
-        async fn refresh_leaves_a_new_season_unmonitored_when_only_an_episode_is() {
+        async fn refresh_leaves_a_new_season_unmonitored_while_new_seasons_is_off() {
             let (collaborators, series, _dir) = seed(new_season_stub()).await;
-            let season_one = collaborators
-                .storage()
-                .seasons()
-                .by_series(series.id)
-                .await
-                .expect("seasons")
-                .into_iter()
-                .find(|season| season.number == 1)
-                .expect("season 1")
-                .id;
-            cider_test_support::fault::set_season_flag_alone(
-                collaborators.storage(),
-                season_one,
-                false,
-            )
-            .await;
 
             assert!(
                 !new_season_monitored_after_refresh(&collaborators, series.id).await,
-                "an episode pick does not follow the show into a new season",
+                "season 1 is monitored, and the new season still arrives unmonitored",
             );
             collaborators.storage().close().await;
         }

@@ -599,7 +599,6 @@ mod test {
                         monitored: true,
                     }],
                 }],
-                true,
             )
             .await
             .expect("a refresh adds the next episode");

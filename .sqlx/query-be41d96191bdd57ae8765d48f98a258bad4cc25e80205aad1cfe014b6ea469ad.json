@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE series SET monitors_new_seasons = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "be41d96191bdd57ae8765d48f98a258bad4cc25e80205aad1cfe014b6ea469ad"
+}

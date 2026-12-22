@@ -685,25 +685,25 @@ mod test {
 
     #[tokio::test]
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
+        const RECIPE: &str = include_str!("../../../examples/sql/soft-rollback-to-v0.50.0.sql");
         let TestStorage { storage, dir } = storage().await;
-        for statement in [
-            "DROP INDEX idx_grab_history_picked_episode",
-            "ALTER TABLE grab_history DROP COLUMN picked_episode_id",
-            "ALTER TABLE grab_history DROP COLUMN picked_by_hand",
-            "DELETE FROM _sqlx_migrations WHERE version = 132",
-            "ALTER TABLE cleanup_settings DROP COLUMN watch_quorum_rule",
-            "DELETE FROM _sqlx_migrations WHERE version = 131",
-            "DELETE FROM _sqlx_migrations WHERE version = 130",
-            "DROP TABLE soulseek_match_folders",
-            "DELETE FROM _sqlx_migrations WHERE version = 129",
-            "ALTER TABLE albums DROP COLUMN left_out_of_discography",
-            "DELETE FROM _sqlx_migrations WHERE version = 128",
-        ] {
+        let embedded = newest_migration(&storage).await;
+        for statement in RECIPE
+            .lines()
+            .skip_while(|line| *line != format!("-- {embedded:04}"))
+            .skip(1)
+            .take_while(|line| !line.starts_with("--"))
+        {
             sqlx::query(statement)
                 .execute(storage.pool().write())
                 .await
-                .expect("take the newest migrations back");
+                .expect("take the newest migration back");
         }
+        assert_eq!(
+            embedded - 1,
+            newest_migration(&storage).await,
+            "the original lacks the newest migration",
+        );
         storage.close().await;
         let before = files_in(dir.path());
         let folder = TempDir::new().expect("tempdir");
@@ -711,13 +711,10 @@ mod test {
         let copy = Storage::open_copy(&dir.path().join("cider.db"), folder.path())
             .await
             .expect("the copy opens");
-        let newest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(copy.pool().read())
-            .await
-            .expect("the copy's newest migration");
+        let newest = newest_migration(&copy).await;
         copy.close().await;
 
-        assert_eq!(132, newest, "the copy is migrated");
+        assert_eq!(embedded, newest, "the copy is migrated");
         assert!(
             before == files_in(dir.path()),
             "no file beside the original is changed, added or gone: {:?}",
@@ -772,6 +769,13 @@ mod test {
             (key.exists(), files_in(another.path())),
             "no key is created, and no copy is made that nothing could read",
         );
+    }
+
+    async fn newest_migration(storage: &Storage) -> i64 {
+        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+            .fetch_one(storage.pool().read())
+            .await
+            .expect("the newest migration applied")
     }
 
     async fn usernames(storage: &Storage) -> Vec<String> {

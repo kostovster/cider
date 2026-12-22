@@ -18,7 +18,8 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] SERIES_MONITORED $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "(EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) \
-             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1))"
+             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) \
+             OR (series.monitors_new_seasons = 1 AND series.status <> 'ended'))"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] ARTIST_MONITORED $($rest:tt)*) => {

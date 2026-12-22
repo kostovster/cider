@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO series\n                   (tvdb_id, tmdb_id, imdb_id, title, original_title, year, status,\n                    overview, network, poster_url, backdrop_url,\n                    quality_profile_id, root_folder_id, path, added_at, original_language)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)\n               RETURNING\n                   id AS \"id!: i64\",\n                   tvdb_id AS \"tvdb_id!: i64\",\n                   tmdb_id AS \"tmdb_id?: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   status,\n                   overview AS \"overview?: String\",\n                   network AS \"network?: String\",\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1)) AS \"monitored!: bool\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   path AS \"path?: String\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT json_group_array(json_object('title', series_aliases.title, 'year', series_aliases.year)\n                           ORDER BY series_aliases.id)\n                      FROM series_aliases WHERE series_aliases.series_id = series.id) AS \"aliases!: String\"",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   tvdb_id AS \"tvdb_id!: i64\",\n                   tmdb_id AS \"tmdb_id?: i64\",\n                   imdb_id AS \"imdb_id?: String\",\n                   title,\n                   original_title AS \"original_title?: String\",\n                   original_language AS \"original_language?: String\",\n                   year AS \"year?: i64\",\n                   status,\n                   overview AS \"overview?: String\",\n                   network AS \"network?: String\",\n                   poster_url AS \"poster_url?: String\",\n                   backdrop_url AS \"backdrop_url?: String\",\n                   (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) OR (series.monitors_new_seasons = 1 AND series.status <> 'ended')) AS \"monitored!: bool\",\n                   quality_profile_id AS \"quality_profile_id!: i64\",\n                   root_folder_id AS \"root_folder_id!: i64\",\n                   path AS \"path?: String\",\n                   added_at AS \"added_at!: i64\",\n                   last_search_at AS \"last_search_at?: i64\",\n                   (SELECT json_group_array(json_object('title', series_aliases.title, 'year', series_aliases.year)\n                           ORDER BY series_aliases.id)\n                      FROM series_aliases WHERE series_aliases.series_id = series.id) AS \"aliases!: String\"\n               FROM series\n               WHERE (EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) OR (series.monitors_new_seasons = 1 AND series.status <> 'ended'))\n                 AND status IN (?1, ?2)\n                 AND (metadata_refreshed_at IS NULL OR metadata_refreshed_at <= ?3)\n               ORDER BY metadata_refreshed_at ASC, id ASC\n               LIMIT ?4",
   "describe": {
     "columns": [
       {
@@ -149,7 +149,7 @@
       {
         "name": "monitored!: bool",
         "ordinal": 13,
-        "type_info": "Null",
+        "type_info": "Integer",
         "origin": "Expression"
       },
       {
@@ -215,30 +215,30 @@
       }
     ],
     "parameters": {
-      "Right": 16
+      "Right": 4
     },
     "nullable": [
-      null,
       false,
-      true,
-      true,
       false,
-      true,
       true,
       true,
       false,
       true,
       true,
       true,
-      true,
-      null,
-      false,
       false,
       true,
+      true,
+      true,
+      true,
+      false,
+      false,
       false,
       true,
-      null
+      false,
+      true,
+      true
     ]
   },
-  "hash": "a5170808139faba25cf96d4c976731e44569e1aaa7aa4e00ff359466153393cd"
+  "hash": "11ef0e41ebf06c2082dd5d830b0151956b92eaf1863841c9b73df81616b7380d"
 }
