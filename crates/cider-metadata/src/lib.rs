@@ -249,7 +249,6 @@ where
     }
 }
 
-/// One release group looked up by its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseGroupLookup {
     pub album: AlbumMetadata,

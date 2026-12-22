@@ -24,12 +24,6 @@ pub struct Pick {
     covered: BTreeSet<i64>,
 }
 
-enum Rule {
-    Always,
-    UnlessBetter,
-    Gate,
-}
-
 impl Pick {
     // `None` for a grab cider chose. Without an episode's own release list, the
     // pick is for the one leaf the release covers, when it covers exactly one.
@@ -62,7 +56,7 @@ impl Pick {
 
     // A pick speaks only over the files that were there when it was made: its own
     // download's files and a later grab's are none of them.
-    pub fn follows<Row>(&self, held: &Row) -> bool
+    fn follows<Row>(&self, held: &Row) -> bool
     where
         Row: VideoRow,
     {
@@ -127,9 +121,6 @@ impl<Row> Arrival<'_, Row>
 where
     Row: VideoRow,
 {
-    // Each held file's link to each leaf of the landing goes or stays by that
-    // leaf's rule. The file lands when the gate admits it over everything held,
-    // or when a leaf the operator picked is left without a file.
     pub fn weigh(self) -> Weighed<Row> {
         let refusal = self.gate(|_held| true);
         let gate_admits = self.gate(|held| self.is_gated(held)).is_none();
@@ -236,10 +227,8 @@ where
     }
 }
 
-// What a landing changes beside its leaves' held files: the files no leaf is
-// left on (deleted, row and file, once the new file lands), the files that lose
-// only the named leaves (kept), the leaves it upgrades and the best tier it
-// upgrades, and the held files that stay on one of its leaves.
+// `superseded` files leave the disk once the new file lands; an `unlinked` one
+// loses only the named leaves and stays.
 #[derive(Debug)]
 pub struct Supersession<Row> {
     pub superseded: Vec<Row>,
@@ -276,6 +265,12 @@ where
     pub fn settled(&self, destination: &Path) -> Vec<CopySettled> {
         video::landing_events(destination, &self.superseded, &self.beside)
     }
+}
+
+enum Rule {
+    Always,
+    UnlessBetter,
+    Gate,
 }
 
 #[cfg(test)]
@@ -374,7 +369,6 @@ mod test {
                     .is_some_and(|pick| pick.covered.contains(&leaf))
         }
 
-        // Whether the pick says nothing of `held` for `leaf`.
         fn is_gated(&self, held: &Held<EpisodeFile>, leaf: i64) -> bool {
             !is_older(held) || !self.is_picked(leaf)
         }
@@ -392,7 +386,6 @@ mod test {
             self.gate_admits(|held| self.links(held).any(|leaf| self.is_gated(held, leaf)))
         }
 
-        // The landing's leaves `held` backs.
         fn links<'case>(
             &'case self,
             held: &'case Held<EpisodeFile>,
@@ -400,8 +393,6 @@ mod test {
             held.leaves.intersection(&self.landing).copied()
         }
 
-        // The profile's order where it ranks both, else the ladder; a file of
-        // unknown quality counts as better.
         fn is_better(&self, held: &Held<EpisodeFile>) -> bool {
             let place = |wanted: QualityTier| {
                 self.profile

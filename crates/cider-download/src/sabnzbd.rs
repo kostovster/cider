@@ -561,7 +561,11 @@ impl DownloadClient for SabnzbdClient {
             BareRefusal::Request,
         )
         .await?;
-        self.ensure_category().await
+        // The key just read the queue, so a refusal here is of the call alone.
+        self.ensure_category().await.map_err(|err| match err {
+            DownloadError::AuthFailed { reason } => DownloadError::Rejected { reason },
+            other => other,
+        })
     }
 
     async fn default_save_path(&self) -> Result<PathBuf, DownloadError> {

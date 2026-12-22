@@ -3642,7 +3642,6 @@ const PICKED: &str = "picked";
 // A download's episode, its largest file, and what comes with it.
 const EPISODE: &str = "the whole episode";
 const EXTRA: &str = "extra";
-// A pick from a season's or the series' release list.
 const BY_HAND: GrabbedBy = GrabbedBy::Operator { episode_id: None };
 // The name a WEB-DL 1080p file of episodes 7 and 8 lands under.
 const DOUBLE: &str = "Breaking Bad - S03E07-E08 WEBDL-1080p.mkv";
@@ -3701,7 +3700,6 @@ impl HeldSeason {
         ids
     }
 
-    // A recorded file named as the import names it, backing `numbers`.
     async fn hold(&self, name: &str, tier: QualityTier, numbers: &[u16]) {
         let path = self.folder().join(name);
         let episodes = self.episodes(numbers).await;
@@ -3709,8 +3707,6 @@ impl HeldSeason {
         write_video(&path, HELD);
     }
 
-    // The import of a download of `files` behind a grab of `release` that `by`
-    // made for the series, covering the episodes `covered`.
     async fn import(
         &self,
         release: &str,
@@ -3723,7 +3719,6 @@ impl HeldSeason {
         self.import_grab(grab_id, release, &files, covered).await
     }
 
-    // A pick from the release list of episode `number`.
     async fn pick_for(&self, number: u16) -> GrabbedBy {
         GrabbedBy::Operator {
             episode_id: Some(self.episode(number).await),
@@ -3747,8 +3742,6 @@ impl HeldSeason {
             .id
     }
 
-    // The import of grab `grab_id`'s download of `files`, each a name and what
-    // its bytes end with.
     async fn import_grab(
         &self,
         grab_id: i64,

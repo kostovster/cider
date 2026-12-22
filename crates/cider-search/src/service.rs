@@ -21,7 +21,7 @@ use cider_http::cache::CacheStatus;
 use cider_http::client::RedirectPolicy;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{HttpError, read_body_capped};
-use futures_util::future::join_all;
+use futures_util::future;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -44,9 +44,9 @@ use cider_core::{
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
     CategoryWrites, ClientEndpoint, CopyFault, DownloadClient, DownloadClientConfig,
-    DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings,
-    PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
-    build as build_download,
+    DownloadClientExt as _, DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest,
+    FileSelection, PathMappings, PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind,
+    TransferFailures, WantedFiles, build as build_download,
 };
 use cider_indexers::{
     Grabbable, Indexer, IndexerCategory, IndexerError, IndexerId, Release, SearchRequest, Session,
@@ -2850,11 +2850,13 @@ impl<'a> SearchService<'a> {
         self.every_queue(Patience::Full).await
     }
 
-    /// [`Self::queue`] for an API request.
+    /// Every enabled download client's queue, lowest id first, for a caller
+    /// that somebody waits on; never a partial view.
     ///
     /// # Errors
-    /// [`DownloadError::NoAnswer`] when a client takes more than a few
-    /// seconds, else as [`Self::queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds, [`SearchServiceError::NoDownloadClient`] when none
+    /// is enabled, any other [`SearchServiceError`] when a queue does not read.
     pub async fn prompt_queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
         self.every_queue(Patience::Prompt).await
     }
@@ -2867,7 +2869,7 @@ impl<'a> SearchService<'a> {
         if records.is_empty() {
             return Err(SearchServiceError::NoDownloadClient);
         }
-        let reads = join_all(records.iter().map(|record| async move {
+        let reads = future::join_all(records.iter().map(|record| async move {
             let client = cached_download_client(&self.clients, record)?;
             let queue = match patience {
                 Patience::Full => client.queue().await,
@@ -2886,11 +2888,12 @@ impl<'a> SearchService<'a> {
         }
         // A refused address is the operator's configuration, whichever client else is silent.
         failures.sort_by_key(|error| !matches!(error, SearchServiceError::EgressBlocked(_)));
-        if let Some(failure) = failures.into_iter().next() {
-            return Err(failure);
+        match failures.into_iter().next() {
+            Some(failure) => Err(failure),
+            None => resolve_queue_media(self.storage, &mut items)
+                .await
+                .map(|()| items),
         }
-        resolve_queue_media(self.storage, &mut items).await?;
-        Ok(items)
     }
 
     /// The queue of one stored download client.
@@ -2913,7 +2916,9 @@ impl<'a> SearchService<'a> {
     /// Pause a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds for its queue, any other [`SearchServiceError`] when
+    /// a queue does not read or the client holding the item refuses.
     pub async fn pause(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.pause(&target.handle).await?;
@@ -2923,7 +2928,9 @@ impl<'a> SearchService<'a> {
     /// Resume a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`].
+    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// than a few seconds for its queue, any other [`SearchServiceError`] when
+    /// a queue does not read or the client holding the item refuses.
     pub async fn resume(&self, external_id: &str) -> Result<(), SearchServiceError> {
         let target = self.queued(external_id).await?;
         target.client.resume(&target.handle).await?;
@@ -2935,8 +2942,9 @@ impl<'a> SearchService<'a> {
     /// on it.
     ///
     /// # Errors
-    /// As [`Self::prompt_queue`], and [`SearchServiceError::StillGrabbed`] for a
-    /// finished job whose completed output a grab still waits on.
+    /// [`SearchServiceError::StillGrabbed`] for a finished job whose completed
+    /// output a grab still waits on, [`DownloadError::NoAnswer`] for a client
+    /// silent for a few seconds, any other [`SearchServiceError`] as it fails.
     pub async fn remove(
         &self,
         external_id: &str,

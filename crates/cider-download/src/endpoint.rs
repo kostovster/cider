@@ -143,6 +143,7 @@ mod test {
                 HOME,
                 DownloadError::NoAnswer {
                     endpoint: ClientEndpoint::stored(DownloadClientKind::Nzbget, HOME),
+                    source: None,
                 },
                 "No answer from 192.168.1.20:8080. Is NZBGet running there?",
             ),
@@ -187,7 +188,11 @@ mod test {
                 "download client rejected request: too old",
             ),
         ] {
-            assert_eq!(expected, ClientEndpoint::stored(kind, url).failure(&err));
+            assert_eq!(
+                expected,
+                ClientEndpoint::stored(kind, url).failure(&err),
+                "{kind:?} at {url} says what {err:?} means to the operator"
+            );
         }
     }
 }

@@ -2289,7 +2289,6 @@ impl HeldMovie {
         }
     }
 
-    // A file the movie records at `name` below its folder.
     async fn hold(&self, name: &str, tier: QualityTier) {
         let path = self.library.path().join("Heat (1999)").join(name);
         mkv(&path, HELD);
@@ -2306,8 +2305,6 @@ impl HeldMovie {
             .expect("the held row");
     }
 
-    // The import of `release`, whose one file names its tier, as the download
-    // of a grab `by` made for the movie.
     async fn import(
         &self,
         release: &str,
@@ -2577,6 +2574,7 @@ async fn a_picked_better_copy_reads_upgraded() {
         )])
         .landed_as(MovieHistoryKind::Upgraded, &["replaced"]),
         movie.state().await,
+        "the pick took the place of the held file",
     );
 }
 

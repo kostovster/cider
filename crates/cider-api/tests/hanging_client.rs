@@ -15,25 +15,35 @@ use cider_core::{DownloadClientKind, GrabStatus, GrabTargetKind};
 use cider_search::AdapterCache;
 use cider_storage::test_util::{new_download_client, seed_title};
 use cider_storage::{GrabTarget, GrabbedBy, NewGrab};
+use cider_test_support::{freeze_clock, step_once_asked};
 use futures_util::future::join_all;
 use serde_json::Value;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use wiremock::matchers::any;
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const SHOWN_WITHIN: Duration = Duration::from_secs(3);
+// The client's own limit.
 const REFUSED_WITHIN: Duration = Duration::from_secs(10);
+// Past the 5 s a prompt read gives a client.
+const PAST_THE_LIMIT: Duration = Duration::from_secs(6);
 
 struct Hanging {
     api: AdminApi,
     hub: EventHub,
     client: i64,
     server: MockServer,
+    asks: UnboundedReceiver<()>,
 }
 
 async fn beside_a_hanging_client() -> Hanging {
     let server = MockServer::start().await;
+    let (asked, asks) = unbounded_channel();
     Mock::given(any())
-        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_hours(1)))
+        .respond_with(move |_request: &Request| {
+            asked.send(()).ok();
+            ResponseTemplate::new(200).set_delay(Duration::from_hours(1))
+        })
         .mount(&server)
         .await;
     let hub = EventHub::new();
@@ -58,6 +68,7 @@ async fn beside_a_hanging_client() -> Hanging {
         hub,
         client,
         server,
+        asks,
     }
 }
 
@@ -171,11 +182,16 @@ async fn a_read_that_decides_says_within_seconds_which_client_does_not_answer() 
         ("POST", "/api/queue/abc/resume"),
         ("DELETE", "/api/queue/abc"),
     ];
-    let hanging = beside_a_hanging_client().await;
+    let mut hanging = beside_a_hanging_client().await;
 
-    let answers =
-        join_all(DECIDES.map(|(method, uri)| answered(&hanging.api, method, uri, REFUSED_WITHIN)))
-            .await;
+    let _frozen = freeze_clock();
+    let answers = step_once_asked(
+        join_all(DECIDES.map(|(method, uri)| answered(&hanging.api, method, uri, REFUSED_WITHIN))),
+        &mut hanging.asks,
+        DECIDES.len(),
+        PAST_THE_LIMIT,
+    )
+    .await;
 
     assert_eq!(
         vec![Some(no_answer_from(&hanging.server.address().to_string())); DECIDES.len()],

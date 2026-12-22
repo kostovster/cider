@@ -15,7 +15,7 @@ use cider_common::settings_validation::{
     validate_egress_url,
 };
 use cider_core::{DownloadClientAuthKind, DownloadClientKind};
-use cider_search::{CategoryWrites, ClientProbe, probe_download_client, probe_slskd};
+use cider_search::{AdapterCache, CategoryWrites, ClientProbe, probe_download_client, probe_slskd};
 use cider_storage::{
     DownloadClientRecord, DownloadClientUpdate, NewDownloadClient, PathMappingPair, SlskdAddresses,
     Storage, StorageError,
@@ -511,6 +511,7 @@ pub async fn delete_download_client(
 pub async fn test_download_client(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
+    State(clients): State<AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<ProbeResult>, CiderError> {
     let record = storage
@@ -520,6 +521,9 @@ pub async fn test_download_client(
         .ok_or(CiderError::NotFound)?;
     let probe =
         probe_download_client(&record, policy.egress(), CategoryWrites::CreateWhenMissing).await;
+    if !matches!(probe, ClientProbe::NoAnswer { .. }) {
+        clients.forget_download(id);
+    }
     storage
         .download_clients()
         .update_health(id, &probe.verdict(), Timestamp::now().as_second())
@@ -591,6 +595,9 @@ async fn probe_new(
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use axum::Json;
     use axum::extract::{Path, State};
     use axum::http::StatusCode;
@@ -598,10 +605,11 @@ mod test {
     use cider_common::error::CiderError;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, Health};
+    use cider_search::{AdapterCache, SearchService};
     use cider_storage::test_util::{TestStorage, storage};
     use cider_storage::{DownloadClientRecord, GrabbedBy, NewDownloadClient, NewGrab, Storage};
     use wiremock::matchers::{body_string_contains, method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     use crate::config_routes::hardlink_check_requested;
     use crate::config_routes::view::{
@@ -747,12 +755,89 @@ mod test {
             .expect("seed client")
             .id;
 
-        let Json(result) =
-            test_download_client(State(storage.clone()), State(allow_private()), Path(id))
-                .await
-                .expect("the probe runs");
+        let result = test_stored(&storage, &AdapterCache::default(), id).await;
 
         assert_eq!(healthy(), result, "the saved SABnzbd client probes healthy");
+    }
+
+    async fn test_stored(storage: &Storage, clients: &AdapterCache, id: i64) -> ProbeResult {
+        let Json(result) = test_download_client(
+            State(storage.clone()),
+            State(allow_private()),
+            State(clients.clone()),
+            Path(id),
+        )
+        .await
+        .expect("the Test runs");
+        result
+    }
+
+    // Refuses every login until `accepts` is on.
+    async fn qbittorrent_whose_password_changes(accepts: &Arc<AtomicBool>) -> MockServer {
+        let server = MockServer::start().await;
+        let accepting = Arc::clone(accepts);
+        Mock::given(path("/api/v2/auth/login"))
+            .respond_with(move |_request: &Request| {
+                if accepting.load(Ordering::SeqCst) {
+                    ResponseTemplate::new(204)
+                        .insert_header("set-cookie", "SID=let-in; HttpOnly; path=/")
+                } else {
+                    ResponseTemplate::new(401)
+                }
+            })
+            .mount(&server)
+            .await;
+        for (page, body) in [("app/webapiVersion", "2.11.2"), ("torrents/info", "[]")] {
+            Mock::given(path(format!("/api/v2/{page}")))
+                .respond_with(move |request: &Request| {
+                    if request.headers.contains_key("cookie") {
+                        ResponseTemplate::new(200).set_body_string(body)
+                    } else {
+                        ResponseTemplate::new(403)
+                    }
+                })
+                .mount(&server)
+                .await;
+        }
+        server
+    }
+
+    #[tokio::test]
+    async fn a_passed_test_ends_a_refused_login_at_once() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let accepts = Arc::new(AtomicBool::new(false));
+        let qbittorrent = qbittorrent_whose_password_changes(&accepts).await;
+        let id = seed_password_client(&storage, &qbittorrent.uri()).await;
+        let clients = AdapterCache::with_policy(EgressPolicy::new(true));
+        let service = SearchService::new(&storage, clients.clone());
+        let reads = async || service.queue().await.is_ok();
+        let refused = reads().await;
+        let failed = test_stored(&storage, &clients, id).await.status;
+        accepts.store(true, Ordering::SeqCst);
+
+        let remembered = reads().await;
+        let passed = test_stored(&storage, &clients, id).await.status;
+        let let_in = reads().await;
+
+        assert_eq!(
+            (
+                false,
+                ProbeStatusView::Unhealthy,
+                false,
+                ProbeStatusView::Healthy,
+                true
+            ),
+            (refused, failed, remembered, passed, let_in),
+            "the refusal stands until a Test finds the password accepted"
+        );
+        let logins = qbittorrent
+            .received_requests()
+            .await
+            .expect("requests are recorded")
+            .iter()
+            .filter(|request| request.url.path() == "/api/v2/auth/login")
+            .count();
+        assert_eq!(4, logins, "the first read, each Test and the read after it");
     }
 
     #[tokio::test]
@@ -2121,10 +2206,7 @@ mod test {
         let id = seed_client(&storage, REFUSED_URL, true).await;
         let qbittorrent = reachable_qbittorrent().await;
         let test = async || {
-            let _verdict =
-                test_download_client(State(storage.clone()), State(allow_private()), Path(id))
-                    .await
-                    .expect("the Test runs");
+            test_stored(&storage, &AdapterCache::default(), id).await;
             let Json(listed) = list_download_clients(State(storage.clone()))
                 .await
                 .expect("the clients are listed");

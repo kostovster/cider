@@ -1122,12 +1122,6 @@ struct MbReleaseGroupLookup {
     releases: Vec<MbReleaseStatus>,
 }
 
-#[derive(Debug, Deserialize)]
-struct MbReleaseStatus {
-    #[serde(default)]
-    status: Option<String>,
-}
-
 impl MbReleaseGroupLookup {
     fn credited_artists(&self) -> Vec<MbId> {
         self.credited
@@ -1139,17 +1133,23 @@ impl MbReleaseGroupLookup {
             .collect()
     }
 
-    // The rule of the browse's `website-default`. A lookup holds a group's first 25 releases alone,
-    // so for a larger group with none of these statuses among them it cannot tell, and says no.
+    // The rule of the browse's `website-default`: a group with a release of one of these statuses,
+    // or none of whose releases has a status. It reads a group's first 25 releases alone, all a
+    // lookup holds.
     fn is_on_artist_pages(&self) -> bool {
-        self.releases.is_empty()
-            || self.releases.iter().any(|release| {
-                matches!(
-                    release.status.as_deref(),
-                    Some(RELEASE_STATUS_OFFICIAL | RELEASE_STATUS_WITHDRAWN)
-                )
-            })
+        self.releases.iter().any(|release| {
+            matches!(
+                release.status.as_deref(),
+                Some(RELEASE_STATUS_OFFICIAL | RELEASE_STATUS_WITHDRAWN)
+            )
+        }) || self.releases.iter().all(|release| release.status.is_none())
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct MbReleaseStatus {
+    #[serde(default)]
+    status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1969,7 +1969,8 @@ mod test {
             (vec![Some("Promotion")], false),
             (vec![Some("Pseudo-Release"), bootleg], false),
             (vec![Some("Cancelled")], false),
-            (vec![None], false),
+            (vec![None, None], true),
+            (vec![None, bootleg], false),
             (vec![bootleg; 25], false),
         ];
         for (statuses, listed) in cases {

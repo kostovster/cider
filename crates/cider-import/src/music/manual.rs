@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use cider_common::hex;
 use cider_core::{Album, Track};
-use cider_download::{DownloadClient, QueueItem, QueueState};
+use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueState};
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 

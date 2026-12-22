@@ -882,6 +882,157 @@ mod test {
         assert_eq!((HEALTHY, None), (verdict(&back), back.last_error));
     }
 
+    // Refuses the login with `status`, which is a wrong password's or, with
+    // 403, the ban of cider's address.
+    async fn qbittorrent_refusing_the_login(status: u16) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v2/auth/login"))
+            .respond_with(wiremock::ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
+            .respond_with(wiremock::ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn logins(server: &wiremock::MockServer) -> usize {
+        server
+            .received_requests()
+            .await
+            .expect("requests are recorded")
+            .iter()
+            .filter(|request| request.url.path() == "/api/v2/auth/login")
+            .count()
+    }
+
+    async fn store_with_a_password(storage: &Storage, url: &str) -> i64 {
+        storage
+            .download_clients()
+            .create(&cider_storage::NewDownloadClient {
+                auth_kind: DownloadClientAuthKind::Password,
+                username: Some("admin".to_owned()),
+                password: Some("mistyped".to_owned()),
+                ..cider_storage::test_util::new_download_client(
+                    "qbit",
+                    DownloadClientKind::Qbittorrent,
+                    url,
+                )
+            })
+            .await
+            .expect("the client is stored")
+            .id
+    }
+
+    const MINUTE: std::time::Duration = std::time::Duration::from_mins(1);
+    const HOUR: std::time::Duration = std::time::Duration::from_hours(1);
+
+    // The logins `server` met once 40 polls ran after each of `steps`.
+    async fn logins_after(
+        poll: &mut Poll,
+        server: &wiremock::MockServer,
+        steps: &[std::time::Duration],
+    ) -> Vec<usize> {
+        let mut met = Vec::new();
+        for step in steps {
+            tokio::time::advance(*step).await;
+            for _poll in 0..40 {
+                tick(poll, second(1_000)).await;
+            }
+            met.push(logins(server).await);
+        }
+        met
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_is_asked_again_after_an_hour_and_never_up_to_a_ban() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let server = qbittorrent_refusing_the_login(401).await;
+        store_with_a_password(&storage, &server.uri()).await;
+        let mut poll = poll_of(&storage);
+        let _frozen = crate::search_budget::test::freeze_clock();
+
+        let met = logins_after(
+            &mut poll,
+            &server,
+            &[MINUTE, 58 * MINUTE, 2 * MINUTE, HOUR, HOUR, 100 * HOUR],
+        )
+        .await;
+
+        assert_eq!(
+            vec![1, 1, 2, 3, 3, 3],
+            met,
+            "qBittorrent bans at the fifth refusal, however far apart they came"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_banned_address_is_asked_again_every_hour() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let server = qbittorrent_refusing_the_login(403).await;
+        store_with_a_password(&storage, &server.uri()).await;
+        let mut poll = poll_of(&storage);
+        let _frozen = crate::search_budget::test::freeze_clock();
+
+        let met = logins_after(&mut poll, &server, &[MINUTE, HOUR, HOUR, HOUR, HOUR]).await;
+
+        assert_eq!(
+            vec![1, 2, 3, 4, 5],
+            met,
+            "the ban ends by itself and qBittorrent counts no refusal while it lasts"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_that_is_not_repeated_reads_as_the_refusal() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let server = qbittorrent_refusing_the_login(401).await;
+        let client = store_with_a_password(&storage, &server.uri()).await;
+        let mut poll = poll_of(&storage);
+
+        for at in [1_000, 1_030, 1_060] {
+            tick(&mut poll, second(at)).await;
+        }
+
+        let stored = storage
+            .download_clients()
+            .by_id(client)
+            .await
+            .expect("the client reads")
+            .expect("the client is stored");
+        assert_eq!(
+            (
+                (Some(Health::Unhealthy), Some(1_000)),
+                Some("qBittorrent rejected the login (HTTP 401 Unauthorized)")
+            ),
+            (verdict(&stored), stored.last_error.as_deref()),
+            "a refusal cider remembers is worded as the one it met"
+        );
+    }
+
+    #[tokio::test]
+    async fn new_credentials_are_asked_at_once() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let server = qbittorrent_refusing_the_login(401).await;
+        let client = store_with_a_password(&storage, &server.uri()).await;
+        let mut poll = poll_of(&storage);
+        tick(&mut poll, second(1_000)).await;
+        let update = cider_storage::DownloadClientUpdate {
+            password: Some("another".to_owned()),
+            ..cider_storage::DownloadClientUpdate::default()
+        };
+        storage
+            .download_clients()
+            .update(client, &update, 1_001)
+            .await
+            .expect("the password is edited");
+
+        tick(&mut poll, second(1_002)).await;
+
+        assert_eq!(2, logins(&server).await, "one login with each password");
+    }
+
     #[tokio::test]
     async fn an_outage_keeps_its_start_across_a_restart() {
         let mut polled = Polled::new(false, true).await;

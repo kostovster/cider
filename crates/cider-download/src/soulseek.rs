@@ -3879,10 +3879,11 @@ mod test {
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
-        assert!(matches!(
-            client_for(&server).health().await,
-            Err(DownloadError::Other { source }) if source.is::<WrongService>()
-        ));
+        let health = client_for(&server).health().await;
+        assert!(
+            matches!(&health, Err(DownloadError::Other { source }) if source.is::<WrongService>()),
+            "a 404 on slskd's own page is another program's: {health:?}"
+        );
     }
 
     #[tokio::test]

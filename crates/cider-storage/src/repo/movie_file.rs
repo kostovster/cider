@@ -15,7 +15,8 @@ use sqlx::{Executor, Sqlite};
 use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::blocklist::{self, BlocklistKind};
 use super::convert::{
-    datetime_to_unix, i64_to_u64, str_to_quality, u64_to_i64, unix_to_datetime, write_error,
+    datetime_to_unix, i64_to_u64, refuse_unrecorded_name, str_to_quality, u64_to_i64,
+    unix_to_datetime, write_error,
 };
 use super::movie;
 use super::movie_history::{self, NewMovieHistory};
@@ -159,13 +160,8 @@ impl<'a> MovieFileRepo<'a> {
         for previous in import.replaced {
             if delete_replaced(&mut *tx, previous).await? {
                 removed_replaced_ids.insert(previous.id);
-            } else if previous.path == import.file.path {
-                // Its row went meanwhile, so the file at that name is not the
-                // movie's to replace.
-                return Err(StorageError::AlreadyExists(format!(
-                    "an unrecorded file at {}",
-                    previous.path
-                )));
+            } else {
+                refuse_unrecorded_name(&previous.path, &import.file.path)?;
             }
         }
         let file = insert_with(&mut *tx, &import.file).await?;

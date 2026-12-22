@@ -165,7 +165,6 @@ pub enum PlexError {
     /// The egress guard refused the address; nothing was sent.
     #[error("{source}")]
     EgressRefused {
-        /// The guard's refusal.
         #[source]
         source: EgressRefused,
     },

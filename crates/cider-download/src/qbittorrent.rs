@@ -31,6 +31,8 @@ use reqwest::multipart::{Form, Part};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
@@ -95,6 +97,13 @@ const INFOHASH_HEX_LEN: usize = 40;
 
 const NOT_ONE_TORRENT: &str = "the handle is not one qBittorrent info-hash";
 const LOGIN_OK_BODY: &str = "Ok.";
+// How long qBittorrent bans an address by default, so a login refused by the
+// ban is asked again once it is over.
+const ASK_AGAIN_AFTER: Duration = Duration::from_hours(1);
+// qBittorrent counts refused passwords until a login passes or its ban ends,
+// however far apart they came, and bans the address at the fifth by default.
+// This leaves two of them to the operator's own tries.
+const MOST_REFUSALS: u32 = 3;
 // `eta` sentinel meaning "unknown" in the info response.
 const ETA_UNKNOWN: i64 = -1;
 // The serializer clamps every unknown or effectively-infinite ETA to this ceiling instead of emitting [`ETA_UNKNOWN`] — a `metaDL` torrent that has not found a peer reports it — so a value at or above the ceiling carries no information about completion.
@@ -146,6 +155,8 @@ const MIN_WEB_API: WebApiVersion = WebApiVersion {
     major: 2,
     minor: 11,
 };
+
+type Mapping = fn(HttpError) -> DownloadError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct WebApiVersion {
@@ -219,9 +230,42 @@ pub struct QbitClient {
     config: QbitConfig,
     http: Client,
     session: Arc<Jar>,
+    // Held while a login is asked, so calls at one moment share its answer.
+    refused_login: Mutex<Option<RefusedLogin>>,
     retry_policy: RetryPolicy,
     add_poll_attempts: u32,
     add_poll_interval: Duration,
+}
+
+struct RefusedLogin {
+    status: StatusCode,
+    at: Instant,
+    counted: u32,
+}
+
+impl RefusedLogin {
+    // A 403 is the ban itself, which qBittorrent does not count.
+    fn after(earlier: Option<Self>, status: StatusCode) -> Self {
+        let counted = earlier.map_or(0, |refused| refused.counted);
+        Self {
+            status,
+            at: Instant::now(),
+            counted: if status == StatusCode::FORBIDDEN {
+                counted
+            } else {
+                counted.strict_add(1)
+            },
+        }
+    }
+
+    fn stands(&self) -> bool {
+        MOST_REFUSALS <= self.counted || self.at.elapsed() < ASK_AGAIN_AFTER
+    }
+}
+
+enum Login {
+    Accepted,
+    Refused(StatusCode),
 }
 
 #[derive(Debug, Deserialize)]
@@ -272,6 +316,7 @@ impl QbitClient {
                 config,
                 http,
                 session,
+                refused_login: Mutex::new(None),
                 retry_policy,
                 add_poll_attempts: ADD_POLL_ATTEMPTS,
                 add_poll_interval: ADD_POLL_INTERVAL,
@@ -316,16 +361,34 @@ impl QbitClient {
             .map_err(failed)
     }
 
+    // Asks for no login a refusal it knows still stands for.
     async fn login(&self) -> Result<(), DownloadError> {
         let QbitAuth::Credentials { username, password } = &self.config.auth else {
             return Ok(());
         };
+        let mut refused = self.refused_login.lock().await;
+        if refused.as_ref().is_none_or(|refused| !refused.stands()) {
+            *refused = match self.ask_login(username, password).await? {
+                Login::Accepted => None,
+                Login::Refused(status) => Some(RefusedLogin::after(refused.take(), status)),
+            };
+        }
+        refused
+            .as_ref()
+            .map_or(Ok(()), |refused| Err(login_rejected(refused.status)))
+    }
+
+    async fn ask_login(
+        &self,
+        username: &str,
+        password: &SecretString,
+    ) -> Result<Login, DownloadError> {
         let url = self.api_endpoint(&PATH_LOGIN);
         let form = [
-            (FIELD_USERNAME, username.as_str()),
+            (FIELD_USERNAME, username),
             (FIELD_PASSWORD, password.expose()),
         ];
-        let (status, body) = retry::with_backoff(self.retry_policy, || async {
+        let answer = retry::with_backoff(self.retry_policy, || async {
             let resp = self.http.post(url.clone()).form(&form).send().await?;
             let status = resp.status();
             // The login body never reaches an error: a host or proxy that
@@ -344,20 +407,20 @@ impl QbitClient {
                 })
             }
         })
-        .await
-        .map_err(|err| match err.status() {
-            Some(status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)) => {
-                login_rejected(status)
-            }
-            _ => map_http_error(err),
-        })?;
+        .await;
         // qBittorrent 5.2.4 answers the right password 204 with no body and a
         // wrong one 401; 5.0.0 answers both 200, with `Ok.` or `Fails.`.
-        let trimmed = body.trim();
-        if trimmed.is_empty() || trimmed == LOGIN_OK_BODY {
-            Ok(())
-        } else {
-            Err(login_rejected(status))
+        match answer {
+            Ok((status, body)) => Ok(match body.trim() {
+                "" | LOGIN_OK_BODY => Login::Accepted,
+                _ => Login::Refused(status),
+            }),
+            Err(err) => match err.status() {
+                Some(status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)) => {
+                    Ok(Login::Refused(status))
+                }
+                _ => Err(map_http_error(err)),
+            },
         }
     }
 
@@ -637,8 +700,6 @@ fn to_queue_item(
             .into_owned(),
     }
 }
-
-type Mapping = fn(HttpError) -> DownloadError;
 
 fn login_rejected(status: StatusCode) -> DownloadError {
     DownloadError::AuthFailed {

@@ -14,6 +14,7 @@ use cider_core::Role;
 use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{TestStorage, storage};
 use cider_storage::{SqliteSessionStore, Storage};
+use cider_test_support::freeze_clock;
 use futures_util::{SinkExt as _, StreamExt as _};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt as _;
@@ -109,17 +110,6 @@ fn ws_request(addr: SocketAddr, subprotocols: &[&str]) -> ClientRequestBuilder {
 
 fn ws_session_request(addr: SocketAddr, session_id: &str) -> ClientRequestBuilder {
     ws_request(addr, &[WS_SUBPROTOCOL]).with_header("cookie", format!("cider_session={session_id}"))
-}
-
-// A paused clock auto-advances to the next timer whenever the runtime idles, and it idles on every SQLite round-trip (served off the runtime), which would fire the recheck, or a read timeout, early.
-fn freeze_clock() -> std::sync::mpsc::Sender<()> {
-    tokio::time::pause();
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    // A blocking task in flight inhibits auto-advance; this one holds until the returned sender drops, or for ten real seconds at most, after which auto-advance resumes so a socket that is never closed fails the test's own timeout instead of hanging it.
-    tokio::task::spawn_blocking(move || {
-        let _ = held.recv_timeout(Duration::from_secs(10));
-    });
-    release
 }
 
 type Socket =

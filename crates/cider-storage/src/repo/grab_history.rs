@@ -159,7 +159,6 @@ pub struct GrabRecord {
     /// Typed library target (movie / series / album row), or `None` for a grab
     /// from the raw search surface that has no library entity.
     pub media_target: Option<GrabTarget>,
-    /// Who chose the release.
     pub by: GrabbedBy,
     /// Grab lifecycle status. A grab starts `grabbed` (its download is in
     /// flight) and is flipped terminal by the import/reconcile loops:
@@ -217,7 +216,6 @@ pub struct NewGrab {
     pub target: Option<String>,
     /// Typed library target (movie / series / album row), or `None`.
     pub media_target: Option<GrabTarget>,
-    /// Who chose the release.
     pub by: GrabbedBy,
     /// Initial grab lifecycle status — `grabbed` for a live grab (see
     /// [`GrabRecord::status`] for the terminal transitions).
@@ -1305,7 +1303,7 @@ impl<'a> GrabHistoryRepo<'a> {
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
     pub async fn newest_id(&self) -> Result<i64, StorageError> {
-        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM grab_history")
+        sqlx::query_scalar!(r#"SELECT COALESCE(MAX(id), 0) AS "newest_id!: i64" FROM grab_history"#)
             .fetch_one(self.pool.read())
             .await
             .map_err(StorageError::from)
@@ -1316,23 +1314,18 @@ impl<'a> GrabHistoryRepo<'a> {
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
     pub async fn open_downloads(&self) -> Result<Vec<OpenDownload>, StorageError> {
-        let rows: Vec<(i64, i64, String)> = sqlx::query_as(
-            "SELECT g.id, g.download_client, g.external_id
+        sqlx::query_as!(
+            OpenDownload,
+            r#"SELECT g.id AS "grab_id!: i64", g.download_client AS "download_client!: i64",
+                      g.external_id AS "external_id!: String"
                FROM grab_history g
                JOIN download_clients c ON c.id = g.download_client AND c.enabled
-              WHERE g.status = ?1 AND g.external_id IS NOT NULL",
+               WHERE g.status = ?1 AND g.external_id IS NOT NULL"#,
+            GrabStatus::Grabbed.as_str(),
         )
-        .bind(GrabStatus::Grabbed.as_str())
         .fetch_all(self.pool.read())
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(grab_id, download_client, external_id)| OpenDownload {
-                grab_id,
-                download_client,
-                external_id,
-            })
-            .collect())
+        .await
+        .map_err(StorageError::from)
     }
 
     /// Every open (`grabbed`) grab that carries a typed library target, projected
@@ -1970,6 +1963,8 @@ mod test {
                 repo.newest_id().await.expect("the newest grab"),
                 repo.open_downloads().await.expect("the open downloads"),
             ),
+            "no grab reads 0, and only the open grab with a handle on an enabled client is a \
+             download",
         );
     }
 

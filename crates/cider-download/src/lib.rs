@@ -26,9 +26,9 @@ pub use cider_core::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind}
 #[cfg(feature = "test-util")]
 pub use client::TransferOutcome;
 pub use client::{
-    CIDER_CATEGORY, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState,
-    ReleaseUrl, TransferFailures, WantedFiles, WrongService,
+    CIDER_CATEGORY, Connection, CopyFault, DownloadClient, DownloadClientExt, DownloadClientId,
+    DownloadError, DownloadHandle, EnqueueRequest, FileSelection, NetworkSession, QueueItem,
+    QueueState, ReleaseUrl, TransferFailures, WantedFiles, WrongService,
 };
 pub use endpoint::ClientEndpoint;
 pub use factory::{CategoryWrites, DownloadClientConfig, build};

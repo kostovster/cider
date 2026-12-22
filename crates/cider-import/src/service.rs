@@ -190,9 +190,8 @@ impl<'a> MovieService<'a> {
         Ok(())
     }
 
-    /// Grab the release `by` chose for movie `id`: push it to the download
-    /// client that takes it, which records the grab, then record a `Grabbed`
-    /// movie history row, and return the client handle id when reported.
+    /// Grab the release `by` chose for movie `id`, recorded in the movie's
+    /// history, and return the client handle id when reported.
     ///
     /// # Errors
     /// - [`ImportError::MovieNotFound`] when no movie has `id`.

@@ -43,7 +43,6 @@ pub fn plex_notifier(server: &MockServer, media: MediaType) -> Arc<dyn LibraryNo
     )
 }
 
-// Whether `import` finishes within more turns of the runtime than a free one needs.
 pub async fn finishes_unheld<F>(import: Pin<&mut F>) -> bool
 where
     F: Future,
