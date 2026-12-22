@@ -262,6 +262,52 @@ describe("Series page", () => {
     },
   );
 
+  it.each([
+    { width: "phone", missing: 3, row: ["Search missing", "More actions"], menu: true },
+    { width: "phone", missing: 0, row: ["Find releases", "More actions"], menu: false },
+    {
+      width: "desktop",
+      missing: 3,
+      row: ["Search missing", "Find releases", "More actions"],
+      menu: false,
+    },
+    { width: "desktop", missing: 0, row: ["Find releases", "More actions"], menu: false },
+  ])(
+    "draws Search missing only while episodes are missing: $width, $missing missing",
+    async ({ width, missing, row, menu }) => {
+      if (width === "desktop") {
+        stubDesktop();
+      }
+      const { detail } = MOBLAND;
+      serveSeries({
+        detail: { ...detail, series: { ...detail.series, missing_episodes: missing } },
+      });
+      renderAtRoute();
+
+      await screen.findByRole("heading", { level: 1, name: "MobLand" });
+      const header = within(screen.getByRole("banner"));
+      expect(
+        header
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label") ?? button.textContent),
+      ).toEqual(row);
+      await userEvent.click(header.getByRole("button", { name: "More actions" }));
+      expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+        ...(menu ? ["Find releases"] : []),
+        "Refresh metadata",
+        "Release names",
+        "Delete series",
+      ]);
+      if (menu) {
+        serveOneRelease();
+        await userEvent.click(screen.getByRole("menuitem", { name: "Find releases" }));
+        expect(await screen.findByRole("dialog", { name: "Releases" })).toHaveAccessibleDescription(
+          "MobLand",
+        );
+      }
+    },
+  );
+
   it("draws every season as a section, newest first and open, the rest collapsed", async () => {
     stubDesktop();
     serveSeries();
@@ -716,7 +762,7 @@ describe("Series page", () => {
     await screen.findByText("Birdland");
 
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete series" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete MobLand?" });
     expect(
       within(dialog).getByText("MobLand, its 20 episodes and their history leave cider."),
@@ -754,7 +800,7 @@ describe("Series page", () => {
     await screen.findByText("Birdland");
 
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete series" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete MobLand?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete series" }));
     await screen.findByText("Series list page");
@@ -846,7 +892,7 @@ describe("Series page", () => {
     await waitFor(() => expect(calls.ownedFiles).toBe(1));
 
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete series" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete MobLand?" });
     await within(dialog).findByRole("checkbox");
 

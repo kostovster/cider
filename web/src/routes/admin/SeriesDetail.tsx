@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Ellipsis, ListFilter, RefreshCw, Tags, Trash2, Tv } from "lucide-react";
+import { Ellipsis, RefreshCw, Search, Tags, Trash2, Tv } from "lucide-react";
 
 import {
   api,
@@ -15,6 +15,7 @@ import {
   type SeriesRefreshView,
   type SeriesView,
 } from "@/lib/api";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, formatBytes, formatCount, upperFirst, wholePercent } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
@@ -46,13 +47,11 @@ import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
-  HEADER_ACTION,
+  FindReleasesButton,
   HEADER_ICON,
-  HeaderButton,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
+  PrimaryAction,
   ReadFailed,
-  SearchMissingButton,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { HISTORY_SHOWN, HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
@@ -142,15 +141,10 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
           ...(phone ? {} : { detail: <FilesLine series={series} owned={owned} /> }),
         }}
         actions={
-          <SeriesActionRow
-            seriesId={series.id}
-            actions={actions}
-            phone={false}
-            onFind={setTarget}
-          />
+          <SeriesActionRow series={series} actions={actions} phone={false} onFind={setTarget} />
         }
         phoneActions={
-          <SeriesActionRow seriesId={series.id} actions={actions} phone onFind={setTarget} />
+          <SeriesActionRow series={series} actions={actions} phone onFind={setTarget} />
         }
         back={{ label: "Series", to: "/admin/series" }}
         spacing="video"
@@ -501,7 +495,16 @@ function useSeriesActions(series: SeriesView) {
 
 type SeriesActions = ReturnType<typeof useSeriesActions>;
 
-function SeriesMenu({ className, actions }: { className: string; actions: SeriesActions }) {
+function SeriesMenu({
+  className,
+  actions,
+  onFind,
+}: {
+  className: string;
+  actions: SeriesActions;
+  // Only where the row draws no Find releases of its own.
+  onFind?: () => void;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -510,6 +513,12 @@ function SeriesMenu({ className, actions }: { className: string; actions: Series
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {onFind === undefined ? null : (
+          <DropdownMenuItem onSelect={onFind}>
+            <FindReleasesIcon />
+            {FIND_RELEASES}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onSelect={() => actions.refresh.mutate()}
           disabled={actions.refresh.isPending}
@@ -524,7 +533,7 @@ function SeriesMenu({ className, actions }: { className: string; actions: Series
         {/* handleDelete never rejects: a failed delete stays in its dialog. */}
         <DropdownMenuItem variant="destructive" onSelect={() => void actions.handleDelete()}>
           <Trash2 />
-          Delete
+          Delete series
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -532,28 +541,36 @@ function SeriesMenu({ className, actions }: { className: string; actions: Series
 }
 
 function SeriesActionRow({
-  seriesId,
+  series,
   actions,
   phone,
   onFind,
 }: {
-  seriesId: number;
+  series: SeriesView;
   actions: SeriesActions;
   phone: boolean;
   onFind: (target: ReleaseTarget) => void;
 }): ReactNode {
   const { search } = actions;
-  const handleSearch = () => search.mutate();
-  const handleFind = () => onFind({ kind: "series", id: seriesId });
+  const missing = series.missing_episodes > 0;
+  const handleFind = () => onFind({ kind: "series", id: series.id });
   return (
     <>
-      <SearchMissingButton
-        className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}
-        busy={search.isPending}
-        onSearch={handleSearch}
+      {missing ? (
+        <PrimaryAction
+          phone={phone}
+          icon={Search}
+          label="Search missing"
+          busy={search.isPending}
+          onAct={() => search.mutate()}
+        />
+      ) : null}
+      <FindReleasesButton phone={phone} leads={!missing} onFind={handleFind} />
+      <SeriesMenu
+        className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
+        actions={actions}
+        {...(phone && missing ? { onFind: handleFind } : {})}
       />
-      <HeaderButton phone={phone} icon={ListFilter} label="Find releases" onClick={handleFind} />
-      <SeriesMenu className={phone ? PHONE_HEADER_ICON : HEADER_ICON} actions={actions} />
     </>
   );
 }

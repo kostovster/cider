@@ -10,9 +10,9 @@ import {
   EyeOff,
   Film,
   History as HistoryIcon,
-  ListFilter,
   Pencil,
   RefreshCw,
+  Search,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ import {
   type MovieView,
   type QualityProfileView,
 } from "@/lib/api";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, fileName } from "@/lib/format";
 import { runtimeLabel, searchStartsNote } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
@@ -38,12 +39,10 @@ import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
-  HEADER_ACTION,
+  FindReleasesButton,
   HEADER_ICON,
-  HeaderButton,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
-  SearchMissingButton,
+  PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
@@ -167,7 +166,6 @@ function MovieHeader({
   const progress = downloadProgressByMovie(items ?? []).get(movie.id);
   const state = movieSentence({ movie, acquisition, progress });
   const gate = movie.release_gate;
-  const row = { actions, waiting: gate !== null };
   const cadenceSecs = facts.settings.data?.rss_min_recheck_secs;
   return (
     <>
@@ -180,8 +178,8 @@ function MovieHeader({
           phone: <span className="text-body-m font-medium">{state.sentence}</span>,
           detail: state.detail,
         }}
-        actions={<MovieActionRow {...row} phone={false} />}
-        phoneActions={<MovieActionRow {...row} phone />}
+        actions={<MovieActionRow actions={actions} phone={false} />}
+        phoneActions={<MovieActionRow actions={actions} phone />}
         note={
           gate === null ? null : searchStartsNote(gate, { monitored: movie.monitored, cadenceSecs })
         }
@@ -282,6 +280,8 @@ function useMovieActions(movie: MovieView) {
   const [picking, setPicking] = useState(false);
   return {
     ...mutations,
+    // Served only while the search seeks the movie, for a file or for a better copy.
+    searchable: movie.next_search_at !== null,
     monitored: movie.monitored,
     handleDelete,
     handleEdit: () => setEditing(true),
@@ -304,20 +304,26 @@ function useMovieActions(movie: MovieView) {
 
 type MovieActions = ReturnType<typeof useMovieActions>;
 
-interface ActionRowProps {
-  actions: MovieActions;
-  waiting: boolean;
-}
-
-function MovieMenu({ actions, className }: { actions: MovieActions; className: string }) {
+function MovieMenu({ actions, phone }: { actions: MovieActions; phone: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className={className} aria-label="More movie actions">
+        <Button
+          variant="outline"
+          size="icon"
+          className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
+          aria-label="More movie actions"
+        >
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {phone && actions.searchable ? (
+          <DropdownMenuItem onSelect={actions.handleFindReleases}>
+            <FindReleasesIcon />
+            {FIND_RELEASES}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={actions.handleEdit}>
           <Pencil />
           Edit
@@ -346,29 +352,21 @@ function MovieMenu({ actions, className }: { actions: MovieActions; className: s
   );
 }
 
-function SearchNowButton({ className, actions, waiting }: ActionRowProps & { className: string }) {
-  return (
-    <SearchMissingButton
-      className={className}
-      label="Search now"
-      busy={actions.search.isPending}
-      disabled={waiting}
-      onSearch={() => actions.search.mutate()}
-    />
-  );
-}
-
-function MovieActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }) {
+function MovieActionRow({ actions, phone }: { actions: MovieActions; phone: boolean }) {
+  const { searchable, search, handleFindReleases } = actions;
   return (
     <>
-      <SearchNowButton {...props} className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION} />
-      <HeaderButton
-        phone={phone}
-        icon={ListFilter}
-        label="Find releases"
-        onClick={props.actions.handleFindReleases}
-      />
-      <MovieMenu actions={props.actions} className={phone ? PHONE_HEADER_ICON : HEADER_ICON} />
+      {searchable ? (
+        <PrimaryAction
+          phone={phone}
+          icon={Search}
+          label="Search now"
+          busy={search.isPending}
+          onAct={() => search.mutate()}
+        />
+      ) : null}
+      <FindReleasesButton phone={phone} leads={!searchable} onFind={handleFindReleases} />
+      <MovieMenu actions={actions} phone={phone} />
     </>
   );
 }

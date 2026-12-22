@@ -523,6 +523,24 @@ describe("ArtistDetail actions", () => {
     expect(await screen.findByText(`Downloading 1 album by ${NAME}`)).toBeInTheDocument();
   });
 
+  it.each([
+    ["another album downloads", "downloading" as const, true, true],
+    ["nothing it watches lacks a track", "available" as const, false, false],
+  ])("draws Search missing by the artist's albums while %s", async (_, state, missing, drawn) => {
+    serveArtist({
+      ...MOCKUP,
+      artist: { ...MOCKUP.artist, state },
+      albums: MOCKUP.albums.map((album) =>
+        album.state === "missing" ? { ...album, monitored: missing } : album,
+      ),
+    });
+    renderArtist();
+
+    await loaded();
+    expect(screen.queryAllByRole("button", { name: "Search missing" })).toHaveLength(drawn ? 1 : 0);
+    expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
+  });
+
   it("shows a failed Search missing under the header", async () => {
     stubDesktop();
     const user = userEvent.setup();

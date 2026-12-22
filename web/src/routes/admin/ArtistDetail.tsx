@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Ellipsis, Eye, MicVocal, Trash2 } from "lucide-react";
+import { Check, Ellipsis, Eye, MicVocal, Search, Trash2 } from "lucide-react";
 
 import { api, type ArtistDetailView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
+import { isMissing } from "@/lib/status";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
@@ -11,9 +12,8 @@ import {
   DetailRoute,
   HEADER_ACTION,
   HEADER_ICON,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
-  SearchMissingButton,
+  PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -135,7 +135,7 @@ function useArtistActions(detail: ArtistDetailView) {
     onSuccess: () => void invalidateLibrary(queryClient, "music"),
   });
   const { handleDelete, dialog } = useDeleteArtist(detail);
-  return { search, monitor, handleDelete, dialog };
+  return { missing: detail.albums.some(isMissing), search, monitor, handleDelete, dialog };
 }
 
 type ArtistActions = ReturnType<typeof useArtistActions>;
@@ -170,16 +170,19 @@ function ArtistActionRow({
   const { search, monitor } = actions;
   const MonitorIcon = monitored ? Check : Eye;
   const label = monitored ? "Monitored" : "Monitor";
-  const handleSearch = () => search.mutate();
   const handleMonitor = () => monitor.mutate();
   const handleDelete = () => void actions.handleDelete();
   return (
     <>
-      <SearchMissingButton
-        className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}
-        busy={search.isPending}
-        onSearch={handleSearch}
-      />
+      {actions.missing ? (
+        <PrimaryAction
+          phone={phone}
+          icon={Search}
+          label="Search missing"
+          busy={search.isPending}
+          onAct={() => search.mutate()}
+        />
+      ) : null}
       <Button
         variant="outline"
         {...(phone ? { size: "icon" as const, "aria-label": "Monitored" } : {})}

@@ -88,6 +88,12 @@ async function loaded(title = WILDWOOD.movie.title) {
   return screen.findByRole("heading", { level: 1, name: title });
 }
 
+function rowButtons(): string[] {
+  return within(screen.getByRole("banner"))
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
+}
+
 const HELD = {
   state: "available",
   quality: "BluRay1080p",
@@ -113,7 +119,7 @@ describe("MovieDetail header", () => {
     );
   });
 
-  it("says on the phone what the movie waits for, and why Search now is off", async () => {
+  it("says on the phone what the movie waits for and when its search starts", async () => {
     serveMovie(HORSE);
     renderMovie(HORSE.movie.id);
 
@@ -123,10 +129,68 @@ describe("MovieDetail header", () => {
     expect(
       await within(screen.getByRole("banner")).findByText("2026 · 1 h 57 min · HD English"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search now" })).toBeDisabled();
     expect(
       await screen.findByText(`Searching starts on ${opens}, then every 4 hours.`),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Search now" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["at its best quality", HELD],
+    ["downloading", { state: "downloading" as const }],
+    ["not monitored", { state: "missing" as const, monitored: false }],
+  ])("draws no search button on a movie %s", async (_, fields) => {
+    stubDesktop();
+    serveMovie({ movie: { ...WILDWOOD.movie, ...fields, next_search_at: null } });
+    renderMovie();
+
+    await loaded();
+    expect(rowButtons()).toEqual(["Find releases", "More movie actions"]);
+  });
+
+  it("offers Search now on a held movie sought for a better copy", async () => {
+    stubDesktop();
+    serveMovie({ movie: { ...WILDWOOD.movie, ...HELD } });
+    renderMovie();
+
+    await loaded();
+    expect(rowButtons()).toEqual(["Search now", "Find releases", "More movie actions"]);
+  });
+
+  it("holds Find releases in the phone menu while Search now is drawn", async () => {
+    serveMovie();
+    server.use(
+      http.post(`/api/movies/${WILDWOOD.movie.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([])),
+      ),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderMovie();
+
+    await loaded();
+    expect(rowButtons()).toEqual(["Search now", "More movie actions"]);
+    await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Find releases",
+      "Edit",
+      "Stop monitoring",
+      "Refresh metadata",
+      "Delete movie",
+    ]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Find releases" }));
+
+    expect(await screen.findByRole("dialog", { name: "Releases" })).toBeInTheDocument();
+  });
+
+  it("leads the phone row with Find releases without Search now, and leaves it out of the menu", async () => {
+    serveMovie(HORSE);
+    renderMovie(HORSE.movie.id);
+
+    await loaded(HORSE.movie.title);
+    expect(rowButtons()).toEqual(["Find releases", "More movie actions"]);
+    expect(screen.getByRole("button", { name: "Find releases" })).toHaveClass("h-11", "flex-1");
+    await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
+    expect((await screen.findAllByRole("menuitem"))[0]).toHaveTextContent("Edit");
   });
 
   it("sets the phone title at the section size and its sentence at 16 px medium", async () => {

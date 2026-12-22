@@ -1,9 +1,10 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, type QueryKey } from "@tanstack/react-query";
-import { ChevronLeft, Search, type LucideIcon } from "lucide-react";
+import { ChevronLeft, type LucideIcon } from "lucide-react";
 
 import { errorMessage, isNotFound } from "@/lib/api";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { upperFirst } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
@@ -20,8 +21,8 @@ export const HEADER_ACTION =
   "h-9 px-3.5 py-0 text-body font-medium has-[>svg]:px-3.5 [&_svg:not([class*='size-'])]:size-4";
 /** An icon-only header action from `lg`: 36 px square. */
 export const HEADER_ICON = "size-9 [&_svg:not([class*='size-'])]:size-4";
-/** A header action below `lg`: a 44 px button that takes the row's free width. */
-export const PHONE_HEADER_ACTION =
+// A header action below `lg`: a 44 px button that takes the row's free width.
+const PHONE_HEADER_ACTION =
   "h-11 flex-1 px-4 text-body-m font-medium [&_svg:not([class*='size-'])]:size-5";
 /** An icon-only header action below `lg`: 44 px square. */
 export const PHONE_HEADER_ICON = "size-11 [&_svg:not([class*='size-'])]:size-5";
@@ -33,7 +34,7 @@ interface DetailHeaderProps {
   state: { sentence: ReactNode; phone?: ReactNode; detail?: ReactNode };
   actions: ReactNode;
   phoneActions: ReactNode;
-  /** A muted line under the actions, such as why one of them is disabled. */
+  /** A muted line under the actions, such as when searching starts. */
   note?: ReactNode;
   back: { label: string; to: string };
   /** The phone title's size: the page title, or the section size for long titles. */
@@ -172,29 +173,54 @@ export function SectionHeading({
   );
 }
 
-/** A page's Search missing, its one primary action, disabled while `busy` or `disabled`. */
-export function SearchMissingButton({
-  className,
+/** A page's one primary action, drawn only while it can act; `busy` turns it off while it runs. */
+export function PrimaryAction({
+  phone,
+  icon: Icon,
+  label,
   busy,
-  disabled = false,
-  label = "Search missing",
-  onSearch,
+  onAct,
 }: {
-  className: string;
+  phone: boolean;
+  icon: LucideIcon;
+  label: string;
   busy: boolean;
-  disabled?: boolean;
-  label?: string;
-  onSearch: () => void;
+  onAct: () => void;
 }) {
   return (
     // The drawn 1 px transparent edge keeps the label where an outline button's sits.
     <Button
-      className={cn(className, "border border-transparent")}
-      disabled={busy || disabled}
-      onClick={onSearch}
+      className={cn(phone ? PHONE_HEADER_ACTION : HEADER_ACTION, "border border-transparent")}
+      disabled={busy}
+      onClick={onAct}
     >
-      <Search />
+      <Icon />
       {label}
+    </Button>
+  );
+}
+
+/**
+ * The header's Find releases. Below `lg` it is drawn only where it `leads` the row, over the
+ * free width; beside a primary action the page's menu holds it there.
+ */
+export function FindReleasesButton({
+  phone,
+  leads,
+  onFind,
+}: {
+  phone: boolean;
+  leads: boolean;
+  onFind: () => void;
+}) {
+  return phone && !leads ? null : (
+    <Button
+      variant="outline"
+      className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}
+      onClick={onFind}
+    >
+      <FindReleasesIcon />
+      {FIND_RELEASES}
     </Button>
   );
 }
