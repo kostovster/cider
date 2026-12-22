@@ -88,12 +88,18 @@ impl RequestCollaborators {
             .ok_or(LibraryError::Unconfigured(SERIES_DISABLED))
     }
 
-    async fn existing_movie_id(&self, tmdb_id: TmdbId) -> Result<Option<i64>, StorageError> {
-        self.storage
-            .movies()
-            .by_tmdb_id(tmdb_id)
-            .await
-            .map(|movie| movie.map(|m| m.id))
+    // A movie that is there without a file and switched off would never be
+    // searched, so an approval switches it on.
+    async fn reuse_movie(&self, tmdb_id: TmdbId) -> Result<Option<i64>, StorageError> {
+        let movies = self.storage.movies();
+        let Some(tracked) = movies.tracked_by_tmdb_id(tmdb_id).await? else {
+            return Ok(None);
+        };
+        let id = tracked.movie.id;
+        if tracked.last_imported_at.is_none() && !tracked.movie.monitored {
+            movies.set_monitored(id, true).await?;
+        }
+        Ok(Some(id))
     }
 
     async fn series_id(&self, tvdb_id: TvdbId) -> Result<Option<i64>, StorageError> {
@@ -145,7 +151,7 @@ impl RequestLibrary for RequestCollaborators {
         // another path before the approve lands). The pre-check skips the
         // wasted metadata fetch + duplicate insert when it is already tracked,
         // and hands back the existing row id.
-        if let Some(id) = self.existing_movie_id(tmdb_id).await? {
+        if let Some(id) = self.reuse_movie(tmdb_id).await? {
             return Ok(id);
         }
         let movies = self.movies()?;
@@ -173,12 +179,13 @@ impl RequestLibrary for RequestCollaborators {
         // hard-failing on what is already the goal state.
         match movies.add(&request, Timestamp::now()).await {
             Ok(movie) => Ok(movie.id),
-            Err(err) if is_already_exists(&err) => self
-                .existing_movie_id(tmdb_id)
-                .await?
-                .ok_or_else(|| LibraryError::Failed {
-                    reason: "movie reported already-exists but is absent on re-read".to_owned(),
-                }),
+            Err(err) if is_already_exists(&err) => {
+                self.reuse_movie(tmdb_id)
+                    .await?
+                    .ok_or_else(|| LibraryError::Failed {
+                        reason: "movie reported already-exists but is absent on re-read".to_owned(),
+                    })
+            }
             Err(err) => Err(add_failure(err)),
         }
     }
@@ -701,6 +708,57 @@ mod tests {
             .add_movie(tmdb(10378))
             .await
             .expect("an already-present movie is idempotent-OK, not a hard error");
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn add_movie_switches_a_fileless_unmonitored_movie_on() {
+        let (collaborators, storage, _dir) = storage_only_collaborators().await;
+        seed_movie(&storage, tmdb(10378)).await;
+        let movies = storage.movies();
+        let id = movies
+            .by_tmdb_id(tmdb(10378))
+            .await
+            .expect("read movie")
+            .expect("movie present")
+            .id;
+        movies.set_monitored(id, false).await.expect("unmonitor");
+
+        assert_eq!(
+            id,
+            collaborators
+                .add_movie(tmdb(10378))
+                .await
+                .expect("the movie is in the library"),
+        );
+        let monitored = || async {
+            movies
+                .by_id(id)
+                .await
+                .expect("read movie")
+                .expect("movie present")
+                .movie
+                .monitored
+        };
+        assert!(monitored().await, "a movie with no file is searched again");
+
+        storage
+            .movie_files()
+            .insert(&test_util::movie_file(
+                id,
+                "/data/movies/Fight Club.mkv".to_owned(),
+                1_000,
+                QualityTier::WebDl1080p,
+                Timestamp::now(),
+            ))
+            .await
+            .expect("movie file");
+        movies.set_monitored(id, false).await.expect("unmonitor");
+        collaborators
+            .add_movie(tmdb(10378))
+            .await
+            .expect("the movie is in the library");
+        assert!(!monitored().await, "a movie that holds its file stays off");
         storage.close().await;
     }
 
