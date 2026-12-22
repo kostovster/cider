@@ -13,6 +13,7 @@ use cider_download::{
 use cider_import::ImportError;
 use cider_import::music::{Listings, MusicImportOutcome};
 use cider_metadata::{MetadataError, TrackListings};
+use cider_search::SearchServiceError;
 use cider_storage::{
     AlbumEntry, AlbumTracks, BlocklistKind, EntryGrab, GrabRecord, MatcherVersion, Storage,
     StorageError,
@@ -143,33 +144,59 @@ async fn process_one_download(
     zero_progress: &mut ZeroProgressTracker,
     now: Timestamp,
 ) -> BTreeSet<i64> {
-    let external_id = item.handle.external_id.as_str();
-    // A typed album grab pins the import to its album by id, so a divergent album
-    // tag or a duplicate album row cannot defeat it; an untargeted download falls
-    // back to the tag-driven album match.
-    let claim = loop_claim(
-        collaborators.storage(),
-        item.handle.client_id.row(),
-        external_id,
-        MediaType::Music,
-    )
-    .await;
-    // A movie or series grab is its own loop's; a failed grab read waits for the
-    // next tick.
-    let Some(hint) = album_hint(&claim) else {
-        return BTreeSet::new();
-    };
-    let grab = claim.record();
-    let download = CompletedDownload {
+    let mut changed = BTreeSet::new();
+    let mut passed = Vec::new();
+    loop {
+        let claim = loop_claim(
+            collaborators.storage(),
+            item.handle.client_id.row(),
+            &item.handle.external_id,
+            MediaType::Music,
+            &passed,
+        )
+        .await;
+        let download = CompletedDownload {
+            collaborators,
+            download_client,
+            item,
+            grab_id: claim.record().map(|grab| grab.id),
+            now,
+        };
+        changed.extend(serve_download(&download, pipeline, &claim, zero_progress).await);
+        match acquire::shared::left_open(collaborators.storage(), claim.record()).await {
+            Some(waiting) => passed.push(waiting),
+            None => break,
+        }
+    }
+    changed
+}
+
+async fn serve_download(
+    download: &CompletedDownload<'_>,
+    pipeline: &cider_import::music::MusicImportPipeline<'_>,
+    claim: &LoopClaim,
+    zero_progress: &mut ZeroProgressTracker,
+) -> BTreeSet<i64> {
+    let CompletedDownload {
         collaborators,
         download_client,
         item,
         now,
+        ..
+    } = *download;
+    let external_id = item.handle.external_id.as_str();
+    // A typed album grab pins the import to its album by id, so a divergent album
+    // tag or a duplicate album row cannot defeat it; an untargeted download falls
+    // back to the tag-driven album match. A movie or series grab is its own
+    // loop's; a failed grab read waits for the next tick.
+    let Some(hint) = album_hint(claim) else {
+        return BTreeSet::new();
     };
-    if retried_timed_out_files(&download).await {
+    let grab = claim.record();
+    if retried_timed_out_files(download, grab).await {
         return BTreeSet::new();
     }
-    if let Some(changed) = download.walk_item(pipeline, &claim, zero_progress).await {
+    if let Some(changed) = download.walk_item(pipeline, claim, zero_progress).await {
         return changed;
     }
     // Past the item walk the claim's grab covers no single track: an album
@@ -184,12 +211,12 @@ async fn process_one_download(
             zero_progress.listings_answered(&download.key(), external_id, listings);
             let changed = changed_artists(collaborators.storage(), &outcomes).await;
             settle_import_pass(
-                &download,
+                download,
                 ImportTick {
                     pipeline,
                     hint: &hint,
                     outcomes: &outcomes,
-                    claim: &claim,
+                    claim,
                 },
                 zero_progress,
             )
@@ -198,7 +225,7 @@ async fn process_one_download(
         }
         // Never blocklisted: the release was fine, only the local copy vanished.
         Err(err) if err.is_source_missing() => {
-            retire_drained_download(&download, grab, DrainReason::SourceGone, None).await;
+            retire_drained_download(download, grab, DrainReason::SourceGone, None).await;
             zero_progress.clear(&download.key());
             BTreeSet::new()
         }
@@ -211,7 +238,7 @@ async fn process_one_download(
         // Behind an open album grab, a download holding no file cider imports
         // (APE, WavPack, AIFF, DSD) never will: it counts toward the
         // zero-progress ceiling, then retires, so the album searches again.
-        Err(ImportError::NoMediaFile { save_path }) if open_album_grab(&claim).is_some() => {
+        Err(ImportError::NoMediaFile { save_path }) if open_album_grab(claim).is_some() => {
             tracing::debug!(
                 external_id = %external_id,
                 save_path = %save_path,
@@ -219,8 +246,7 @@ async fn process_one_download(
             );
             let key = download.key();
             if ZERO_PROGRESS_RETIRE_TICKS <= zero_progress.note(key.clone()) {
-                retire_drained_download(&download, grab, DrainReason::NoImportableAudio, None)
-                    .await;
+                retire_drained_download(download, grab, DrainReason::NoImportableAudio, None).await;
                 zero_progress.clear(&key);
             }
             BTreeSet::new()
@@ -251,13 +277,15 @@ async fn process_one_download(
 
 // The retry goes before the import, so the files the peer sends again land in
 // one pass with the rest.
-async fn retried_timed_out_files(download: &CompletedDownload<'_>) -> bool {
-    match &download.item.state {
-        QueueState::PartiallyCompleted { failures } => {
+async fn retried_timed_out_files(
+    download: &CompletedDownload<'_>,
+    grab: Option<&GrabRecord>,
+) -> bool {
+    match (&download.item.state, grab) {
+        (QueueState::PartiallyCompleted { failures }, Some(grab)) => {
             crate::reconcile::retry_timed_out_files(
                 download.collaborators.storage(),
-                download.item.handle.client_id.row(),
-                download.item.handle.external_id.as_str(),
+                grab,
                 *failures,
                 download.now.as_second(),
                 || download.download_client.resume(&download.item.handle),
@@ -429,6 +457,8 @@ struct AlbumFacts {
     id: i64,
     gone: Fact<bool>,
     wants_tracks: Fact<bool>,
+    // Monitored or not; `false` for one whose tracks could not be read.
+    is_whole: bool,
 }
 
 // The three downloads a pass can settle: one an open album grab claims, one
@@ -495,10 +525,12 @@ impl PassFacts {
         }
     }
 
-    // An open grab whose files the library already holds finalizes once its
-    // album wants no more tracks.
+    // An open grab has nothing left to wait for once its album holds every track,
+    // whoever brought them, or once the library holds its files and its album
+    // wants no more.
     fn already_held_settle(&self) -> Option<Settle> {
         match self.target {
+            PassTarget::OpenAlbum(album) if album.is_whole => Some(Settle::Finalize),
             PassTarget::OpenAlbum(album) if self.already_held => match album.wants_tracks {
                 Fact::Known(true) => None,
                 Fact::Known(false) => Some(Settle::Finalize),
@@ -570,6 +602,7 @@ async fn finalize_pass(download: &CompletedDownload<'_>, tick: &ImportTick<'_>) 
         download_client,
         item,
         now,
+        ..
     } = *download;
     tracing::debug!(
         external_id = %item.handle.external_id,
@@ -577,17 +610,13 @@ async fn finalize_pass(download: &CompletedDownload<'_>, tick: &ImportTick<'_>) 
         "music import loop processed completed download",
     );
     let handle = &item.handle;
-    let fully_landed = record_album_gap_failures(
-        collaborators.storage(),
-        handle.client_id.row(),
-        &handle.external_id,
-        now,
-    );
-    let flipped = crate::acquire::shared::finalize_imported(
+    let served = tick.claim.record();
+    let fully_landed = record_album_gap_failures(collaborators.storage(), served, now);
+    let flipped = acquire::shared::finalize_imported(
         collaborators.storage(),
         LOOP_KIND,
         download_client,
-        handle.client_id.row(),
+        served,
         &handle.external_id,
         now,
         fully_landed,
@@ -631,17 +660,17 @@ async fn current_holds<'h>(
     for hold in holds {
         let superseded = match storage
             .grab_history()
-            .by_client_handle(download_client_id, &hold.external_id)
+            .on_client_handle(download_client_id, &hold.external_id)
             .await
         {
-            Ok(newest) => newest.is_some_and(|grab| grab.id != hold.grab_id),
+            Ok(grabs) => grabs.first().is_some_and(|grab| grab.id != hold.grab_id),
             Err(err) => {
                 tracing::warn!(external_id = %hold.external_id, error = %err, "music import loop could not read the grab of a held download; keeping it until a later tick");
                 continue;
             }
         };
-        // A newer grab on the handle ends the hold and keeps the download, which
-        // is judged for that grab instead.
+        // Another grab the download serves first ends the hold and keeps the
+        // download, which is judged for that grab instead.
         if !superseded {
             current.insert(hold.external_id.as_str());
             continue;
@@ -861,39 +890,27 @@ fn landed_album_ids(
 // the same write, so the two never disagree; any failure reads as not landed.
 pub async fn record_album_gap_failures(
     storage: &Storage,
-    download_client_id: i64,
-    external_id: &str,
+    grab: Option<&GrabRecord>,
     now: Timestamp,
 ) -> bool {
-    let grab = match storage
-        .grab_history()
-        .by_client_handle(download_client_id, external_id)
-        .await
-    {
-        Ok(Some(grab)) => grab,
-        Ok(None) => return false,
-        Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not resolve the grab for gap failures");
-            return false;
-        }
-    };
-    let Some(target) = grab
-        .media_target
-        .filter(|t| t.kind == GrabTargetKind::Album)
-    else {
+    let Some((grab, target)) = grab.and_then(|grab| {
+        grab.media_target
+            .filter(|target| target.kind == GrabTargetKind::Album)
+            .map(|target| (grab, target))
+    }) else {
         return false;
     };
     let has_wanted_tracks = match storage.tracks().wanted_by_album(target.id).await {
         Ok(tracks) => !tracks.is_empty(),
         Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not read album tracks for gap failures");
+            tracing::warn!(grab_id = grab.id, error = %err, "music import loop could not read album tracks for gap failures");
             return false;
         }
     };
-    match record_open_track_failures(storage, target.id, &grab, now).await {
+    match record_open_track_failures(storage, target.id, grab, now).await {
         Ok(written) => has_wanted_tracks && written == 0,
         Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not record the album-gap failures");
+            tracing::warn!(grab_id = grab.id, error = %err, "music import loop could not record the album-gap failures");
             false
         }
     }
@@ -1028,9 +1045,8 @@ struct ImportTick<'tick> {
     pipeline: &'tick cider_import::music::MusicImportPipeline<'tick>,
     hint: &'tick cider_import::music::AlbumMatchHint,
     outcomes: &'tick [cider_import::music::MusicImportOutcome],
-    // Its row is what the settle facts, the untargeted grace and the
-    // retirements act on; a finalizing pass's gap rows and removal gate still
-    // read the newest grab on the handle.
+    // Its row is what the settle facts, the untargeted grace, the retirements
+    // and a finalizing pass's gap rows and removal gate act on.
     claim: &'tick LoopClaim,
 }
 
@@ -1092,50 +1108,57 @@ struct ZeroImportResult {
     reasons: ZeroImportReasons,
 }
 
-/// How many ticks in a row each completed download, keyed by its client and
-/// handle, imported nothing, the zero-import result last logged for it and
-/// since when MusicBrainz has not answered for its tracks' lengths; held in
-/// memory, so a restart starts every count and wait over and logs each result
-/// again.
+/// A completed download and the grab it is served to, `None` for one no grab is
+/// behind: each grab on a shared download is judged by its own passes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ServedKey {
+    download: DownloadKey,
+    grab_id: Option<i64>,
+}
+
+/// How many ticks in a row each completed download imported nothing for the
+/// grab it is served to, the zero-import result last logged for it and since
+/// when MusicBrainz has not answered for its tracks' lengths; held in memory,
+/// so a restart starts every count and wait over and logs each result again.
 #[derive(Debug, Default)]
 pub struct ZeroProgressTracker {
-    counts: HashMap<DownloadKey, u32>,
-    logged: HashMap<DownloadKey, ZeroImportResult>,
-    unanswered_since: HashMap<DownloadKey, Unanswered>,
+    counts: HashMap<ServedKey, u32>,
+    logged: HashMap<ServedKey, ZeroImportResult>,
+    unanswered_since: HashMap<ServedKey, Unanswered>,
 }
 
 impl ZeroProgressTracker {
     // Records `result` as the download's last logged one, answering whether it
     // differs from the one logged before.
-    fn zero_import_changed(&mut self, download: DownloadKey, result: ZeroImportResult) -> bool {
+    fn zero_import_changed(&mut self, served: ServedKey, result: ZeroImportResult) -> bool {
         self.logged
-            .insert(download, result)
+            .insert(served, result)
             .is_none_or(|logged| logged != result)
     }
 
-    fn note(&mut self, download: DownloadKey) -> u32 {
-        let counter = self.counts.entry(download).or_default();
+    fn note(&mut self, served: ServedKey) -> u32 {
+        let counter = self.counts.entry(served).or_default();
         *counter += 1;
         *counter
     }
 
-    fn next(&self, download: &DownloadKey) -> u32 {
-        self.counts.get(download).map_or(1, |count| count + 1)
+    fn next(&self, served: &ServedKey) -> u32 {
+        self.counts.get(served).map_or(1, |count| count + 1)
     }
 
-    fn clear(&mut self, download: &DownloadKey) {
-        self.counts.remove(download);
+    fn clear(&mut self, served: &ServedKey) {
+        self.counts.remove(served);
     }
 
     // Past the wait since MusicBrainz first failed to answer for the download,
     // its files are judged on their tracks' stored lengths alone from then on.
     fn listings<'source>(
         &self,
-        download: &DownloadKey,
+        served: &ServedKey,
         source: &'source dyn TrackListings,
         now: Timestamp,
     ) -> Listings<'source> {
-        match self.unanswered_since.get(download) {
+        match self.unanswered_since.get(served) {
             Some(unanswered)
                 if LISTINGS_WAIT_SECS <= now.as_second() - unanswered.since.as_second() =>
             {
@@ -1149,12 +1172,12 @@ impl ZeroProgressTracker {
     // per run of such ticks.
     fn listings_unanswered(
         &mut self,
-        download: DownloadKey,
+        served: ServedKey,
         external_id: &str,
         err: &MetadataError,
         now: Timestamp,
     ) {
-        match self.unanswered_since.entry(download) {
+        match self.unanswered_since.entry(served) {
             Entry::Occupied(_) => tracing::debug!(
                 external_id = %external_id,
                 error = %err,
@@ -1176,17 +1199,12 @@ impl ZeroProgressTracker {
 
     // Notes a judged pass: one MusicBrainz answered ends the run of unanswered
     // ticks, one the stored lengths alone judged keeps it; either says so once.
-    fn listings_answered(
-        &mut self,
-        download: &DownloadKey,
-        external_id: &str,
-        listings: Listings<'_>,
-    ) {
+    fn listings_answered(&mut self, served: &ServedKey, external_id: &str, listings: Listings<'_>) {
         let first = match listings {
-            Listings::Ask(_) => self.unanswered_since.remove(download).is_some(),
+            Listings::Ask(_) => self.unanswered_since.remove(served).is_some(),
             Listings::StoredOnly => self
                 .unanswered_since
-                .get_mut(download)
+                .get_mut(served)
                 .is_some_and(|unanswered| !std::mem::replace(&mut unanswered.judged_alone, true)),
         };
         if first {
@@ -1200,10 +1218,11 @@ impl ZeroProgressTracker {
 
     // Keeps the maps bounded across ticks.
     fn retain_client(&mut self, client: DownloadClientId, live: &HashSet<DownloadKey>) {
-        let listed = |download: &DownloadKey| !download.is_on(client) || live.contains(download);
-        self.counts.retain(|download, _| listed(download));
-        self.logged.retain(|download, _| listed(download));
-        self.unanswered_since.retain(|download, _| listed(download));
+        let listed =
+            |served: &ServedKey| !served.download.is_on(client) || live.contains(&served.download);
+        self.counts.retain(|served, _| listed(served));
+        self.logged.retain(|served, _| listed(served));
+        self.unanswered_since.retain(|served, _| listed(served));
     }
 }
 
@@ -1233,10 +1252,17 @@ async fn album_facts(storage: &Storage, album_id: i64) -> AlbumFacts {
             (Fact::Unknown, Fact::Unknown)
         }
     };
+    let is_whole = acquire::shared::album_is_whole(storage, album_id)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(album_id, error = %err, "music import loop could not read whether the album holds every track it counts; its grab waits for the next tick");
+            false
+        });
     AlbumFacts {
         id: album_id,
         gone,
         wants_tracks,
+        is_whole,
     }
 }
 
@@ -1384,6 +1410,7 @@ async fn retire_drained_download(
         download_client,
         item,
         now,
+        ..
     } = *download;
     let storage = collaborators.storage();
     let external_id = item.handle.external_id.as_str();
@@ -1412,12 +1439,7 @@ async fn retire_drained_download(
         }
         if let Err(err) = storage
             .grab_history()
-            .fail_by_client_handle(
-                item.handle.client_id.row(),
-                external_id,
-                &reason.label(),
-                now.as_second(),
-            )
+            .fail_by_id(grab.id, &reason.label(), now.as_second())
             .await
         {
             tracing::warn!(external_id = %external_id, error = %err, "music import loop could not flip a drained grab to failed; leaving the client record for a retry");
@@ -1434,12 +1456,14 @@ async fn retire_drained_download(
         stamp_matcher_verdict(storage, &item.handle, verdict.album_id).await;
     }
     let disposal = if reason.removes_from_client() {
-        if let Err(err) =
-            cider_search::remove_from_client(storage, download_client, &item.handle, true).await
-        {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not remove a drained download from the client");
+        match cider_search::remove_from_client(storage, download_client, &item.handle, true).await {
+            Ok(()) => "removed with its files",
+            Err(SearchServiceError::StillGrabbed) => "kept for another grab that waits on it",
+            Err(err) => {
+                tracing::warn!(external_id = %external_id, error = %err, "music import loop could not remove a drained download from the client");
+                "left on the client"
+            }
         }
-        "removed with its files"
     } else {
         "left on the client"
     };
@@ -1491,6 +1515,9 @@ async fn record_open_track_failures(
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+    mod shared_download;
+
     use std::collections::BTreeSet;
     use std::time::Duration;
 
@@ -1989,7 +2016,8 @@ mod test {
             ))
             .await
             .expect("track a's file");
-        record_album_gap_failures(&storage, 1, "hash-album", at(400)).await;
+        let grab = grab_of(&storage, "hash-album").await;
+        record_album_gap_failures(&storage, Some(&grab), at(400)).await;
 
         let failed_count = |track_id: i64| {
             let storage = &storage;
@@ -2049,7 +2077,8 @@ mod test {
             .await
             .expect("track file");
 
-        record_album_gap_failures(&storage, 1, "hash-album", at(400)).await;
+        let grab = grab_of(&storage, "hash-album").await;
+        record_album_gap_failures(&storage, Some(&grab), at(400)).await;
 
         let failed_count = |track_id: i64| {
             let storage = &storage;
@@ -2120,7 +2149,8 @@ mod test {
             .await
             .expect("track a's file");
 
-        let fully_landed = record_album_gap_failures(&storage, 1, "hash-album", at(400)).await;
+        let grab = grab_of(&storage, "hash-album").await;
+        let fully_landed = record_album_gap_failures(&storage, Some(&grab), at(400)).await;
 
         assert_eq!(
             (true, 0),
@@ -2194,7 +2224,7 @@ mod test {
             .expect("track b is marked optional");
         let grab = storage
             .grab_history()
-            .by_client_handle(1, "hash-album")
+            .by_external_id("hash-album")
             .await
             .expect("the grab is readable")
             .expect("the seeded album grab exists");
@@ -3614,7 +3644,7 @@ mod test {
     async fn cover_track_with(storage: &Storage, external_id: &str, track_id: i64, file: &str) {
         let grab = storage
             .grab_history()
-            .by_client_handle(1, external_id)
+            .by_external_id(external_id)
             .await
             .expect("the grab reads")
             .expect("the grab exists");
@@ -6158,6 +6188,7 @@ mod test {
             collaborators,
             download_client: client,
             item,
+            grab_id: None,
             now,
         }
     }
@@ -6174,7 +6205,8 @@ mod test {
             .into_iter()
             .find(|item| item.handle.external_id == external_id)
             .expect("the download is listed");
-        let claim = crate::acquire::loop_claim(storage, 1, external_id, MediaType::Music).await;
+        let claim =
+            crate::acquire::loop_claim(storage, 1, external_id, MediaType::Music, &[]).await;
         let hint = super::album_hint(&claim).expect("the music loop claims the download");
         let pipeline = cider_import::music::MusicImportPipeline::new(
             storage,
@@ -6338,6 +6370,7 @@ mod test {
             id: TABLE_ALBUM,
             gone: super::Fact::Known(false),
             wants_tracks: super::Fact::Known(true),
+            is_whole: false,
         }
     }
 
@@ -6524,6 +6557,17 @@ mod test {
                 PassFacts {
                     already_held: true,
                     target: super::PassTarget::OpenAlbum(album_wanting(Fact::Known(false))),
+                    ..claimed_pass()
+                },
+                Settle::Finalize,
+            ),
+            (
+                "a claimed pass that brought nothing, its album whole by another copy",
+                PassFacts {
+                    target: super::PassTarget::OpenAlbum(super::AlbumFacts {
+                        is_whole: true,
+                        ..album_wanting(Fact::Known(false))
+                    }),
                     ..claimed_pass()
                 },
                 Settle::Finalize,

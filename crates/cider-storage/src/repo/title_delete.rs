@@ -72,7 +72,7 @@ impl RetiredOpenGrabs {
     }
 
     /// Log, at WARN, the download client and handle of each retired grab's
-    /// download, which the operator has to remove from the client by hand.
+    /// download, and how it leaves its client.
     pub fn log_left_on_client(self) {
         let left_on_client = self.left_on_client;
         for grab in self.grabs {
@@ -87,7 +87,8 @@ impl RetiredOpenGrabs {
 }
 
 const TITLE_DELETE_LEFT_ON_CLIENT: &str = "a library title delete retired its open grab; the \
-                                           download stays on its client, remove it there by hand";
+                                           reconciler removes the download from its client, or, \
+                                           while failed downloads stay there, remove it by hand";
 
 /// Retire every open grab of `deleted` as failed with
 /// [`TITLE_DELETED_REASON`]. Runs on the caller's transaction, which must still

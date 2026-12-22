@@ -1739,9 +1739,10 @@ mod test {
         let (session, _csrf) = seed_session(&storage, uid).await;
         let movie_id = seed_movie(&storage, TmdbId::try_from(550_u32).expect("tmdb"), false).await;
         open_grab(&storage, "h", movie_id).await;
+        let grab = storage.grab_history().newest_id().await.expect("its id");
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "h", 3)
+            .mark_imported(&[grab], 3)
             .await
             .expect("close the grab");
         hub.publish_client_queue(

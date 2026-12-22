@@ -15,9 +15,9 @@ use jiff::{SignedDuration, Timestamp};
 use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
-    BetterCopy, GrabTargetKind, ImdbId, LeafWant, MediaType, Movie, MovieCandidate, MovieDetail,
-    MovieHistory, MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought, TargetSummary,
-    TitledWork, TmdbId,
+    BetterCopy, GrabStatus, GrabTargetKind, ImdbId, LeafWant, MediaType, Movie, MovieCandidate,
+    MovieDetail, MovieHistory, MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought,
+    TargetSummary, TitledWork, TmdbId,
 };
 use cider_download::{DownloadClient, FileSelection, QueueState, ReleaseUrlKind};
 use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
@@ -40,8 +40,8 @@ use cider_search::{
     ReleaseSearchView, ReleaseView, SearchService, SearchServiceError,
 };
 use cider_storage::{
-    ActivitySubject, ConsecutiveFailures, GrabTarget, GrabbedBy, MovieFilter, NewMovieHistory,
-    RetryScope, SearchEnd, Storage, TrackedMovie, WebhooksSettings,
+    ActivitySubject, ConsecutiveFailures, GrabRecord, GrabTarget, GrabbedBy, MovieFilter,
+    NewMovieHistory, RetryScope, SearchEnd, Storage, StorageError, TrackedMovie, WebhooksSettings,
 };
 use tokio::sync::Notify;
 
@@ -1243,50 +1243,144 @@ async fn import_completed_with_client(
     download_client_id: i64,
     download_client: &dyn DownloadClient,
 ) -> Result<BTreeSet<i64>, ImportError> {
-    let mut changed = BTreeSet::new();
     let Some(items) =
         acquire::settled_queue("movie", &collaborators.storage, download_client).await?
     else {
-        return Ok(changed);
+        return Ok(BTreeSet::new());
     };
-    let completed: Vec<String> = items
-        .into_iter()
+    let mut tick = MovieTick {
+        collaborators,
+        client: download_client,
+        client_id: download_client_id,
+        pipeline: collaborators.import_pipeline(),
+        now: Timestamp::now(),
+        changed: BTreeSet::new(),
+        imported_tmdbs: BTreeSet::new(),
+    };
+    for item in items
+        .iter()
         .filter(|item| item.state == QueueState::Completed)
-        .map(|item| item.handle.external_id)
-        .collect();
-    if completed.is_empty() {
-        return Ok(changed);
+    {
+        let mut passed = Vec::new();
+        while let Some(waiting) = tick.serve(&item.handle.external_id, &passed).await {
+            passed.push(waiting);
+        }
     }
-    let pipeline = collaborators.import_pipeline();
-    let now = Timestamp::now();
-    let mut imported_tmdbs = std::collections::BTreeSet::new();
-    for external_id in completed {
+    if !tick.imported_tmdbs.is_empty() {
+        crate::requests::reconcile_imports(
+            &collaborators.request_collaborators(),
+            &collaborators.events,
+            tick.imported_tmdbs
+                .into_iter()
+                .map(|tmdb_id| cider_requests::ImportedTarget::Movie { tmdb_id }),
+        )
+        .await;
+    }
+    Ok(tick.changed)
+}
+
+// One tick's import of one client's completed downloads.
+struct MovieTick<'tick> {
+    collaborators: &'tick Arc<MovieCollaborators>,
+    client: &'tick dyn DownloadClient,
+    client_id: i64,
+    pipeline: ImportPipeline<'tick>,
+    now: Timestamp,
+    changed: BTreeSet<i64>,
+    imported_tmdbs: BTreeSet<TmdbId>,
+}
+
+impl MovieTick<'_> {
+    // Serves the download to the grab the claim names, past those in `passed`,
+    // and answers that grab when it still waits.
+    async fn serve(&mut self, external_id: &str, passed: &[i64]) -> Option<i64> {
+        let storage = &self.collaborators.storage;
         // Resolve the recorded grab target. A download grabbed for a series /
         // album belongs to the TV / music loop, so skip it here rather than
         // fail its movie title-match (the cross-loop noise). A movie target
         // pins the match by id (the torrent name need not match the library
         // title); an untargeted download (an external add, or a pre-link grab)
         // falls back to the title+year match.
-        let claimed = match loop_claim(
-            &collaborators.storage,
-            download_client_id,
-            &external_id,
+        let claim = loop_claim(
+            storage,
+            self.client_id,
+            external_id,
             MediaType::Movies,
+            passed,
         )
-        .await
-        {
-            LoopClaim::Claim(claimed) => Some(claimed),
+        .await;
+        let claimed = match &claim {
+            LoopClaim::Claim(claimed) => Some(claimed.as_ref()),
             LoopClaim::Untargeted(_) => None,
             // Already imported or retired: the disposition is decided, and this
             // loop's only remaining work would be to take it again.
-            LoopClaim::Terminal(_) | LoopClaim::Skip => continue,
+            LoopClaim::Terminal(_) | LoopClaim::Skip => return None,
         };
+        match self.went_to_another_movie(claimed, external_id).await {
+            Ok(Some(claimed)) => {
+                retire_another_movies_grab(storage, self.client, claimed, external_id, self.now)
+                    .await;
+            }
+            Ok(None) => self.import(claim.record(), claimed, external_id).await,
+            Err(err) => {
+                tracing::warn!(
+                    external_id = %external_id,
+                    error = %err,
+                    "movie import loop could not read whether a download's file went to another movie; skipping this tick",
+                );
+                return None;
+            }
+        }
+        acquire::shared::left_open(storage, claim.record()).await
+    }
+
+    // The import takes a download's largest video file and cannot tell by its
+    // name whose it is, so a download serves one movie: another movie's grab,
+    // open when the first one's import ended, would be given the same film.
+    async fn went_to_another_movie<'claim>(
+        &self,
+        claimed: Option<&'claim ClaimedGrab>,
+        external_id: &str,
+    ) -> Result<Option<&'claim ClaimedGrab>, StorageError> {
+        let Some(waiting) = claimed else {
+            return Ok(None);
+        };
+        let went = self
+            .collaborators
+            .storage
+            .grab_history()
+            .on_client_handle(self.client_id, external_id)
+            .await?
+            .iter()
+            .any(|grab| {
+                // An imported grab whose movie was deleted since names no title.
+                let is_another_movies = grab.media_target != waiting.record.media_target
+                    && grab
+                        .media_target
+                        .is_none_or(|target| target.kind == GrabTargetKind::Movie);
+                is_another_movies
+                    && grab.status == GrabStatus::Imported
+                    && grab
+                        .finished_at
+                        .is_some_and(|ended| waiting.record.grabbed_at <= ended)
+            });
+        Ok(went.then_some(waiting))
+    }
+
+    async fn import(
+        &mut self,
+        served: Option<&GrabRecord>,
+        claimed: Option<&ClaimedGrab>,
+        external_id: &str,
+    ) {
+        let storage = &self.collaborators.storage;
         let hint = MatchHint {
-            movie_id: claimed.as_deref().map(|claimed| claimed.target_id),
-            grab_id: claimed.as_deref().map(|claimed| claimed.record.id),
+            movie_id: claimed.map(|claimed| claimed.target_id),
+            grab_id: claimed.map(|claimed| claimed.record.id),
         };
-        match pipeline
-            .on_download_complete(download_client, &external_id, &hint, now)
+        match self
+            .pipeline
+            .on_download_complete(self.client, external_id, &hint, self.now)
             .await
         {
             Ok(outcomes) => {
@@ -1296,19 +1390,19 @@ async fn import_completed_with_client(
                     "import loop processed completed download",
                 );
                 let landed = landed_movie_ids(&outcomes);
-                changed.extend(landed.iter().copied());
+                self.changed.extend(landed.iter().copied());
                 if !landed.is_empty() || (claimed.is_some() && already_held(&outcomes)) {
                     // A movie is its typed grab's one child, so the landed file,
                     // or the library's identical one, fully satisfies that grab;
                     // an untargeted download covers no library title, so nothing
                     // says what else it holds.
                     acquire::shared::finalize_imported(
-                        &collaborators.storage,
+                        storage,
                         LOOP_KIND,
-                        download_client,
-                        download_client_id,
-                        &external_id,
-                        now,
+                        self.client,
+                        served,
+                        external_id,
+                        self.now,
                         std::future::ready(claimed.is_some()),
                     )
                     .await;
@@ -1317,42 +1411,21 @@ async fn import_completed_with_client(
                     if claimed.is_some() {
                         for movie_id in landed {
                             crate::acquire::auto_unmonitor::after_movie_import(
-                                &collaborators.storage,
-                                movie_id,
-                                now,
+                                storage, movie_id, self.now,
                             )
                             .await;
                         }
                     }
                 }
-                imported_tmdbs
-                    .extend(imported_movie_tmdbs(&collaborators.storage, &outcomes).await);
+                self.imported_tmdbs
+                    .extend(imported_movie_tmdbs(storage, &outcomes).await);
             }
             Err(err) => {
-                handle_failed_import(
-                    &collaborators.storage,
-                    download_client,
-                    download_client_id,
-                    claimed.as_deref(),
-                    &external_id,
-                    err,
-                    now,
-                )
-                .await;
+                handle_failed_import(storage, self.client, claimed, external_id, err, self.now)
+                    .await;
             }
         }
     }
-    if !imported_tmdbs.is_empty() {
-        crate::requests::reconcile_imports(
-            &collaborators.request_collaborators(),
-            &collaborators.events,
-            imported_tmdbs
-                .into_iter()
-                .map(|tmdb_id| cider_requests::ImportedTarget::Movie { tmdb_id }),
-        )
-        .await;
-    }
-    Ok(changed)
 }
 
 fn already_held(outcomes: &[ImportOutcome]) -> bool {
@@ -1377,7 +1450,6 @@ fn landed_movie_ids(outcomes: &[ImportOutcome]) -> std::collections::BTreeSet<i6
 async fn end_no_better_grab(
     storage: &Storage,
     client: &dyn DownloadClient,
-    client_id: i64,
     claimed: &ClaimedGrab,
     candidate: QualityTier,
     external_id: &str,
@@ -1407,7 +1479,7 @@ async fn end_no_better_grab(
         storage,
         LOOP_KIND,
         client,
-        client_id,
+        Some(&claimed.record),
         external_id,
         now,
         std::future::ready(true),
@@ -1415,12 +1487,44 @@ async fn end_no_better_grab(
     .await;
 }
 
+// The film is in the library already, so the download leaves its client with
+// this grab, whatever becomes of failed downloads.
+async fn retire_another_movies_grab(
+    storage: &Storage,
+    client: &dyn DownloadClient,
+    claimed: &ClaimedGrab,
+    external_id: &str,
+    now: Timestamp,
+) {
+    match crate::reconcile::retire_refused_grab(
+        storage,
+        &claimed.record,
+        Refused::AnotherMovies,
+        now,
+    )
+    .await
+    {
+        Ok(()) => {
+            tracing::warn!(
+                external_id = %external_id,
+                grab_id = claimed.record.id,
+                movie_id = claimed.target_id,
+                release = %cider_common::redact::log_excerpt(&claimed.record.title),
+                "movie import loop retired a grab whose download went to another movie grabbed from it; the release is blocklisted for 14 days and the movie is searched again",
+            );
+            acquire::remove_imported_from_client(storage, client, external_id).await;
+        }
+        Err(err) => {
+            tracing::warn!(external_id = %external_id, error = %err, "movie import loop could not retire a grab whose download went to another movie");
+        }
+    }
+}
+
 // An untargeted download answering `NoMediaFile` or `NoMovieMatch` may be
 // another loop's, so only a claimed one retires.
 async fn handle_failed_import(
     storage: &Storage,
     client: &dyn DownloadClient,
-    client_id: i64,
     claimed: Option<&ClaimedGrab>,
     external_id: &str,
     err: ImportError,
@@ -1432,16 +1536,7 @@ async fn handle_failed_import(
             | ImportError::CutoffSatisfied { candidate, .. },
             Some(claimed),
         ) => {
-            end_no_better_grab(
-                storage,
-                client,
-                client_id,
-                claimed,
-                candidate,
-                external_id,
-                now,
-            )
-            .await;
+            end_no_better_grab(storage, client, claimed, candidate, external_id, now).await;
         }
         (err @ ImportError::NoMediaFile { .. }, Some(claimed)) => {
             let content = UnusableContent::NoVideoFile;
@@ -1876,6 +1971,8 @@ mod search_loop_test {
         file.set_len(FIXTURE_MEDIA_BYTES)
             .expect("size media fixture");
     }
+
+    mod shared_download;
 
     use std::fs::OpenOptions;
     use std::path::{Path, PathBuf};
@@ -3249,9 +3346,10 @@ mod search_loop_test {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = seed_movie(&storage).await;
         insert_open_movie_grab(&storage, id, "hash-open").await;
+        let grab = storage.grab_history().newest_id().await.expect("its id");
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "hash-open", 300)
+            .mark_imported(&[grab], 300)
             .await
             .expect("flip imported");
         assert_eq!(
@@ -4530,7 +4628,6 @@ mod search_loop_test {
         super::handle_failed_import(
             &storage,
             &FakeDownloadClient::new(),
-            1,
             Some(&claimed),
             "hash-gone",
             cider_import::ImportError::MovieNotFound { id: movie_id },
@@ -4607,7 +4704,6 @@ mod search_loop_test {
         super::handle_failed_import(
             &storage,
             &FakeDownloadClient::new(),
-            1,
             Some(&claimed),
             "hash-stale",
             cider_import::ImportError::MovieNotFound { id: movie_id },
@@ -6993,7 +7089,7 @@ mod test {
         // claimed by every loop for its own title match.
         assert!(
             matches!(
-                loop_claim(&storage, 1, "unknown-handle", MediaType::Movies).await,
+                loop_claim(&storage, 1, "unknown-handle", MediaType::Movies, &[]).await,
                 LoopClaim::Untargeted(None)
             ),
             "a successful read with no row is untargeted, not skipped",
@@ -7014,7 +7110,7 @@ mod test {
         storage.close().await;
         assert!(
             matches!(
-                loop_claim(&storage, 1, "any-handle", MediaType::Movies).await,
+                loop_claim(&storage, 1, "any-handle", MediaType::Movies, &[]).await,
                 LoopClaim::Skip
             ),
             "a grab-history read error must skip, not be treated as untargeted",
@@ -7062,14 +7158,14 @@ mod test {
 
         assert!(
             matches!(
-                loop_claim(&storage, 1, "hash-shared", MediaType::Movies).await,
+                loop_claim(&storage, 1, "hash-shared", MediaType::Movies, &[]).await,
                 LoopClaim::Claim(claimed) if claimed.target_id == 100,
             ),
             "client 1's completed download claims client 1's movie",
         );
         assert!(
             matches!(
-                loop_claim(&storage, 2, "hash-shared", MediaType::Movies).await,
+                loop_claim(&storage, 2, "hash-shared", MediaType::Movies, &[]).await,
                 LoopClaim::Claim(claimed) if claimed.target_id == 200,
             ),
             "client 2's completed download claims client 2's movie",

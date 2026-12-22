@@ -3,6 +3,8 @@ pub mod engine;
 pub mod import_loop;
 pub mod query;
 pub mod shared;
+#[cfg(test)]
+pub mod shared_download;
 pub mod strategy;
 #[cfg(test)]
 pub mod test_support;
