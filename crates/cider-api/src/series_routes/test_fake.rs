@@ -31,6 +31,7 @@ pub struct FakeSeriesLibrary {
     candidates: Mutex<Vec<SeriesCandidate>>,
     add_result: Mutex<Option<Series>>,
     last_add: Mutex<Option<AddSeries>>,
+    last_update: Mutex<Option<(i64, SeriesPatch)>>,
     history: Mutex<HashMap<i64, Vec<EpisodeHistory>>>,
     seasons: Mutex<HashMap<(i64, u16), Season>>,
     last_season_toggle: Mutex<Option<(i64, u16, bool)>>,
@@ -176,6 +177,9 @@ impl FakeSeriesLibrary {
     pub fn last_add(&self) -> Option<AddSeries> {
         *self.last_add.lock().expect("lock")
     }
+    pub fn last_update(&self) -> Option<(i64, SeriesPatch)> {
+        self.last_update.lock().expect("lock").clone()
+    }
     pub fn last_delete(&self) -> Option<(i64, bool)> {
         *self.last_delete.lock().expect("lock")
     }
@@ -275,6 +279,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
     }
 
     async fn update(&self, id: i64, patch: &SeriesPatch) -> Result<Option<Series>, ImportError> {
+        *self.last_update.lock().expect("lock") = Some((id, patch.clone()));
         let mut series = self.series.lock().expect("lock");
         Ok(series.get_mut(&id).map(|s| {
             if let Some(monitored) = patch.monitored {

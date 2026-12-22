@@ -2331,7 +2331,10 @@ export interface paths {
         delete: operations["delete_series"];
         options?: never;
         head?: never;
-        /** `PATCH /api/series/{id}` — partial update of a series' editable placement. */
+        /**
+         * `PATCH /api/series/{id}` — partial update of a series' monitoring and
+         *     editable placement.
+         */
         patch: operations["update_series"];
         trace?: never;
     };
@@ -5815,6 +5818,17 @@ export interface components {
          * @enum {string}
          */
         NameMatchView: "exact" | "starts" | "words";
+        /** @description What happens to a series' seasons that have not started. */
+        NewSeasonsView: {
+            /** @description Whether they download when they air. */
+            monitored: boolean;
+            /**
+             * Format: int32
+             * @description The first of them this holds for: a listed season, else the one after the
+             *     last listed.
+             */
+            season_number: number;
+        };
         /** @description The episode of a series that airs next. */
         NextAiringView: {
             /** @description Its air date (RFC3339). */
@@ -7329,6 +7343,7 @@ export interface components {
          *     history.
          */
         SeriesDetailView: {
+            new_seasons: null | components["schemas"]["NewSeasonsView"];
             /** @description Recent episode history across the series, newest first. */
             recent_history: components["schemas"]["EpisodeHistoryView"][];
             /** @description The series' seasons, each with its episode counts. */
@@ -7421,7 +7436,10 @@ export interface components {
              *     not downloading now.
              */
             missing_episodes: number;
-            /** @description Whether the search loop includes this series. */
+            /**
+             * @description Whether cider follows this series: a season or an episode of it is
+             *     monitored, or it has not ended and its new seasons are.
+             */
             monitored: boolean;
             /** @description Originating network / broadcaster, when known. */
             network?: string | null;
@@ -8132,7 +8150,8 @@ export interface components {
             stall_ttl_secs: number;
         };
         /**
-         * @description Body for `PATCH /api/series/{id}` — partial update of editable placement.
+         * @description Body for `PATCH /api/series/{id}` — partial update of monitoring and
+         *     editable placement.
          *
          *     An absent field leaves the column unchanged; a present field replaces it.
          *     Identity (`tvdb_id`), metadata, and file-derived state are not editable here.
@@ -8141,11 +8160,18 @@ export interface components {
             /**
              * @description Set the series monitored (`true`) or unmonitored (`false`), or absent to
              *     leave unchanged. Top-level monitored is DERIVED from the seasons, so this
-             *     is a BULK fan-out: it sets EVERY season and episode of the series to the
-             *     given value in one transaction (the field name is kept for compatibility;
-             *     its meaning is the fan-out).
+             *     is a BULK fan-out: it sets EVERY season and episode of the series, and the
+             *     seasons it gains later, to the given value in one transaction (the field
+             *     name is kept for compatibility; its meaning is the fan-out).
              */
             monitored?: boolean | null;
+            /**
+             * @description Whether the seasons that have not started download when they air, those
+             *     the series gains later included; absent to leave unchanged. A season that
+             *     has started is never changed. Turning it on first reads the series'
+             *     metadata again, and changes nothing when that fails.
+             */
+            new_seasons?: boolean | null;
             /**
              * Format: int64
              * @description New quality profile, or absent to leave unchanged. Must reference an
@@ -13738,6 +13764,13 @@ export interface operations {
             };
             /** @description No such series */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata provider failure while turning new seasons on; nothing changed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

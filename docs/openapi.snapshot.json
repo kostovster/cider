@@ -5817,6 +5817,26 @@
         ],
         "type": "string"
       },
+      "NewSeasonsView": {
+        "description": "What happens to a series' seasons that have not started.",
+        "properties": {
+          "monitored": {
+            "description": "Whether they download when they air.",
+            "type": "boolean"
+          },
+          "season_number": {
+            "description": "The first of them this holds for: a listed season, else the one after the\nlast listed.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "monitored",
+          "season_number"
+        ],
+        "type": "object"
+      },
       "NextAiringView": {
         "description": "The episode of a series that airs next.",
         "properties": {
@@ -9200,6 +9220,17 @@
       "SeriesDetailView": {
         "description": "Full series-detail view: the series, its seasons with counts, and recent\nhistory.",
         "properties": {
+          "new_seasons": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NewSeasonsView",
+                "description": "Whether the seasons that have not started download when they air; `null`\nfor an ended series."
+              }
+            ]
+          },
           "recent_history": {
             "description": "Recent episode history across the series, newest first.",
             "items": {
@@ -9221,6 +9252,7 @@
         },
         "required": [
           "series",
+          "new_seasons",
           "seasons",
           "recent_history"
         ],
@@ -9341,7 +9373,7 @@
             "type": "integer"
           },
           "monitored": {
-            "description": "Whether the search loop includes this series.",
+            "description": "Whether cider follows this series: a season or an episode of it is\nmonitored, or it has not ended and its new seasons are.",
             "type": "boolean"
           },
           "network": {
@@ -10623,10 +10655,17 @@
         "type": "object"
       },
       "UpdateSeriesRequest": {
-        "description": "Body for `PATCH /api/series/{id}` — partial update of editable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
+        "description": "Body for `PATCH /api/series/{id}` — partial update of monitoring and\neditable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
         "properties": {
           "monitored": {
-            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. Top-level monitored is DERIVED from the seasons, so this\nis a BULK fan-out: it sets EVERY season and episode of the series to the\ngiven value in one transaction (the field name is kept for compatibility;\nits meaning is the fan-out).",
+            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. Top-level monitored is DERIVED from the seasons, so this\nis a BULK fan-out: it sets EVERY season and episode of the series, and the\nseasons it gains later, to the given value in one transaction (the field\nname is kept for compatibility; its meaning is the fan-out).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "new_seasons": {
+            "description": "Whether the seasons that have not started download when they air, those\nthe series gains later included; absent to leave unchanged. A season that\nhas started is never changed. Turning it on first reads the series'\nmetadata again, and changes nothing when that fails.",
             "type": [
               "boolean",
               "null"
@@ -17414,6 +17453,9 @@
           "404": {
             "description": "No such series"
           },
+          "502": {
+            "description": "Metadata provider failure while turning new seasons on; nothing changed"
+          },
           "503": {
             "description": "TV library disabled"
           }
@@ -17423,7 +17465,7 @@
             "api_key": []
           }
         ],
-        "summary": "`PATCH /api/series/{id}` — partial update of a series' editable placement.",
+        "summary": "`PATCH /api/series/{id}` — partial update of a series' monitoring and\neditable placement.",
         "tags": [
           "series"
         ]

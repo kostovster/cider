@@ -509,7 +509,7 @@ mod test {
             decline_reason: None,
             turned_on_new_seasons: false,
         };
-        let view =RequestView::new(request, None, None);
+        let view = RequestView::new(request, None, None);
         assert_eq!("Breaking Bad", view.title);
         assert_eq!(Some(2008), view.year);
         assert_eq!(
@@ -535,7 +535,7 @@ mod test {
             decline_reason: None,
             turned_on_new_seasons: false,
         };
-        let movie =RequestTarget::Movie {
+        let movie = RequestTarget::Movie {
             tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),
         };
         let series = RequestTarget::Series {

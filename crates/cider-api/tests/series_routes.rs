@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use cider_api::series_routes::port::{
-    CalendarEntry, SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary,
+    CalendarEntry, SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary, SeriesPatch,
 };
 use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
@@ -224,6 +224,7 @@ fn release(id: &str, score: i32) -> ReleaseView {
 fn detail(id: i64, title: &str) -> SeriesDetail {
     SeriesDetail {
         series: series(id, title),
+        monitors_new_seasons: false,
         seasons: vec![
             SeasonWithCounts {
                 season: season(10, id, 1, true),
@@ -966,6 +967,87 @@ async fn patch_empty_body_is_a_noop_returning_the_series() {
 }
 
 #[tokio::test]
+async fn patch_series_hands_the_new_seasons_switch_to_the_library() {
+    let library = Arc::new(FakeSeriesLibrary::default().seed_series(series(1, "Show")));
+    let h = harness(Arc::clone(&library)).await;
+    let mut handed = Vec::new();
+    for body in [json!({"new_seasons": true}), json!({"monitored": true})] {
+        let (status, _) = h.send("PATCH", "/api/series/1", Some(body)).await;
+        assert_eq!(StatusCode::OK, status);
+        handed.push(library.last_update());
+    }
+
+    assert_eq!(
+        vec![
+            Some((
+                1,
+                SeriesPatch {
+                    new_seasons: Some(true),
+                    ..SeriesPatch::default()
+                }
+            )),
+            Some((
+                1,
+                SeriesPatch {
+                    monitored: Some(true),
+                    ..SeriesPatch::default()
+                }
+            )),
+        ],
+        handed,
+    );
+    h.close().await;
+}
+
+// Seasons 1 and 2 are stored with an aired episode each; season 3 lists none, so
+// it is yet to start.
+#[tokio::test]
+async fn the_series_detail_serves_the_switch_and_an_ended_one_none() {
+    let announced = SeasonWithCounts {
+        season: season(3, 1, 3, true),
+        total_episodes: 0,
+        downloaded_episodes: 0,
+    };
+    let mut served = Vec::new();
+    for (status, monitors_new_seasons) in [
+        (SeriesStatus::Continuing, true),
+        (SeriesStatus::Upcoming, false),
+        (SeriesStatus::Ended, true),
+    ] {
+        let listed = |number: u16| SeasonWithCounts {
+            season: season(i64::from(number), 1, number, true),
+            total_episodes: 1,
+            downloaded_episodes: 0,
+        };
+        let library = Arc::new(FakeSeriesLibrary::default().seed_detail(SeriesDetail {
+            series: Series {
+                status,
+                ..series(1, "Breaking Bad")
+            },
+            monitors_new_seasons,
+            seasons: vec![listed(1), listed(2), announced.clone()],
+            recent_history: Vec::new(),
+        }));
+        let h = harness(library).await;
+        store_series(&h.storage).await;
+        let (_, body) = h.send("GET", "/api/series/1", None).await;
+        served.push(body["new_seasons"].clone());
+        h.close().await;
+    }
+
+    assert_eq!(
+        vec![
+            json!({"monitored": true, "season_number": 3}),
+            json!({"monitored": false, "season_number": 4}),
+            Value::Null,
+        ],
+        served,
+        "on, it speaks of season 3, which follows it; off, of the one after, since season 3 is \
+         on by itself",
+    );
+}
+
+#[tokio::test]
 async fn patch_unknown_series_is_404() {
     let h = harness(Arc::new(FakeSeriesLibrary::default())).await;
     let (status, _) = h
@@ -1593,6 +1675,7 @@ async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmon
         FakeSeriesLibrary::default()
             .seed_detail(SeriesDetail {
                 series: series(1, "Breaking Bad"),
+                monitors_new_seasons: false,
                 seasons: vec![
                     SeasonWithCounts {
                         season: season(1, 1, 1, false),
@@ -1910,6 +1993,7 @@ async fn a_partly_filed_season_whose_missing_episodes_found_nothing_twice_falls_
 
     let library = Arc::new(FakeSeriesLibrary::default().seed_detail(SeriesDetail {
         series: series(1, "Breaking Bad"),
+        monitors_new_seasons: false,
         seasons: vec![
             SeasonWithCounts {
                 season: season(1, 1, 1, true),

@@ -145,7 +145,8 @@ impl AddSeriesRequest {
     }
 }
 
-/// Body for `PATCH /api/series/{id}` — partial update of editable placement.
+/// Body for `PATCH /api/series/{id}` — partial update of monitoring and
+/// editable placement.
 ///
 /// An absent field leaves the column unchanged; a present field replaces it.
 /// Identity (`tvdb_id`), metadata, and file-derived state are not editable here.
@@ -153,11 +154,17 @@ impl AddSeriesRequest {
 pub struct UpdateSeriesRequest {
     /// Set the series monitored (`true`) or unmonitored (`false`), or absent to
     /// leave unchanged. Top-level monitored is DERIVED from the seasons, so this
-    /// is a BULK fan-out: it sets EVERY season and episode of the series to the
-    /// given value in one transaction (the field name is kept for compatibility;
-    /// its meaning is the fan-out).
+    /// is a BULK fan-out: it sets EVERY season and episode of the series, and the
+    /// seasons it gains later, to the given value in one transaction (the field
+    /// name is kept for compatibility; its meaning is the fan-out).
     #[serde(default)]
     pub monitored: Option<bool>,
+    /// Whether the seasons that have not started download when they air, those
+    /// the series gains later included; absent to leave unchanged. A season that
+    /// has started is never changed. Turning it on first reads the series'
+    /// metadata again, and changes nothing when that fails.
+    #[serde(default)]
+    pub new_seasons: Option<bool>,
     /// New quality profile, or absent to leave unchanged. Must reference an
     /// existing TV-type profile.
     #[serde(default)]
@@ -172,6 +179,7 @@ impl From<UpdateSeriesRequest> for SeriesPatch {
     fn from(request: UpdateSeriesRequest) -> Self {
         Self {
             monitored: request.monitored,
+            new_seasons: request.new_seasons,
             quality_profile_id: request.quality_profile_id,
             root_folder_id: request.root_folder_id,
         }

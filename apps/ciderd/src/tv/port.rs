@@ -142,6 +142,10 @@ impl SeriesLibrary for TvCollaborators {
         let Some(series) = self.storage().series().by_id(id).await? else {
             return Ok(None);
         };
+        let Some(monitors_new_seasons) = self.storage().series().monitors_new_seasons(id).await?
+        else {
+            return Ok(None);
+        };
         let seasons = self.storage().seasons().by_series(id).await?;
         let counts = self.storage().episodes().season_counts(id).await?;
         let recent_history = self.recent_history(id).await?;
@@ -154,6 +158,7 @@ impl SeriesLibrary for TvCollaborators {
             .collect();
         Ok(Some(SeriesDetail {
             series,
+            monitors_new_seasons,
             seasons: seasons_with_counts,
             recent_history,
         }))
@@ -179,6 +184,14 @@ impl SeriesLibrary for TvCollaborators {
             reference::require_quality_profile(self.storage(), quality_profile_id, MediaType::Tv)
                 .await?;
         }
+        // Read with the switch still off, so that a season that came out unseen
+        // meanwhile arrives unmonitored, and one listed since tells that it has
+        // started.
+        if patch.new_seasons == Some(true)
+            && self.storage().series().monitors_new_seasons(id).await? == Some(false)
+        {
+            self.refresh_series(id, Timestamp::now()).await?;
+        }
         // A `monitored` PATCH is a BULK fan-out: top-level
         // monitored is derived, so setting it sets every season + episode of the
         // series in one transaction. Absent series → 404 (Ok(None)).
@@ -191,6 +204,12 @@ impl SeriesLibrary for TvCollaborators {
                 .is_none()
         {
             return Ok(None);
+        }
+        if let Some(new_seasons) = patch.new_seasons {
+            self.storage()
+                .series()
+                .set_new_seasons_monitored(id, new_seasons, Timestamp::now())
+                .await?;
         }
         // Placement columns (quality profile / root folder) go through the plain
         // PATCH, which returns the row with its now-derived monitored value. An
@@ -1433,7 +1452,7 @@ mod test {
 
     mod refresh {
         #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-        use jiff::Timestamp;
+        use jiff::{SignedDuration, Timestamp};
 
         use super::{dialling_cache, tv_profile};
 
@@ -1441,12 +1460,14 @@ mod test {
 
         use tempfile::TempDir;
 
-        use cider_api::series_routes::port::SeriesLibrary;
+        use cider_api::series_routes::port::{SeriesLibrary, SeriesPatch};
         use cider_common::base_url::BaseUrl;
         use cider_core::{
-            EpisodeDetail, LanguageCode, MediaType, Series, SeriesDetail, SeriesStatus, TvdbId,
+            EpisodeDetail, LanguageCode, MediaType, QualityProfile, Series, SeriesDetail,
+            SeriesStatus, TvdbId,
         };
         use cider_events::{BusConfig, EventBus};
+        use cider_import::ImportError;
         use cider_metadata::SeriesMetadataProviderCore;
         use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
         use cider_storage::test_util::{TestStorage, storage};
@@ -1454,7 +1475,8 @@ mod test {
             NewEpisode, NewQualityProfile, NewRootFolder, NewSeason, NewSeasonWithEpisodes,
             NewSeries,
         };
-        use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
+        use cider_test_support::fake_script::FakeFailure;
+        use cider_test_support::fake_series_metadata::{FakeSeriesMetadataProvider, SeriesCall};
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1791,6 +1813,177 @@ mod test {
                     .expect("episodes")
                     .len(),
                 "exactly one episode remains despite the duplicate payload",
+            );
+            collaborators.storage().close().await;
+        }
+
+        // What the provider lists by the time the switch is flipped: season 1,
+        // the only one stored, season 2, which came out since, season 3, which
+        // starts tomorrow, and season 4 with no date.
+        fn seasons_since() -> RefreshStub {
+            let airing = |season, aired_at| EpisodeDetail {
+                aired_at,
+                ..episode(season, 1)
+            };
+            let tomorrow = Timestamp::now() + SignedDuration::from_hours(24);
+            RefreshStub {
+                status: SeriesStatus::Continuing,
+                network: None,
+                original_language: None,
+                episodes: vec![
+                    airing(1, Some(Timestamp::UNIX_EPOCH)),
+                    airing(2, Some(Timestamp::UNIX_EPOCH)),
+                    airing(3, Some(tomorrow)),
+                    airing(4, None),
+                ],
+            }
+        }
+
+        async fn set_new_seasons(
+            collaborators: &TvCollaborators,
+            series_id: i64,
+            on: bool,
+        ) -> Result<Option<Series>, ImportError> {
+            let patch = SeriesPatch {
+                new_seasons: Some(on),
+                ..SeriesPatch::default()
+            };
+            collaborators.update(series_id, &patch).await
+        }
+
+        // The switch, then each season's own flag.
+        async fn following(
+            collaborators: &TvCollaborators,
+            series_id: i64,
+        ) -> (Option<bool>, Vec<(u16, bool)>) {
+            let storage = collaborators.storage();
+            let seasons = storage
+                .seasons()
+                .by_series(series_id)
+                .await
+                .expect("seasons");
+            (
+                storage
+                    .series()
+                    .monitors_new_seasons(series_id)
+                    .await
+                    .expect("the switch"),
+                seasons
+                    .iter()
+                    .map(|season| (season.number, season.monitored))
+                    .collect(),
+            )
+        }
+
+        #[tokio::test]
+        async fn switching_on_never_fetches_a_season_that_aired_while_the_series_was_not_followed()
+        {
+            let (collaborators, series, _dir) = seed(seasons_since()).await;
+            let id = series.id;
+            collaborators
+                .storage()
+                .series()
+                .set_series_monitored(id, false)
+                .await
+                .expect("the series is not followed");
+
+            set_new_seasons(&collaborators, id, true)
+                .await
+                .expect("the switch goes on");
+            collaborators
+                .refresh_series(id, Timestamp::now())
+                .await
+                .expect("the next sync");
+
+            assert_eq!(
+                (
+                    Some(true),
+                    vec![(1, false), (2, false), (3, true), (4, true)]
+                ),
+                following(&collaborators, id).await,
+                "season 2 came out unseen, so it stays off; the ones yet to start go on",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn switching_on_changes_nothing_while_the_series_cannot_be_read() {
+            let provider = refresh_fake(seasons_since())
+                .failing(SeriesCall::Series, FakeFailure::Unreachable(String::new()));
+            let (collaborators, series, _dir) = seed_over(Arc::new(provider)).await;
+            let profile = collaborators
+                .storage()
+                .quality_profiles()
+                .create(&NewQualityProfile {
+                    profile: QualityProfile {
+                        name: "Another".to_owned(),
+                        ..tv_profile()
+                    },
+                    created_at: Timestamp::now(),
+                })
+                .await
+                .expect("another profile");
+            let patch = SeriesPatch {
+                monitored: Some(false),
+                new_seasons: Some(true),
+                quality_profile_id: Some(profile.id),
+                root_folder_id: None,
+            };
+
+            let refused = collaborators
+                .update(series.id, &patch)
+                .await
+                .expect_err("the read fails the switch");
+
+            assert!(
+                matches!(refused, ImportError::Metadata(_)),
+                "expected the provider's failure, got {refused:?}",
+            );
+            let stored = collaborators
+                .storage()
+                .series()
+                .by_id(series.id)
+                .await
+                .expect("by_id");
+            assert_eq!(
+                (Some(series.clone()), (Some(false), vec![(1, true)])),
+                (stored, following(&collaborators, series.id).await),
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn only_switching_on_reads_the_series_again() {
+            let provider = refresh_fake(seasons_since());
+            let (collaborators, series, _dir) = seed_over(Arc::new(provider.clone())).await;
+            let mut reads = Vec::new();
+            for on in [true, true, false, false] {
+                set_new_seasons(&collaborators, series.id, on)
+                    .await
+                    .expect("the switch");
+                reads.push(provider.calls(SeriesCall::Series));
+            }
+
+            assert_eq!(vec![1, 1, 1, 1], reads);
+            assert_eq!(
+                (
+                    Some(false),
+                    vec![(1, true), (2, false), (3, false), (4, false)]
+                ),
+                following(&collaborators, series.id).await,
+                "off again, the ones yet to start go off and season 1 stays on",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn new_seasons_of_an_unknown_series_is_none() {
+            let (collaborators, _series, _dir) = seed(seasons_since()).await;
+            assert_eq!(
+                None,
+                set_new_seasons(&collaborators, 9_999, true)
+                    .await
+                    .expect("no such series"),
             );
             collaborators.storage().close().await;
         }

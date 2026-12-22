@@ -60,14 +60,18 @@ pub struct AddSeries {
     pub season_monitor: SeasonMonitor,
 }
 
-/// A partial update to a series' editable placement.
+/// A partial update to a series' monitoring and editable placement.
 ///
 /// A `None` field is left unchanged (PATCH semantics). Identity / metadata /
 /// file-derived state is not editable here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeriesPatch {
-    /// New monitored flag, or `None` to leave unchanged.
+    /// New monitored flag of every season and episode, new seasons included, or
+    /// `None` to leave unchanged.
     pub monitored: Option<bool>,
+    /// Whether the seasons yet to start download, or `None` to leave unchanged.
+    /// Applied after `monitored`.
+    pub new_seasons: Option<bool>,
     /// New quality profile, or `None` to leave unchanged. Must reference an
     /// existing TV-type profile (validated by the orchestration).
     pub quality_profile_id: Option<i64>,
@@ -93,6 +97,9 @@ pub enum SearchScope {
 pub struct SeriesDetail {
     /// The tracked series.
     pub series: Series,
+    /// Whether the seasons it gains later arrive monitored, as stored; an ended
+    /// series ignores it.
+    pub monitors_new_seasons: bool,
     /// The series' seasons, each paired with its episode counts.
     pub seasons: Vec<SeasonWithCounts>,
     /// Recent episode history across the series, newest first.
@@ -208,13 +215,17 @@ pub trait SeriesLibrary: Send + Sync {
     /// on a persistence failure.
     async fn episodes(&self, series_id: i64) -> Result<Vec<EpisodeWithFile>, ImportError>;
 
-    /// Apply a partial update to a series' editable placement, `None` when no
-    /// series has `id`. A `None` field in the patch is left unchanged.
+    /// Apply a partial update to a series, `None` when no series has `id`. A
+    /// `None` field in the patch is left unchanged.
+    ///
+    /// Turning its new seasons on refreshes its metadata first, so a season that
+    /// aired before is listed unmonitored.
     ///
     /// # Errors
     /// Returns [`ImportError::InvalidReference`] when the patch names a root
-    /// folder / quality profile that is absent or of the wrong media type, or
-    /// [`ImportError`] on a persistence failure.
+    /// folder / quality profile that is absent or of the wrong media type,
+    /// [`ImportError::Metadata`] when that refresh fails, and then nothing is
+    /// changed, or [`ImportError`] on a persistence failure.
     async fn update(&self, id: i64, patch: &SeriesPatch) -> Result<Option<Series>, ImportError>;
 
     /// Replace series `id`'s release names with `aliases`, in their order, unless

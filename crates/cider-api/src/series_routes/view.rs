@@ -15,8 +15,8 @@ use utoipa::ToSchema;
 use std::collections::{HashMap, HashSet};
 
 use cider_core::{
-    Episode, EpisodeAiring, EpisodeFile, EpisodeHistory, SPECIALS_SEASON_NUMBER, Season, Series,
-    SeriesAlias, SeriesCandidate, SeriesStatus,
+    Episode, EpisodeAiring, EpisodeFile, EpisodeHistory, NewSeasons, SPECIALS_SEASON_NUMBER,
+    Season, Series, SeriesAlias, SeriesCandidate, SeriesStatus,
 };
 use cider_storage::{EpisodeWithFile, NextAiring, OwnedFiles, RemovedAfterWatching};
 
@@ -61,7 +61,8 @@ pub struct SeriesView {
     pub poster_url: Option<String>,
     /// Backdrop artwork URL, when present.
     pub backdrop_url: Option<String>,
-    /// Whether the search loop includes this series.
+    /// Whether cider follows this series: a season or an episode of it is
+    /// monitored, or it has not ended and its new seasons are.
     pub monitored: bool,
     /// Quality profile the grab/upgrade decision uses.
     pub quality_profile_id: i64,
@@ -502,25 +503,53 @@ impl From<EpisodeHistory> for EpisodeHistoryView {
 pub struct SeriesDetailView {
     /// The tracked series.
     pub series: SeriesView,
+    /// Whether the seasons that have not started download when they air; `null`
+    /// for an ended series.
+    #[schema(required = true)]
+    pub new_seasons: Option<NewSeasonsView>,
     /// The series' seasons, each with its episode counts.
     pub seasons: Vec<SeasonDetailView>,
     /// Recent episode history across the series, newest first.
     pub recent_history: Vec<EpisodeHistoryView>,
 }
 
+/// What happens to a series' seasons that have not started.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct NewSeasonsView {
+    /// Whether they download when they air.
+    pub monitored: bool,
+    /// The first of them this holds for: a listed season, else the one after the
+    /// last listed.
+    pub season_number: u32,
+}
+
+impl From<NewSeasons> for NewSeasonsView {
+    fn from(new_seasons: NewSeasons) -> Self {
+        Self {
+            monitored: new_seasons.monitored(),
+            season_number: new_seasons.number(),
+        }
+    }
+}
+
+/// What the detail read of a series' seasons beside their rows, by season id.
+pub(crate) struct SeasonReads {
+    /// Each season's state; one with no entry has no episode and is `available`.
+    pub states: HashMap<i64, LibraryStateView>,
+    /// When cider unmonitored a season on its own.
+    pub notes: HashMap<i64, Timestamp>,
+    /// The seasons searched next as a season pack.
+    pub pack_fallbacks: HashSet<i64>,
+}
+
 impl SeriesDetailView {
-    /// Assemble the series-detail view. A season with no entry in `season_states`
-    /// defaults to `available` (no monitored episodes); one with an entry in
-    /// `season_notes` carries the time cider unmonitored it on its own; one in
-    /// `pack_fallbacks` is searched next as a season pack.
     pub(crate) fn assemble(
         detail: SeriesDetail,
         series_state: LibraryStateView,
         missing_episodes: u32,
         next_airing: Option<NextAiring>,
-        season_states: &HashMap<i64, LibraryStateView>,
-        season_notes: &HashMap<i64, Timestamp>,
-        pack_fallbacks: &HashSet<i64>,
+        new_seasons: Option<NewSeasons>,
+        reads: &SeasonReads,
     ) -> Self {
         // The detail's series-wide counts are the sum of the per-season counts the
         // detail already carries — no extra query (the same N+1-free counts the
@@ -554,20 +583,22 @@ impl SeriesDetailView {
                 next_airing,
                 series_state,
             ),
+            new_seasons: new_seasons.map(NewSeasonsView::from),
             seasons: detail
                 .seasons
                 .iter()
                 .map(|season| {
-                    let state = season_states
+                    let state = reads
+                        .states
                         .get(&season.season.id)
                         .copied()
                         .unwrap_or(LibraryStateView::Available);
-                    let note = season_notes.get(&season.season.id).copied();
+                    let note = reads.notes.get(&season.season.id).copied();
                     SeasonDetailView::with_state(
                         season,
                         state,
                         note,
-                        pack_fallbacks.contains(&season.season.id),
+                        reads.pack_fallbacks.contains(&season.season.id),
                     )
                 })
                 .collect(),

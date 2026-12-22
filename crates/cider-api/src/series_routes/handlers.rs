@@ -14,8 +14,8 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    GrabTargetKind, LibraryState, MediaType, MonitoredChild, SeasonAirDates, TmdbId, episode_state,
-    rollup,
+    GrabTargetKind, LibraryState, MediaType, MonitoredChild, NewSeasons, SeasonAirDates,
+    SeasonStart, SeriesStatus, TmdbId, episode_state, rollup,
 };
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
@@ -33,7 +33,9 @@ use crate::library_state::{
 };
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
-use crate::series_routes::port::{SearchScope, SeriesLibrary, SeriesWithCounts};
+use crate::series_routes::port::{
+    SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary, SeriesWithCounts,
+};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::series_routes::request::{
@@ -41,7 +43,7 @@ use crate::series_routes::request::{
     SetMonitoredRequest, SetSeriesAliasesRequest, UpdateSeriesRequest,
 };
 use crate::series_routes::view::{
-    EpisodeHistoryView, EpisodeView, SeasonView, SeriesCandidateView, SeriesCounts,
+    EpisodeHistoryView, EpisodeView, SeasonReads, SeasonView, SeriesCandidateView, SeriesCounts,
     SeriesDetailView, SeriesRefreshView, SeriesView,
 };
 
@@ -306,7 +308,7 @@ pub async fn get_series(
         })
         .map(|(season_id, _)| *season_id)
         .collect();
-    let season_states: HashMap<i64, LibraryStateView> = season_children
+    let states: HashMap<i64, LibraryStateView> = season_children
         .into_iter()
         .map(|(season_id, children)| (season_id, rollup(children).into()))
         .collect();
@@ -317,19 +319,43 @@ pub async fn get_series(
         .filter(|season| !season.season.monitored)
         .map(|season| season.season.id)
         .collect();
-    let season_notes = storage
+    let notes = storage
         .activity_events()
         .auto_unmonitored_at(ActivitySubjectKind::Season, &unmonitored_seasons)
         .await?;
+    let new_seasons = new_seasons_of(&detail, &air_dates, now);
     Ok(Json(SeriesDetailView::assemble(
         detail,
         series_state,
         missing_episodes,
         next_airing,
-        &season_states,
-        &season_notes,
-        &pack_fallbacks,
+        new_seasons,
+        &SeasonReads {
+            states,
+            notes,
+            pack_fallbacks,
+        },
     )))
+}
+
+fn new_seasons_of(
+    detail: &SeriesDetail,
+    air_dates: &SeasonAirDates,
+    now: Timestamp,
+) -> Option<NewSeasons> {
+    (!matches!(detail.series.status, SeriesStatus::Ended)).then(|| {
+        NewSeasons::of(
+            detail.monitors_new_seasons,
+            detail
+                .seasons
+                .iter()
+                .map(|SeasonWithCounts { season, .. }| SeasonStart {
+                    number: season.number,
+                    monitored: season.monitored,
+                    started: air_dates.airing(season.id, None).has_aired(now),
+                }),
+        )
+    })
 }
 
 /// `POST /api/series` — add a series by its TMDB id, then search it for missing
@@ -398,7 +424,8 @@ pub async fn refresh_series(
     Ok(Json(SeriesRefreshView::from(refresh)))
 }
 
-/// `PATCH /api/series/{id}` — partial update of a series' editable placement.
+/// `PATCH /api/series/{id}` — partial update of a series' monitoring and
+/// editable placement.
 #[utoipa::path(
     patch,
     path = "/api/series/{id}",
@@ -409,6 +436,7 @@ pub async fn refresh_series(
         (status = 200, description = "Updated series", body = SeriesView),
         (status = 400, description = "Invalid reference"),
         (status = 404, description = "No such series"),
+        (status = 502, description = "Metadata provider failure while turning new seasons on; nothing changed"),
         (status = 503, description = "TV library disabled")
     ),
     security(("api_key" = []))
