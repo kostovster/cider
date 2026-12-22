@@ -1,13 +1,17 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 
+// Importing sonner puts its stylesheet in the document.
+import "sonner";
 import { describe, expect, it } from "vitest";
 
+import { expectContrast, flatten, rgba, TEXT, THEME_NAMES } from "@/test/contrast";
 import {
   css,
   DARK,
   encodedSrgb,
   FALLBACK,
+  leafBlocks,
   merged,
   number,
   rawOf,
@@ -17,6 +21,7 @@ import {
   THEME_INLINE,
   THEMES,
   token,
+  topLevel,
   type Theme,
 } from "@/test/palette";
 
@@ -205,6 +210,47 @@ describe("dark variant", () => {
       ".dark\\:bg-destructive { &:where(.dark, .dark *) { background-color: var(--destructive); }",
     );
   });
+});
+
+const SONNER = leafBlocks(
+  [...document.querySelectorAll("style")].map((style) => style.textContent).join("\n"),
+);
+
+// The browser's cascade: sonner's greys, its theme's colours, then the overrides of globals.css,
+// which win over the later sonner stylesheet only through the `:root` in front.
+function noticeColour(theme: Theme, name: string): string {
+  const declared = merged([
+    THEMES[theme],
+    ...topLevel(":where([data-sonner-toaster])", SONNER),
+    ...topLevel(`[data-sonner-toaster][data-theme=${theme}]`, SONNER),
+    ...topLevel(`:root [data-sonner-toaster][data-theme="${theme}"]`),
+  ]);
+  return resolve(theme, `var(${name})`, declared);
+}
+
+// A notice's description inherits its text colour; every kind's action button is the plain
+// notice's colours swapped.
+const NOTICE_PARTS = [
+  ["success notice", "--success-text", "--success-bg"],
+  ["error notice", "--error-text", "--error-bg"],
+  ["warning notice", "--warning-text", "--warning-bg"],
+  ["info notice", "--info-text", "--info-bg"],
+  ["plain notice", "--normal-text", "--normal-bg"],
+  ["notice action button", "--normal-bg", "--normal-text"],
+] as const;
+
+describe("notice colours", () => {
+  it.each(THEME_NAMES.flatMap((theme) => NOTICE_PARTS.map((part) => [theme, ...part] as const)))(
+    "read the %s %s at 4.5:1",
+    (theme, part, text, fill) => {
+      expectContrast(
+        `${theme} ${part}`,
+        noticeColour(theme, text),
+        flatten([rgba(noticeColour(theme, fill))]),
+        TEXT,
+      );
+    },
+  );
 });
 
 // The retired names: the amber identity, sand and warm-neutral ramps, the old aliases, the

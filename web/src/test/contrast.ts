@@ -37,6 +37,20 @@ export function rgba(value: string): Rgba {
     const [r, g, b, a] = rgba(mix[1] ?? "");
     return [r, g, b, (a * Number(mix[2])) / 100];
   }
+  const shortHex = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(v);
+  if (shortHex) {
+    const [, r = "", g = "", b = ""] = shortHex;
+    return rgba(`#${r}${r}${g}${g}${b}${b}`);
+  }
+  const hsl = /^hsl\(([\d.]+), ([\d.]+)%, ([\d.]+)%\)$/.exec(v);
+  if (hsl) {
+    const [h = 0, s = 0, l = 0] = [Number(hsl[1]), Number(hsl[2]) / 100, Number(hsl[3]) / 100];
+    const channel = (n: number) => {
+      const k = (n + h / 30) % 12;
+      return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    };
+    return [channel(0), channel(8), channel(4), 1];
+  }
   const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(v);
   if (hex) {
     const [r = 0, g = 0, b = 0] = [hex[1], hex[2], hex[3]].map((x) => parseInt(x ?? "", 16) / 255);
