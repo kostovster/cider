@@ -8,6 +8,7 @@ import { formatCount, formatUnixWeekdayDay, isToday } from "@/lib/format";
 import { episodeCode } from "@/lib/seriesMeta";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
+import { useKeptSideScroll } from "@/hooks/useKeptSideScroll";
 import type { Layout } from "@/hooks/useLayout";
 import { Artwork } from "@/components/primitives/artwork";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
@@ -71,6 +72,21 @@ function PosterTile({ tile }: { tile: Tile }) {
   );
 }
 
+function PosterRow({ tiles }: { tiles: readonly Tile[] }) {
+  const row = useKeptSideScroll<HTMLUListElement>();
+  return (
+    <ul
+      ref={row}
+      aria-label={TITLE}
+      className="-mt-1 flex [scrollbar-width:none] gap-3 overflow-x-auto px-4 pt-1 pb-4 lg:flex-wrap lg:overflow-visible"
+    >
+      {tiles.map((tile) => (
+        <PosterTile key={tile.key} tile={tile} />
+      ))}
+    </ul>
+  );
+}
+
 /**
  * What arrived this week: its counts, a link to the imported history, over the posters of
  * the movies, then of the series; nothing when nothing arrived.
@@ -91,8 +107,8 @@ export function ArrivedCard({ arrived, layout }: { arrived: HomeView["arrived"];
         )}
       >
         {layout === "phone" ? (
-          <span className="grid size-8 place-items-center rounded-lg bg-secondary" aria-hidden>
-            <Clock className="size-4.5" />
+          <span className="grid size-[32px] place-items-center rounded-lg bg-secondary" aria-hidden>
+            <Clock className="size-[18px]" />
           </span>
         ) : null}
         <span className="min-w-0 flex-1">
@@ -103,16 +119,7 @@ export function ArrivedCard({ arrived, layout }: { arrived: HomeView["arrived"];
         </span>
         <ChevronRight className="size-5 text-muted-foreground" aria-hidden />
       </Link>
-      {tiles.length > 0 ? (
-        <ul
-          aria-label={TITLE}
-          className="-mt-1 flex [scrollbar-width:none] gap-3 overflow-x-auto px-4 pt-1 pb-4 lg:flex-wrap lg:overflow-visible"
-        >
-          {tiles.map((tile) => (
-            <PosterTile key={tile.key} tile={tile} />
-          ))}
-        </ul>
-      ) : null}
+      {tiles.length > 0 ? <PosterRow tiles={tiles} /> : null}
     </section>
   );
 }

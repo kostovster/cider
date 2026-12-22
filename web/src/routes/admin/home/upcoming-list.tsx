@@ -95,9 +95,9 @@ function PickButton({
       type="button"
       aria-label={`${FIND_RELEASES}: ${pick.rowTitle}`}
       onClick={() => onPick(pick)}
-      className={PHONE_ICON_BUTTON}
+      className={cn(PHONE_ICON_BUTTON, "size-[44px]")}
     >
-      <FindReleasesIcon className="size-5" aria-hidden />
+      <FindReleasesIcon className="size-[20px]" aria-hidden />
     </button>
   );
 }
@@ -182,7 +182,7 @@ function ShowMore({
       type="button"
       onClick={onClick}
       className={cn(
-        "flex h-12 w-full items-center font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+        "flex min-h-12 w-full items-center px-4 py-1 font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
         layout === "desktop"
           ? "justify-center border-t border-border text-body"
           : "mt-3 justify-center rounded-lg border border-border bg-card text-body-m shadow-card",

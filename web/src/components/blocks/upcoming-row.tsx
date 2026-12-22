@@ -67,7 +67,7 @@ function RowArt({ row }: { row: Row }) {
         box,
       )}
     >
-      <Icon className="size-4" />
+      <Icon className="size-[16px]" />
     </span>
   );
 }
@@ -135,8 +135,10 @@ export function UpcomingPhoneRow({ row, action }: { row: Row; action?: ReactNode
         >
           <RowArt row={row} />
           <span className="min-w-0 flex-1">
-            <span className="line-clamp-2 text-body-m font-medium">{rowTitle(row)}</span>
-            <span className="block text-small text-muted-foreground">{line}</span>
+            <span className="line-clamp-2 text-body-m font-medium wrap-break-word">
+              {rowTitle(row)}
+            </span>
+            <span className="block text-small wrap-break-word text-muted-foreground">{line}</span>
             {chip === null ? null : (
               <span className="block text-small">
                 <StatusChip status={chip} variant="inline" />
@@ -154,9 +156,11 @@ export function UpcomingPhoneRow({ row, action }: { row: Row; action?: ReactNode
             aria-controls={drop.id}
             aria-label={`${drop.count} episodes`}
             onClick={drop.handleToggle}
-            className={cn(PHONE_ICON_BUTTON, "text-muted-foreground")}
+            className={cn(PHONE_ICON_BUTTON, "size-[44px] text-muted-foreground")}
           >
-            <ChevronDown className={cn("size-5 transition-transform", drop.open && "rotate-180")} />
+            <ChevronDown
+              className={cn("size-[20px] transition-transform", drop.open && "rotate-180")}
+            />
           </button>
         ) : (
           action

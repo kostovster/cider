@@ -67,8 +67,8 @@ function HistoryRow({ day, layout }: { day: TitleDayView; layout: Layout }) {
   const Icon = ICONS[day.outcome];
   const detail = dayDetail(day);
   return (
-    <li className="grid grid-cols-[16px_1fr_auto] items-start gap-3 border-t border-border px-4 py-3 first:border-t-0">
-      <Icon aria-hidden className={cn("mt-0.5 size-4", TONE_TEXT[outcome.tone])} />
+    <li className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-3 border-t border-border px-4 py-3 first:border-t-0 @max-[20rem]:grid-cols-[16px_minmax(0,1fr)] @max-[20rem]:gap-y-0">
+      <Icon aria-hidden className={cn("mt-0.5 size-[16px]", TONE_TEXT[outcome.tone])} />
       <div className="min-w-0">
         <p className={layout === "desktop" ? "text-body" : "text-body-m"}>
           <span className={cn("font-medium", TONE_TEXT[outcome.tone])}>{outcome.word}</span>
@@ -82,7 +82,10 @@ function HistoryRow({ day, layout }: { day: TitleDayView; layout: Layout }) {
         </p>
         {detail ? <p className="text-small break-words text-muted-foreground">{detail}</p> : null}
       </div>
-      <time dateTime={day.day} className="text-small whitespace-nowrap text-muted-foreground">
+      <time
+        dateTime={day.day}
+        className="text-small whitespace-nowrap text-muted-foreground @max-[20rem]:col-start-2"
+      >
         {dayName(day.day)}
       </time>
     </li>
@@ -183,7 +186,7 @@ export function ActivityHistory({ filter, layout }: { filter: HistoryFilter; lay
     return <EmptyHistory text={text}>{empty}</EmptyHistory>;
   }
   return (
-    <div className={CARD_SURFACE}>
+    <div className={cn(CARD_SURFACE, "@container")}>
       <ul aria-label="History">
         {days.map((day) => (
           <HistoryRow key={day.key} day={day} layout={layout} />

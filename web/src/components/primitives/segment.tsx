@@ -48,7 +48,7 @@ export function Segment<V extends string>({
           value={option.value}
           className={cn(
             fill && "flex-1 justify-center",
-            "inline-flex h-11 items-center rounded-[7px] px-3.5 text-body font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-7.5 lg:px-3",
+            "inline-flex h-11 items-center rounded-[7px] px-[14px] text-body font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-7.5 lg:px-[12px]",
             "data-[state=unchecked]:text-muted-on-fill",
             option.danger
               ? "data-[state=checked]:bg-background data-[state=checked]:text-status-failed data-[state=checked]:shadow-[inset_0_0_0_1px_var(--status-failed-dot)]"
