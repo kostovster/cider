@@ -7,7 +7,7 @@ export const css = readFileSync(join(process.cwd(), "src/styles/globals.css"), "
 
 type Block = { readonly path: readonly string[]; readonly body: string };
 
-function leafBlocks(source: string): Block[] {
+export function leafBlocks(source: string): Block[] {
   const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
   const blocks: Block[] = [];
   const stack: { prelude: string; start: number; nested: boolean }[] = [];
@@ -21,7 +21,7 @@ function leafBlocks(source: string): Block[] {
       preludeStart = i + 1;
     } else if (ch === "}") {
       const open = stack.pop();
-      if (!open) throw new Error("unbalanced braces in globals.css");
+      if (!open) throw new Error("unbalanced braces in the stylesheet");
       if (!open.nested) {
         const path = [...stack.map((s) => s.prelude), open.prelude].map((p) =>
           p.replace(/\s+/g, " "),
@@ -38,17 +38,17 @@ function leafBlocks(source: string): Block[] {
 
 function declarations(body: string): Map<string, string> {
   const out = new Map<string, string>();
-  for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+  for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+)(?:;|$)/g)) {
     out.set(m[1] ?? "", (m[2] ?? "").replace(/\s+/g, " ").trim());
   }
   return out;
 }
 
 const BLOCKS = leafBlocks(css);
-const topLevel = (selector: string) =>
-  BLOCKS.filter((b) => b.path.length === 1 && b.path[0] === selector).map((b) =>
-    declarations(b.body),
-  );
+export const topLevel = (selector: string, blocks: readonly Block[] = BLOCKS) =>
+  blocks
+    .filter((b) => b.path.length === 1 && b.path[0] === selector)
+    .map((b) => declarations(b.body));
 export const ROOT = topLevel(":root");
 export const DARK = topLevel(".dark");
 export const SHARED = topLevel(":root, .dark");
@@ -67,12 +67,17 @@ export const THEMES = {
 } as const;
 export type Theme = keyof typeof THEMES;
 
-export function resolve(theme: Theme, value: string, seen: readonly string[] = []): string {
+export function resolve(
+  theme: Theme,
+  value: string,
+  declared: ReadonlyMap<string, string> = THEMES[theme],
+  seen: readonly string[] = [],
+): string {
   return value.replace(/var\((--[a-z0-9-]+)\)/g, (_, name: string) => {
     expect(seen, `${theme}: ${name} refers to itself`).not.toContain(name);
-    const next = THEMES[theme].get(name);
+    const next = declared.get(name);
     expect(next, `${theme}: ${name} is declared`).toBeDefined();
-    return resolve(theme, next ?? "", [...seen, name]);
+    return resolve(theme, next ?? "", declared, [...seen, name]);
   });
 }
 
