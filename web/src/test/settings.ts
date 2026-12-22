@@ -107,6 +107,7 @@ function client(
     path_mappings: [],
     created_at: ADDED,
     health: "healthy",
+    unread_since: null,
     ...use,
   };
 }
@@ -371,11 +372,9 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
         auth_kind: "subnet",
         has_password: false,
         path_mappings: [{ remote: "/downloads", local: "/library/downloads" }],
-        last_health_check_at: nowSecs - 2 * 60,
       }),
       client(2, "slskd", "soulseek", "http://127.0.0.1:5030", {
         downloads_dir: "/library/soulseek",
-        last_health_check_at: nowSecs - 2 * 60,
       }),
     ],
     blocklist: makeBlocklistMockup(now),

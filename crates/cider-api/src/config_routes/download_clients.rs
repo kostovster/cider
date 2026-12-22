@@ -541,8 +541,9 @@ mod test {
     use crate::ws::EventHub;
 
     use super::{
-        create_download_client, delete_download_client, test_download_client,
-        test_unsaved_download_client, update_download_client, validate_create,
+        create_download_client, delete_download_client, list_download_clients,
+        test_download_client, test_unsaved_download_client, update_download_client,
+        validate_create,
     };
 
     const CLIENT_NAME: &str = "qbit";
@@ -2037,6 +2038,41 @@ mod test {
             "the stored health must match the probe status returned on the wire",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_test_with_no_answer_says_since_when_and_a_passed_one_ends_it() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let id = seed_client(&storage, REFUSED_URL, true).await;
+        let qbittorrent = reachable_qbittorrent().await;
+        let test = async || {
+            let _verdict =
+                test_download_client(State(storage.clone()), State(allow_private()), Path(id))
+                    .await
+                    .expect("the Test runs");
+            let Json(listed) = list_download_clients(State(storage.clone()))
+                .await
+                .expect("the clients are listed");
+            listed.into_iter().next().expect("the one client")
+        };
+
+        let silent = test().await;
+        let moved = UpdateDownloadClientRequest {
+            url: Some(qbittorrent.uri()),
+            ..UpdateDownloadClientRequest::default()
+        };
+        patch(&storage, id, moved).await.expect("the URL is fixed");
+        let answering = test().await;
+
+        assert!(
+            silent.unread_since.is_some() && silent.unread_since == silent.last_health_check_at,
+            "the silence starts at the Test that met it: {silent:?}"
+        );
+        assert_eq!(
+            (None, None),
+            (answering.unread_since, answering.last_error),
+            "the passed Test ends it"
+        );
     }
 
     async fn create_download_client_status(body: &str) -> StatusCode {

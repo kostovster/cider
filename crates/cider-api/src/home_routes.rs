@@ -17,7 +17,8 @@ use cider_core::{GrabTargetKind, Health, LibraryState};
 use cider_search::{AdapterCache, SourceCauseView};
 use cider_storage::repo::{ScanPhase, ScanReviewItem};
 use cider_storage::{
-    IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab, TrackedMovie,
+    DownloadClientRecord, IndexerStreak, MovieFilter, SitOut, SourceCause, Storage, StuckGrab,
+    TrackedMovie,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
@@ -52,6 +53,9 @@ pub struct HomeView {
 /// One field per attention condition; `null` or empty when it does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AttentionView {
+    /// Enabled download clients that do not answer, by client id: cider could
+    /// not read their queue for a minute, or a Test got no answer.
+    pub clients_not_answering: Vec<SilentClientView>,
     /// Root folders that are not there, or that cider may not list, enter or
     /// write to, in root-folder order.
     pub root_folders_unusable: Vec<UnusableRootFolderView>,
@@ -81,6 +85,17 @@ pub struct AttentionView {
     /// Monitored albums missing a wanted track, with no download in flight.
     #[schema(required = true)]
     pub albums_missing: Option<AlbumsMissingView>,
+}
+
+/// An enabled download client that does not answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SilentClientView {
+    /// The client.
+    pub client_id: i64,
+    /// Its name.
+    pub name: String,
+    /// When the first unanswered read of its queue was made, Unix seconds.
+    pub since: i64,
 }
 
 /// A root folder cider cannot use.
@@ -331,13 +346,15 @@ pub async fn home(
     let handles = library_state::in_flight_handles(&storage, &clients, &hub).await;
     let downloading = library_state::downloading_targets(&storage, &handles).await?;
     let sources = sources(&storage, now).await?;
+    let download_clients = storage.download_clients().enabled().await?;
     let settings_health = SettingsHealthView {
         failing_sources: sources.failing,
-        failing_clients: failing_clients(&storage).await?,
+        failing_clients: failing_clients(&download_clients),
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
     let root_folders = root_folders::read_all(&storage, &hub).await?;
     let attention = AttentionView {
+        clients_not_answering: clients_not_answering(&download_clients),
         root_folders_unusable: root_folders_unusable(&root_folders),
         source_sitting_out: sources.listed,
         review_pending: review_pending(&storage).await?,
@@ -440,14 +457,24 @@ async fn sources(storage: &Storage, now: Timestamp) -> Result<SittingOut, CiderE
     Ok(SittingOut { listed, failing })
 }
 
-async fn failing_clients(storage: &Storage) -> Result<usize, CiderError> {
-    Ok(storage
-        .download_clients()
-        .list()
-        .await?
+fn failing_clients(enabled: &[DownloadClientRecord]) -> usize {
+    enabled
         .iter()
-        .filter(|client| client.enabled && client.health == Some(Health::Unhealthy))
-        .count())
+        .filter(|client| client.health == Some(Health::Unhealthy))
+        .count()
+}
+
+fn clients_not_answering(enabled: &[DownloadClientRecord]) -> Vec<SilentClientView> {
+    enabled
+        .iter()
+        .filter_map(|client| {
+            client.unread_since.map(|since| SilentClientView {
+                client_id: client.id,
+                name: client.name.clone(),
+                since,
+            })
+        })
+        .collect()
 }
 
 async fn review_pending(storage: &Storage) -> Result<Option<ReviewPendingView>, CiderError> {

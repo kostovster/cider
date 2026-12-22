@@ -2,7 +2,14 @@ import type { AttentionView, HomeView, MissingSetting, SittingOutSourceView } fr
 import { CAUSE_PHRASES, atTime } from "@/lib/connections";
 import { dotJoin, formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
-import { factChip, hardlinkChip, rootStateChip, sitOutChip, type ChipStatus } from "@/lib/status";
+import {
+  factChip,
+  hardlinkChip,
+  NOT_ANSWERING,
+  rootStateChip,
+  sitOutChip,
+  type ChipStatus,
+} from "@/lib/status";
 import { unreachable } from "@/lib/utils";
 import { settingsHref } from "@/routes/admin/settings/sections";
 
@@ -39,6 +46,7 @@ export interface LibraryLine {
 
 /** Broken first, then decisions, then backlog. */
 export const ATTENTION_ORDER = [
+  "clients_not_answering",
   "root_folders_unusable",
   "scan_waiting",
   "source_sitting_out",
@@ -52,6 +60,7 @@ export const ATTENTION_ORDER = [
 
 /** Where each condition's action leads. */
 export const ATTENTION_ROUTES = {
+  clients_not_answering: settingsHref("downloading", "download-clients"),
   root_folders_unusable: settingsHref("library", "root-folders"),
   scan_waiting: settingsHref("plex", "metadata"),
   source_sitting_out: settingsHref("sources", "indexers"),
@@ -71,6 +80,19 @@ export const SETTING_NAMES = {
     action: "Add MusicBrainz email",
   },
 } as const satisfies Record<MissingSetting, { phrase: string; action: string }>;
+
+function clientsNotAnswering(clients: AttentionView["clients_not_answering"]): AttentionItem[] {
+  return clients.map((client) => ({
+    kind: "clients_not_answering",
+    key: `clients_not_answering:${client.client_id}`,
+    to: ATTENTION_ROUTES.clients_not_answering,
+    title: client.name,
+    status: NOT_ANSWERING,
+    detail: `since ${atTime({ at: client.since })}`,
+    action: "Open",
+    summary: `${client.name} not answering`,
+  }));
+}
 
 function rootFoldersUnusable(folders: AttentionView["root_folders_unusable"]): AttentionItem[] {
   return folders.map((folder) => {
@@ -302,6 +324,7 @@ type Condition<V> =
   | { readonly place: "library"; readonly line: (value: V) => LibraryLine | null };
 
 const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> } = {
+  clients_not_answering: { place: "needs_you", rows: clientsNotAnswering },
   root_folders_unusable: { place: "needs_you", rows: rootFoldersUnusable },
   scan_waiting: { place: "needs_you", rows: scanWaiting },
   source_sitting_out: { place: "needs_you", rows: sourceSittingOut },
@@ -324,7 +347,7 @@ function lineOf<K extends AttentionKind>(kind: K, attention: AttentionView): Lib
   return line ? [line] : [];
 }
 
-/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed root folder and source). */
+/** Needs you's rows in {@link ATTENTION_ORDER}: one per condition the operator acts on (one per listed client, root folder and source). */
 export function needsYou(home: HomeView): AttentionItem[] {
   return ATTENTION_ORDER.flatMap((kind) => rowsOf(kind, home.attention));
 }

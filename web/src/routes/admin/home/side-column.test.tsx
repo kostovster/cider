@@ -291,6 +291,32 @@ describe("Needs you on the phone", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("names a silent download client first, and leads to it from the sheet", async () => {
+    const home = makeHomeMockup();
+    serveHome({
+      home: {
+        ...home,
+        attention: {
+          ...home.attention,
+          clients_not_answering: [
+            { client_id: 1, name: "qBittorrent", since: homeToday.getTime() / 1000 },
+          ],
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderHome();
+
+    const row = await screen.findByRole("button", { name: "5 need you" });
+    expect(row).toHaveAccessibleDescription(/^qBittorrent not answering · MixtapeTorrent benched/);
+    await user.click(row);
+
+    const sheet = await screen.findByRole("dialog", { name: "Needs you" });
+    const [first] = within(sheet).getAllByRole("link");
+    expect(first).toHaveTextContent(/^qBittorrentNot answering · since \d\d:\d\dOpen$/);
+    expect(first).toHaveAttribute("href", "/admin/settings/downloading#download-clients");
+  });
+
   it("shows no Needs you row when nothing needs the operator", async () => {
     serveHome({ home: makeHomeView() });
     renderHome();

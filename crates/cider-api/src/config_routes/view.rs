@@ -515,12 +515,17 @@ pub struct DownloadClientView {
     pub enabled: bool,
     /// Creation time, Unix seconds.
     pub created_at: i64,
-    /// Last health-probe time, Unix seconds, or `None` if never probed.
+    /// When its health last changed or was last tested, Unix seconds, or `None`
+    /// before the first.
     pub last_health_check_at: Option<i64>,
-    /// Last observed health, or `None` if never probed.
+    /// Its health, or `None` before cider first read it.
     pub health: Option<HealthView>,
-    /// Last error observed during a probe, or `None`.
+    /// Why it is unhealthy, or `None`.
     pub last_error: Option<String>,
+    /// Since when cider cannot read its queue, Unix seconds; `null` while it
+    /// can.
+    #[schema(required = true)]
+    pub unread_since: Option<i64>,
 }
 
 impl From<DownloadClientRecord> for DownloadClientView {
@@ -544,6 +549,7 @@ impl From<DownloadClientRecord> for DownloadClientView {
             last_health_check_at: record.last_health_check_at,
             health: record.health.map(HealthView::from),
             last_error: record.last_error,
+            unread_since: record.unread_since,
         }
     }
 }

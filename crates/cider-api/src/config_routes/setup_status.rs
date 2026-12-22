@@ -21,7 +21,7 @@ use utoipa::ToSchema;
 pub struct SetupStatusView {
     /// At least one root folder exists.
     pub has_root_folder: bool,
-    /// At least one download client is enabled and last probed healthy.
+    /// At least one download client is enabled and answering.
     pub has_download_client: bool,
     /// At least one enabled indexer exists.
     pub has_indexer: bool,
@@ -38,8 +38,7 @@ pub struct SetupStatusView {
 async fn build_setup_status(storage: &Storage) -> Result<SetupStatusView, CiderError> {
     let has_root_folder = !storage.root_folders().list().await?.is_empty();
 
-    // Enabled AND last probed healthy — an unprobed or unhealthy client is not a
-    // working prerequisite. The health string is the shared probe label.
+    // A client not read yet, or unhealthy, is not a working prerequisite.
     let has_download_client = storage
         .download_clients()
         .list()
@@ -248,6 +247,33 @@ mod tests {
             .expect("health");
         let unhealthy = build_setup_status(&storage).await.expect("status");
         assert!(!unhealthy.has_download_client);
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_client_the_poll_read_counts_as_connected() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let client = storage
+            .download_clients()
+            .create(&test_util::new_download_client(
+                "qbit",
+                DownloadClientKind::Qbittorrent,
+                "https://dc.example",
+            ))
+            .await
+            .expect("client");
+
+        storage
+            .download_clients()
+            .note_answered(client.id, 2)
+            .await
+            .expect("the read is noted");
+
+        let status = build_setup_status(&storage).await.expect("status");
+        assert!(
+            status.has_download_client,
+            "a client saved without a Test is connected once cider read it"
+        );
         storage.close().await;
     }
 

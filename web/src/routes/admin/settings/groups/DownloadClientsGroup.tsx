@@ -8,6 +8,7 @@ import type { DownloadClientView } from "@/lib/api";
 import {
   CLIENT_PROTOCOLS,
   clientFacts,
+  clientSince,
   hostOf,
   isSoulseek,
   isUnhealthy,
@@ -15,7 +16,7 @@ import {
 } from "@/lib/connections";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { DISABLED, healthChip } from "@/lib/status";
+import { clientChip } from "@/lib/status";
 import {
   DOWNLOAD_CLIENT_FORMS,
   type DownloadClientKind,
@@ -108,9 +109,9 @@ function clientDetail(client: DownloadClientView): ReactNode {
 }
 
 /**
- * Settings › Downloading › Download clients: one row per client with its health,
- * where it is and when it was last checked; Edit opens its fields in place, and
- * a menu holds Test, Disable or Enable, and Delete. Add client offers each
+ * Settings › Downloading › Download clients: one row per client with how it
+ * answers, where it is and since when it is silent; Edit opens its fields in
+ * place, and a menu holds Test, Disable or Enable, and Delete. Add client offers each
  * client by protocol, those already added marked, and opens the new client's
  * pane at the card's foot.
  */
@@ -218,10 +219,12 @@ export function DownloadClientsGroup() {
                   key={client.id}
                   icon={isSoulseek(client) ? RadioTower : Download}
                   name={client.name}
-                  chip={client.enabled ? healthChip(client.health) : DISABLED}
+                  chip={clientChip(client)}
                   reason={client.enabled && isUnhealthy(client) ? client.last_error : null}
                   detail={clientDetail(client)}
-                  phoneDetail={isSoulseek(client) ? "Soulseek" : hostOf(client.url)}
+                  phoneDetail={
+                    clientSince(client) ?? (isSoulseek(client) ? "Soulseek" : hostOf(client.url))
+                  }
                   // Fire-and-forget is safe: the test shows every outcome itself.
                   onTest={() => void tests.test(client)}
                   testPending={tests.isTesting(client.id)}

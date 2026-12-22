@@ -1510,6 +1510,13 @@
               }
             ]
           },
+          "clients_not_answering": {
+            "description": "Enabled download clients that do not answer, by client id: cider could\nnot read their queue for a minute, or a Test got no answer.",
+            "items": {
+              "$ref": "#/components/schemas/SilentClientView"
+            },
+            "type": "array"
+          },
           "grabs_failed": {
             "oneOf": [
               {
@@ -1588,6 +1595,7 @@
           }
         },
         "required": [
+          "clients_not_answering",
           "root_folders_unusable",
           "source_sitting_out",
           "review_pending",
@@ -3015,7 +3023,7 @@
               },
               {
                 "$ref": "#/components/schemas/Health",
-                "description": "Last observed health, or `None` if never probed."
+                "description": "Its health, or `None` before cider first read it."
               }
             ]
           },
@@ -3029,14 +3037,14 @@
             "type": "string"
           },
           "last_error": {
-            "description": "Last error observed during a probe, or `None`.",
+            "description": "Why it is unhealthy, or `None`.",
             "type": [
               "string",
               "null"
             ]
           },
           "last_health_check_at": {
-            "description": "Last health-probe time, Unix seconds, or `None` if never probed.",
+            "description": "When its health last changed or was last tested, Unix seconds, or `None`\nbefore the first.",
             "format": "int64",
             "type": [
               "integer",
@@ -3053,6 +3061,14 @@
               "$ref": "#/components/schemas/PathMappingView"
             },
             "type": "array"
+          },
+          "unread_since": {
+            "description": "Since when cider cannot read its queue, Unix seconds; `null` while it\ncan.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "url": {
             "description": "Base URL of the client's Web API.",
@@ -3075,7 +3091,8 @@
           "has_password",
           "path_mappings",
           "enabled",
-          "created_at"
+          "created_at",
+          "unread_since"
         ],
         "type": "object"
       },
@@ -9602,7 +9619,7 @@
             ]
           },
           "has_download_client": {
-            "description": "At least one download client is enabled and last probed healthy.",
+            "description": "At least one download client is enabled and answering.",
             "type": "boolean"
           },
           "has_indexer": {
@@ -9628,6 +9645,31 @@
           "has_indexer",
           "has_metadata_provider",
           "has_titles"
+        ],
+        "type": "object"
+      },
+      "SilentClientView": {
+        "description": "An enabled download client that does not answer.",
+        "properties": {
+          "client_id": {
+            "description": "The client.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "since": {
+            "description": "When the first unanswered read of its queue was made, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "client_id",
+          "name",
+          "since"
         ],
         "type": "object"
       },

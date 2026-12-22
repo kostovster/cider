@@ -171,6 +171,7 @@ async fn an_empty_library_needs_nothing() {
             StatusCode::OK,
             json!({
                 "attention": {
+                    "clients_not_answering": [],
                     "root_folders_unusable": [],
                     "source_sitting_out": [],
                     "review_pending": null,
@@ -470,6 +471,66 @@ async fn each_attention_condition_shows_when_it_holds() {
         ),
         "a monitored movie with no file, a root one client copies into, a review row of the \
          running scan, an unhealthy client and a readable root each show",
+    );
+}
+
+#[tokio::test]
+async fn home_lists_each_enabled_client_that_does_not_answer() {
+    use cider_storage::{ClientVerdict, DownloadClientUpdate};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let clients = h.storage.download_clients();
+    let unread = |reason: &str| ClientVerdict::Unread {
+        reason: reason.to_owned(),
+    };
+    let mut ids = Vec::new();
+    for (name, verdict) in [
+        ("qBittorrent", unread("connection refused")),
+        ("SABnzbd", ClientVerdict::Healthy),
+        ("switched off", unread("connection refused")),
+        (
+            "slskd",
+            ClientVerdict::Faulty {
+                reason: "off the network".to_owned(),
+            },
+        ),
+        ("NZBGet", unread("timed out")),
+    ] {
+        let id = h.download_client(name).await;
+        clients
+            .update_health(id, &verdict, 100)
+            .await
+            .expect("the verdict is stored");
+        ids.push(id);
+    }
+    h.download_client("not read yet").await;
+    let off = DownloadClientUpdate {
+        enabled: Some(false),
+        ..DownloadClientUpdate::default()
+    };
+    clients
+        .update(ids[2], &off, 200)
+        .await
+        .expect("the operator switches it off");
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([
+                { "client_id": ids[0], "name": "qBittorrent", "since": 100 },
+                { "client_id": ids[4], "name": "NZBGet", "since": 100 },
+            ]),
+            json!(3),
+        ),
+        (
+            status,
+            body["attention"]["clients_not_answering"].clone(),
+            body["settings_health"]["failing_clients"].clone(),
+        ),
+        "a fault a Test found is counted as failing, but only a silent client is listed",
     );
 }
 

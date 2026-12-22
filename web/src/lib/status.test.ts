@@ -32,6 +32,7 @@ import {
   episodeChip,
   factChip,
   hardlinkChip,
+  clientChip,
   healthChip,
   isMissing,
   KEEPS_ITS_FILE,
@@ -521,6 +522,31 @@ describe("healthChip", () => {
     ["degraded", { tone: "missing", word: "Degraded" }],
   ] as const)("maps the served health %s", (health, expected) => {
     expect(word(healthChip(health))).toEqual(expected);
+  });
+});
+
+describe("clientChip", () => {
+  const answering = { enabled: true, health: "healthy", unread_since: null } as const;
+  it.each([
+    ["one that answers", {}, { tone: "available", word: "Healthy" }],
+    [
+      "one with a fault a Test found",
+      { health: "unhealthy" },
+      { tone: "failed", word: "Unhealthy" },
+    ],
+    [
+      "one whose queue cider cannot read",
+      { health: "unhealthy", unread_since: 1_762_300_000 },
+      { tone: "failed", word: "Not answering" },
+    ],
+    ["one not read yet", { health: null }, { tone: "off", word: "Checking" }],
+    [
+      "one switched off while silent",
+      { enabled: false, health: "unhealthy", unread_since: 1_762_300_000 },
+      { tone: "off", word: "Disabled" },
+    ],
+  ] as const)("reads %s", (_case, client, expected) => {
+    expect(word(clientChip({ ...answering, ...client }))).toEqual(expected);
   });
 });
 
