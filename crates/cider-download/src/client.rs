@@ -715,7 +715,6 @@ pub trait DownloadClient: Send + Sync {
     /// Operator-facing display name.
     fn name(&self) -> &str;
 
-    /// Where the client answers.
     fn endpoint(&self) -> ClientEndpoint;
 
     /// Send a release to the client, returning a tracking handle.

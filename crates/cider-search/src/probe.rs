@@ -30,9 +30,8 @@ use crate::service;
 /// An indexer probe's health verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeOutcome {
-    /// The indexer passed.
     Healthy,
-    /// It failed (unreachable, auth, …). Carries the reason for the operator.
+    /// The indexer failed (unreachable, auth, …). Carries the reason for the operator.
     Unhealthy(String),
     /// Its address is on this machine or the home network, and only the
     /// operator's local-network switch keeps cider from it. Carries the
@@ -78,7 +77,6 @@ impl ProbeOutcome {
         }
     }
 
-    // What `policy` answers for `url` before any dial, when it refuses it.
     fn refused_by(policy: &EgressPolicy, url: &str) -> Option<Self> {
         policy
             .block_reason(url, INDEXER_URL_LABEL)
@@ -347,9 +345,8 @@ fn probe_budget(
 /// What probing a download client found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientProbe {
-    /// It passed.
     Answers,
-    /// It failed, and cider cannot read its queue.
+    /// The client failed, and cider cannot read its queue.
     NoAnswer {
         /// Why it failed, for the operator.
         reason: String,

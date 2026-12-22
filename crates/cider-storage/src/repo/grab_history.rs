@@ -159,7 +159,6 @@ pub struct GrabRecord {
     /// Typed library target (movie / series / album row), or `None` for a grab
     /// from the raw search surface that has no library entity.
     pub media_target: Option<GrabTarget>,
-    /// Who chose the release.
     pub by: GrabbedBy,
     /// Grab lifecycle status. A grab starts `grabbed` (its download is in
     /// flight) and is flipped terminal by the import/reconcile loops:
@@ -217,7 +216,6 @@ pub struct NewGrab {
     pub target: Option<String>,
     /// Typed library target (movie / series / album row), or `None`.
     pub media_target: Option<GrabTarget>,
-    /// Who chose the release.
     pub by: GrabbedBy,
     /// Initial grab lifecycle status — `grabbed` for a live grab (see
     /// [`GrabRecord::status`] for the terminal transitions).
