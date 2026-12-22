@@ -520,6 +520,7 @@ export function makeSeriesView(overrides: Partial<SeriesView> = {}): SeriesView 
     total_episodes: 0,
     missing_episodes: 0,
     next_airing: null,
+    announced_season: null,
     state: "missing",
     ...overrides,
   };

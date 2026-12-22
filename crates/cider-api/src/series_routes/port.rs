@@ -124,6 +124,8 @@ pub struct SeriesWithCounts {
     /// The episode airing next across the series, `None` when no episode is yet
     /// to air — the list's "next airing" cell.
     pub next_airing: Option<NextAiring>,
+    /// The first regular season that lists episodes and a date for none of them.
+    pub announced_season: Option<u16>,
 }
 
 /// One season paired with its episode counts.

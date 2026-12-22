@@ -2251,8 +2251,8 @@ async fn an_episode_downloading_now_is_missing_neither_on_the_list_nor_the_detai
 }
 
 #[tokio::test]
-async fn the_detail_serves_the_soonest_episode_still_to_air() {
-    use cider_storage::NewEpisode;
+async fn the_detail_serves_the_soonest_episode_still_to_air_and_the_season_with_no_date() {
+    use cider_storage::{NewEpisode, NewSeason};
 
     let library = Arc::new(
         FakeSeriesLibrary::default()
@@ -2261,14 +2261,26 @@ async fn the_detail_serves_the_soonest_episode_still_to_air() {
     );
     let h = harness(library).await;
     let ([first_season, second_season], _) = store_series(&h.storage).await;
+    let announced_season = h
+        .storage
+        .seasons()
+        .create(&NewSeason {
+            series_id: 1,
+            number: 3,
+            monitored: false,
+        })
+        .await
+        .expect("season")
+        .id;
     let soon = at(Timestamp::now().as_second() + 7 * 86_400);
     for (season_id, number, aired_at) in [
         (
             first_season,
             2,
-            at(Timestamp::now().as_second() + 30 * 86_400),
+            Some(at(Timestamp::now().as_second() + 30 * 86_400)),
         ),
-        (second_season, 2, soon),
+        (second_season, 2, Some(soon)),
+        (announced_season, 1, None),
     ] {
         h.storage
             .episodes()
@@ -2278,7 +2290,7 @@ async fn the_detail_serves_the_soonest_episode_still_to_air() {
                 number,
                 absolute_number: None,
                 title: None,
-                aired_at: Some(aired_at),
+                aired_at,
                 monitored: true,
             })
             .await
@@ -2288,8 +2300,14 @@ async fn the_detail_serves_the_soonest_episode_still_to_air() {
     let (_, detail) = h.send("GET", "/api/series/1", None).await;
 
     assert_eq!(
-        json!({ "at": rfc3339::print(soon), "season_number": 2, "episode_number": 2 }),
-        detail["series"]["next_airing"],
+        (
+            json!({ "at": rfc3339::print(soon), "season_number": 2, "episode_number": 2 }),
+            json!(3),
+        ),
+        (
+            detail["series"]["next_airing"].clone(),
+            detail["series"]["announced_season"].clone(),
+        ),
         "the detail names season 2's episode a week out, not season 1's a month out",
     );
     h.close().await;

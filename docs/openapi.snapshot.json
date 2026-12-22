@@ -9327,6 +9327,15 @@
             },
             "type": "array"
           },
+          "announced_season": {
+            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, and on the add, update,\nrelease-name and refresh responses.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "backdrop_url": {
             "description": "Backdrop artwork URL, when present.",
             "type": [
@@ -9486,6 +9495,7 @@
           "total_episodes",
           "season_count",
           "missing_episodes",
+          "announced_season",
           "aliases",
           "added_at",
           "state"

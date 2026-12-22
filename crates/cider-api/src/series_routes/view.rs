@@ -84,6 +84,11 @@ pub struct SeriesView {
     /// The episode airing next across the series; `null` when no episode is yet
     /// to air, and on the add, update, release-name and refresh responses.
     pub next_airing: Option<NextAiringView>,
+    /// The first regular season listed with episodes and a date for none of
+    /// them; `null` with none, for an ended series, and on the add, update,
+    /// release-name and refresh responses.
+    #[schema(required = true)]
+    pub announced_season: Option<u16>,
     /// The extra release names the series is known by, in the order they were
     /// set.
     pub aliases: Vec<SeriesAliasView>,
@@ -146,16 +151,27 @@ pub(crate) struct SeriesCounts {
     pub missing_episodes: u32,
 }
 
+/// What a series' episodes say of what is to come.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ToCome {
+    /// The episode airing next.
+    pub next_airing: Option<NextAiring>,
+    /// The first regular season with episodes and a date for none.
+    pub announced_season: Option<u16>,
+}
+
 impl SeriesView {
     /// Project a [`Series`] onto the wire view with explicit series-wide episode
-    /// counts and its computed [`LibraryStateView`]. The counts are supplied by
-    /// the caller rather than read from the `Series`, which carries no file link.
+    /// counts, what is to come of it and its computed [`LibraryStateView`]. The
+    /// counts are supplied by the caller rather than read from the `Series`,
+    /// which carries no file link.
     pub(crate) fn with_counts(
         series: Series,
         counts: SeriesCounts,
-        next_airing: Option<NextAiring>,
+        to_come: ToCome,
         state: LibraryStateView,
     ) -> Self {
+        let ended = matches!(series.status, SeriesStatus::Ended);
         Self {
             id: series.id,
             tvdb_id: series.tvdb_id.get(),
@@ -177,7 +193,8 @@ impl SeriesView {
             total_episodes: counts.total_episodes,
             season_count: counts.season_count,
             missing_episodes: counts.missing_episodes,
-            next_airing: next_airing.map(NextAiringView::from),
+            next_airing: to_come.next_airing.map(NextAiringView::from),
+            announced_season: to_come.announced_season.filter(|_| !ended),
             aliases: series.aliases.iter().map(SeriesAliasView::from).collect(),
             added_at: rfc3339::print(series.added_at),
             last_search_at: series.last_search_at.map(rfc3339::print),
@@ -194,7 +211,7 @@ impl From<Series> for SeriesView {
         Self::with_counts(
             series,
             SeriesCounts::default(),
-            None,
+            ToCome::default(),
             LibraryStateView::Available,
         )
     }
@@ -543,7 +560,7 @@ impl SeriesDetailView {
         detail: SeriesDetail,
         series_state: LibraryStateView,
         missing_episodes: u32,
-        next_airing: Option<NextAiring>,
+        to_come: ToCome,
         new_seasons: Option<NewSeasons>,
         reads: &SeasonReads,
     ) -> Self {
@@ -576,7 +593,7 @@ impl SeriesDetailView {
                     season_count,
                     missing_episodes,
                 },
-                next_airing,
+                to_come,
                 series_state,
             ),
             new_seasons: new_seasons.map(NewSeasonsView::from),
@@ -703,7 +720,9 @@ impl CalendarEntryView {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::panic)]
-    use super::{EpisodeReads, EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView};
+    use super::{
+        EpisodeReads, EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView, ToCome,
+    };
     use crate::library_state::LibraryStateView;
     use cider_core::{Episode, QualityTier, Series, SeriesStatus, TmdbId, TvdbId};
     use jiff::Timestamp;
@@ -764,11 +783,14 @@ mod test {
                 season_count: 2,
                 missing_episodes: 4,
             },
-            Timestamp::from_second(2_000).ok().map(|at| NextAiring {
-                at,
-                season_number: 2,
-                episode_number: 9,
-            }),
+            ToCome {
+                next_airing: Timestamp::from_second(2_000).ok().map(|at| NextAiring {
+                    at,
+                    season_number: 2,
+                    episode_number: 9,
+                }),
+                announced_season: None,
+            },
             LibraryStateView::Missing,
         );
         assert_eq!(LibraryStateView::Missing, view.state);
@@ -788,6 +810,29 @@ mod test {
             view.next_airing,
             "the view names the next airing episode and its day",
         );
+    }
+
+    #[test]
+    fn only_a_series_that_has_not_ended_announces_a_season() {
+        let announced = [
+            SeriesStatus::Continuing,
+            SeriesStatus::Upcoming,
+            SeriesStatus::Ended,
+        ]
+        .map(|status| {
+            SeriesView::with_counts(
+                Series { status, ..series() },
+                SeriesCounts::default(),
+                ToCome {
+                    next_airing: None,
+                    announced_season: Some(5),
+                },
+                LibraryStateView::Available,
+            )
+            .announced_season
+        });
+
+        assert_eq!([Some(5), Some(5), None], announced);
     }
 
     #[test]

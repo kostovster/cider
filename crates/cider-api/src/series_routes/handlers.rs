@@ -44,7 +44,7 @@ use crate::series_routes::request::{
 };
 use crate::series_routes::view::{
     EpisodeHistoryView, EpisodeReads, EpisodeView, SeasonReads, SeasonView, SeriesCandidateView,
-    SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView,
+    SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView, ToCome,
 };
 
 // Equivalent to `rollup`ing the series' monitored episodes, computed from the one aggregate pass instead of per-episode.
@@ -188,7 +188,10 @@ pub(crate) async fn series_views(
                     season_count: row.season_count,
                     missing_episodes,
                 },
-                row.next_airing,
+                ToCome {
+                    next_airing: row.next_airing,
+                    announced_season: row.announced_season,
+                },
                 state,
             )
         })
@@ -288,12 +291,15 @@ pub async fn get_series(
         .await?
         .get(&id)
         .map_or(0, |counts| counts.aired_missing_count);
-    let next_airing = storage
+    let to_come = storage
         .episodes()
         .list_facets_for_series(&[id], now.as_second())
         .await?
         .get(&id)
-        .and_then(|facets| facets.next_airing);
+        .map_or_else(ToCome::default, |facets| ToCome {
+            next_airing: facets.next_airing,
+            announced_season: facets.announced_season,
+        });
     let empty_cycles = storage.seasons().empty_search_cycles(id).await?;
     let pack_fallbacks: HashSet<i64> = season_children
         .iter()
@@ -328,7 +334,7 @@ pub async fn get_series(
         detail,
         series_state,
         missing_episodes,
-        next_airing,
+        to_come,
         new_seasons,
         &SeasonReads {
             states,

@@ -250,6 +250,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
                     total_episodes,
                     season_count: 0,
                     next_airing: None,
+                    announced_season: None,
                 }
             })
             .collect())

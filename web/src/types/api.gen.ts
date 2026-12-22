@@ -7408,6 +7408,13 @@ export interface components {
              *     set.
              */
             aliases: components["schemas"]["SeriesAliasView"][];
+            /**
+             * Format: int32
+             * @description The first regular season listed with episodes and a date for none of
+             *     them; `null` with none, for an ended series, and on the add, update,
+             *     release-name and refresh responses.
+             */
+            announced_season: number | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
             /**

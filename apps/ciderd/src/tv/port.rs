@@ -32,7 +32,7 @@ use cider_search::{
 use cider_storage::{
     AliasWrite, EpisodeWithFile, GrabTarget, GrabbedBy, NewEpisode, NewSeason,
     NewSeasonWithEpisodes, NewSeries, SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter,
-    SeriesMetadataPatch, SeriesUpdate, Storage,
+    SeriesListFacets, SeriesMetadataPatch, SeriesUpdate, Storage,
 };
 
 use super::TvCollaborators;
@@ -124,15 +124,18 @@ impl SeriesLibrary for TvCollaborators {
                         downloaded: 0,
                         total: 0,
                     });
-                let (season_count, next_airing) = facets
-                    .get(&series.id)
-                    .map_or((0, None), |f| (f.season_count, f.next_airing));
+                let SeriesListFacets {
+                    season_count,
+                    next_airing,
+                    announced_season,
+                } = facets.get(&series.id).copied().unwrap_or_default();
                 SeriesWithCounts {
                     series,
                     downloaded_episodes: downloaded,
                     total_episodes: total,
                     season_count,
                     next_airing,
+                    announced_season,
                 }
             })
             .collect())
@@ -1473,7 +1476,7 @@ mod test {
         use cider_storage::test_util::{TestStorage, storage};
         use cider_storage::{
             NewEpisode, NewQualityProfile, NewRootFolder, NewSeason, NewSeasonWithEpisodes,
-            NewSeries,
+            NewSeries, SeriesFilter,
         };
         use cider_test_support::fake_script::FakeFailure;
         use cider_test_support::fake_series_metadata::{FakeSeriesMetadataProvider, SeriesCall};
@@ -1778,6 +1781,45 @@ mod test {
             assert!(
                 !new_season_monitored_after_refresh(&collaborators, series.id).await,
                 "season 1 is monitored, and the new season still arrives unmonitored",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn the_list_names_a_season_the_provider_dates_no_episode_of() {
+            let stub = RefreshStub {
+                status: SeriesStatus::Continuing,
+                network: None,
+                original_language: None,
+                episodes: vec![
+                    episode(1, 1),
+                    EpisodeDetail {
+                        aired_at: None,
+                        ..episode(2, 1)
+                    },
+                ],
+            };
+            let (collaborators, series, _dir) = seed(stub).await;
+            let announced = || async {
+                collaborators
+                    .list(&SeriesFilter::default())
+                    .await
+                    .expect("list")
+                    .into_iter()
+                    .map(|row| row.announced_season)
+                    .collect::<Vec<_>>()
+            };
+
+            let before = announced().await;
+            collaborators
+                .refresh_series(series.id, Timestamp::now())
+                .await
+                .expect("refresh");
+
+            assert_eq!(
+                [vec![Some(1)], vec![Some(2)]],
+                [before, announced().await],
+                "the refresh dates season 1 and lists season 2 with no date",
             );
             collaborators.storage().close().await;
         }
