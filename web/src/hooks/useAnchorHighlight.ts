@@ -58,13 +58,11 @@ function revealWhenSettled({
 }
 
 /**
- * Brings the element named by the URL hash into view on every navigation to it,
- * but for a page gone back to, which stands where it was left: scrolls it to the
- * top, focuses it and marks it `data-highlighted` for a moment (not under
- * reduced motion). The reveal waits up to 2s until the target exists
- * and no query is fetching, a retrying query aside. At 2s the target is
- * revealed if it exists, settled or not; if it never appears the page stays at
- * the top and an error toast says so.
+ * Scrolls to, focuses and briefly highlights the element named by the URL hash on
+ * every navigation to it; a page gone back to is left where it was. The reveal
+ * waits up to 2s until the target exists and no query is fetching, a retrying
+ * query aside. At 2s the target is revealed if it exists, settled or not; if it
+ * never appears the page stays at the top and an error toast says so.
  */
 export function useAnchorHighlight(): void {
   const { hash, key } = useLocation();
