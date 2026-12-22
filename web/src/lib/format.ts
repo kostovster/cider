@@ -147,6 +147,12 @@ export function formatDayMonth(rfc3339: string, nowMs: number = Date.now()): str
     : dayMonth;
 }
 
+/** The day of a served release date as published, in UTC and with its year: "1 Jan 2027". */
+export function formatUtcDay(rfc3339: string): string {
+  const date = new Date(rfc3339);
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()] ?? ""} ${date.getUTCFullYear()}`;
+}
+
 /** A Unix time in seconds as a day: "1 Oct", with the year only when more than half a year away. */
 export function formatUnixDayMonth(unixSecs: number, nowMs: number = Date.now()): string {
   return formatDayMonth(new Date(unixSecs * MS_PER_SECOND).toISOString(), nowMs);

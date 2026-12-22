@@ -1,5 +1,5 @@
-import type { SearchResultView, TrackView } from "@/lib/api";
-import { formatCountOf, formatList, initialOf } from "@/lib/format";
+import type { AlbumView, SearchResultView, TrackView } from "@/lib/api";
+import { formatCountOf, formatList, formatUtcDay, initialOf } from "@/lib/format";
 import { unreachable } from "@/lib/utils";
 
 /**
@@ -91,6 +91,19 @@ export function releaseYear(releasedAt: string | null | undefined): number | nul
   }
   const ms = Date.parse(releasedAt);
   return Number.isNaN(ms) ? null : new Date(ms).getUTCFullYear();
+}
+
+/** What the add of an album says: "Added “4 AM”, searching now", or "…, searching from 1 Jan 2027". */
+export function albumAddedNotice(
+  album: Pick<AlbumView, "title" | "released_at">,
+  nowMs: number = Date.now(),
+): string {
+  const releasedAt = album.released_at ?? null;
+  const start =
+    releasedAt !== null && nowMs < Date.parse(releasedAt)
+      ? `searching from ${formatUtcDay(releasedAt)}`
+      : "searching now";
+  return `Added “${album.title}”, ${start}`;
 }
 
 /** How a search ended, in a few words: "Nothing found", "Grab failed". */
