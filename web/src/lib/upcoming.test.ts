@@ -202,6 +202,14 @@ describe("rowReason", () => {
     ]);
   });
 
+  it("says nothing of the search for a movie that is downloading", () => {
+    const row = missingMovie({ state: "downloading", only_in_cinemas_since: null });
+    expect([rowLine(row, { now: NOW }), rowReason(row, { now: NOW })]).toEqual([
+      "Digital release",
+      null,
+    ]);
+  });
+
   it("gives no reason for a movie out in cinemas alone, whose line says its search", () => {
     const [, wildwood] = rowsOn(upcomingDays(makeUpcomingMockup(NOW).next), 27);
     expect(wildwood && rowReason(wildwood, { now: NOW })).toBeNull();
@@ -272,7 +280,7 @@ describe("rowChip", () => {
       kind: "album",
       item: makeCalendarAlbum({ state }),
     });
-    const word = (row: UpcomingRow) => rowChip(row)?.word ?? null;
+    const word = (row: UpcomingRow) => rowChip(row, { progress: null })?.word ?? null;
 
     expect([episode("upcoming"), episode("missing"), episode("available")].map(word)).toEqual([
       null,
@@ -284,12 +292,24 @@ describe("rowChip", () => {
   });
 
   it("shows none for a movie out in cinemas alone", () => {
-    expect(rowChip(missingMovie({ only_in_cinemas_since: NOW.toISOString() }))).toBeNull();
+    expect(
+      rowChip(missingMovie({ only_in_cinemas_since: NOW.toISOString() }), { progress: null }),
+    ).toBeNull();
+  });
+
+  it("shows how far a download is, and the state alone where that is not known", () => {
+    const row = missingMovie({ state: "downloading" });
+    expect([0.45, null].map((progress) => rowChip(row, { progress })?.word)).toEqual([
+      "Downloading 45%",
+      "Downloading",
+    ]);
   });
 
   it("shows a drop's state that comes first in the library order", () => {
-    expect(rowChip(dropOf("available", "missing"))?.word).toBe("Missing");
-    expect(rowChip(dropOf("available", "upcoming"))).toBeNull();
+    const progress = { progress: null };
+    expect(rowChip(dropOf("available", "missing"), progress)?.word).toBe("Missing");
+    expect(rowChip(dropOf("missing", "downloading"), progress)?.word).toBe("Downloading");
+    expect(rowChip(dropOf("available", "upcoming"), progress)).toBeNull();
   });
 });
 

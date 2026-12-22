@@ -5,6 +5,7 @@ import type { CalendarItemView } from "@/lib/api";
 import { addDays, dayKey, isSameDay } from "@/lib/calendarDates";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { formatCountOf, formatDayHeading } from "@/lib/format";
+import { downloadProgressByAlbum, downloadProgressByMovie } from "@/lib/queueProgress";
 import { episodeReleasesSubject, movieReleasesSubject } from "@/lib/releaseHeading";
 import {
   keeps,
@@ -28,6 +29,7 @@ import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Windows } from "@/routes/admin/home/upcoming-reads";
+import { useQueueContext } from "@/routes/admin/queueSocket";
 
 const PHONE_FIRST_DAYS = 7;
 // The list's parts that open on request, as the address names them.
@@ -122,7 +124,26 @@ function DayHeading({ day, now, layout }: { day: Date; now: Date; layout: Layout
   );
 }
 
-// The phone groups each day's rows in a card of their own.
+// How far each row's download is, for the rows whose pages and lists say it too.
+function useRowProgress(): (row: UpcomingRow) => number | null {
+  const { items } = useQueueContext();
+  const movies = downloadProgressByMovie(items ?? []);
+  const albums = downloadProgressByAlbum(items ?? []);
+  return (row) => {
+    switch (row.kind) {
+      case "movie":
+        return movies.get(row.item.movie.id) ?? null;
+      case "album":
+        return albums.get(row.item.id) ?? null;
+      case "episode":
+      case "drop":
+        return null;
+      default:
+        return unreachable(row, `unknown row: ${String(row)}`);
+    }
+  };
+}
+
 function Days({
   days,
   now,
@@ -134,6 +155,7 @@ function Days({
   layout: Layout;
   onPick: (pick: Pick) => void;
 }) {
+  const progressOf = useRowProgress();
   return (
     <ol className={cn(layout === "desktop" && "divide-y divide-border")}>
       {days.map(({ day, rows }) => (
@@ -145,11 +167,8 @@ function Days({
               const action = pick ? (
                 <PickButton pick={pick} layout={layout} onPick={onPick} />
               ) : undefined;
-              return layout === "desktop" ? (
-                <UpcomingDesktopRow key={rowKey(row)} row={row} action={action} />
-              ) : (
-                <UpcomingPhoneRow key={rowKey(row)} row={row} action={action} />
-              );
+              const Row = layout === "desktop" ? UpcomingDesktopRow : UpcomingPhoneRow;
+              return <Row key={rowKey(row)} row={row} progress={progressOf(row)} action={action} />;
             })}
           </ul>
         </li>
