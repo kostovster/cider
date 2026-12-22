@@ -6,7 +6,7 @@ use cider_import::music::{
     self as music_import, DownloadFile, FileMapping, MappedFile, MappedImport, MappedOutcome,
 };
 use cider_storage::{GrabRecord, GrabTarget, Storage};
-use futures_util::future::join_all;
+use futures_util::future;
 use jiff::Timestamp;
 
 use super::{DownloadKey, MusicCollaborators};
@@ -28,7 +28,7 @@ pub async fn downloads(
         .for_target(GrabTargetKind::Album, album_id)
         .await?;
     let clients = enabled_download_clients(storage, &collaborators.adapter_cache).await?;
-    let mut downloads: Vec<ManualImportDownload> = join_all(
+    let mut downloads: Vec<ManualImportDownload> = future::join_all(
         clients
             .iter()
             .filter(|enabled| grabs.iter().any(|grab| grab.download_client == enabled.id))

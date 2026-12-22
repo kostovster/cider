@@ -111,20 +111,6 @@ struct Discography {
     pick: Option<Pick>,
 }
 
-enum Pick {
-    Listed(MbId),
-    LeftOut(AlbumMetadata),
-}
-
-impl Pick {
-    const fn mb_id(&self) -> &MbId {
-        match self {
-            Self::Listed(mb_id) => mb_id,
-            Self::LeftOut(album) => &album.mb_id,
-        }
-    }
-}
-
 impl Discography {
     fn picking(listed: Vec<AlbumMetadata>, album: AlbumMetadata) -> Self {
         // A merged pick answers as the group it survives as, which the list may already hold.
@@ -136,6 +122,20 @@ impl Discography {
         Self {
             listed,
             pick: Some(pick),
+        }
+    }
+}
+
+enum Pick {
+    Listed(MbId),
+    LeftOut(AlbumMetadata),
+}
+
+impl Pick {
+    const fn mb_id(&self) -> &MbId {
+        match self {
+            Self::Listed(mb_id) => mb_id,
+            Self::LeftOut(album) => &album.mb_id,
         }
     }
 }
@@ -489,14 +489,16 @@ impl MusicCollaborators {
         let (Some(picked), Some(pick)) = (request.release_group.as_ref(), pick) else {
             return Ok(());
         };
-        let Some(held) = self.storage.albums().holding(pick).await? else {
-            return Ok(());
-        };
-        let tracked = self.storage.artists().by_mb_id(&request.mb_id).await?;
-        if tracked.is_some_and(|artist| artist.id == held.artist_id) {
-            Ok(())
-        } else {
-            Err(held_by_another_artist(picked))
+        match self.storage.albums().holding(pick).await? {
+            Some(held) => {
+                let tracked = self.storage.artists().by_mb_id(&request.mb_id).await?;
+                if tracked.is_some_and(|artist| artist.id == held.artist_id) {
+                    Ok(())
+                } else {
+                    Err(held_by_another_artist(picked))
+                }
+            }
+            None => Ok(()),
         }
     }
 

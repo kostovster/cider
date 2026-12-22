@@ -21,7 +21,7 @@ use cider_http::cache::CacheStatus;
 use cider_http::client::RedirectPolicy;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{HttpError, read_body_capped};
-use futures_util::future::join_all;
+use futures_util::future;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -2865,7 +2865,7 @@ impl<'a> SearchService<'a> {
         if records.is_empty() {
             return Err(SearchServiceError::NoDownloadClient);
         }
-        let reads = join_all(records.iter().map(|record| async move {
+        let reads = future::join_all(records.iter().map(|record| async move {
             let client = cached_download_client(&self.clients, record)?;
             let queue = match patience {
                 Patience::Full => client.queue().await,
@@ -2884,11 +2884,12 @@ impl<'a> SearchService<'a> {
         }
         // A refused address is the operator's configuration, whichever client else is silent.
         failures.sort_by_key(|error| !matches!(error, SearchServiceError::EgressBlocked(_)));
-        if let Some(failure) = failures.into_iter().next() {
-            return Err(failure);
+        match failures.into_iter().next() {
+            Some(failure) => Err(failure),
+            None => resolve_queue_media(self.storage, &mut items)
+                .await
+                .map(|()| items),
         }
-        resolve_queue_media(self.storage, &mut items).await?;
-        Ok(items)
     }
 
     /// The queue of one stored download client.

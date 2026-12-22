@@ -396,14 +396,15 @@ pub async fn probe_download_client(
     policy: EgressPolicy,
     writes: CategoryWrites,
 ) -> ClientProbe {
-    let mut config = match service::download_client_config(record, &policy) {
-        Ok(config) => config,
-        Err(err) => return ClientProbe::no_answer(&err, policy.refuses_as_local(&record.url)),
-    };
-    config.category_writes = writes;
-    match build_download(record.kind, config) {
-        Ok(client) => probe_built_client(client.as_ref(), record).await,
-        Err(err) => ClientProbe::no_answer(&err, false),
+    match service::download_client_config(record, &policy) {
+        Ok(mut config) => {
+            config.category_writes = writes;
+            match build_download(record.kind, config) {
+                Ok(client) => probe_built_client(client.as_ref(), record).await,
+                Err(err) => ClientProbe::no_answer(&err, false),
+            }
+        }
+        Err(err) => ClientProbe::no_answer(&err, policy.refuses_as_local(&record.url)),
     }
 }
 
@@ -1740,6 +1741,7 @@ mod test {
                     refused_locally: false,
                 },
                 probe_download_client(&record, permissive(), CategoryWrites::Never).await,
+                "a {kind:?} client names the program that is not there"
             );
         }
     }

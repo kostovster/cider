@@ -147,6 +147,8 @@ const MIN_WEB_API: WebApiVersion = WebApiVersion {
     minor: 11,
 };
 
+type Mapping = fn(HttpError) -> DownloadError;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct WebApiVersion {
     major: u32,
@@ -637,8 +639,6 @@ fn to_queue_item(
             .into_owned(),
     }
 }
-
-type Mapping = fn(HttpError) -> DownloadError;
 
 fn login_rejected(status: StatusCode) -> DownloadError {
     DownloadError::AuthFailed {

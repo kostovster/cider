@@ -1122,12 +1122,6 @@ struct MbReleaseGroupLookup {
     releases: Vec<MbReleaseStatus>,
 }
 
-#[derive(Debug, Deserialize)]
-struct MbReleaseStatus {
-    #[serde(default)]
-    status: Option<String>,
-}
-
 impl MbReleaseGroupLookup {
     fn credited_artists(&self) -> Vec<MbId> {
         self.credited
@@ -1150,6 +1144,12 @@ impl MbReleaseGroupLookup {
             )
         }) || self.releases.iter().all(|release| release.status.is_none())
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct MbReleaseStatus {
+    #[serde(default)]
+    status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

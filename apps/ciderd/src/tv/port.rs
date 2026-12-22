@@ -142,11 +142,9 @@ impl SeriesLibrary for TvCollaborators {
     }
 
     async fn detail(&self, id: i64) -> Result<Option<SeriesDetail>, ImportError> {
-        let Some(series) = self.storage().series().by_id(id).await? else {
-            return Ok(None);
-        };
-        let Some(monitors_new_seasons) = self.storage().series().monitors_new_seasons(id).await?
-        else {
+        let repo = self.storage().series();
+        let new_seasons = repo.monitors_new_seasons(id).await?;
+        let Some((series, monitors_new_seasons)) = repo.by_id(id).await?.zip(new_seasons) else {
             return Ok(None);
         };
         let seasons = self.storage().seasons().by_series(id).await?;
@@ -2094,6 +2092,7 @@ mod test {
             assert_eq!(
                 (Some(series.clone()), (Some(false), vec![(1, true)])),
                 (stored, following(&collaborators, series.id).await),
+                "a failed switch leaves the whole patch unwritten",
             );
             collaborators.storage().close().await;
         }
@@ -2110,7 +2109,11 @@ mod test {
                 reads.push(provider.calls(SeriesCall::Series));
             }
 
-            assert_eq!(vec![1, 1, 1, 1], reads);
+            assert_eq!(
+                vec![1, 1, 1, 1],
+                reads,
+                "on again, off and off again read nothing"
+            );
             assert_eq!(
                 (
                     Some(false),
@@ -2130,6 +2133,7 @@ mod test {
                 set_new_seasons(&collaborators, 9_999, true)
                     .await
                     .expect("no such series"),
+                "a series the library lacks is none, not an error",
             );
             collaborators.storage().close().await;
         }

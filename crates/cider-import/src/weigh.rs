@@ -24,12 +24,6 @@ pub struct Pick {
     covered: BTreeSet<i64>,
 }
 
-enum Rule {
-    Always,
-    UnlessBetter,
-    Gate,
-}
-
 impl Pick {
     // `None` for a grab cider chose. Without an episode's own release list, the
     // pick is for the one leaf the release covers, when it covers exactly one.
@@ -62,7 +56,7 @@ impl Pick {
 
     // A pick speaks only over the files that were there when it was made: its own
     // download's files and a later grab's are none of them.
-    pub fn follows<Row>(&self, held: &Row) -> bool
+    fn follows<Row>(&self, held: &Row) -> bool
     where
         Row: VideoRow,
     {
@@ -271,6 +265,12 @@ where
     pub fn settled(&self, destination: &Path) -> Vec<CopySettled> {
         video::landing_events(destination, &self.superseded, &self.beside)
     }
+}
+
+enum Rule {
+    Always,
+    UnlessBetter,
+    Gate,
 }
 
 #[cfg(test)]
