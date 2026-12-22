@@ -155,7 +155,6 @@ pub enum ImportError {
     InvalidReference {
         /// What was named, as the message says it (`quality_profile`, say).
         kind: &'static str,
-        /// Why it was rejected.
         detail: String,
     },
 
@@ -187,12 +186,7 @@ pub enum ImportError {
 
     /// A TV operation named a season its series does not list.
     #[error("series {series_id} lists no season {number}")]
-    SeasonNotFound {
-        /// The series asked about.
-        series_id: i64,
-        /// The season number it does not list.
-        number: u16,
-    },
+    SeasonNotFound { series_id: i64, number: u16 },
 
     /// A music album operation referenced an album / artist row that does not
     /// exist (an FK target vanished between match and load).
@@ -279,12 +273,7 @@ pub enum ImportError {
     #[error(
         "the number of studio albums to get is now {lacking}, not {named}, so nothing was changed"
     )]
-    StudioAlbumsChanged {
-        /// The number the request named.
-        named: u64,
-        /// The number the artist lacks.
-        lacking: u64,
-    },
+    StudioAlbumsChanged { named: u64, lacking: u64 },
 
     /// Monitoring was asked for an artist holding albums none of which both its
     /// metadata profile allows and its discography lists, so nothing was

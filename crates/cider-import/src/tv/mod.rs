@@ -594,8 +594,6 @@ impl<'a> TvImportPipeline<'a> {
         ))
     }
 
-    // The landed file already took the place of a superseded file at its own
-    // name.
     async fn retire_superseded(
         &self,
         request: &LandRequest<'_>,
@@ -608,6 +606,7 @@ impl<'a> TvImportPipeline<'a> {
             .supersession
             .superseded
             .iter()
+            // The landed file already took this one's place on disk.
             .filter(|previous| Path::new(&previous.path) != request.destination)
         {
             if persisted.removed_superseded_ids.contains(&previous.id) {

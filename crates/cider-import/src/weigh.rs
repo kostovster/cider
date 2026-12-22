@@ -127,9 +127,6 @@ impl<Row> Arrival<'_, Row>
 where
     Row: VideoRow,
 {
-    // Each held file's link to each leaf of the landing goes or stays by that
-    // leaf's rule. The file lands when the gate admits it over everything held,
-    // or when a leaf the operator picked is left without a file.
     pub fn weigh(self) -> Weighed<Row> {
         let refusal = self.gate(|_held| true);
         let gate_admits = self.gate(|held| self.is_gated(held)).is_none();
@@ -236,10 +233,8 @@ where
     }
 }
 
-// What a landing changes beside its leaves' held files: the files no leaf is
-// left on (deleted, row and file, once the new file lands), the files that lose
-// only the named leaves (kept), the leaves it upgrades and the best tier it
-// upgrades, and the held files that stay on one of its leaves.
+// `superseded` files leave the disk once the new file lands; an `unlinked` one
+// loses only the named leaves and stays.
 #[derive(Debug)]
 pub struct Supersession<Row> {
     pub superseded: Vec<Row>,
@@ -374,7 +369,6 @@ mod test {
                     .is_some_and(|pick| pick.covered.contains(&leaf))
         }
 
-        // Whether the pick says nothing of `held` for `leaf`.
         fn is_gated(&self, held: &Held<EpisodeFile>, leaf: i64) -> bool {
             !is_older(held) || !self.is_picked(leaf)
         }
@@ -392,7 +386,6 @@ mod test {
             self.gate_admits(|held| self.links(held).any(|leaf| self.is_gated(held, leaf)))
         }
 
-        // The landing's leaves `held` backs.
         fn links<'case>(
             &'case self,
             held: &'case Held<EpisodeFile>,
@@ -400,8 +393,6 @@ mod test {
             held.leaves.intersection(&self.landing).copied()
         }
 
-        // The profile's order where it ranks both, else the ladder; a file of
-        // unknown quality counts as better.
         fn is_better(&self, held: &Held<EpisodeFile>) -> bool {
             let place = |wanted: QualityTier| {
                 self.profile

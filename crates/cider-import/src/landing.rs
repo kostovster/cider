@@ -190,9 +190,9 @@ pub fn preference_rank(tier: QualityTier, profile: &QualityProfile) -> usize {
         .unwrap_or(profile.preferred_order.len())
 }
 
-// The row of a landing `land_over` recorded and a stop kept from taking the name
-// `destination`: the pick's own, of `source`'s size, over a file of another size
-// that was there before it. A file written since is one another tool changed.
+// The row of a landing a stop kept from its rename: the pick's own, of
+// `source`'s size, over a file of another size that was there before it. A file
+// written since is one another tool changed.
 pub async fn unfinished<Row>(
     pick: Option<&Pick>,
     held: &[Held<Row>],
@@ -372,7 +372,6 @@ pub async fn locate_item(
     listed(client.queue().await?, external_id)
 }
 
-// The download `queue` lists under the handle id `external_id`.
 pub fn listed(queue: Vec<QueueItem>, external_id: &str) -> Result<QueueItem, ImportError> {
     queue
         .into_iter()

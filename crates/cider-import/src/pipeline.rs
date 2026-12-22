@@ -594,7 +594,6 @@ impl<'a> ImportPipeline<'a> {
         ))
     }
 
-    // The landed file already took the place of a replaced file at its own name.
     async fn retire_replaced(
         &self,
         landing: Landing<'_>,
@@ -607,6 +606,7 @@ impl<'a> ImportPipeline<'a> {
             .supersession
             .superseded
             .iter()
+            // The landed file already took this one's place on disk.
             .filter(|previous| Path::new(&previous.path) != destination)
         {
             if persisted.removed_replaced_ids.contains(&previous.id) {
