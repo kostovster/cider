@@ -132,6 +132,7 @@ export type AlbumView = Schemas["AlbumView"];
 export type AlbumListItemView = Schemas["AlbumListItemView"];
 export type AlbumDetailView = Schemas["AlbumDetailView"];
 export type AlbumRescanView = Schemas["AlbumRescanView"];
+type StudioAlbumsView = Schemas["StudioAlbumsView"];
 export type ManualImportDownloadView = Schemas["ManualImportDownloadView"];
 export type ManualImportFileView = Schemas["ManualImportFileView"];
 export type ManualImportRequest = Schemas["ManualImportRequest"];
@@ -696,6 +697,9 @@ export const api = {
   },
   addArtistAlbum(id: number, body: AddArtistAlbumRequest): Promise<AlbumView> {
     return post<AlbumView>(`/api/artists/${id}/albums`, body);
+  },
+  getStudioAlbums(artistId: number): Promise<StudioAlbumsView> {
+    return post<StudioAlbumsView>(`/api/artists/${artistId}/studio-albums`);
   },
   getArtist(id: number, signal?: AbortSignal): Promise<ArtistDetailView> {
     return get<ArtistDetailView>(`/api/artists/${id}`, signal);
