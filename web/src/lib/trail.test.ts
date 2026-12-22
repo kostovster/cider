@@ -10,7 +10,7 @@ const HOME = { key: "home", pathname: "/admin" };
 const { Push, Replace, Pop } = NavigationType;
 
 function listThenTitle(): Trail {
-  return walk(startTrail(LIST), Push, TITLE);
+  return walk(startTrail(LIST), { action: Push, place: TITLE });
 }
 
 describe("the trail", () => {
@@ -22,7 +22,7 @@ describe("the trail", () => {
 
   it("stays the same trail while the router stays where it is", () => {
     const trail = listThenTitle();
-    expect(walk(trail, Push, TITLE)).toBe(trail);
+    expect(walk(trail, { action: Push, place: TITLE })).toBe(trail);
   });
 
   it("puts an opened page after the one it was opened from", () => {
@@ -33,43 +33,55 @@ describe("the trail", () => {
 
   it("keeps what came before when a page rewrites its own address", () => {
     const opened = listThenTitle();
-    const rewritten = walk(opened, Replace, { key: "title-2", pathname: TITLE.pathname });
+    const rewritten = walk(opened, {
+      action: Replace,
+      place: { key: "title-2", pathname: TITLE.pathname },
+    });
     expect(previousPath(rewritten)).toBe("/admin/movies");
     expect(rewritten.arrival).toBe(opened.arrival);
   });
 
   it("takes the page a redirect leads to in the place of the one that redirects", () => {
-    const redirected = walk(listThenTitle(), Replace, HOME);
+    const redirected = walk(listThenTitle(), { action: Replace, place: HOME });
     expect(previousPath(redirected)).toBe("/admin/movies");
     expect(redirected.arrival).toEqual({ how: "forward", left: "/admin/movies/7" });
   });
 
   it("goes back to the step and says which page was left", () => {
-    const back = walk(listThenTitle(), Pop, LIST);
+    const back = walk(listThenTitle(), { action: Pop, place: LIST });
     expect(previousPath(back)).toBeNull();
     expect(back.arrival).toEqual({ how: "history", left: "/admin/movies/7" });
   });
 
   it("goes forward again after going back", () => {
-    const forward = walk(walk(listThenTitle(), Pop, LIST), Pop, TITLE);
+    const forward = walk(walk(listThenTitle(), { action: Pop, place: LIST }), {
+      action: Pop,
+      place: TITLE,
+    });
     expect(previousPath(forward)).toBe("/admin/movies");
     expect(forward.arrival).toEqual({ how: "history", left: "/admin/movies" });
   });
 
   it("forgets the pages ahead once another page is opened", () => {
-    const elsewhere = walk(walk(listThenTitle(), Pop, LIST), Push, HOME);
+    const elsewhere = walk(walk(listThenTitle(), { action: Pop, place: LIST }), {
+      action: Push,
+      place: HOME,
+    });
     expect(elsewhere.steps).toEqual([LIST, HOME]);
   });
 
   it("starts anew at an entry it does not know, as after a reload", () => {
-    const back = walk(startTrail(TITLE), Pop, LIST);
+    const back = walk(startTrail(TITLE), { action: Pop, place: LIST });
     expect(back.steps).toEqual([LIST]);
     expect(previousPath(back)).toBeNull();
     expect(back.arrival).toEqual({ how: "load", left: "/admin/movies/7" });
   });
 
   it("leaves no page when only the query or the anchor changed", () => {
-    const moved = walk(startTrail(LIST), Push, { key: "lens", pathname: LIST.pathname });
+    const moved = walk(startTrail(LIST), {
+      action: Push,
+      place: { key: "lens", pathname: LIST.pathname },
+    });
     expect(moved.arrival).toEqual({ how: "forward", left: null });
   });
 });

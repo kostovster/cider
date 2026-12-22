@@ -12,7 +12,7 @@ export function TrailProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const action = useNavigationType();
   const [trail, setTrail] = useState(() => startTrail(location));
-  const walked = walk(trail, action, location);
+  const walked = walk(trail, { action, place: location });
   if (walked !== trail) {
     setTrail(walked);
   }

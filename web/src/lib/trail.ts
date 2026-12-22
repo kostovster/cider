@@ -1,5 +1,7 @@
 import { NavigationType } from "react-router";
 
+import { unreachable } from "@/lib/utils";
+
 interface Place {
   readonly key: string;
   readonly pathname: string;
@@ -38,7 +40,10 @@ export function previousPath({ steps, at }: Trail): string | null {
  * The trail after the router went to `place` by `action`; the same trail when it is there
  * already. A history move to an entry the trail does not hold, as after a reload, starts anew.
  */
-export function walk(trail: Trail, action: NavigationType, { key, pathname }: Place): Trail {
+export function walk(
+  trail: Trail,
+  { action, place: { key, pathname } }: { action: NavigationType; place: Place },
+): Trail {
   const { steps, at, arrival } = trail;
   const here = steps[at];
   if (here?.key === key) {
@@ -65,5 +70,7 @@ export function walk(trail: Trail, action: NavigationType, { key, pathname }: Pl
         ? { steps: [place], at: 0, arrival: { how: "load", left } }
         : { steps, at: known, arrival: { how: "history", left } };
     }
+    default:
+      return unreachable(action, `unknown navigation: ${String(action)}`);
   }
 }

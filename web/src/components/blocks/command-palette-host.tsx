@@ -50,17 +50,18 @@ export function CommandPaletteHost() {
     }
   }, [open]);
 
-  useEffect(
-    () =>
-      onceIdle(() => {
-        // A load that fails while nobody asked for the palette waits for its opening.
-        loadPalette().then(
-          () => setMounted(true),
-          () => undefined,
-        );
-      }),
-    [],
-  );
+  useEffect(() => {
+    const loadAhead = async () => {
+      try {
+        await loadPalette();
+      } catch {
+        // Nobody asked for the palette yet: its opening loads it again and handles a failure.
+        return;
+      }
+      setMounted(true);
+    };
+    return onceIdle(() => void loadAhead());
+  }, []);
 
   if (!mounted) {
     return null;
