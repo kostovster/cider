@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { ChevronLeft } from "lucide-react";
+import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import {
@@ -27,8 +26,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BackLink } from "@/components/primitives/back-link";
 import { ErrorState } from "@/components/primitives/error-state";
+import { PageTitle } from "@/components/primitives/page-title";
 import { StatusChip } from "@/components/primitives/status-chip";
+import { usePreviousPath } from "@/components/primitives/trail-context";
 import { PortalOff } from "@/components/request/PortalOff";
 import { DownloadBar, Poster } from "@/components/request/PosterFrame";
 import { KIND_LABEL, type PortalKind } from "@/lib/portalKind";
@@ -47,33 +49,18 @@ function requestError(err: unknown): string {
   return err instanceof RequestApiError ? err.message : "The request did not go through.";
 }
 
-function browseViewOf(state: unknown): string | null {
-  if (typeof state !== "object" || state === null || !("from" in state)) {
-    return null;
-  }
-  return typeof state.from === "string" && state.from.startsWith(BROWSE) ? state.from : null;
-}
-
-function useBackTo(): string {
-  return browseViewOf(useLocation().state) ?? BROWSE;
-}
-
-function BackLink() {
-  return (
-    <Link
-      to={useBackTo()}
-      className="-ml-2.5 inline-flex h-11 items-center gap-0.75 rounded-sm pr-2 text-body-m text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:ml-0 lg:h-5 lg:gap-1 lg:pr-0 lg:text-small lg:text-muted-foreground"
-    >
-      <ChevronLeft className="size-6 lg:size-4" aria-hidden />
-      Browse
-    </Link>
+function TitleBack() {
+  return usePreviousPath() === MY_REQUESTS ? (
+    <BackLink label="My requests" to={MY_REQUESTS} />
+  ) : (
+    <BackLink label="Browse" to={BROWSE} />
   );
 }
 
 function DetailSkeleton() {
   return (
     <div className="mx-auto flex w-full max-w-286 gap-6" aria-busy="true">
-      <Skeleton className="aspect-[2/3] w-24 shrink-0 self-start rounded-md lg:w-50" />
+      <Skeleton className="aspect-[2/3] w-[96px] shrink-0 self-start rounded-md lg:w-[200px]" />
       <div className="flex flex-1 flex-col gap-3">
         <Skeleton className="h-8 w-2/3" />
         <Skeleton className="h-24 w-full" />
@@ -85,7 +72,7 @@ function DetailSkeleton() {
 function DetailError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <BackLink />
+      <TitleBack />
       <div className="mt-4">
         {isPortalOff(error) ? (
           <PortalOff />
@@ -149,16 +136,16 @@ function TitlePage({
 }) {
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-286">
-      <BackLink />
+      <TitleBack />
       <div
         className={cn(
           "mt-1 grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-4 lg:mt-2 lg:grid-rows-[auto_1fr] lg:gap-x-8",
           aside ? "lg:grid-cols-[200px_minmax(0,1fr)_360px]" : "lg:grid-cols-[200px_minmax(0,1fr)]",
         )}
       >
-        <Poster posterUrl={posterUrl} kind={kind} className="w-24 lg:row-span-2 lg:w-50" />
+        <Poster posterUrl={posterUrl} kind={kind} className="w-[96px] lg:row-span-2 lg:w-[200px]" />
         <div className="min-w-0">
-          <h1 className="text-section font-semibold break-words lg:text-page-title">{title}</h1>
+          <PageTitle className="text-section break-words lg:text-page-title">{title}</PageTitle>
           <TitleFacts facts={facts} more={more} genres={genres} />
         </div>
         <div className="col-span-2 min-w-0 lg:col-span-1 lg:col-start-2">

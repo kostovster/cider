@@ -171,14 +171,11 @@ pub struct AlbumView {
     pub released_at: Option<String>,
     /// Whether the search loop includes this album.
     pub monitored: bool,
-    /// When cider stopped watching the album on its own because a grab's import
-    /// brought every wanted track to its quality profile's cutoff (RFC3339),
-    /// while that is why it is unmonitored; `null` for a monitored album, one
-    /// cider never unmonitored, one monitored again since, and one unmonitored
-    /// before this was recorded. `null` on the monitor-toggle
+    /// Whether the album is unmonitored because cider stopped watching it on its
+    /// own, and every wanted track has a file meeting its artist's quality
+    /// profile's cutoff as it stands now; `false` on the monitor-toggle
     /// response, which reads neither this nor `edition_judged_at`.
-    #[schema(required = true)]
-    pub auto_unmonitored_at: Option<String>,
+    pub best_quality_reached: bool,
     /// When the track refresh compared the album with its standard edition,
     /// marking optional the file-less tracks that are not on it (RFC3339);
     /// `null` until it has.
@@ -210,11 +207,7 @@ impl AlbumView {
             id: album.id,
             artist_id: album.artist_id,
             mb_id: album.mb_id.map(|id| id.as_str().to_owned()),
-            auto_unmonitored_at: notes
-                .auto_unmonitored_at
-                .get(&album.id)
-                .copied()
-                .map(rfc3339::print),
+            best_quality_reached: notes.best_quality_reached.contains(&album.id),
             edition_judged_at: notes
                 .edition_judged_at
                 .get(&album.id)
@@ -247,15 +240,12 @@ impl From<Album> for AlbumView {
     }
 }
 
-/// The two album times the detail views carry, keyed by album id.
-///
-/// When cider unmonitored an album on its own (only for albums unmonitored now),
-/// and when the track refresh compared it with its standard edition.
-/// An album with no entry renders `null`.
+/// What the detail views note of each album, by album id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlbumNotes {
-    /// When cider unmonitored each album on its own.
-    pub auto_unmonitored_at: HashMap<i64, Timestamp>,
+    /// The unmonitored albums cider stopped watching at their cutoff that still
+    /// meet it.
+    pub best_quality_reached: HashSet<i64>,
     /// When the track refresh compared each album with its standard edition.
     pub edition_judged_at: HashMap<i64, Timestamp>,
 }
@@ -453,6 +443,10 @@ pub struct ArtistDetailView {
     /// The release types cider monitors when the artist puts out something new;
     /// empty when it brings nothing new.
     pub new_release_types: Vec<String>,
+    /// Studio albums (type `Album`) the artist's discography lists that are not
+    /// monitored and lack a track list or a wanted track's file: what
+    /// `POST /api/artists/{id}/studio-albums` would monitor.
+    pub studio_albums_lacking: u64,
 }
 
 impl ArtistDetailView {
@@ -472,6 +466,7 @@ impl ArtistDetailView {
             albums,
             history,
             album_facets,
+            studio_albums_lacking,
         } = detail;
         let country = artist.country.clone();
         let genres = artist.genres.clone();
@@ -526,6 +521,7 @@ impl ArtistDetailView {
                 .into_iter()
                 .map(release_type_str)
                 .collect(),
+            studio_albums_lacking,
         }
     }
 }
@@ -748,6 +744,13 @@ impl AlbumDetailView {
             history: history.into_iter().map(HistoryLineView::from).collect(),
         }
     }
+}
+
+/// Result of getting an artist's studio albums.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct StudioAlbumsView {
+    /// Albums the request monitored.
+    pub albums: u64,
 }
 
 /// Result of an album rescan: the reconcile counts.
@@ -1012,8 +1015,8 @@ mod test {
         assert_eq!(0, view.track_count, "From defaults track facets to zero");
         assert_eq!(0, view.have_track_count);
         assert_eq!(
-            (None, None),
-            (view.auto_unmonitored_at, view.edition_judged_at),
+            (false, None),
+            (view.best_quality_reached, view.edition_judged_at),
             "From carries no notes",
         );
     }
@@ -1048,7 +1051,7 @@ mod test {
     #[test]
     fn album_view_with_facets_carries_only_its_own_notes() {
         let notes = AlbumNotes {
-            auto_unmonitored_at: HashMap::from([(9, at(3_000)), (10, at(4_000))]),
+            best_quality_reached: HashSet::from([9, 10]),
             edition_judged_at: HashMap::from([(9, at(1_000))]),
         };
 
@@ -1060,16 +1063,13 @@ mod test {
                 LibraryStateView::Available,
                 &notes,
             );
-            (view.auto_unmonitored_at, view.edition_judged_at)
+            (view.best_quality_reached, view.edition_judged_at)
         });
 
         assert_eq!(
             [
-                (
-                    Some("1970-01-01T00:50:00+00:00".to_owned()),
-                    Some("1970-01-01T00:16:40+00:00".to_owned()),
-                ),
-                (None, None),
+                (true, Some("1970-01-01T00:16:40+00:00".to_owned())),
+                (false, None),
             ],
             views,
             "an album reads its own entries as RFC3339 and an album without any reads null",
@@ -1138,6 +1138,7 @@ mod test {
             ],
             history: vec![],
             album_facets,
+            studio_albums_lacking: 0,
         };
         let view = ArtistDetailView::assemble(
             detail,

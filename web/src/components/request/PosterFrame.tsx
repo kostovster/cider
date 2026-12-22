@@ -67,7 +67,6 @@ export function PosterFrame({
   phoneStatus,
   downloadProgress,
   to,
-  from,
 }: {
   title: string;
   kind: PortalKind;
@@ -76,8 +75,6 @@ export function PosterFrame({
   phoneStatus?: ChipStatus | null;
   downloadProgress: number | null | undefined;
   to: string | undefined;
-  /** The page the title page's Back link returns to. */
-  from?: string;
 }) {
   const body = (
     <>
@@ -119,7 +116,6 @@ export function PosterFrame({
   return (
     <Link
       to={to}
-      state={from === undefined ? undefined : { from }}
       className="block min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
     >
       {body}

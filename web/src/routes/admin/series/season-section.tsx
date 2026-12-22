@@ -8,8 +8,15 @@ import { dotJoin, fileName, formatBytes, formatCount } from "@/lib/format";
 import { qualityTierLabel } from "@/lib/movieMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { SPECIALS, seasonName } from "@/lib/seasons";
-import { airDay, episodeCode, episodeNote, episodeRange, isWanted } from "@/lib/seriesMeta";
-import { episodeChip, stoppedWatchingText, TONE_TEXT } from "@/lib/status";
+import {
+  airDay,
+  episodeCode,
+  episodeNote,
+  episodeRange,
+  isWanted,
+  removalWord,
+} from "@/lib/seriesMeta";
+import { BEST_QUALITY, episodeChip, isDeleted, TONE_TEXT } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteFile } from "@/hooks/useDeleteFile";
@@ -24,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
 const ICON_TARGET =
-  "grid size-11 shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "grid size-[44px] shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 const EPISODE_GRID =
   "grid grid-cols-[28px_1fr_44px_44px] items-center gap-x-3 lg:grid-cols-[40px_1fr_112px_152px_80px_44px_44px]";
 
@@ -43,10 +50,12 @@ function seasonSummary({
   phone: boolean;
 }): { counts: string; wanted: number; pack: string | null; note: string | null } {
   const files = `${formatCount(season.downloaded_episodes)} of ${formatCount(season.total_episodes)}`;
-  const soon = episodes.filter((episode) => episode.state === "upcoming").length;
+  const deleted = episodes.filter(isDeleted).length;
+  const toCome = episodes.filter((episode) => episode.state === "upcoming").length;
   const counts = dotJoin([
     phone ? files : `${files} with files`,
-    soon > 0 ? `${soon} airing soon` : null,
+    deleted > 0 ? `${formatCount(deleted)} deleted` : null,
+    toCome > 0 ? `${formatCount(toCome)} to come` : null,
   ]);
   const wanted = episodes.filter(isWanted).map((episode) => episode.number);
   return {
@@ -56,7 +65,7 @@ function seasonSummary({
       season.pack_fallback && wanted.length > 0
         ? `${episodeRange(wanted)} found nothing twice · season pack next`
         : null,
-    note: season.auto_unmonitored_at ? stoppedWatchingText(season.auto_unmonitored_at) : null,
+    note: season.best_quality_reached ? BEST_QUALITY : null,
   };
 }
 
@@ -72,7 +81,9 @@ function SeasonSummary({
   const { counts, wanted, pack, note } = seasonSummary({ season, episodes, phone });
   const wantedWord =
     wanted > 0 ? (
-      <span className={cn("font-medium", TONE_TEXT.missing)}>{formatCount(wanted)} wanted</span>
+      <span className={cn("font-medium whitespace-nowrap", TONE_TEXT.missing)}>
+        {formatCount(wanted)} wanted
+      </span>
     ) : null;
   return (
     <>
@@ -243,7 +254,7 @@ function phoneLineParts(episode: EpisodeView, now: Date): ReactNode[] {
   const chip = episodeChip(episode);
   const words = [
     airDay(episode, now),
-    episode.removed_after_watching ? "removed after watching" : null,
+    episode.removal ? removalWord(episode.removal, now) : null,
     episode.seeks_better_copy ? "looking for a better copy" : null,
   ].filter((part): part is string => part !== null);
   return [
@@ -261,11 +272,15 @@ function phoneLineParts(episode: EpisodeView, now: Date): ReactNode[] {
 }
 
 function EpisodeLine({ episode, now, phone }: { episode: EpisodeView; now: Date; phone: boolean }) {
-  const line = phone ? phoneLineParts(episode, now) : episodeNote(episode);
+  const line = phone ? phoneLineParts(episode, now) : episodeNote(episode, now);
   if (line === null || (Array.isArray(line) && line.length === 0)) {
     return null;
   }
-  return <span className="block truncate text-small text-muted-foreground">{line}</span>;
+  return (
+    <span className="block truncate text-small text-muted-foreground @max-[20rem]:whitespace-normal">
+      {line}
+    </span>
+  );
 }
 
 function EpisodeRow({
@@ -303,7 +318,7 @@ function EpisodeRow({
   const upcoming = episode.state === "upcoming";
   const title = (
     <>
-      <span className="block truncate text-body-m font-medium lg:text-body">
+      <span className="block truncate text-body-m font-medium lg:text-body @max-[20rem]:line-clamp-2 @max-[20rem]:whitespace-normal">
         {episode.title ?? episodeCode(seasonNumber, episode.number)}
       </span>
       <EpisodeLine episode={episode} now={now} phone={phone} />
@@ -313,7 +328,7 @@ function EpisodeRow({
     <li
       ref={rowRef}
       aria-current={linked ? "true" : undefined}
-      className={cn("group/row border-t border-border pr-1 pl-4", linked && "bg-accent")}
+      className={cn("group/row @container border-t border-border pr-1 pl-4", linked && "bg-accent")}
     >
       <div className={cn(EPISODE_GRID, "min-h-15.75 py-1.5 group-last/row:min-h-16")}>
         <span className="text-small text-muted-foreground tabular-nums lg:text-body">
@@ -427,7 +442,7 @@ export function SeasonSection({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="overflow-hidden border-y border-border bg-card max-lg:-mx-4 lg:rounded-lg lg:border-x lg:shadow-card"
+      className="overflow-hidden border-y border-border bg-card max-lg:-mx-[16px] lg:rounded-lg lg:border-x lg:shadow-card"
     >
       <SeasonHeader
         seriesId={seriesId}

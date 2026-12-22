@@ -31,13 +31,13 @@ use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::music_routes::request::{
     AddArtistAlbumRequest, AddArtistRequest, AlbumListParams, AlbumLookupParams, ArtistListParams,
-    ArtistLookupParams, GrabAlbumRequest, MetadataProfileRequest, SetAlbumMonitoredRequest,
-    SetTrackMonitoredRequest, UpdateArtistRequest,
+    ArtistLookupParams, GetStudioAlbumsRequest, GrabAlbumRequest, MetadataProfileRequest,
+    SetAlbumMonitoredRequest, SetTrackMonitoredRequest, UpdateArtistRequest,
 };
 use crate::music_routes::view::{
     AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
     ArtistCandidateView, ArtistDetailView, ArtistView, MetadataProfileView, MissingAlbumView,
-    TrackHistoryView,
+    StudioAlbumsView, TrackHistoryView,
 };
 
 /// `POST /api/artists/{id}/albums/{album_id}/grab` acknowledgement: the
@@ -107,9 +107,9 @@ async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, 
         .map(|album| album.id)
         .collect();
     Ok(AlbumNotes {
-        auto_unmonitored_at: storage
-            .activity_events()
-            .auto_unmonitored_at(ActivitySubjectKind::Album, &unmonitored)
+        best_quality_reached: storage
+            .cutoff()
+            .best_quality_reached(ActivitySubjectKind::Album, &unmonitored)
             .await?,
         edition_judged_at: storage.albums().edition_judged_at(&ids).await?,
     })
@@ -552,8 +552,8 @@ pub(crate) async fn album_views(
 }
 
 /// `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-/// albums' tracklists and search it for missing on a task of its own, which the
-/// answer does not wait for.
+/// monitored albums' tracklists and search it for missing on a task of its own,
+/// which the answer does not wait for.
 #[utoipa::path(
     post,
     path = "/api/artists",
@@ -562,7 +562,7 @@ pub(crate) async fn album_views(
     responses(
         (status = 201, description = "Added artist", body = ArtistView),
         (status = 400, description = "Invalid id or placement"),
-        (status = 409, description = "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"),
+        (status = 409, description = "Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added"),
         (status = 422, description = "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"),
         (status = 429, description = "Metadata provider rate limited; retry later"),
         (status = 502, description = "Metadata provider failure"),
@@ -577,21 +577,52 @@ pub async fn add_artist(
 ) -> Result<(StatusCode, Json<ArtistView>), CiderError> {
     let library = require(library)?;
     let request = body.into_inner().into_domain()?;
-    let now = time::now_whole_second();
-    let artist = library.add(&request, now).await.map_err(map_import_error)?;
+    let artist = library
+        .add(&request, time::now_whole_second())
+        .await
+        .map_err(map_import_error)?;
     hub.publish_library(LibraryChange::new(
         MediaType::Music,
         LibraryAction::Added,
         artist.id,
     ));
-    let id = artist.id;
-    // An artist is added with its albums but no tracklists, so a search before
-    // they are filled would find nothing to search for.
-    search_missing::start_after_add(MediaType::Music, id, async move {
-        library.fill_tracklists(id, now).await?;
-        library.search_missing(id, time::now_whole_second()).await
-    });
+    start_fill_and_search(library, hub, artist.id, MissingOf::Artist);
     Ok((StatusCode::CREATED, Json(ArtistView::from(artist))))
+}
+
+#[derive(Clone, Copy)]
+enum MissingOf {
+    Artist,
+    Album(i64),
+}
+
+// An album is added without its tracklist, so a search before the fill would find nothing to
+// search for. An open page polls nothing: it learns of the tracklists and of the search's end,
+// a failed one's too, from the frames.
+fn start_fill_and_search(
+    library: Arc<dyn ArtistLibrary>,
+    hub: EventHub,
+    artist_id: i64,
+    searched: MissingOf,
+) {
+    let id = match searched {
+        MissingOf::Artist => artist_id,
+        MissingOf::Album(album_id) => album_id,
+    };
+    search_missing::start_after_add(MediaType::Music, id, async move {
+        library
+            .fill_tracklists(artist_id, time::now_whole_second())
+            .await?;
+        let changed = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
+        hub.publish_library(changed.clone());
+        let now = time::now_whole_second();
+        let summary = match searched {
+            MissingOf::Artist => library.search_missing(artist_id, now).await,
+            MissingOf::Album(album_id) => library.search_album_missing(album_id, now).await,
+        };
+        hub.publish_library(changed);
+        summary
+    });
 }
 
 /// `POST /api/artists/{id}/albums` — add one album to an artist the library
@@ -643,19 +674,51 @@ pub async fn add_to_artist(
         }
         AlbumAddition::Monitored(album) => (StatusCode::OK, album),
     };
-    search_after_album_add(library, id, album.id);
+    start_fill_and_search(library, hub, id, MissingOf::Album(album.id));
     Ok((status, Json(AlbumView::from(album))))
 }
 
-// Only the album is searched, never the artist's other missing albums.
-fn search_after_album_add(library: Arc<dyn ArtistLibrary>, artist_id: i64, album_id: i64) {
-    let now = time::now_whole_second();
-    search_missing::start_after_add(MediaType::Music, album_id, async move {
-        library.fill_tracklists(artist_id, now).await?;
-        library
-            .search_album_missing(album_id, time::now_whole_second())
-            .await
-    });
+/// `POST /api/artists/{id}/studio-albums` — get every studio album (type
+/// `Album`) the artist's discography lists that is not monitored and lacks a
+/// track list or a wanted track's file.
+///
+/// The request names how many it expects to get; with any other number to get
+/// nothing is monitored or started. Otherwise they are monitored in one write,
+/// whatever the artist's metadata profile allows, and counted in the answer;
+/// then their tracklists are filled and the artist searched for missing on a
+/// task of its own, which the answer does not wait for. With none to get nothing
+/// is started.
+#[utoipa::path(
+    post,
+    path = "/api/artists/{id}/studio-albums",
+    tag = "artists",
+    params(("id" = i64, Path, description = "Artist id")),
+    request_body = GetStudioAlbumsRequest,
+    responses(
+        (status = 200, description = "How many albums were monitored", body = StudioAlbumsView),
+        (status = 400, description = "No number of albums or an unknown field"),
+        (status = 404, description = "No such artist"),
+        (status = 409, description = "The artist has another number of studio albums to get than the request names; nothing changed"),
+        (status = 503, description = "Music library disabled")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn get_studio_albums(
+    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(hub): State<EventHub>,
+    Path(id): Path<i64>,
+    body: AppJson<GetStudioAlbumsRequest>,
+) -> Result<Json<StudioAlbumsView>, CiderError> {
+    let library = require(library)?;
+    let albums = library
+        .monitor_studio_albums(id, body.into_inner().albums)
+        .await
+        .map_err(map_import_error)?
+        .ok_or(CiderError::NotFound)?;
+    if 0 < albums {
+        start_fill_and_search(library, hub, id, MissingOf::Artist);
+    }
+    Ok(Json(StudioAlbumsView { albums }))
 }
 
 /// `PATCH /api/artists/{id}` — partial update of an artist's editable placement.

@@ -4,7 +4,7 @@
 //! Every handler drives the [`MovieLibrary`] port; the API never names
 //! the metadata / download / plex adapter crates.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
@@ -75,10 +75,10 @@ pub(crate) fn movie_library_state(
     cider_core::movie_state(has_file, is_downloading, gate_satisfied).into()
 }
 
-async fn auto_unmonitored_at<'movie, I>(
+async fn best_quality_reached<'movie, I>(
     storage: &Storage,
     movies: I,
-) -> Result<HashMap<i64, Timestamp>, CiderError>
+) -> Result<HashSet<i64>, CiderError>
 where
     I: IntoIterator<Item = &'movie TrackedMovie>,
 {
@@ -88,8 +88,8 @@ where
         .map(|tracked| tracked.movie.id)
         .collect();
     storage
-        .activity_events()
-        .auto_unmonitored_at(ActivitySubjectKind::Movie, &unmonitored)
+        .cutoff()
+        .best_quality_reached(ActivitySubjectKind::Movie, &unmonitored)
         .await
         .map_err(CiderError::from)
 }
@@ -133,7 +133,7 @@ pub(crate) async fn movie_views(
     now: Timestamp,
 ) -> Result<Vec<MovieView>, CiderError> {
     let ids: Vec<i64> = movies.iter().map(|tracked| tracked.movie.id).collect();
-    let notes = auto_unmonitored_at(storage, &movies).await?;
+    let finished = best_quality_reached(storage, &movies).await?;
     let mut schedules = acquisition::schedules(storage, &movies, downloading, now).await?;
     let mut outcomes = storage
         .activity_events()
@@ -145,7 +145,7 @@ pub(crate) async fn movie_views(
             let state = movie_library_state(&tracked, downloading, now);
             let id = tracked.movie.id;
             let searches = Searches {
-                auto_unmonitored_at: notes.get(&id).copied(),
+                best_quality_reached: finished.contains(&id),
                 schedule: schedules.remove(&id).unwrap_or_default(),
                 last_outcome: outcomes.remove(&id),
             };
@@ -166,10 +166,9 @@ async fn tracked_view(
     let state = movie_library_state(&tracked, &downloading, now);
     let id = tracked.movie.id;
     let searches = Searches {
-        auto_unmonitored_at: auto_unmonitored_at(storage, [&tracked])
+        best_quality_reached: best_quality_reached(storage, [&tracked])
             .await?
-            .get(&id)
-            .copied(),
+            .contains(&id),
         schedule: acquisition::schedules(storage, [&tracked], &downloading, now)
             .await?
             .remove(&id)

@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use cider_core::{RequestTarget, TargetSummary, TmdbId, TvdbId};
 use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
-    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
+    AddedSeries, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
 };
 
 use super::ops::RequestOps;
@@ -118,12 +118,15 @@ impl RequestLibrary for FakeRequestInner {
         &self,
         tvdb_id: TvdbId,
         monitor: &SeasonMonitor,
-    ) -> Result<i64, LibraryError> {
+    ) -> Result<AddedSeries, LibraryError> {
         self.series_adds
             .lock()
             .expect("series_adds lock")
             .push((tvdb_id, monitor.clone()));
-        Ok(FAKE_LIBRARY_ROW_ID)
+        Ok(AddedSeries {
+            id: FAKE_LIBRARY_ROW_ID,
+            turned_on_new_seasons: false,
+        })
     }
     fn start_search(&self, _target: RequestTarget, _id: i64) {}
 }

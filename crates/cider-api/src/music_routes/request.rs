@@ -89,18 +89,20 @@ pub struct AddArtistRequest {
     /// Quality profile the grab/upgrade decision uses.
     pub quality_profile_id: i64,
     /// Metadata profile whose allowed release types drive which albums start
-    /// monitored.
+    /// monitored while no release group is picked.
     pub metadata_profile_id: i64,
     /// Whether the artist starts monitored. Defaults to `true`. Top-level
     /// monitored is DERIVED from the albums (an artist is monitored iff any album
     /// is), so `false` here means monitor no album (children-all-unmonitored);
-    /// `true` lets the metadata profile's `allowed_release_types` decide per album.
+    /// `true` monitors the picked release group alone or, with none picked, lets
+    /// the metadata profile's `allowed_release_types` decide per album.
     #[serde(default = "default_monitored")]
     pub monitored: bool,
     /// MusicBrainz release group (release-group MBID) the operator picked
-    /// among the artist's releases: it is monitored whatever the metadata
-    /// profile allows, unless `monitored` is `false`. MusicBrainz must credit
-    /// the artist with it (else `422`, nothing added).
+    /// among the artist's releases: the only one monitored, whatever the
+    /// metadata profile allows, unless `monitored` is `false`. MusicBrainz must
+    /// credit the artist with it (else `422`), and another artist's album must
+    /// not hold it (else `409`); either way nothing is added.
     #[serde(default)]
     pub release_group_mb_id: Option<String>,
 }
@@ -147,6 +149,17 @@ impl AddArtistAlbumRequest {
     pub fn into_domain(self) -> Result<MbId, CiderError> {
         parse_mb_id(self.release_group_mb_id)
     }
+}
+
+/// Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the
+/// artist lacks.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetStudioAlbumsRequest {
+    /// How many albums the caller expects to get, as the artist's
+    /// `studio_albums_lacking` names them. With any other number to get, nothing
+    /// is monitored (`409`).
+    pub albums: u64,
 }
 
 fn parse_mb_id(raw: String) -> Result<MbId, CiderError> {

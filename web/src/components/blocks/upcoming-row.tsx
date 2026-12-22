@@ -7,6 +7,7 @@ import { libraryChip, TONE_TEXT } from "@/lib/status";
 import { tmdbImage } from "@/lib/tmdbImage";
 import {
   phoneLines,
+  rowKey,
   rowLine,
   rowLink,
   rowReason,
@@ -15,11 +16,12 @@ import {
   type UpcomingRow as Row,
 } from "@/lib/upcoming";
 import { cn, unreachable } from "@/lib/utils";
+import { useOpenParts } from "@/hooks/useOpenParts";
 import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 
-const ART_BOX = { poster: "h-12 w-8", cover: "size-8" } as const;
+const ART_BOX = { poster: "h-[48px] w-[32px]", cover: "size-[32px]" } as const;
 
 interface Art {
   readonly src: string | null | undefined;
@@ -92,17 +94,20 @@ function DropEpisodes({ row, id }: { row: Extract<Row, { kind: "drop" }>; id: st
 }
 
 function useDrop(row: Row) {
-  const [open, setOpen] = useState(false);
+  const { isOpen, setOpen } = useOpenParts();
   const id = useId();
-  return row.kind === "drop"
-    ? {
-        open,
-        id,
-        handleToggle: () => setOpen((was) => !was),
-        count: formatCount(row.episodes.length),
-        list: open ? <DropEpisodes row={row} id={id} /> : null,
-      }
-    : null;
+  if (row.kind !== "drop") {
+    return null;
+  }
+  const part = rowKey(row);
+  const open = isOpen(part);
+  return {
+    open,
+    id,
+    handleToggle: () => setOpen(part, !open),
+    count: formatCount(row.episodes.length),
+    list: open ? <DropEpisodes row={row} id={id} /> : null,
+  };
 }
 
 const LINK_FOCUS =

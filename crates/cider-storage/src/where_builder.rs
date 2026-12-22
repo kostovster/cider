@@ -149,8 +149,8 @@ impl SeriesFilter {
             separated.one_of("series.id", ids);
         }
         if let Some(monitored) = self.monitored {
-            // Top-level monitored is derived: a series
-            // is monitored iff any season or episode is. `(... OR ...) = ?` binds
+            // Top-level monitored is derived, from the seasons, the episodes and
+            // the New seasons switch. `(... OR ...) = ?` binds
             // the requested bool as SQLite's `0`/`1`, so both the `true` and
             // `false` filters work off the same correlated subqueries.
             separated.condition(

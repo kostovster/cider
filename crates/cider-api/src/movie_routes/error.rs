@@ -20,6 +20,7 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::MetadataNotFound { .. }
         | ImportError::DownloadItemNotFound { .. }
         | ImportError::SeriesNotFound { .. }
+        | ImportError::SeasonNotFound { .. }
         | ImportError::AlbumNotFound { .. }
         | ImportError::ArtistNotFound { .. } => CiderError::NotFound,
         // A file the pipeline judged not to be the feature is the same class as
@@ -55,6 +56,7 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::NoCapableClient { .. } => CiderError::BadRequest(err.to_string()),
         ImportError::ProfileAllowsNoRelease { .. }
         | ImportError::ReleaseGroupHeldByAnotherArtist { .. }
+        | ImportError::StudioAlbumsChanged { .. }
         | ImportError::NotAnUpgrade { .. }
         | ImportError::CutoffSatisfied { .. }
         | ImportError::AlreadyDownloading => CiderError::Conflict(err.to_string()),

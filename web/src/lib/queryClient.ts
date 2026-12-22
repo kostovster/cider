@@ -18,6 +18,8 @@ const ADMIN_STALE_MS = 30_000;
 // The request portal keeps its longer freshness and no focus re-read: its
 // browse pages read the metadata provider through cider.
 const PORTAL_STALE_MS = 5 * 60 * 1000;
+// A page gone back to stands where it was left only while its data is still held.
+const UNREAD_KEPT_MS = 30 * 60 * 1000;
 
 // The admin client and the request portal each throw their own error type.
 function isSettled(error: unknown): boolean {
@@ -58,6 +60,7 @@ export function createAppQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: ADMIN_STALE_MS,
+        gcTime: UNREAD_KEPT_MS,
         retry: (failureCount, error) => !isSettled(error) && failureCount < QUERY_RETRIES,
         refetchOnWindowFocus: true,
       },

@@ -696,7 +696,8 @@ fn mb_release_group_lookup() -> serde_json::Value {
         "id": CONFIDENT_RG_MBID,
         "title": CONFIDENT_MUSIC_ALBUM,
         "primary-type": "Album",
-        "first-release-date": "2020-01-01"
+        "first-release-date": "2020-01-01",
+        "releases": [{ "id": CONFIDENT_RELEASE_MBID, "status": "Official" }]
     })
 }
 

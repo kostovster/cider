@@ -16,6 +16,7 @@ export interface Lens<T, V extends string> {
 const LENS_PARAM = "lens";
 const SEARCH_PARAM = "q";
 const SORT_PARAM = "sort";
+const SHOWN_PARAM = "shown";
 
 export interface LibraryList<T, V extends string> {
   readonly query: UseQueryResult<T[]>;
@@ -34,8 +35,9 @@ export interface LibraryList<T, V extends string> {
 /**
  * One library list loaded once and narrowed on the client: the lens (`?lens=`, the
  * first lens when absent or unknown) and the search text (`?q=`) live in the URL,
- * written with `replace` so neither adds a history entry. The search is over the names
- * `nameOf` gives; a list without it has no search, and `?q=` narrows nothing.
+ * written with `replace` so neither adds a history entry; a new one of either starts the
+ * list again at its first rows. The search is over the names `nameOf` gives; a list
+ * without it has no search, and `?q=` narrows nothing.
  */
 export function useLibraryList<T, V extends string>({
   queryKey,
@@ -56,7 +58,10 @@ export function useLibraryList<T, V extends string>({
   const search = params.get(SEARCH_PARAM) ?? "";
 
   const write = ({ key, value }: { key: string; value: string | null }) =>
-    setParams((prev) => withParam(prev, { key, value }), { replace: true });
+    setParams(
+      (prev) => withParam(withParam(prev, { key: SHOWN_PARAM, value: null }), { key, value }),
+      { replace: true },
+    );
 
   const { data } = query;
   const { chips, visible } = useMemo(
@@ -88,6 +93,21 @@ export function useListSort<S extends string>(
   const setSort = (value: S) =>
     setParams((prev) => withParam(prev, { key: SORT_PARAM, value }), { replace: true });
   return [sort, setSort];
+}
+
+/**
+ * How many rows of a list show, `page` at first and `page` more at a time: the number lives
+ * in the URL (`?shown=`, `page` when absent or no number), written with `replace`.
+ */
+export function useShownRows(page: number): readonly [number, () => void] {
+  const [params, setParams] = useSearchParams();
+  const asked = params.get(SHOWN_PARAM) ?? "";
+  const shown = /^[1-9]\d*$/.test(asked) ? Number(asked) : page;
+  const showMore = () =>
+    setParams((prev) => withParam(prev, { key: SHOWN_PARAM, value: String(shown + page) }), {
+      replace: true,
+    });
+  return [shown, showMore];
 }
 
 function withParam(

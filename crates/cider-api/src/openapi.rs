@@ -218,6 +218,7 @@ pub struct SeriesApiDoc;
     crate::music_routes::files::delete_album_file,
     crate::music_routes::handlers::add_artist,
     crate::music_routes::handlers::add_to_artist,
+    crate::music_routes::handlers::get_studio_albums,
     crate::music_routes::handlers::update_artist,
     crate::music_routes::handlers::delete_artist,
     crate::music_routes::handlers::set_album_monitored,

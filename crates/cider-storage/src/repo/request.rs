@@ -28,6 +28,7 @@ struct RequestRow {
     decided_at: Option<i64>,
     decided_by: Option<i64>,
     decline_reason: Option<String>,
+    turned_on_new_seasons: bool,
 }
 
 // `RequestRow`'s typed column list, spliced into its queries by `with_sql!`.
@@ -46,7 +47,8 @@ macro_rules! request_row {
                    created_at AS "created_at!: i64",
                    decided_at AS "decided_at?: i64",
                    decided_by AS "decided_by?: i64",
-                   decline_reason AS "decline_reason?: String""#
+                   decline_reason AS "decline_reason?: String",
+                   turned_on_new_seasons AS "turned_on_new_seasons!: bool""#
         ] $($rest)*)
     };
 }
@@ -309,14 +311,25 @@ impl<'a> RequestRepo<'a> {
         self.guarded_outcome(id, row).await
     }
 
-    /// Return an `Approved` request to `Pending`, clearing its decision
-    /// (`decided_at`, `decided_by`, `decline_reason`) so the row reads as it did
-    /// before it was approved and can be approved or declined again.
+    /// Record that approving request `id` turned its series' new seasons on. A
+    /// no-op when no row has `id`.
     ///
-    /// Guarded like [`Self::decide`]: a single atomic `UPDATE … WHERE id = ?1
-    /// AND status = 'approved'`, so a row decided away in the meantime is left
-    /// alone and reported as [`DecideOutcome::IllegalTransition`] with its
-    /// actual status, and an absent id as [`DecideOutcome::NotFound`].
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn mark_turned_on_new_seasons(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query!(
+            "UPDATE requests SET turned_on_new_seasons = 1 WHERE id = ?1",
+            id,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    /// Return an `Approved` request to `Pending`, clearing its decision and what
+    /// its approval turned on. Any other row is left alone and reported as
+    /// [`DecideOutcome::IllegalTransition`] with its actual status, an absent id
+    /// as [`DecideOutcome::NotFound`].
     ///
     /// # Errors
     /// Returns [`StorageError::Json`] / [`StorageError::MalformedData`] on a
@@ -327,7 +340,8 @@ impl<'a> RequestRepo<'a> {
         let row = super::with_sql!(sqlx::query_as {
             RequestRow,
             r#"UPDATE requests
-                   SET status = ?3, decided_at = NULL, decided_by = NULL, decline_reason = NULL
+                   SET status = ?3, decided_at = NULL, decided_by = NULL, decline_reason = NULL,
+                       turned_on_new_seasons = 0
                  WHERE id = ?1 AND status = ?2
                RETURNING
                    "# + request_row!(),
@@ -516,6 +530,7 @@ fn decode_row(row: RequestRow) -> Result<Request, StorageError> {
         decided_at: row.decided_at,
         decided_by: row.decided_by,
         decline_reason: row.decline_reason,
+        turned_on_new_seasons: row.turned_on_new_seasons,
     })
 }
 
@@ -527,7 +542,7 @@ mod test {
     use super::{DecideOutcome, NewRequest, RequestDecision};
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, storage};
-    use cider_core::{RequestStatus, RequestTarget, Role, SeasonPartial, TmdbId, TvdbId};
+    use cider_core::{Request, RequestStatus, RequestTarget, Role, SeasonPartial, TmdbId, TvdbId};
     use tempfile::TempDir;
 
     async fn storage_with_user() -> (Storage, TempDir, i64) {
@@ -953,19 +968,31 @@ mod test {
     async fn reopen_returns_an_approved_request_to_pending_and_clears_its_decision() {
         let (storage, _dir, user_id) = storage_with_user().await;
         let repo = storage.requests();
-        let created = repo.create(&movie_request(user_id)).await.expect("create");
-        repo.decide(
-            created.id,
-            &RequestDecision {
-                from: RequestStatus::Pending,
+        let created = repo
+            .create(&series_request(user_id, None))
+            .await
+            .expect("create");
+        repo.mark_turned_on_new_seasons(created.id)
+            .await
+            .expect("mark");
+        let decision = RequestDecision {
+            from: RequestStatus::Pending,
+            status: RequestStatus::Approved,
+            decided_at: 200,
+            decided_by: Some(user_id),
+            decline_reason: None,
+        };
+        assert_eq!(
+            DecideOutcome::Decided(Request {
                 status: RequestStatus::Approved,
-                decided_at: 200,
+                decided_at: Some(200),
                 decided_by: Some(user_id),
-                decline_reason: None,
-            },
-        )
-        .await
-        .expect("approve");
+                turned_on_new_seasons: true,
+                ..created.clone()
+            }),
+            repo.decide(created.id, &decision).await.expect("approve"),
+            "the approved row says that approving it turned the new seasons on",
+        );
 
         let outcome = repo.reopen(created.id).await.expect("reopen");
 

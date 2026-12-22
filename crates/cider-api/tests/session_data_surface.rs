@@ -107,8 +107,10 @@ async fn admin_session_reaches_queue_get() {
     let h = harness().await;
     let uid = h.seed_user("op", "pw", Role::Admin).await;
     let (sid, _csrf) = h.seed_session(uid).await;
-    h.hub
-        .publish_queue(QueueSnapshot::Complete(vec![sample_queue_item()]));
+    h.hub.publish_queue(
+        QueueSnapshot::Complete(vec![sample_queue_item()]),
+        h.storage.grab_mark(),
+    );
     let (status, _body) = h.send("GET", "/api/queue", &[cookie(&sid)], None).await;
     assert_eq!(
         StatusCode::OK,

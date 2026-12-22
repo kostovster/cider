@@ -19,7 +19,7 @@ use crate::repo::GrabTarget;
 use crate::storage::Storage;
 
 pub use self::rows::{
-    Placement, episode_file, movie_file, new_artist, new_grab, new_movie, new_series,
+    Placement, episode_file, metadata_of, movie_file, new_artist, new_grab, new_movie, new_series,
     quality_profile, seed_quality_profile, seed_root_folder, track_file,
 };
 #[cfg(feature = "crypto")]

@@ -66,10 +66,10 @@ pub use indexer_category::IndexerCategory;
 pub use indexer_timeout::{IndexerTimeout, IndexerTimeoutError};
 pub use language::{Language, LanguageCode, LanguageError, ProfileLanguage, ReleaseLanguages};
 pub use library_state::{
-    EpisodeAiring, LeafWant, LibraryState, MonitoredChild, SEASON_PACK_MIN_EPISODES,
-    SPAN_FALLBACK_EMPTY_CYCLES, SeasonAirDates, SeasonDelivery, TrackState, album_state,
-    episode_accepts_import, episode_is_wanted, episode_state, leaf_want, movie_state, rollup,
-    takes_item_fill, takes_pack_fallback, track_state,
+    EpisodeAiring, LeafWant, LibraryState, MonitoredChild, NewSeasons, SEASON_PACK_MIN_EPISODES,
+    SPAN_FALLBACK_EMPTY_CYCLES, SeasonAirDates, SeasonDelivery, SeasonStart, TrackState,
+    album_state, episode_accepts_import, episode_is_wanted, episode_state, leaf_want, movie_state,
+    rollup, takes_item_fill, takes_pack_fallback, track_state,
 };
 pub use media_type::MediaType;
 pub use metadata::{MovieCandidate, MovieDetail};

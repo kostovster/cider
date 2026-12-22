@@ -11241,7 +11241,8 @@ mod tests {
                 "id": REMIX_RELEASE_GROUP_MB,
                 "title": REMIX_SINGLE,
                 "primary-type": "Single",
-                "first-release-date": "2023-01-01"
+                "first-release-date": "2023-01-01",
+                "releases": [{ "id": REMIX_RELEASE_MB, "status": "Official" }]
             })))
             .mount(&server)
             .await;
@@ -11613,7 +11614,8 @@ mod tests {
                 "id": album.release_group,
                 "title": album.title,
                 "primary-type": "Album",
-                "first-release-date": album.first_release
+                "first-release-date": album.first_release,
+                "releases": [{ "status": "Official" }]
             })))
             .mount(&server)
             .await;

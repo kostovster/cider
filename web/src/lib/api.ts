@@ -132,6 +132,7 @@ export type AlbumView = Schemas["AlbumView"];
 export type AlbumListItemView = Schemas["AlbumListItemView"];
 export type AlbumDetailView = Schemas["AlbumDetailView"];
 export type AlbumRescanView = Schemas["AlbumRescanView"];
+type StudioAlbumsView = Schemas["StudioAlbumsView"];
 export type ManualImportDownloadView = Schemas["ManualImportDownloadView"];
 export type ManualImportFileView = Schemas["ManualImportFileView"];
 export type ManualImportRequest = Schemas["ManualImportRequest"];
@@ -148,6 +149,7 @@ export type HistoryLineView = Schemas["HistoryLineView"];
 export type FileNote = Schemas["FileNote"];
 export type AddArtistRequest = Schemas["AddArtistRequest"];
 export type AddArtistAlbumRequest = Schemas["AddArtistAlbumRequest"];
+export type GetStudioAlbumsRequest = Schemas["GetStudioAlbumsRequest"];
 export type UpdateArtistRequest = Schemas["UpdateArtistRequest"];
 export type MetadataProfileView = Schemas["MetadataProfileView"];
 export type MetadataProfileRequest = Schemas["MetadataProfileRequest"];
@@ -267,10 +269,19 @@ const NOT_FOUND = 404;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
 const LOCAL_NETWORK_REFUSED_CODE = "local_network_refused";
+const UPSTREAM_CODE = "upstream";
 
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === NOT_FOUND;
+}
+
+/**
+ * Whether `error` is the API's `upstream` envelope: a service cider asked failed. Its message
+ * never names the service, so the caller says which one it was.
+ */
+export function isUpstreamFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.code === UPSTREAM_CODE;
 }
 
 /**
@@ -633,6 +644,9 @@ export const api = {
   listEpisodes(id: number, signal?: AbortSignal): Promise<EpisodeView[]> {
     return get<EpisodeView[]>(`/api/series/${id}/episodes`, signal);
   },
+  setNewSeasonsMonitored(id: number, monitored: boolean): Promise<SeriesView> {
+    return patch<SeriesView>(`/api/series/${id}`, { new_seasons: monitored });
+  },
   setSeasonMonitored(id: number, number: number, monitored: boolean): Promise<SeasonView> {
     return patch<SeasonView>(`/api/series/${id}/seasons/${number}`, { monitored });
   },
@@ -702,6 +716,9 @@ export const api = {
   },
   addArtistAlbum(id: number, body: AddArtistAlbumRequest): Promise<AlbumView> {
     return post<AlbumView>(`/api/artists/${id}/albums`, body);
+  },
+  getStudioAlbums(artistId: number, body: GetStudioAlbumsRequest): Promise<StudioAlbumsView> {
+    return post<StudioAlbumsView>(`/api/artists/${artistId}/studio-albums`, body);
   },
   getArtist(id: number, signal?: AbortSignal): Promise<ArtistDetailView> {
     return get<ArtistDetailView>(`/api/artists/${id}`, signal);

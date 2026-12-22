@@ -13,6 +13,7 @@ import type {
   AddMovieRequest,
   AddSeriesRequest,
   AlbumCandidateView,
+  AlbumView,
   ArtistCandidateView,
   ArtistView,
   MetadataProfileView,
@@ -24,10 +25,10 @@ import { TITLE_LIBRARY } from "@/lib/libraryMedia";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { profileWantsLabel, searchStartPhrase } from "@/lib/movieMeta";
-import { artistInitial, releaseTypeSingularLabel } from "@/lib/musicMeta";
+import { albumAddedNotice, artistInitial, releaseTypeSingularLabel } from "@/lib/musicMeta";
 import { titlePath } from "@/lib/titlePath";
 import { cn, unreachable } from "@/lib/utils";
-import { invalidateLibrary } from "@/lib/ws";
+import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { LibraryOff } from "@/components/blocks/library-off";
 import { RowThumb } from "@/components/blocks/list-row";
@@ -282,8 +283,7 @@ export function AddTitleModal({ opening, open, onOpenChange }: AddTitleModalProp
 
   // An album pick whose artist the library holds adds just the album, so it
   // waits for the library's artists before it shows either way.
-  const albumPick =
-    selected?.kind === "artist" && isAlbumCandidate(selected.candidate) ? selected.candidate : null;
+  const albumPick = selected === null ? null : albumOf(selected);
   const libraryArtists = useQuery({
     queryKey: queryKeys.artists({}),
     queryFn: ({ signal }) => api.listArtists({}, signal),
@@ -689,14 +689,19 @@ function candidateThumb(pick: AddPick): Thumb {
     : kindThumb("artist", null);
 }
 
-// The add names the picked album itself, so the album lands monitored whatever the profile allows.
+// An album pick sends it unasked: the add gets the picked album whatever the profile allows, and
+// the profile decides only what the artist releases later.
 function defaultMetadataProfileId(metadataProfiles: readonly MetadataProfileView[]): string {
   const preferred = metadataProfiles.find((profile) => profile.is_default);
   return preferred ? String(preferred.id) : "";
 }
 
+function albumOf(pick: AddPick): AlbumCandidateView | null {
+  return isAlbumCandidate(pick.candidate) ? pick.candidate : null;
+}
+
 function addIds(pick: AddPick) {
-  const album = pick.kind === "artist" && isAlbumCandidate(pick.candidate) ? pick.candidate : null;
+  const album = albumOf(pick);
   return {
     seriesTmdbId: pick.kind === "series" ? (pick.candidate.tmdb_id ?? null) : null,
     // An album candidate adds its credited artist; a creditless album cannot be added.
@@ -711,6 +716,7 @@ function useAddTitle(pick: AddPick, onAdded: () => void) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { kind } = pick;
+  const pickedAlbum = albumOf(pick);
 
   const added = (message: string, path: string) => {
     // The new title counts toward its quality profile's title count.
@@ -721,6 +727,25 @@ function useAddTitle(pick: AddPick, onAdded: () => void) {
   };
   const searchedNow = (title: string, monitored: boolean) =>
     monitored ? `Added “${title}”, searching now` : `Added “${title}”`;
+  // The add monitors the picked album alone, and answers the artist.
+  const addedAlbum = async (artistId: number, title: string) => {
+    let album: AlbumView | undefined;
+    try {
+      const detail = await queryClient.fetchQuery({
+        queryKey: queryKeys.artist(artistId),
+        queryFn: ({ signal }) => api.getArtist(artistId, signal),
+        staleTime: 0,
+      });
+      album = detail.albums.find((candidate) => candidate.monitored);
+    } catch {
+      // The add went through; the artist's page reads the same address and shows what failed.
+    }
+    if (album === undefined) {
+      added(`Added “${title}”`, titlePath("artist", artistId));
+    } else {
+      added(albumAddedNotice(album), titlePath("album", album.id));
+    }
+  };
 
   const addMovie = useMutation({
     mutationFn: (body: AddMovieRequest) => api.addMovie(body),
@@ -734,12 +759,17 @@ function useAddTitle(pick: AddPick, onAdded: () => void) {
   });
   const addArtist = useMutation({
     mutationFn: (body: AddArtistRequest) => api.addArtist(body),
+    // Awaited, so the dialog stays pending until the picked album's page can open.
     onSuccess: (artist) =>
-      added(searchedNow(artist.name, artist.monitored), titlePath("artist", artist.id)),
+      pickedAlbum === null
+        ? added(searchedNow(artist.name, artist.monitored), titlePath("artist", artist.id))
+        : addedAlbum(artist.id, pickedAlbum.title),
     onError: (err: unknown, body) => {
-      // A 409 means the artist is already tracked: an artist pick of a held
-      // artist, or an album pick while the library's artist list did not yet
-      // show it, opens that artist instead of dead-ending.
+      // A 409 has two causes. The artist is already tracked (an artist pick of a
+      // held artist, or an album pick while the library's artist list did not yet
+      // show it): that artist opens instead of dead-ending. Or another artist's
+      // album holds the picked release group: no artist matches, and the refusal
+      // stays in the dialog.
       if (err instanceof ApiError && err.status === 409) {
         // Fire-and-forget is safe: a failed lookup leaves the 409 shown in the dialog.
         void api.listArtists().then((artists) => {
@@ -871,12 +901,12 @@ function ConfigureNotices({
   unaddable: boolean;
   hasRootFolder: boolean;
 }) {
-  const album = isAlbumCandidate(pick.candidate);
+  const album = albumOf(pick);
   return (
     <>
-      {album ? (
+      {album !== null && !unaddable ? (
         <p className="text-small text-muted-foreground">
-          This adds the artist; the album lands in their discography.
+          This adds {album.artist_name ?? "the artist"} too, and gets only this album.
         </p>
       ) : null}
 
@@ -886,7 +916,7 @@ function ConfigureNotices({
         </p>
       ) : null}
 
-      {pick.kind === "artist" && album && unaddable ? (
+      {album !== null && unaddable ? (
         <p className={NOTICE}>
           This release carries no artist credit, so it cannot be added. Try a different match.
         </p>
@@ -990,12 +1020,12 @@ function KindField({
   triggerClassName,
   metadataProfiles,
 }: {
-  kind: AddTitleKind;
+  kind: Exclude<AddTitleKind, "movie">;
   control: Control<ConfigureValues>;
   triggerClassName: string;
   metadataProfiles: readonly MetadataProfileView[];
 }) {
-  return kind === "movie" ? null : kind === "series" ? (
+  return kind === "series" ? (
     <SelectField
       control={control}
       name="seasonMonitor"
@@ -1042,6 +1072,7 @@ function ConfigureStep({
 }) {
   const { kind, candidate } = pick;
   const copy = KIND_COPY[kind];
+  const pickedAlbum = isAlbumCandidate(candidate);
   const phone = layout === "phone";
   const form = useForm<ConfigureValues>({
     resolver: zodResolver(configureSchema(kind)),
@@ -1090,21 +1121,22 @@ function ConfigureStep({
           triggerClassName="w-full"
           options={profiles.map((option) => ({ value: String(option.id), label: option.name }))}
         />
-        <KindField
-          kind={kind}
-          control={form.control}
-          triggerClassName="w-full"
-          metadataProfiles={metadataProfiles}
-        />
-
-        {kind !== "movie" ? (
-          <SwitchField
-            control={form.control}
-            name="monitored"
-            id="add-monitored"
-            label={copy.monitorLabel}
-            phone={phone}
-          />
+        {kind !== "movie" && !pickedAlbum ? (
+          <>
+            <KindField
+              kind={kind}
+              control={form.control}
+              triggerClassName="w-full"
+              metadataProfiles={metadataProfiles}
+            />
+            <SwitchField
+              control={form.control}
+              name="monitored"
+              id="add-monitored"
+              label={copy.monitorLabel}
+              phone={phone}
+            />
+          </>
         ) : null}
 
         <AddFailure failure={failure} title={candidateTitle(candidate)} />
@@ -1113,7 +1145,7 @@ function ConfigureStep({
       <AddFooter phone={phone} onCancel={onCancel}>
         <AddButton
           phone={phone}
-          label={copy.title}
+          label={pickedAlbum ? "Add album" : copy.title}
           pending={pending}
           disabled={!form.formState.isValid || unaddable}
           // handleSubmit catches nothing: add's mutations report their own failures.
@@ -1144,7 +1176,15 @@ function HeldArtistStep({
   onAdded: () => void;
 }) {
   const phone = layout === "phone";
-  const addAlbum = useAddAlbum(artist.id, album.mb_id, onAdded);
+  const navigate = useNavigate();
+  const getAlbum = useGetAlbum(artist.id);
+  const handleAdd = () =>
+    getAlbum.mutate(album.mb_id, {
+      onSuccess: (added) => {
+        onAdded();
+        navigate(titlePath("album", added.id));
+      },
+    });
   return (
     <>
       <ConfigureHeader pick={pick} phone={phone} onBack={onBack} />
@@ -1155,35 +1195,20 @@ function HeldArtistStep({
         <p className="text-small text-muted-foreground">
           {artist.name} is in your library; this adds the album to it.
         </p>
-        <AddFailure failure={addAlbum.error} title={album.title} />
+        <AddFailure failure={getAlbum.error} title={album.title} />
       </DialogBody>
 
       <AddFooter phone={phone} onCancel={onCancel}>
         <AddButton
           phone={phone}
           label="Add album"
-          pending={addAlbum.isPending}
+          pending={getAlbum.isPending}
           disabled={false}
-          onClick={() => addAlbum.mutate()}
+          onClick={handleAdd}
         />
       </AddFooter>
     </>
   );
-}
-
-// The album route starts the album's search itself, so the toast says it is searched now.
-function useAddAlbum(artistId: number, releaseGroupMbId: string, onAdded: () => void) {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => api.addArtistAlbum(artistId, { release_group_mb_id: releaseGroupMbId }),
-    onSuccess: (album) => {
-      void invalidateLibrary(queryClient, "music");
-      toast.success(`Added “${album.title}”, searching now`);
-      onAdded();
-      navigate(titlePath("album", album.id));
-    },
-  });
 }
 
 function AddButton({

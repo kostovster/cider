@@ -154,7 +154,7 @@ export const QUALITY_PROFILE: QualityProfileView = {
 export function makeMovie(overrides: Partial<MovieView> = {}): MovieView {
   return {
     added_at: "2024-01-01T00:00:00Z",
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     genres: ["Science Fiction"],
     id: 1,
     monitored: true,
@@ -415,7 +415,7 @@ export function makeArtist(overrides: Partial<ArtistView> = {}): ArtistView {
 export function makeAlbum(overrides: Partial<AlbumView> = {}): AlbumView {
   return {
     artist_id: 1,
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     edition_judged_at: null,
     id: 1,
     monitored: true,
@@ -497,6 +497,7 @@ export function makeArtistDetail(overrides: Partial<ArtistDetailView> = {}): Art
     track_total: 0,
     complete_album_count: 0,
     new_release_types: ["Album"],
+    studio_albums_lacking: 0,
     ...overrides,
   };
 }
@@ -520,6 +521,7 @@ export function makeSeriesView(overrides: Partial<SeriesView> = {}): SeriesView 
     total_episodes: 0,
     missing_episodes: 0,
     next_airing: null,
+    announced_season: null,
     state: "missing",
     ...overrides,
   };
@@ -528,12 +530,12 @@ export function makeSeriesView(overrides: Partial<SeriesView> = {}): SeriesView 
 export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeView {
   return {
     aired_at: "2024-01-19T00:00:00Z",
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     has_file: false,
     id: 1,
     monitored: true,
     number: 1,
-    removed_after_watching: null,
+    removal: null,
     quality: null,
     season_id: 1,
     seeks_better_copy: false,
@@ -547,7 +549,7 @@ export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeVi
 
 export function makeSeasonDetailView(overrides: Partial<SeasonDetailView> = {}): SeasonDetailView {
   return {
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     downloaded_episodes: 0,
     id: 1,
     monitored: true,
@@ -563,6 +565,7 @@ export function makeSeasonDetailView(overrides: Partial<SeasonDetailView> = {}):
 export function makeSeriesDetailView(overrides: Partial<SeriesDetailView> = {}): SeriesDetailView {
   return {
     series: makeSeriesView(),
+    new_seasons: { monitored: true, season_number: 2 },
     seasons: [makeSeasonDetailView()],
     recent_history: [],
     ...overrides,
@@ -2137,10 +2140,14 @@ function mobLandSeason2(now: Date): EpisodeView[] {
       has_file: filed,
       size_bytes: filed ? Math.round(gb * GB) : null,
       quality: filed ? "WebDl1080p" : null,
-      auto_unmonitored_at: filed ? localDay(now, { days: days + 1 }) : null,
-      removed_after_watching:
+      best_quality_reached: filed,
+      removal:
         number <= 4
-          ? { at: localDay(now, { days: days + 3 }), quality: number === 4 ? "WebDl1080p" : null }
+          ? {
+              at: localDay(now, { days: days + 3 }),
+              quality: number === 4 ? "WebDl1080p" : null,
+              after_watching: true,
+            }
           : null,
       state: filed ? "available" : days > 0 ? "upcoming" : "missing",
     });
@@ -2187,6 +2194,7 @@ export function makeMobLandMockup(now: Date = new Date()): {
       },
       state: "missing",
     }),
+    new_seasons: { monitored: true, season_number: 3 },
     seasons: [
       makeSeasonDetailView({
         id: 1,

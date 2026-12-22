@@ -1,17 +1,20 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, type QueryKey } from "@tanstack/react-query";
-import { ChevronLeft, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 import { errorMessage, isNotFound } from "@/lib/api";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { upperFirst } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useBackTo } from "@/hooks/useBackTo";
 import { useLayout } from "@/hooks/useLayout";
 import { Artwork, type Thumb } from "@/components/primitives/artwork";
+import { BackLink } from "@/components/primitives/back-link";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
+import { PageTitle } from "@/components/primitives/page-title";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -51,26 +54,12 @@ const STATE_GAP: Readonly<Record<Spacing, string>> = {
 const DETAIL_SIZE: Readonly<Record<Spacing, string>> = { music: "", video: "lg:text-body" };
 const SECTION_GAP: Readonly<Record<Spacing, string>> = { music: "lg:mb-4", video: "lg:mb-3" };
 
-// A poster is 88×132 below `lg` and 120×180 from it; a cover or image is square.
+// In px, so the art keeps its size when the text grows; a cover or image is square.
 const ART_SHAPE = {
-  poster: "h-33 w-22 rounded-md lg:h-45 lg:w-30",
-  cover: "size-22 rounded-md lg:size-30",
-  round: "size-22 rounded-full lg:size-30",
+  poster: "h-[132px] w-[88px] rounded-md lg:h-[180px] lg:w-[120px]",
+  cover: "size-[88px] rounded-md lg:size-[120px]",
+  round: "size-[88px] rounded-full lg:size-[120px]",
 } as const;
-
-function DetailBack({ label, to }: { label: string; to: string }) {
-  return (
-    <div className="flex items-center lg:mb-3">
-      <Link
-        to={to}
-        className="-ml-2 inline-flex h-11 min-w-0 items-center gap-0.5 rounded-sm pr-2 text-body-m text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:ml-0 lg:h-5 lg:gap-1 lg:pr-0 lg:text-small lg:text-muted-foreground"
-      >
-        <ChevronLeft className="size-6 shrink-0 lg:size-4" aria-hidden />
-        <span className="truncate">{label}</span>
-      </Link>
-    </div>
-  );
-}
 
 /** A rebuilt detail page's header: the way back, the art and title, what holds for the title, its actions. */
 export function DetailHeader({
@@ -89,7 +78,9 @@ export function DetailHeader({
   const phone = useLayout() === "phone";
   return (
     <header>
-      <DetailBack label={back.label} to={back.to} />
+      <div className="flex items-center lg:mb-3">
+        <BackLink {...back} />
+      </div>
       <div className="mt-1 flex items-start gap-4 lg:mt-0 lg:gap-6">
         <Artwork
           thumb={art}
@@ -102,14 +93,11 @@ export function DetailHeader({
           glyphClassName="size-2/5"
         />
         <div className="min-w-0 flex-1">
-          <h1
-            className={cn(
-              "text-page-title font-semibold break-words",
-              phoneTitle === "section" && "max-lg:text-section",
-            )}
+          <PageTitle
+            className={cn("break-words", phoneTitle === "section" && "max-lg:text-section")}
           >
             {title}
-          </h1>
+          </PageTitle>
           <div className="mt-1 text-small text-muted-foreground lg:text-body">{meta}</div>
           <div className={cn("text-small lg:text-body-m", STATE_GAP[spacing])}>
             {phone ? (state.phone ?? state.sentence) : state.sentence}
@@ -134,7 +122,7 @@ export function DetailHeader({
       </div>
       {phone ? (
         <>
-          <div className="mt-4 flex items-center gap-2">{phoneActions}</div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">{phoneActions}</div>
           {noteLine}
         </>
       ) : null}
@@ -326,6 +314,7 @@ export function DetailRoute<T>({
 }) {
   const id = Number(useParams().id);
   const title = useQuery({ ...read(id), enabled: Number.isInteger(id) });
+  const goBack = useBackTo(back.to);
   if (title.isPending && Number.isInteger(id)) {
     return (
       <ContentContainer>
@@ -356,7 +345,9 @@ export function DetailRoute<T>({
         description={`No ${noun} matches this id.`}
         action={
           <Button asChild variant="outline">
-            <Link to={back.to}>{back.label}</Link>
+            <Link to={back.to} onClick={goBack}>
+              {back.label}
+            </Link>
           </Button>
         }
       />

@@ -379,13 +379,17 @@ impl Harness {
     }
 
     fn queue(&self, downloads: &[(&str, f32)]) {
-        self.hub
-            .publish_queue(QueueSnapshot::Complete(queue_items(downloads)));
+        self.hub.publish_queue(
+            QueueSnapshot::Complete(queue_items(downloads)),
+            self.storage.grab_mark(),
+        );
     }
 
     fn queue_leaving_a_client_out(&self, downloads: &[(&str, f32)]) {
-        self.hub
-            .publish_queue(QueueSnapshot::Partial(queue_items(downloads)));
+        self.hub.publish_queue(
+            QueueSnapshot::Partial(queue_items(downloads)),
+            self.storage.grab_mark(),
+        );
     }
 
     async fn get(&self, uri: &str, header: (&str, String)) -> (String, Value) {

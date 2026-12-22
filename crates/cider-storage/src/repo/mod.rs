@@ -18,7 +18,8 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] SERIES_MONITORED $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "(EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) \
-             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1))"
+             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) \
+             OR (series.monitors_new_seasons = 1 AND series.status <> 'ended'))"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] ARTIST_MONITORED $($rest:tt)*) => {
@@ -111,6 +112,7 @@ pub use activity_event::{
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTrackFacets,
     AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair, ShelfTotals,
+    StudioMonitoring,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
 pub use artist::{
@@ -145,8 +147,8 @@ pub use episode_file::{
     SettledEpisodeCopy,
 };
 pub use episode_history::{
-    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,
-    REMOVED_AFTER_WATCHING, RemovedAfterWatching,
+    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, EpisodeRemoval, NewEpisodeHistory,
+    REMOVED_AFTER_WATCHING,
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
@@ -200,8 +202,8 @@ pub use search_outcome::{
 };
 pub use season::{NewSeason, SeasonRepo};
 pub use series::{
-    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, SeriesMetadataPatch,
-    SeriesRepo, SeriesUpdate, UpsertChildrenCounts,
+    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, RefreshedSeries,
+    SeriesMetadataPatch, SeriesRepo, SeriesUpdate,
 };
 pub use session::{NewSession, SessionRecord, SessionRepo};
 pub use setup_settings::{SetupSettings, SetupSettingsRepo};

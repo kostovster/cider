@@ -221,6 +221,8 @@ pub struct Request {
     pub decided_by: Option<i64>,
     /// Reason recorded on a decline, or `None`.
     pub decline_reason: Option<String>,
+    /// Whether approving it turned the series' new seasons on.
+    pub turned_on_new_seasons: bool,
 }
 
 #[cfg(test)]
@@ -342,6 +344,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         assert_eq!(RequestStatus::Pending, request.status);
         assert_eq!(RequestTargetKind::Movie, request.target.kind());

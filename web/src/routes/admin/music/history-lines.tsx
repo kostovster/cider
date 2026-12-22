@@ -25,7 +25,7 @@ export function HistoryLines({
     );
   }
   return (
-    <ul className="divide-y divide-border rounded-lg border border-border bg-card shadow-card">
+    <ul className="@container divide-y divide-border rounded-lg border border-border bg-card shadow-card">
       {entries.map((entry) => {
         if (entry.onOpen !== undefined) {
           return <OpeningLine key={entry.key} entry={entry} onOpen={entry.onOpen} />;
@@ -59,8 +59,8 @@ function OpeningLine({ entry, onOpen }: { entry: HistoryEntry; onOpen: () => voi
 
 function Line({ entry }: { entry: HistoryEntry }) {
   return (
-    <li className="flex min-h-11 items-center gap-3 px-4 py-2 text-body">
-      <span className="min-w-0 flex-1 truncate">
+    <li className="flex min-h-11 items-center gap-3 px-4 py-2 text-body @max-[20rem]:flex-col @max-[20rem]:items-stretch @max-[20rem]:gap-0">
+      <span className="min-w-0 flex-1 truncate @max-[20rem]:wrap-break-word @max-[20rem]:whitespace-normal">
         {entry.album === null ? null : (
           <>
             <Link to={titlePath("album", entry.album.id)} className="font-medium text-link">
