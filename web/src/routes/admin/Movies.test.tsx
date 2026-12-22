@@ -20,6 +20,14 @@ import { Movies } from "@/routes/admin/Movies";
 
 const NOW = new Date();
 const MOCKUP = makeMoviesMockup(NOW);
+const IN_CINEMAS_SINCE = new Date(NOW.getTime() - 4 * 86_400_000).toISOString();
+
+const DUNE_THREE = makeMovie({
+  id: 90,
+  title: "Dune: Part Three",
+  year: 2026,
+  only_in_cinemas_since: IN_CINEMAS_SINCE,
+});
 
 function movieNamed(title: string): MovieView {
   const movie = MOCKUP.find((m) => m.title === title);
@@ -68,14 +76,27 @@ describe("Movies list", () => {
     expect(loads).toEqual([""]);
   });
 
-  it("says how many monitored movies have no file and how many are not out yet", async () => {
+  it.each([
+    ["Every monitored movie has a file", { found: 0, inCinemas: 0, notOut: 0 }],
+    ["2 monitored movies have no file", { found: 2, inCinemas: 0, notOut: 0 }],
+    [
+      "8 monitored movies have no file · 5 in cinemas · 3 not out yet",
+      { found: 0, inCinemas: 5, notOut: 3 },
+    ],
+    ["1 monitored movie has no file · 1 in cinemas", { found: 0, inCinemas: 1, notOut: 0 }],
+  ])("says %j", async (subtitle, { found, inCinemas, notOut }) => {
     stubDesktop();
-    serveMovies();
+    const views: Partial<MovieView>[] = [
+      ...Array.from({ length: found }, () => ({})),
+      ...Array.from({ length: inCinemas }, () => ({ only_in_cinemas_since: IN_CINEMAS_SINCE })),
+      ...Array.from({ length: notOut }, () => ({ state: "upcoming" as const })),
+      { only_in_cinemas_since: IN_CINEMAS_SINCE, monitored: false },
+      { state: "available" },
+    ];
+    serveMovies(views.map((view, i) => makeMovie({ id: i + 1, ...view })));
     renderMovies();
 
-    expect(
-      await screen.findByText("12 monitored movies have no file · 8 of them are not out yet"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(subtitle)).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Movies" })).toBeInTheDocument();
   });
 
@@ -171,21 +192,32 @@ describe("Movies list", () => {
     expect(file).not.toContain(formatDayMonth(loopSearched));
   });
 
-  it("groups the phone Missing lens as Nothing found and Not out yet, as drawn", async () => {
-    serveMovies();
+  it("groups the phone Missing lens as Nothing found, Waiting for a home release and Not out yet", async () => {
+    serveMovies([...MOCKUP, DUNE_THREE]);
     renderMovies("/admin/movies?lens=missing");
 
     const found = await screen.findByRole("region", { name: "Nothing found" });
+    const waiting = screen.getByRole("region", { name: "Waiting for a home release" });
     const notOut = screen.getByRole("region", { name: "Not out yet" });
-    expect(within(found).getByRole("heading").textContent).toBe("Nothing found4");
-    expect(within(notOut).getByRole("heading").textContent).toBe("Not out yet8");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Nothing found4",
+      "Waiting for a home release1",
+      "Not out yet8",
+    ]);
 
+    // The heading names their state, so the search time has the whole line.
     const wildwood = within(found).getByRole("link", { name: /Wildwood/ });
-    expect(wildwood).toHaveTextContent("2026 · Missing · Next search 14:12");
-    expect(within(wildwood).getByText("Missing")).toHaveClass("text-status-missing");
+    expect(wildwood).toHaveTextContent(/^WildwoodNext search 14:12$/);
     const supergirl = within(found).getByRole("link", { name: /Supergirl/ });
-    expect(supergirl).toHaveTextContent("2026 · Missing · Searched daily · next tomorrow 06:00");
+    expect(supergirl).toHaveTextContent(/^SupergirlSearched daily · next tomorrow 06:00$/);
     expect(within(found).getByRole("button", { name: "Search: Wildwood" })).toHaveClass("size-11");
+
+    const dune = within(waiting).getByRole("link", { name: /Dune: Part Three/ });
+    expect(dune).toHaveTextContent(
+      `Dune: Part ThreeIn cinemas since ${formatDayMonth(IN_CINEMAS_SINCE)}`,
+    );
+    expect(within(dune).getByText("In cinemas")).toHaveClass("text-status-upcoming");
+    expect(within(waiting).queryByRole("button")).toBeNull();
 
     const horse = within(notOut).getByRole("link", { name: /Wild Horse Nine/ });
     expect(horse).toHaveTextContent("2026 · Digital release");
@@ -194,6 +226,40 @@ describe("Movies list", () => {
     expect(primetime).toHaveTextContent(`Primetime${opensOn("Primetime")}2026 · In cinemas`);
     const backrooms = within(notOut).getByRole("link", { name: /Backrooms/ });
     expect(within(backrooms).getByText("No date")).toHaveClass("text-muted-foreground");
+  });
+
+  it("groups the desktop Missing lens the same, the cinema words over Status and File", async () => {
+    stubDesktop();
+    serveMovies([...MOCKUP, DUNE_THREE]);
+    renderMovies("/admin/movies?lens=missing");
+
+    const table = await screen.findByRole("table");
+    const groups = within(table)
+      .getAllByRole("cell")
+      .filter((cell) => cell.hasAttribute("colspan"));
+    expect(groups.map((cell) => cell.textContent)).toEqual([
+      "Nothing found4",
+      "Waiting for a home release1",
+      "Not out yet8",
+    ]);
+    const dune = within(table).getByRole("link", { name: "Dune: Part Three" }).closest("tr");
+    expect(cellTexts(htmlElement(dune)).slice(1, 4)).toEqual([
+      "In cinemas",
+      `Since ${formatDayMonth(IN_CINEMAS_SINCE)}`,
+      "None",
+    ]);
+  });
+
+  it("names a missing movie's state on its title's line where no heading does", async () => {
+    serveMovies([movieNamed("Supergirl"), { ...DUNE_THREE, monitored: false }]);
+    renderMovies();
+
+    const supergirl = await screen.findByRole("link", { name: /Supergirl/ });
+    expect(supergirl).toHaveTextContent(/^SupergirlMissingSearched daily · next tomorrow 06:00$/);
+    expect(within(supergirl).getByText("Missing")).toHaveClass("text-status-missing");
+    expect(screen.getByRole("link", { name: /Dune: Part Three/ })).toHaveTextContent(
+      /^Dune: Part ThreeIn cinemas since .+ · Not monitored$/,
+    );
   });
 
   it("searches with no new request and no history entry per keystroke", async () => {

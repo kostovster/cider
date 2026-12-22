@@ -7,7 +7,7 @@ import type {
 import { dotJoin, formatDayMonth, formatNearTime, wholePercent } from "@/lib/format";
 import { outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
 import { searchResultSentence } from "@/lib/musicMeta";
-import { stoppedWatchingText } from "@/lib/status";
+import { inCinemasSince, stoppedWatchingText } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
 
 interface MovieSentence {
@@ -121,19 +121,21 @@ export function movieSentence({
         detail: unwatched,
       };
     case "missing": {
+      const inCinemas =
+        movie.only_in_cinemas_since === null
+          ? null
+          : inCinemasSince(movie.only_in_cinemas_since, nowMs);
       if (unwatched !== null) {
-        return { sentence: "No file", detail: unwatched };
+        return { sentence: inCinemas ?? "No file", detail: unwatched };
       }
       const held = heldBy(acquisition?.gates ?? [], nowMs);
       if (held !== null) {
         return held;
       }
-      return {
-        sentence: movie.last_outcome
-          ? outcomeSentence(movie.last_outcome.result)
-          : "Not searched yet",
-        detail: searchLine(movie, nowMs),
-      };
+      const searched = movie.last_outcome
+        ? outcomeSentence(movie.last_outcome.result)
+        : "Not searched yet";
+      return { sentence: inCinemas ?? searched, detail: searchLine(movie, nowMs) };
     }
     default:
       return unreachable(movie.state, `Unhandled library state: ${String(movie.state)}`);

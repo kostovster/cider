@@ -16,10 +16,15 @@ interface RowAction {
 }
 
 /**
- * A part of a row's small line. A text or a status is never cut; `cut` marks the words that
- * give way when the line is too long, `end` what closes them and stays.
+ * A part of a row's small line. A text or a status is never cut, `more` the words that go on
+ * after a status; `cut` marks the words that give way when the line is too long, `end` what
+ * closes them and stays.
  */
-export type LinePart = string | ChipStatus | { readonly cut: string; readonly end?: string };
+export type LinePart =
+  | string
+  | ChipStatus
+  | { readonly status: ChipStatus; readonly more: string }
+  | { readonly cut: string; readonly end?: string };
 
 interface ListRowProps {
   to: string;
@@ -55,7 +60,7 @@ export function RowThumb({ thumb, place = "row" }: { thumb: Thumb; place?: "row"
 }
 
 function saysSomething(part: LinePart | null): part is LinePart {
-  return part !== null && (typeof part === "string" || "tone" in part || part.cut !== "");
+  return part !== null && (typeof part === "string" || !("cut" in part) || part.cut !== "");
 }
 
 function LinePartText({ part }: { part: LinePart }) {
@@ -64,6 +69,14 @@ function LinePartText({ part }: { part: LinePart }) {
   }
   if ("tone" in part) {
     return <StatusChip status={part} variant="word" className="shrink-0" />;
+  }
+  if ("status" in part) {
+    return (
+      <span className="shrink-0">
+        <StatusChip status={part.status} variant="word" />
+        {` ${part.more}`}
+      </span>
+    );
   }
   return (
     <>

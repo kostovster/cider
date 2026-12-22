@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { MovieView } from "@/lib/api";
 import { makeAcquisitionStatus, makeMovie } from "@/test/fixtures";
 import { movieSentence } from "@/routes/admin/movie/movie-state";
 
@@ -66,6 +67,62 @@ describe("an available movie below its cutoff", () => {
       nowMs,
     });
     expect(state).toEqual({ sentence: "Available in Blu-ray 1080p", detail: null });
+  });
+});
+
+describe("a movie only in cinemas", () => {
+  const nowMs = new Date(2026, 11, 22, 8, 30).getTime();
+  const inCinemas = makeMovie({
+    state: "missing",
+    only_in_cinemas_since: new Date(2026, 11, 18, 12).toISOString(),
+    last_search_at: new Date(2026, 11, 22, 5, 5).toISOString(),
+    last_outcome: {
+      since: new Date(2026, 11, 22, 5, 5).toISOString(),
+      season_pack: false,
+      result: { reason: "no_results" },
+    },
+    next_search_at: new Date(2026, 11, 22, 9, 5).toISOString(),
+    search_tier: "regular",
+  });
+  const sentenceOf = (movie: MovieView, acquisition = makeAcquisitionStatus()) =>
+    movieSentence({ movie, acquisition, progress: undefined, nowMs });
+
+  it("says since when, over when it was searched and is searched next", () => {
+    expect(sentenceOf(inCinemas)).toEqual({
+      sentence: "In cinemas since 18 Dec",
+      detail: "Searched today at 05:05 · next search 09:05",
+    });
+  });
+
+  it("says when it is searched first", () => {
+    expect(sentenceOf({ ...inCinemas, last_search_at: null, last_outcome: null })).toEqual({
+      sentence: "In cinemas since 18 Dec",
+      detail: "Next search 09:05",
+    });
+  });
+
+  it("says it is not monitored in place of its searches", () => {
+    expect(sentenceOf({ ...inCinemas, monitored: false })).toEqual({
+      sentence: "In cinemas since 18 Dec",
+      detail: "Not monitored",
+    });
+  });
+
+  it("leads with a grab that failed", () => {
+    const held = makeAcquisitionStatus({
+      gates: [
+        {
+          kind: "failure_backoff",
+          consecutive_failures: 2,
+          last_failed_at: new Date(2026, 11, 22, 6, 0).toISOString(),
+          until: new Date(2026, 11, 22, 14, 0).toISOString(),
+        },
+      ],
+    });
+    expect(sentenceOf(inCinemas, held)).toEqual({
+      sentence: "Its grab failed twice in a row",
+      detail: "Next try 14:00",
+    });
   });
 });
 
