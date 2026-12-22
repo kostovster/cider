@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE series\n            SET imdb_id = ?2, title = ?3, original_title = ?4, year = ?5,\n                status = ?6, overview = ?7, network = ?8, poster_url = ?9,\n                backdrop_url = ?10, metadata_refreshed_at = ?11,\n                original_language = COALESCE(?12, original_language)\n          WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "c394d42f9de970d358ddaaaefce8a9feec6d24601c6cd6741799b61970b91177"
+}

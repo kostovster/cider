@@ -186,6 +186,15 @@ pub enum ImportError {
         id: i64,
     },
 
+    /// A TV operation named a season its series does not list.
+    #[error("series {series_id} lists no season {number}")]
+    SeasonNotFound {
+        /// The series asked about.
+        series_id: i64,
+        /// The season number it does not list.
+        number: u16,
+    },
+
     /// A music album operation referenced an album / artist row that does not
     /// exist (an FK target vanished between match and load).
     #[error("album {id} not found")]

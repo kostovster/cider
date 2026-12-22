@@ -586,7 +586,7 @@
         "description": "Body for `POST /api/series` — add a series by its TMDB id.",
         "properties": {
           "monitored": {
-            "description": "Whether the series starts monitored. Top-level monitored is DERIVED from\nthe children (a series is monitored iff any season or episode is), so this\nmaps onto the season-monitor policy: `false` means monitor no season (the\nseries reads unmonitored); `true` applies `season_monitor`.",
+            "description": "Whether the series starts monitored: `false` monitors no season, now or\nlater (the series reads unmonitored); `true` applies `season_monitor`.",
             "type": "boolean"
           },
           "quality_profile_id": {
@@ -1063,12 +1063,9 @@
             "format": "int64",
             "type": "integer"
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the album on its own because a grab's import\nbrought every wanted track to its quality profile's cutoff (RFC3339),\nwhile that is why it is unmonitored; `null` for a monitored album, one\ncider never unmonitored, one monitored again since, and one unmonitored\nbefore this was recorded. `null` on the monitor-toggle\nresponse, which reads neither this nor `edition_judged_at`.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the album is unmonitored because cider stopped watching it on its\nown, and every wanted track has a file meeting its artist's quality\nprofile's cutoff as it stands now; `false` on the monitor-toggle\nresponse, which reads neither this nor `edition_judged_at`.",
+            "type": "boolean"
           },
           "cover_art_url": {
             "description": "Cover Art Archive front-cover URL, derived from `mb_id`; `None` until\nderived at album create or a rescan refresh.",
@@ -1138,7 +1135,7 @@
           "title",
           "release_type",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "edition_judged_at",
           "track_count",
           "have_track_count",
@@ -1233,6 +1230,153 @@
           "movies",
           "episodes",
           "seasons",
+          "albums"
+        ],
+        "type": "object"
+      },
+      "ArrivedEpisodesView": {
+        "description": "Which of a series' episodes arrived.",
+        "oneOf": [
+          {
+            "description": "One.",
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "one"
+                ],
+                "type": "string"
+              },
+              "number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "season_number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "season_number",
+              "number",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Two or more.",
+            "properties": {
+              "count": {
+                "format": "int32",
+                "minimum": 2,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "several"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ArrivedMovieView": {
+        "description": "A movie that arrived.",
+        "properties": {
+          "arrived_at": {
+            "description": "When it last arrived, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "arrived_at"
+        ],
+        "type": "object"
+      },
+      "ArrivedSeriesView": {
+        "description": "A series with an episode that arrived.",
+        "properties": {
+          "episodes": {
+            "$ref": "#/components/schemas/ArrivedEpisodesView"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "episodes"
+        ],
+        "type": "object"
+      },
+      "ArrivedView": {
+        "description": "The movies, episodes and albums that arrived in the last 7 days, each once.\nA file the library scan adopted, a better copy of a held title and a file\ndeleted since are no arrivals.",
+        "properties": {
+          "albums": {
+            "description": "How many albums got a track.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "movies": {
+            "description": "Newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedMovieView"
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "The series with an episode that arrived, newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedSeriesView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "movies",
+          "series",
           "albums"
         ],
         "type": "object"
@@ -1524,17 +1668,6 @@
             },
             "type": "array"
           },
-          "grabs_failed": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/GrabsFailedView",
-                "description": "Album grabs that failed in the last 30 days."
-              }
-            ]
-          },
           "grabs_stuck": {
             "oneOf": [
               {
@@ -1599,6 +1732,17 @@
               "$ref": "#/components/schemas/SittingOutSourceView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TitlesGotNothingView",
+                "description": "Titles whose downloads failed in the last 30 days and that got nothing on\nthat day or since."
+              }
+            ]
           }
         },
         "required": [
@@ -1608,7 +1752,7 @@
           "review_pending",
           "scan_waiting",
           "grabs_stuck",
-          "grabs_failed",
+          "titles_got_nothing",
           "hardlinks_unavailable",
           "movies_missing",
           "albums_missing"
@@ -2235,7 +2379,7 @@
           },
           "movie": {
             "$ref": "#/components/schemas/MovieView",
-            "description": "The movie. Its `state` ignores downloads in flight, and its\n`auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`."
+            "description": "The movie. Its `state` ignores downloads in flight, its\n`best_quality_reached` is `false`, and its `next_search_at` and\n`search_tier` are `null`."
           },
           "release": {
             "$ref": "#/components/schemas/CalendarReleaseView",
@@ -2937,6 +3081,17 @@
         ],
         "type": "object"
       },
+      "DayOutcomeView": {
+        "description": "How a day ended for a title.",
+        "enum": [
+          "imported",
+          "upgraded",
+          "looking",
+          "got_nothing",
+          "arrived_later"
+        ],
+        "type": "string"
+      },
       "DeclineRequestBody": {
         "description": "Body of `POST /api/admin/requests/{id}/decline`.",
         "properties": {
@@ -3149,21 +3304,23 @@
       "DownloadsView": {
         "description": "The Downloads screen's server half.",
         "properties": {
-          "last_30_days": {
-            "$ref": "#/components/schemas/GrabTotalsView",
-            "description": "Grabs made for a library title that ended in the last 30 days."
-          },
           "stuck": {
             "description": "Open grabs whose bytes have not moved for over three days, oldest first.",
             "items": {
               "$ref": "#/components/schemas/StuckGrabView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "description": "How many titles got nothing: their downloads failed in the last 30 days and\nnothing of them arrived on that day or since.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "stuck",
-          "last_30_days"
+          "titles_got_nothing"
         ],
         "type": "object"
       },
@@ -3174,6 +3331,36 @@
           "wanted"
         ],
         "type": "string"
+      },
+      "EpisodeCopyView": {
+        "description": "What became of an episode's copy: gone, as good as cider will make it, or\nsought better. `null` and `false` on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+        "properties": {
+          "best_quality_reached": {
+            "description": "Whether the episode is unmonitored because cider stopped watching it on\nits own, and its best file meets its series' quality profile's cutoff as\nit stands now.",
+            "type": "boolean"
+          },
+          "removal": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EpisodeRemovalView",
+                "description": "The last removal of the episode's file, by hand, by cleanup or outside\ncider, while it holds none; `null` otherwise."
+              }
+            ]
+          },
+          "seeks_better_copy": {
+            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removal",
+          "best_quality_reached",
+          "seeks_better_copy"
+        ],
+        "type": "object"
       },
       "EpisodeFileView": {
         "description": "Read view of one imported episode file.",
@@ -3273,6 +3460,32 @@
         ],
         "type": "object"
       },
+      "EpisodeRemovalView": {
+        "description": "The removal of an episode's file.",
+        "properties": {
+          "after_watching": {
+            "description": "Whether cleanup removed it after the episode was watched.",
+            "type": "boolean"
+          },
+          "at": {
+            "description": "When the file was removed (RFC3339).",
+            "type": "string"
+          },
+          "quality": {
+            "description": "The removed file's quality tier, when it was known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "quality",
+          "after_watching"
+        ],
+        "type": "object"
+      },
       "EpisodeSeasonView": {
         "description": "The season an episode belongs to.",
         "properties": {
@@ -3300,116 +3513,98 @@
         "type": "object"
       },
       "EpisodeView": {
-        "description": "Read view of one episode.",
-        "properties": {
-          "absolute_number": {
-            "description": "Series-absolute episode number, when the provider tracks one.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodeCopyView"
           },
-          "aired_at": {
-            "description": "First-aired timestamp (RFC3339), when known.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the episode on its own because a grab's\nimport brought it to its quality profile's cutoff (RFC3339), while that\nis why it is unmonitored; `null` for a monitored episode, one cider\nnever unmonitored, one monitored again since, and one unmonitored before\nthis was recorded. `null` on the monitor-toggle response and\nin calendar entries, which do not read it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "has_file": {
-            "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
-            "type": "boolean"
-          },
-          "id": {
-            "description": "Surrogate primary key.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "monitored": {
-            "description": "Whether the search loop includes this episode.",
-            "type": "boolean"
-          },
-          "number": {
-            "description": "Episode number within its season.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "quality": {
-            "description": "The quality tier of the newest file backing the episode; `null` when it\nhas none or its quality is unknown, on the monitor-toggle response and in\ncalendar entries, which do not read it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "removed_after_watching": {
-            "oneOf": [
-              {
-                "type": "null"
+          {
+            "properties": {
+              "absolute_number": {
+                "description": "Series-absolute episode number, when the provider tracks one.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
-              {
-                "$ref": "#/components/schemas/RemovedAfterWatchingView",
-                "description": "When cleanup removed the episode's file after it was watched, while it\nhas no file since; `null` otherwise, on the monitor-toggle response and in\ncalendar entries, which do not read it."
+              "aired_at": {
+                "description": "First-aired timestamp (RFC3339), when known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "has_file": {
+                "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "Surrogate primary key.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "monitored": {
+                "description": "Whether the search loop includes this episode.",
+                "type": "boolean"
+              },
+              "number": {
+                "description": "Episode number within its season.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "quality": {
+                "description": "The quality tier of the newest file backing the episode; `null` when it\nhas none or its quality is unknown, on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "season_id": {
+                "description": "Owning season.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "series_id": {
+                "description": "Owning series.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "size_bytes": {
+                "description": "Total size in bytes of the files backing the episode, when any are\nattached (the per-episode size the series-detail UI shows).",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "state": {
+                "$ref": "#/components/schemas/LibraryState",
+                "description": "The unified library state of this episode, own-row (computed\nignoring its `monitored` flag): file → available; else an in-flight grab →\ndownloading; else unaired → upcoming; else missing."
+              },
+              "title": {
+                "description": "Episode title, when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
-            ]
-          },
-          "season_id": {
-            "description": "Owning season.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "seeks_better_copy": {
-            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.\n`false` on the monitor-toggle response and in calendar entries.",
-            "type": "boolean"
-          },
-          "series_id": {
-            "description": "Owning series.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "size_bytes": {
-            "description": "Total size in bytes of the files backing the episode, when any are\nattached (the per-episode size the series-detail UI shows).",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/LibraryState",
-            "description": "The unified library state of this episode, own-row (computed\nignoring its `monitored` flag): file → available; else an in-flight grab →\ndownloading; else unaired → upcoming; else missing."
-          },
-          "title": {
-            "description": "Episode title, when present.",
-            "type": [
-              "string",
-              "null"
-            ]
+            },
+            "required": [
+              "id",
+              "series_id",
+              "season_id",
+              "number",
+              "monitored",
+              "has_file",
+              "quality",
+              "state"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "id",
-          "series_id",
-          "season_id",
-          "number",
-          "monitored",
-          "auto_unmonitored_at",
-          "has_file",
-          "quality",
-          "state",
-          "removed_after_watching",
-          "seeks_better_copy"
         ],
-        "type": "object"
+        "description": "Read view of one episode."
       },
       "EpisodesLine": {
         "allOf": [
@@ -3835,50 +4030,6 @@
         ],
         "type": "object"
       },
-      "GrabTotalsView": {
-        "description": "Imported and failed grab totals.",
-        "properties": {
-          "failed": {
-            "description": "Failed.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "imported": {
-            "description": "Imported.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "imported",
-          "failed"
-        ],
-        "type": "object"
-      },
-      "GrabsFailedView": {
-        "description": "Album grabs that ended in the last 30 days.",
-        "properties": {
-          "albums_failed": {
-            "description": "Failed.",
-            "format": "int32",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "albums_imported": {
-            "description": "Imported.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "albums_failed",
-          "albums_imported"
-        ],
-        "type": "object"
-      },
       "GrabsStuckView": {
         "description": "Stuck grabs.",
         "properties": {
@@ -3960,7 +4111,7 @@
         "type": "string"
       },
       "HistoryLineView": {
-        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one UTC day.",
+        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one of the server's local days.",
         "properties": {
           "album_id": {
             "format": "int64",
@@ -4012,6 +4163,10 @@
       "HomeView": {
         "description": "Everything Home shows.",
         "properties": {
+          "arrived": {
+            "$ref": "#/components/schemas/ArrivedView",
+            "description": "What cider's downloads brought in during the last 7 days."
+          },
           "attention": {
             "$ref": "#/components/schemas/AttentionView",
             "description": "The conditions that need the operator."
@@ -4027,6 +4182,7 @@
         },
         "required": [
           "attention",
+          "arrived",
           "library",
           "settings_health"
         ],
@@ -5607,19 +5763,16 @@
             "description": "When the movie was added (RFC3339).",
             "type": "string"
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the movie on its own because a grab's import\nbrought it to its quality profile's cutoff (RFC3339), while that is why\nit is unmonitored; `null` for a monitored movie, one cider never\nunmonitored, one monitored again since, and one unmonitored before this\nwas recorded. `null` on the add response.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "backdrop_url": {
             "description": "Backdrop artwork URL, when present.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "best_quality_reached": {
+            "description": "Whether the movie is unmonitored because cider stopped watching it on its\nown, and its best file meets its quality profile's cutoff as it stands\nnow; `false` on the add response and in the calendar.",
+            "type": "boolean"
           },
           "digital_release_at": {
             "description": "Digital release date (RFC3339), when known.",
@@ -5816,7 +5969,7 @@
           "title",
           "genres",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "root_folder_id",
           "quality_profile_id",
           "added_at",
@@ -5864,6 +6017,26 @@
           "words"
         ],
         "type": "string"
+      },
+      "NewSeasonsView": {
+        "description": "What happens to a series' seasons that have not started.",
+        "properties": {
+          "monitored": {
+            "description": "Whether they download when they air.",
+            "type": "boolean"
+          },
+          "season_number": {
+            "description": "The first of them this holds for: a listed season, else the one after the\nlast listed.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "monitored",
+          "season_number"
+        ],
+        "type": "object"
       },
       "NextAiringView": {
         "description": "The episode of a series that airs next.",
@@ -7101,27 +7274,6 @@
           "indexers",
           "score",
           "blocklisted"
-        ],
-        "type": "object"
-      },
-      "RemovedAfterWatchingView": {
-        "description": "A file cleanup removed after its episode was watched.",
-        "properties": {
-          "at": {
-            "description": "When cleanup removed the file (RFC3339).",
-            "type": "string"
-          },
-          "quality": {
-            "description": "The removed file's quality tier, when it was known.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "at",
-          "quality"
         ],
         "type": "object"
       },
@@ -8765,12 +8917,9 @@
       "SeasonDetailView": {
         "description": "Read view of one season paired with its episode counts (series detail).",
         "properties": {
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the season on its own because every episode\nof the ended series' season reached its quality profile's cutoff\n(RFC3339), while that is why it is unmonitored; `null` for a monitored\nseason, one cider never unmonitored, one monitored again since, and one\nunmonitored before this was recorded.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the season is unmonitored because cider stopped watching it on\nits own, and every episode of it has a file meeting its series' quality\nprofile's cutoff as it stands now.",
+            "type": "boolean"
           },
           "downloaded_episodes": {
             "description": "Episodes with at least one attached file.",
@@ -8818,7 +8967,7 @@
           "series_id",
           "number",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "total_episodes",
           "downloaded_episodes",
           "state",
@@ -9248,6 +9397,17 @@
       "SeriesDetailView": {
         "description": "Full series-detail view: the series, its seasons with counts, and recent\nhistory.",
         "properties": {
+          "new_seasons": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NewSeasonsView",
+                "description": "Whether the seasons that have not started download when they air; `null`\nfor an ended series."
+              }
+            ]
+          },
           "recent_history": {
             "description": "Recent episode history across the series, newest first.",
             "items": {
@@ -9269,6 +9429,7 @@
         },
         "required": [
           "series",
+          "new_seasons",
           "seasons",
           "recent_history"
         ],
@@ -9350,6 +9511,15 @@
             },
             "type": "array"
           },
+          "announced_season": {
+            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, and on the add, update,\nrelease-name and refresh responses.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "backdrop_url": {
             "description": "Backdrop artwork URL, when present.",
             "type": [
@@ -9389,7 +9559,7 @@
             "type": "integer"
           },
           "monitored": {
-            "description": "Whether the search loop includes this series.",
+            "description": "Whether cider follows this series: a season or an episode of it is\nmonitored, or it has not ended and its new seasons are.",
             "type": "boolean"
           },
           "network": {
@@ -9509,6 +9679,7 @@
           "total_episodes",
           "season_count",
           "missing_episodes",
+          "announced_season",
           "aliases",
           "added_at",
           "state"
@@ -9985,6 +10156,149 @@
         ],
         "type": "object"
       },
+      "TitleDayView": {
+        "description": "One library title on one of the server's local days.",
+        "properties": {
+          "artist": {
+            "description": "The album's artist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copies": {
+            "description": "The copies that failed: all of the day's when nothing arrived, else those\nbefore the last arrival.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "count": {
+            "description": "How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "day": {
+            "description": "The day, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "episodeId": {
+            "description": "The episode, when the day was about exactly one.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeNumber": {
+            "description": "The episode number, for one episode.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeTitle": {
+            "description": "The episode's title, for one episode that has a non-empty one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "The row's unique position; also the cursor that pages past it.",
+            "type": "string"
+          },
+          "mediaType": {
+            "$ref": "#/components/schemas/ActivityMediaView",
+            "description": "The library of the title."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DayOutcomeView",
+            "description": "How the day ended."
+          },
+          "reasons": {
+            "description": "Why they failed, newest first; empty on a day something arrived.",
+            "items": {
+              "$ref": "#/components/schemas/TriedReasonView"
+            },
+            "type": "array"
+          },
+          "seasonNumber": {
+            "description": "The season, for one episode or several of one season.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "titleId": {
+            "description": "The movie, series or album id.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "day",
+          "mediaType",
+          "titleId",
+          "title",
+          "artist",
+          "episodeId",
+          "seasonNumber",
+          "episodeNumber",
+          "episodeTitle",
+          "outcome",
+          "count",
+          "copies",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "TitleDaysPage": {
+        "description": "One newest-first page of the activity timeline by title and day.",
+        "properties": {
+          "items": {
+            "description": "Up to `limit` rows, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/TitleDayView"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back as `cursor` for the next, older page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "TitlesGotNothingView": {
+        "description": "Titles that got nothing.",
+        "properties": {
+          "count": {
+            "description": "How many.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "TrackFileAggregateView": {
         "description": "Read view of the files backing an album — one roll-up, not per-file rows.",
         "properties": {
@@ -10183,6 +10497,26 @@
           "title",
           "has_file",
           "state"
+        ],
+        "type": "object"
+      },
+      "TriedReasonView": {
+        "description": "Copies of a title that failed for one reason.",
+        "properties": {
+          "copies": {
+            "description": "How many copies.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "The reason (download-client text, sanitised on write).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "copies"
         ],
         "type": "object"
       },
@@ -10711,10 +11045,17 @@
         "type": "object"
       },
       "UpdateSeriesRequest": {
-        "description": "Body for `PATCH /api/series/{id}` — partial update of editable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
+        "description": "Body for `PATCH /api/series/{id}` — partial update of monitoring and\neditable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
         "properties": {
           "monitored": {
-            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. Top-level monitored is DERIVED from the seasons, so this\nis a BULK fan-out: it sets EVERY season and episode of the series to the\ngiven value in one transaction (the field name is kept for compatibility;\nits meaning is the fan-out).",
+            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. It sets every season and episode of the series, and\nwhether the seasons it gains later are monitored, to the given value.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "new_seasons": {
+            "description": "Whether the seasons that have not started download when they air, those\nthe series gains later included; absent to leave unchanged. A season that\nhas started is never changed. Turning it on first reads the series'\nmetadata again, and changes nothing when that fails.",
             "type": [
               "boolean",
               "null"
@@ -11145,6 +11486,68 @@
         ]
       }
     },
+    "/api/activity/days": {
+      "get": {
+        "operationId": "listActivityDays",
+        "parameters": [
+          {
+            "description": "A previous page's nextCursor; returns older rows",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, clamped to 1..=50 (default 25)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDaysPage"
+                }
+              }
+            },
+            "description": "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed"
+          },
+          "400": {
+            "description": "A malformed cursor, or a show the read does not serve"
+          },
+          "401": {
+            "description": "The request is unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/activity/days` — what arrived or failed, one row per title and day.",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
     "/api/admin/requests": {
       "get": {
         "operationId": "list_requests",
@@ -11228,6 +11631,9 @@
           },
           "409": {
             "description": "Request is not pending"
+          },
+          "422": {
+            "description": "The metadata provider does not list a season asked for; the request stays pending"
           },
           "502": {
             "description": "Library or metadata provider failure"
@@ -13793,7 +14199,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/downloads`: the stuck grabs and the last 30 days' grab totals.",
+        "summary": "`GET /api/downloads`: the stuck grabs and how many titles got nothing.",
         "tags": [
           "home"
         ]
@@ -16974,7 +17380,7 @@
             "description": "The series, or a season asked for, is not open to request (held, downloading or already requested)"
           },
           "422": {
-            "description": "No such series"
+            "description": "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"
           },
           "502": {
             "description": "Metadata provider failure, or a library add failure on auto-approve"
@@ -17575,6 +17981,9 @@
           "404": {
             "description": "No such series"
           },
+          "502": {
+            "description": "Metadata provider failure while turning new seasons on; nothing changed"
+          },
           "503": {
             "description": "TV library disabled"
           }
@@ -17584,7 +17993,7 @@
             "api_key": []
           }
         ],
-        "summary": "`PATCH /api/series/{id}` — partial update of a series' editable placement.",
+        "summary": "`PATCH /api/series/{id}` — partial update of a series' monitoring and\neditable placement.",
         "tags": [
           "series"
         ]

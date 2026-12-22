@@ -191,21 +191,26 @@ describe("AlbumDetail header", () => {
     expect(within(banner).queryByText(gone)).not.toBeInTheDocument();
   });
 
-  it("keeps the note that cider stopped watching the album, under its state word", async () => {
+  it("says the best quality is reached, under its state word", async () => {
     serveAlbum({
       detail: {
         ...MOCKUP.detail,
-        album: { ...ALBUM, monitored: false, auto_unmonitored_at: "2099-10-01T12:00:00Z" },
+        album: {
+          ...ALBUM,
+          monitored: false,
+          best_quality_reached: true,
+          state: "available",
+          have_track_count: ALBUM.track_count,
+        },
       },
     });
     renderAlbum();
 
     await loaded();
     const banner = screen.getByRole("banner");
-    expect(
-      await within(banner).findByText("Stopped watching on 1 Oct 2099: best quality reached"),
-    ).toBeInTheDocument();
-    expect(within(banner).getByText("Missing")).toBeInTheDocument();
+    expect(await within(banner).findByText("Best quality reached")).toBeInTheDocument();
+    expect(within(banner).getByText("Complete")).toBeInTheDocument();
+    expect(banner).not.toHaveTextContent("Not monitored");
   });
 
   it("reads an unmonitored album's served state, with nothing about searching", async () => {

@@ -1,11 +1,11 @@
 import { Link } from "react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleMinus, CircleX, Download, type LucideIcon } from "lucide-react";
+import { CircleCheck, CircleX, type LucideIcon } from "lucide-react";
 
 import { api, errorMessage } from "@/lib/api";
-import type { ActivityEntryView, ActivityKindView } from "@/lib/api";
-import { ACTIVITY_OUTCOMES, activityDetail, activityRoute, activitySubject } from "@/lib/activity";
-import { isSameDay } from "@/lib/calendarDates";
+import type { DayOutcomeView, DayShow, TitleDayView } from "@/lib/api";
+import { DAY_OUTCOMES, dayDetail, dayRoute, daySubject } from "@/lib/activity";
+import { dayKey } from "@/lib/calendarDates";
 import { formatDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { TONE_TEXT } from "@/lib/status";
@@ -19,16 +19,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Which outcomes the history lists. */
 export type HistoryFilter = "all" | "imported" | "failed";
 
-const FILTERS: Readonly<
-  Record<HistoryFilter, { label: string; kinds: readonly ActivityKindView[]; empty: string }>
-> = {
-  all: {
-    label: "All",
-    kinds: ["imported", "upgraded", "failed"],
-    empty: "Nothing imported or failed yet",
-  },
-  imported: { label: "Imported", kinds: ["imported", "upgraded"], empty: "Nothing imported yet" },
-  failed: { label: "Failed", kinds: ["failed"], empty: "Nothing failed" },
+const FILTERS: Readonly<Record<HistoryFilter, { label: string; show: DayShow; empty: string }>> = {
+  all: { label: "All", show: undefined, empty: "Nothing imported or failed yet" },
+  imported: { label: "Imported", show: "imported", empty: "Nothing imported yet" },
+  failed: { label: "Failed", show: "failed", empty: "Nothing failed" },
 };
 
 const FILTER_ORDER: readonly HistoryFilter[] = ["all", "imported", "failed"];
@@ -37,13 +31,12 @@ const PAGE_SIZE = 25;
 const FIRST_PAGE: string | undefined = undefined;
 const SKELETON_ROWS = 4;
 
-const ICONS: Readonly<Record<ActivityKindView, LucideIcon>> = {
-  grabbed: Download,
+const ICONS: Readonly<Record<DayOutcomeView, LucideIcon>> = {
   imported: CircleCheck,
   upgraded: CircleCheck,
-  failed: CircleX,
-  deleted: CircleMinus,
-  auto_unmonitored: CircleMinus,
+  looking: CircleX,
+  got_nothing: CircleX,
+  arrived_later: CircleCheck,
 };
 
 /** The All / Imported / Failed segment over the history. */
@@ -64,38 +57,36 @@ export function HistorySegment({
   );
 }
 
-function dayOf(at: string): string {
-  return isSameDay(new Date(at), new Date()) ? "Today" : formatDayMonth(at);
+function dayName(day: string): string {
+  // Without a time zone the text reads as that day's local midnight.
+  return day === dayKey(new Date()) ? "Today" : formatDayMonth(`${day}T00:00:00`);
 }
 
-function HistoryRow({ entry, layout }: { entry: ActivityEntryView; layout: Layout }) {
-  const outcome = ACTIVITY_OUTCOMES[entry.kind];
-  const Icon = ICONS[entry.kind];
-  const subject = activitySubject(entry);
-  const detail = activityDetail(entry);
-  const to = activityRoute(entry);
+function HistoryRow({ day, layout }: { day: TitleDayView; layout: Layout }) {
+  const outcome = DAY_OUTCOMES[day.outcome];
+  const Icon = ICONS[day.outcome];
+  const detail = dayDetail(day);
   return (
-    <li className="grid grid-cols-[16px_1fr_auto] items-start gap-3 border-t border-border px-4 py-3 first:border-t-0">
-      <Icon aria-hidden className={cn("mt-0.5 size-4", TONE_TEXT[outcome.tone])} />
+    <li className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-3 border-t border-border px-4 py-3 first:border-t-0 @max-[20rem]:grid-cols-[16px_minmax(0,1fr)] @max-[20rem]:gap-y-0">
+      <Icon aria-hidden className={cn("mt-0.5 size-[16px]", TONE_TEXT[outcome.tone])} />
       <div className="min-w-0">
         <p className={layout === "desktop" ? "text-body" : "text-body-m"}>
           <span className={cn("font-medium", TONE_TEXT[outcome.tone])}>{outcome.word}</span>
           {" · "}
-          {to ? (
-            <Link
-              to={to}
-              className="font-medium break-words hover:underline focus-visible:underline focus-visible:outline-none"
-            >
-              {subject}
-            </Link>
-          ) : (
-            <span className="font-medium break-words">{subject}</span>
-          )}
+          <Link
+            to={dayRoute(day)}
+            className="font-medium break-words hover:underline focus-visible:underline focus-visible:outline-none"
+          >
+            {daySubject(day)}
+          </Link>
         </p>
         {detail ? <p className="text-small break-words text-muted-foreground">{detail}</p> : null}
       </div>
-      <time dateTime={entry.at} className="text-small whitespace-nowrap text-muted-foreground">
-        {dayOf(entry.at)}
+      <time
+        dateTime={day.day}
+        className="text-small whitespace-nowrap text-muted-foreground @max-[20rem]:col-start-2"
+      >
+        {dayName(day.day)}
       </time>
     </li>
   );
@@ -104,12 +95,12 @@ function HistoryRow({ entry, layout }: { entry: ActivityEntryView; layout: Layou
 const FOOT_LINK =
   "flex min-h-11 w-full items-center border-t border-border px-4 text-left font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:opacity-50";
 
-function useActivityPages(kinds: readonly ActivityKindView[]) {
+function useTitleDays(show: DayShow) {
   return useInfiniteQuery({
-    queryKey: queryKeys.activity(kinds),
+    queryKey: queryKeys.activity(show),
     initialPageParam: FIRST_PAGE,
     queryFn: ({ pageParam, signal }) =>
-      api.listActivity({ cursor: pageParam, limit: PAGE_SIZE, kinds }, signal),
+      api.listTitleDays({ cursor: pageParam, limit: PAGE_SIZE, show }, signal),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 }
@@ -168,10 +159,13 @@ function OlderFooter({
   );
 }
 
-/** The newest imports and failures, one page at a time, with Older paging back. */
+/**
+ * What arrived and what failed, a row per title and day, the newest first and one page at a
+ * time, with Older paging back.
+ */
 export function ActivityHistory({ filter, layout }: { filter: HistoryFilter; layout: Layout }) {
-  const { kinds, empty } = FILTERS[filter];
-  const query = useActivityPages(kinds);
+  const { show, empty } = FILTERS[filter];
+  const query = useTitleDays(show);
   const text = layout === "desktop" ? "text-body" : "text-body-m";
 
   if (query.isPending) {
@@ -187,15 +181,15 @@ export function ActivityHistory({ filter, layout }: { filter: HistoryFilter; lay
       />
     );
   }
-  const entries = query.data.pages.flatMap((page) => page.items);
-  if (entries.length === 0) {
+  const days = query.data.pages.flatMap((page) => page.items);
+  if (days.length === 0) {
     return <EmptyHistory text={text}>{empty}</EmptyHistory>;
   }
   return (
-    <div className={CARD_SURFACE}>
+    <div className={cn(CARD_SURFACE, "@container")}>
       <ul aria-label="History">
-        {entries.map((entry) => (
-          <HistoryRow key={entry.key} entry={entry} layout={layout} />
+        {days.map((day) => (
+          <HistoryRow key={day.key} day={day} layout={layout} />
         ))}
       </ul>
       <OlderFooter

@@ -172,7 +172,7 @@ export function ArtistList({
   };
   if (missingLens) {
     return (
-      <ul aria-label="Artists" className="-mx-4 border-t border-border">
+      <ul aria-label="Artists" className="-mx-[16px] border-t border-border">
         {artists.map(renderRow)}
       </ul>
     );

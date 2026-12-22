@@ -114,7 +114,7 @@ describe("DetailHeader", () => {
 
     const art = container.querySelector("img");
     expect(art).toHaveAttribute("src", tmdbImage(COVER, "w500"));
-    expect(art).toHaveClass("size-22", "lg:size-30", "rounded-md");
+    expect(art).toHaveClass("size-[88px]", "lg:size-[120px]", "rounded-md");
   });
 
   it("draws a poster 120×180 from lg and 88×132 below it, a film glyph with no image", () => {
@@ -122,7 +122,7 @@ describe("DetailHeader", () => {
       art: { shape: "poster", src: null, alt: "", fallback: "film" },
     });
     const tile = container.querySelector("svg.lucide-film")?.parentElement;
-    expect(tile).toHaveClass("h-33", "w-22", "lg:h-45", "lg:w-30");
+    expect(tile).toHaveClass("h-[132px]", "w-[88px]", "lg:h-[180px]", "lg:w-[120px]");
   });
 
   it("falls back to the initials on a round art with no image, and when the image fails", () => {

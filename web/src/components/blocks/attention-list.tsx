@@ -24,9 +24,9 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   review_pending: FolderSearch,
   grabs_stuck: Clock,
   hardlinks_unavailable: Link2,
-  grabs_failed: CircleX,
   movies_missing: Film,
   albums_missing: Disc3,
+  titles_got_nothing: CircleX,
 };
 
 /** A scan's 4 px progress bar, `progress` from 0 to 1, named by `label`. */
@@ -57,7 +57,7 @@ export function ScanBar({
 function Row({ item, onOpen }: { item: AttentionItem; onOpen: (() => void) | undefined }) {
   const Icon = ICONS[item.kind];
   return (
-    <li>
+    <li className="@container">
       <Link
         to={item.to}
         onClick={onOpen}
@@ -66,12 +66,14 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (() => void) | und
         {/* The neutral tile holds no muted text; the status word carries the tone. */}
         <span
           aria-hidden
-          className="grid size-8 place-items-center rounded-lg bg-secondary text-foreground"
+          className="grid size-[32px] place-items-center rounded-lg bg-secondary text-foreground"
         >
-          <Icon className="size-4" />
+          <Icon className="size-[16px]" />
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-body font-medium">{item.title}</span>
+          <span className="block truncate text-body font-medium max-lg:@max-[20rem]:wrap-break-word max-lg:@max-[20rem]:whitespace-normal">
+            {item.title}
+          </span>
           <span className="block text-small">
             {item.status ? <StatusChip status={item.status} variant="inline" /> : null}
             {item.detail === "" ? null : (

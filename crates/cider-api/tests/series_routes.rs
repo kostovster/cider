@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use cider_api::series_routes::port::{
-    CalendarEntry, SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary,
+    CalendarEntry, SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary, SeriesPatch,
 };
 use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
@@ -223,6 +223,7 @@ fn release(id: &str, score: i32) -> ReleaseView {
 fn detail(id: i64, title: &str) -> SeriesDetail {
     SeriesDetail {
         series: series(id, title),
+        monitors_new_seasons: false,
         seasons: vec![
             SeasonWithCounts {
                 season: season(10, id, 1, true),
@@ -965,6 +966,87 @@ async fn patch_empty_body_is_a_noop_returning_the_series() {
 }
 
 #[tokio::test]
+async fn patch_series_hands_the_new_seasons_switch_to_the_library() {
+    let library = Arc::new(FakeSeriesLibrary::default().seed_series(series(1, "Show")));
+    let h = harness(Arc::clone(&library)).await;
+    let mut handed = Vec::new();
+    for body in [json!({"new_seasons": true}), json!({"monitored": true})] {
+        let (status, _) = h.send("PATCH", "/api/series/1", Some(body)).await;
+        assert_eq!(StatusCode::OK, status);
+        handed.push(library.last_update());
+    }
+
+    assert_eq!(
+        vec![
+            Some((
+                1,
+                SeriesPatch {
+                    new_seasons: Some(true),
+                    ..SeriesPatch::default()
+                }
+            )),
+            Some((
+                1,
+                SeriesPatch {
+                    monitored: Some(true),
+                    ..SeriesPatch::default()
+                }
+            )),
+        ],
+        handed,
+    );
+    h.close().await;
+}
+
+// Seasons 1 and 2 are stored with an aired episode each; season 3 lists none, so
+// it is yet to start.
+#[tokio::test]
+async fn the_series_detail_serves_the_switch_and_an_ended_one_none() {
+    let announced = SeasonWithCounts {
+        season: season(3, 1, 3, true),
+        total_episodes: 0,
+        downloaded_episodes: 0,
+    };
+    let mut served = Vec::new();
+    for (status, monitors_new_seasons) in [
+        (SeriesStatus::Continuing, true),
+        (SeriesStatus::Upcoming, false),
+        (SeriesStatus::Ended, true),
+    ] {
+        let listed = |number: u16| SeasonWithCounts {
+            season: season(i64::from(number), 1, number, true),
+            total_episodes: 1,
+            downloaded_episodes: 0,
+        };
+        let library = Arc::new(FakeSeriesLibrary::default().seed_detail(SeriesDetail {
+            series: Series {
+                status,
+                ..series(1, "Breaking Bad")
+            },
+            monitors_new_seasons,
+            seasons: vec![listed(1), listed(2), announced.clone()],
+            recent_history: Vec::new(),
+        }));
+        let h = harness(library).await;
+        store_series(&h.storage).await;
+        let (_, body) = h.send("GET", "/api/series/1", None).await;
+        served.push(body["new_seasons"].clone());
+        h.close().await;
+    }
+
+    assert_eq!(
+        vec![
+            json!({"monitored": true, "season_number": 3}),
+            json!({"monitored": false, "season_number": 4}),
+            Value::Null,
+        ],
+        served,
+        "on, it speaks of season 3, which follows it; off, of the one after, since season 3 is \
+         on by itself",
+    );
+}
+
+#[tokio::test]
 async fn patch_unknown_series_is_404() {
     let h = harness(Arc::new(FakeSeriesLibrary::default())).await;
     let (status, _) = h
@@ -1578,10 +1660,10 @@ async fn store_series(storage: &Storage) -> ([i64; 2], [i64; 2]) {
 }
 
 #[tokio::test]
-async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmonitored() {
-    // Season 1 and episode 1 are unmonitored because their imports reached the
-    // cutoff. Season 2 has the same event but is monitored now; episode 2 was
-    // unmonitored by hand.
+async fn series_detail_and_episode_list_say_best_quality_only_of_what_cider_stopped_watching() {
+    // Both episodes hold a copy at the cutoff. Season 1 and episode 1 are
+    // unmonitored because their imports reached it. Season 2 has the same event
+    // but is monitored now; episode 2 was unmonitored by hand.
     use cider_storage::{ActivitySubject, AutoUnmonitorReason};
 
     let mut stopped = episode_with_file(1, 1, 1, 1, true);
@@ -1592,6 +1674,7 @@ async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmon
         FakeSeriesLibrary::default()
             .seed_detail(SeriesDetail {
                 series: series(1, "Breaking Bad"),
+                monitors_new_seasons: false,
                 seasons: vec![
                     SeasonWithCounts {
                         season: season(1, 1, 1, false),
@@ -1611,6 +1694,25 @@ async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmon
     let h = harness(library).await;
     let stored = store_series(&h.storage).await;
     assert_eq!(([1, 2], [1, 2]), stored, "the stored ids match the fake's");
+    for episode_id in stored.1 {
+        let file = h
+            .storage
+            .episode_files()
+            .create(&test_util::episode_file(
+                format!("/data/tv/{episode_id}.mkv"),
+                1,
+                Some(QualityTier::WebDl1080p),
+                None,
+                at(6_000),
+            ))
+            .await
+            .expect("episode file");
+        h.storage
+            .episode_files()
+            .attach(file.id, &[episode_id])
+            .await
+            .expect("attach");
+    }
     for subject in [
         ActivitySubject::Season(1),
         ActivitySubject::Season(2),
@@ -1634,24 +1736,21 @@ async fn series_detail_and_episode_list_carry_the_note_only_for_what_cider_unmon
         rows.as_array()
             .expect("array")
             .iter()
-            .map(|row| row.get("auto_unmonitored_at").cloned())
+            .map(|row| row.get("best_quality_reached").cloned())
             .collect()
     };
 
-    let note = Some(json!(rfc3339::print(at(7_000))));
+    let said = vec![Some(json!(true)), Some(json!(false))];
     assert_eq!(
-        (
-            vec![note.clone(), Some(Value::Null)],
-            vec![note, Some(Value::Null)],
-        ),
+        (said.clone(), said),
         (notes(&detail["seasons"]), notes(&episodes)),
-        "only an unmonitored season or episode cider unmonitored carries the note",
+        "neither the season watched again nor the episode unmonitored by hand says it",
     );
     h.close().await;
 }
 
 #[tokio::test]
-async fn the_episode_list_says_which_episodes_cleanup_removed_after_watching() {
+async fn the_episode_list_serves_each_removal() {
     use cider_storage::{NewEpisodeHistory, REMOVED_AFTER_WATCHING};
 
     let mut watched = episode_with_file(1, 1, 1, 1, false);
@@ -1683,24 +1782,25 @@ async fn the_episode_list_says_which_episodes_cleanup_removed_after_watching() {
 
     let (status, episodes) = h.send("GET", "/api/series/1/episodes", None).await;
 
+    let removal = |after_watching: bool| {
+        Some(json!({
+            "at": rfc3339::print(at(6_000)),
+            "quality": "WebDl1080p",
+            "after_watching": after_watching,
+        }))
+    };
     assert_eq!(
-        (
-            StatusCode::OK,
-            vec![
-                Some(json!({"at": rfc3339::print(at(6_000)), "quality": "WebDl1080p"})),
-                Some(Value::Null),
-            ],
-        ),
+        (StatusCode::OK, vec![removal(true), removal(false)]),
         (
             status,
             episodes
                 .as_array()
                 .expect("array")
                 .iter()
-                .map(|row| row.get("removed_after_watching").cloned())
+                .map(|row| row.get("removal").cloned())
                 .collect::<Vec<_>>(),
         ),
-        "cleanup's noted removal is served with its quality, the operator's delete is not",
+        "only the removal cleanup noted was after watching",
     );
     h.close().await;
 }
@@ -1909,6 +2009,7 @@ async fn a_partly_filed_season_whose_missing_episodes_found_nothing_twice_falls_
 
     let library = Arc::new(FakeSeriesLibrary::default().seed_detail(SeriesDetail {
         series: series(1, "Breaking Bad"),
+        monitors_new_seasons: false,
         seasons: vec![
             SeasonWithCounts {
                 season: season(1, 1, 1, true),
@@ -2151,8 +2252,8 @@ async fn an_episode_downloading_now_is_missing_neither_on_the_list_nor_the_detai
 }
 
 #[tokio::test]
-async fn the_detail_serves_the_soonest_episode_still_to_air() {
-    use cider_storage::NewEpisode;
+async fn the_detail_serves_the_soonest_episode_still_to_air_and_the_season_with_no_date() {
+    use cider_storage::{NewEpisode, NewSeason};
 
     let library = Arc::new(
         FakeSeriesLibrary::default()
@@ -2161,14 +2262,26 @@ async fn the_detail_serves_the_soonest_episode_still_to_air() {
     );
     let h = harness(library).await;
     let ([first_season, second_season], _) = store_series(&h.storage).await;
+    let announced_season = h
+        .storage
+        .seasons()
+        .create(&NewSeason {
+            series_id: 1,
+            number: 3,
+            monitored: false,
+        })
+        .await
+        .expect("season")
+        .id;
     let soon = at(Timestamp::now().as_second() + 7 * 86_400);
     for (season_id, number, aired_at) in [
         (
             first_season,
             2,
-            at(Timestamp::now().as_second() + 30 * 86_400),
+            Some(at(Timestamp::now().as_second() + 30 * 86_400)),
         ),
-        (second_season, 2, soon),
+        (second_season, 2, Some(soon)),
+        (announced_season, 1, None),
     ] {
         h.storage
             .episodes()
@@ -2178,7 +2291,7 @@ async fn the_detail_serves_the_soonest_episode_still_to_air() {
                 number,
                 absolute_number: None,
                 title: None,
-                aired_at: Some(aired_at),
+                aired_at,
                 monitored: true,
             })
             .await
@@ -2188,8 +2301,14 @@ async fn the_detail_serves_the_soonest_episode_still_to_air() {
     let (_, detail) = h.send("GET", "/api/series/1", None).await;
 
     assert_eq!(
-        json!({ "at": rfc3339::print(soon), "season_number": 2, "episode_number": 2 }),
-        detail["series"]["next_airing"],
+        (
+            json!({ "at": rfc3339::print(soon), "season_number": 2, "episode_number": 2 }),
+            json!(3),
+        ),
+        (
+            detail["series"]["next_airing"].clone(),
+            detail["series"]["announced_season"].clone(),
+        ),
         "the detail names season 2's episode a week out, not season 1's a month out",
     );
     h.close().await;

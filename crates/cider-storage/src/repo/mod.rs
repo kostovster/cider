@@ -18,7 +18,8 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] SERIES_MONITORED $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "(EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) \
-             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1))"
+             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) \
+             OR (series.monitors_new_seasons = 1 AND series.status <> 'ended'))"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] ARTIST_MONITORED $($rest:tt)*) => {
@@ -36,6 +37,7 @@ macro_rules! with_sql {
 pub(crate) use with_sql;
 
 pub mod activity;
+pub mod activity_days;
 pub mod activity_event;
 pub mod album;
 pub mod api_key;
@@ -102,7 +104,11 @@ pub mod webhooks_settings;
 
 pub use activity::{
     ACTIVITY_PAGE_MAX, ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
-    ActivityPage, ActivityRecord, ActivityRepo,
+    ActivityPage, ActivityRecord, ActivityRepo, Arrivals, ArrivedEpisodes, ArrivedMovie,
+    ArrivedSeries,
+};
+pub use activity_days::{
+    DayAbout, DayOffset, DayOutcome, DayShow, DayTitle, TitleDay, TitleDaysPage, TriedReason,
 };
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
@@ -146,13 +152,13 @@ pub use episode_file::{
     SettledEpisodeCopy,
 };
 pub use episode_history::{
-    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,
-    REMOVED_AFTER_WATCHING, RemovedAfterWatching,
+    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, EpisodeRemoval, NewEpisodeHistory,
+    REMOVED_AFTER_WATCHING,
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
-    GrabHistoryRepo, GrabOutcomes, GrabOutcomesByTarget, GrabRecord, GrabTarget, GrabbedBy,
-    JudgedRelease, NewGrab, OpenDownload, OpenGrabTarget, RetryScope, StuckGrab,
+    GrabHistoryRepo, GrabRecord, GrabTarget, GrabbedBy, JudgedRelease, NewGrab, OpenDownload,
+    OpenGrabTarget, RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
 pub use grab_track::{
@@ -201,8 +207,8 @@ pub use search_outcome::{
 };
 pub use season::{NewSeason, SeasonRepo};
 pub use series::{
-    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, SeriesMetadataPatch,
-    SeriesRepo, SeriesUpdate, UpsertChildrenCounts,
+    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, RefreshedSeries,
+    SeriesMetadataPatch, SeriesRepo, SeriesUpdate,
 };
 pub use session::{NewSession, SessionRecord, SessionRepo};
 pub use setup_settings::{SetupSettings, SetupSettingsRepo};

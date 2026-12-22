@@ -362,7 +362,7 @@ export function MovieList({
   }
   if (grouped) {
     return (
-      <div className="-mx-4">
+      <div className="-mx-[16px]">
         {groupMissing(movies).map((group) => (
           <PhoneGroup key={group.title} {...group} progress={progress} />
         ))}
@@ -370,7 +370,7 @@ export function MovieList({
     );
   }
   return (
-    <ul className="-mx-4">
+    <ul className="-mx-[16px]">
       {movies.map((movie) => (
         <PhoneRow key={movie.id} movie={movie} progress={progress.get(movie.id)} grouped={false} />
       ))}

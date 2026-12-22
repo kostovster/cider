@@ -39,7 +39,7 @@ axum = { workspace = true, features = ["query", "ws"] }
 # `reqwest::Response::bytes` yields, so serving/cloning it is an O(1) refcount
 # bump rather than a deep copy of the (up to 25 MiB) body.
 bytes = { workspace = true }
-jiff = { workspace = true }
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 # Trusted-proxy prefix parsing / matching for the cookie-scheme + login-throttle
 # trust surface; the same crate cider-common's proxy extractor uses.
 ipnet = { workspace = true }

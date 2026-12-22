@@ -18,9 +18,11 @@ export type SittingOutSourceView = Schemas["SittingOutSourceView"];
 export type LibraryMediaView = Schemas["LibraryMediaView"];
 export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
-export type ActivityEntryView = Schemas["ActivityEntryView"];
-export type ActivityKindView = Schemas["ActivityKindView"];
-type ActivityPage = Schemas["ActivityPage"];
+export type TitleDayView = Schemas["TitleDayView"];
+export type DayOutcomeView = Schemas["DayOutcomeView"];
+type TitleDaysPage = Schemas["TitleDaysPage"];
+/** Which days the history by title lists: every day when absent. */
+export type DayShow = "imported" | "failed" | undefined;
 
 /** One operator-inspectable download-blocklist entry. */
 export type BlocklistEntryView = Schemas["BlocklistEntryView"];
@@ -268,10 +270,19 @@ const UNAUTHORIZED = 401;
 const NOT_FOUND = 404;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
+const UPSTREAM_CODE = "upstream";
 
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === NOT_FOUND;
+}
+
+/**
+ * Whether `error` is the API's `upstream` envelope: a service cider asked failed. Its message
+ * never names the service, so the caller says which one it was.
+ */
+export function isUpstreamFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.code === UPSTREAM_CODE;
 }
 
 /**
@@ -478,15 +489,11 @@ export const api = {
     return get<DownloadsView>("/api/downloads", signal);
   },
   /** One newest-first page of the activity timeline, narrowed to `kinds` (every kind when empty). */
-  listActivity(
-    params: { cursor?: string | undefined; limit?: number; kinds: readonly ActivityKindView[] },
+  listTitleDays(
+    params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,
-  ): Promise<ActivityPage> {
-    return get<ActivityPage>("/api/activity", signal, {
-      cursor: params.cursor,
-      limit: params.limit,
-      kind: params.kinds.join(","),
-    });
+  ): Promise<TitleDaysPage> {
+    return get<TitleDaysPage>("/api/activity/days", signal, params);
   },
 
   search(params: SearchParams, signal?: AbortSignal): Promise<ReleaseSearchView> {
@@ -628,6 +635,9 @@ export const api = {
   },
   listEpisodes(id: number, signal?: AbortSignal): Promise<EpisodeView[]> {
     return get<EpisodeView[]>(`/api/series/${id}/episodes`, signal);
+  },
+  setNewSeasonsMonitored(id: number, monitored: boolean): Promise<SeriesView> {
+    return patch<SeriesView>(`/api/series/${id}`, { new_seasons: monitored });
   },
   setSeasonMonitored(id: number, number: number, monitored: boolean): Promise<SeasonView> {
     return patch<SeasonView>(`/api/series/${id}/seasons/${number}`, { monitored });

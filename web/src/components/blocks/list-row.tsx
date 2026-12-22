@@ -36,10 +36,11 @@ interface ListRowProps {
   error?: ReactNode;
 }
 
+// In px, so a thumb keeps its size and its column when the text grows.
 const THUMB_SIZE = {
-  poster: { row: "h-15 w-10", cell: "h-12 w-8" },
-  cover: { row: "size-10", cell: "size-10" },
-  round: { row: "size-10", cell: "size-10" },
+  poster: { row: "h-[60px] w-[40px]", cell: "h-[48px] w-[32px]" },
+  cover: { row: "size-[40px]", cell: "size-[40px]" },
+  round: { row: "size-[40px]", cell: "size-[40px]" },
 } as const;
 
 /** A row's thumb: 40 px, a poster 40×60 in a list row and 32×48 in a desktop table cell. */
@@ -80,7 +81,7 @@ function LinePartText({ part }: { part: LinePart }) {
   }
   return (
     <>
-      <span className="min-w-0 truncate">{part.cut}</span>
+      <span className="min-w-0 truncate @max-[20rem]:whitespace-normal">{part.cut}</span>
       {part.end === undefined ? null : <span className="shrink-0">{` ${part.end}`}</span>}
     </>
   );
@@ -93,8 +94,9 @@ function LinePartText({ part }: { part: LinePart }) {
 export function RowLine({ parts }: { parts: readonly (LinePart | null)[] }) {
   const said = parts.filter(saysSomething);
   return said.length === 0 ? null : (
-    // The spaces around a dot stand at the edge of a flex item, where they would collapse.
-    <span className="flex min-w-0 text-small whitespace-pre text-muted-foreground">
+    // The spaces around a dot stand at the edge of a flex item, where they would collapse. In a
+    // row too narrow for one line (`ListRow`) the parts run on as text.
+    <span className="flex min-w-0 text-small whitespace-pre text-muted-foreground @max-[20rem]:block @max-[20rem]:whitespace-normal">
       {said.map((part, i) => (
         <Fragment key={i}>
           {i === 0 ? null : <span className="shrink-0"> · </span>}
@@ -108,7 +110,8 @@ export function RowLine({ parts }: { parts: readonly (LinePart | null)[] }) {
 /**
  * The phone list row: 64 px, 73 px with a poster, its body one link (thumb, the title with the
  * status chip on its line, the small line under both) and its action a sibling button, never
- * inside the link.
+ * inside the link. Narrower than 20 rem, as enlarged text makes it, the title takes up to two
+ * lines and the chip stands under the small line.
  */
 export function ListRow({ to, thumb, title, line, status, action, error }: ListRowProps) {
   const poster = thumb.shape === "poster";
@@ -117,7 +120,7 @@ export function ListRow({ to, thumb, title, line, status, action, error }: ListR
   // A music row leaves room for the A–Z strip; a poster list has none.
   const edge = action ? "pr-1" : poster ? "pr-4" : "pr-8";
   return (
-    <li className="border-b border-border">
+    <li className="@container border-b border-border">
       <div className={cn("flex min-h-15.75 items-center", edge)}>
         <Link
           to={to}
@@ -127,10 +130,17 @@ export function ListRow({ to, thumb, title, line, status, action, error }: ListR
           )}
         >
           <RowThumb thumb={thumb} />
-          <span className="min-w-0">
-            <span className="flex items-center gap-3">
-              <span className="min-w-0 flex-1 truncate text-body-m font-medium">{title}</span>
-              {status ? <StatusChip status={status} className="shrink-0" /> : null}
+          <span className="min-w-0 @max-[20rem]:flex @max-[20rem]:flex-col @max-[20rem]:py-2">
+            <span className="flex items-center gap-3 @max-[20rem]:contents">
+              <span className="min-w-0 flex-1 truncate text-body-m font-medium @max-[20rem]:line-clamp-2 @max-[20rem]:flex-none @max-[20rem]:whitespace-normal">
+                {title}
+              </span>
+              {status ? (
+                <StatusChip
+                  status={status}
+                  className="shrink-0 @max-[20rem]:order-last @max-[20rem]:mt-1 @max-[20rem]:self-start"
+                />
+              ) : null}
             </span>
             <RowLine parts={line} />
           </span>

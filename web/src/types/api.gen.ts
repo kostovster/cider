@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/activity/days` — what arrived or failed, one row per title and day. */
+        get: operations["listActivityDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/requests": {
         parameters: {
             query?: never;
@@ -955,7 +972,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/downloads`: the stuck grabs and the last 30 days' grab totals. */
+        /** `GET /api/downloads`: the stuck grabs and how many titles got nothing. */
         get: operations["getDownloads"];
         put?: never;
         post?: never;
@@ -2361,7 +2378,10 @@ export interface paths {
         delete: operations["delete_series"];
         options?: never;
         head?: never;
-        /** `PATCH /api/series/{id}` — partial update of a series' editable placement. */
+        /**
+         * `PATCH /api/series/{id}` — partial update of a series' monitoring and
+         *     editable placement.
+         */
         patch: operations["update_series"];
         trace?: never;
     };
@@ -3216,10 +3236,8 @@ export interface components {
         /** @description Body for `POST /api/series` — add a series by its TMDB id. */
         AddSeriesRequest: {
             /**
-             * @description Whether the series starts monitored. Top-level monitored is DERIVED from
-             *     the children (a series is monitored iff any season or episode is), so this
-             *     maps onto the season-monitor policy: `false` means monitor no season (the
-             *     series reads unmonitored); `true` applies `season_monitor`.
+             * @description Whether the series starts monitored: `false` monitors no season, now or
+             *     later (the series reads unmonitored); `true` applies `season_monitor`.
              */
             monitored: boolean;
             /**
@@ -3494,14 +3512,12 @@ export interface components {
              */
             artist_id: number;
             /**
-             * @description When cider stopped watching the album on its own because a grab's import
-             *     brought every wanted track to its quality profile's cutoff (RFC3339),
-             *     while that is why it is unmonitored; `null` for a monitored album, one
-             *     cider never unmonitored, one monitored again since, and one unmonitored
-             *     before this was recorded. `null` on the monitor-toggle
+             * @description Whether the album is unmonitored because cider stopped watching it on its
+             *     own, and every wanted track has a file meeting its artist's quality
+             *     profile's cutoff as it stands now; `false` on the monitor-toggle
              *     response, which reads neither this nor `edition_judged_at`.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * @description Cover Art Archive front-cover URL, derived from `mb_id`; `None` until
              *     derived at album create or a rescan refresh.
@@ -3600,6 +3616,58 @@ export interface components {
              *     run.
              */
             sweep_id?: string | null;
+        };
+        /** @description Which of a series' episodes arrived. */
+        ArrivedEpisodesView: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "one";
+            /** Format: int32 */
+            number: number;
+            /** Format: int32 */
+            season_number: number;
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "several";
+        };
+        /** @description A movie that arrived. */
+        ArrivedMovieView: {
+            /**
+             * Format: int64
+             * @description When it last arrived, Unix seconds.
+             */
+            arrived_at: number;
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /** @description A series with an episode that arrived. */
+        ArrivedSeriesView: {
+            episodes: components["schemas"]["ArrivedEpisodesView"];
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /**
+         * @description The movies, episodes and albums that arrived in the last 7 days, each once.
+         *     A file the library scan adopted, a better copy of a held title and a file
+         *     deleted since are no arrivals.
+         */
+        ArrivedView: {
+            /**
+             * Format: int32
+             * @description How many albums got a track.
+             */
+            albums: number;
+            /** @description Newest arrival first. */
+            movies: components["schemas"]["ArrivedMovieView"][];
+            /** @description The series with an episode that arrived, newest arrival first. */
+            series: components["schemas"]["ArrivedSeriesView"][];
         };
         /** @description Read view of an artist metadata search candidate (MusicBrainz). */
         ArtistCandidateView: {
@@ -3751,7 +3819,6 @@ export interface components {
              *     not read their queue for a minute, or a Test got no answer.
              */
             clients_not_answering: components["schemas"]["SilentClientView"][];
-            grabs_failed: null | components["schemas"]["GrabsFailedView"];
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
              * @description Root folders imports copy into from at least one download client, but
@@ -3773,6 +3840,7 @@ export interface components {
              *     challenge parks is never listed.
              */
             source_sitting_out: components["schemas"]["SittingOutSourceView"][];
+            titles_got_nothing: null | components["schemas"]["TitlesGotNothingView"];
         };
         /**
          * @description Write-only discriminated auth input on the indexer create / update path.
@@ -4035,8 +4103,9 @@ export interface components {
             /** @description The day it comes out (RFC3339). */
             date: string;
             /**
-             * @description The movie. Its `state` ignores downloads in flight, and its
-             *     `auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`.
+             * @description The movie. Its `state` ignores downloads in flight, its
+             *     `best_quality_reached` is `false`, and its `next_search_at` and
+             *     `search_tier` are `null`.
              */
             movie: components["schemas"]["MovieView"];
             /** @description The release that comes out. */
@@ -4414,6 +4483,11 @@ export interface components {
             /** @description The non-secret lookup prefix. */
             prefix: string;
         };
+        /**
+         * @description How a day ended for a title.
+         * @enum {string}
+         */
+        DayOutcomeView: "imported" | "upgraded" | "looking" | "got_nothing" | "arrived_later";
         /** @description Body of `POST /api/admin/requests/{id}/decline`. */
         DeclineRequestBody: {
             /**
@@ -4541,16 +4615,40 @@ export interface components {
         };
         /** @description The Downloads screen's server half. */
         DownloadsView: {
-            /** @description Grabs made for a library title that ended in the last 30 days. */
-            last_30_days: components["schemas"]["GrabTotalsView"];
             /** @description Open grabs whose bytes have not moved for over three days, oldest first. */
             stuck: components["schemas"]["StuckGrabView"][];
+            /**
+             * Format: int32
+             * @description How many titles got nothing: their downloads failed in the last 30 days and
+             *     nothing of them arrived on that day or since.
+             */
+            titles_got_nothing: number;
         };
         /**
          * @description The standing of a track that is not on its album's standard edition.
          * @enum {string}
          */
         EditionExtra: "optional" | "wanted";
+        /**
+         * @description What became of an episode's copy: gone, as good as cider will make it, or
+         *     sought better. `null` and `false` on the monitor-toggle response and in
+         *     calendar entries, which do not read it.
+         */
+        EpisodeCopyView: {
+            /**
+             * @description Whether the episode is unmonitored because cider stopped watching it on
+             *     its own, and its best file meets its series' quality profile's cutoff as
+             *     it stands now.
+             */
+            best_quality_reached: boolean;
+            removal: null | components["schemas"]["EpisodeRemovalView"];
+            /**
+             * @description Whether cider searches for a copy better than the episode's files: it is
+             *     monitored and aired, its best file is below its profile's cutoff under a
+             *     profile with upgrades on, and no open grab or failure backoff holds it.
+             */
+            seeks_better_copy: boolean;
+        };
         /** @description Read view of one imported episode file. */
         EpisodeFileView: {
             /**
@@ -4599,6 +4697,15 @@ export interface components {
             /** @description The release title involved, when relevant. */
             release_title?: string | null;
         };
+        /** @description The removal of an episode's file. */
+        EpisodeRemovalView: {
+            /** @description Whether cleanup removed it after the episode was watched. */
+            after_watching: boolean;
+            /** @description When the file was removed (RFC3339). */
+            at: string;
+            /** @description The removed file's quality tier, when it was known. */
+            quality: string | null;
+        };
         /** @description The season an episode belongs to. */
         EpisodeSeasonView: {
             /**
@@ -4615,7 +4722,7 @@ export interface components {
             number: number;
         };
         /** @description Read view of one episode. */
-        EpisodeView: {
+        EpisodeView: components["schemas"]["EpisodeCopyView"] & {
             /**
              * Format: int32
              * @description Series-absolute episode number, when the provider tracks one.
@@ -4623,15 +4730,6 @@ export interface components {
             absolute_number?: number | null;
             /** @description First-aired timestamp (RFC3339), when known. */
             aired_at?: string | null;
-            /**
-             * @description When cider stopped watching the episode on its own because a grab's
-             *     import brought it to its quality profile's cutoff (RFC3339), while that
-             *     is why it is unmonitored; `null` for a monitored episode, one cider
-             *     never unmonitored, one monitored again since, and one unmonitored before
-             *     this was recorded. `null` on the monitor-toggle response and
-             *     in calendar entries, which do not read it.
-             */
-            auto_unmonitored_at: string | null;
             /**
              * @description Whether at least one file is attached to the episode (the "downloaded"
              *     marker the series-detail UI shows per episode).
@@ -4655,19 +4753,11 @@ export interface components {
              *     calendar entries, which do not read it.
              */
             quality: string | null;
-            removed_after_watching: null | components["schemas"]["RemovedAfterWatchingView"];
             /**
              * Format: int64
              * @description Owning season.
              */
             season_id: number;
-            /**
-             * @description Whether cider searches for a copy better than the episode's files: it is
-             *     monitored and aired, its best file is below its profile's cutoff under a
-             *     profile with upgrades on, and no open grab or failure backoff holds it.
-             *     `false` on the monitor-toggle response and in calendar entries.
-             */
-            seeks_better_copy: boolean;
             /**
              * Format: int64
              * @description Owning series.
@@ -4899,32 +4989,6 @@ export interface components {
             /** @description Its library. */
             kind: components["schemas"]["ActivityMediaView"];
         };
-        /** @description Imported and failed grab totals. */
-        GrabTotalsView: {
-            /**
-             * Format: int64
-             * @description Failed.
-             */
-            failed: number;
-            /**
-             * Format: int64
-             * @description Imported.
-             */
-            imported: number;
-        };
-        /** @description Album grabs that ended in the last 30 days. */
-        GrabsFailedView: {
-            /**
-             * Format: int32
-             * @description Failed.
-             */
-            albums_failed: number;
-            /**
-             * Format: int32
-             * @description Imported.
-             */
-            albums_imported: number;
-        };
         /** @description Stuck grabs. */
         GrabsStuckView: {
             /** @description The download clients holding them, in grab order. */
@@ -4963,7 +5027,7 @@ export interface components {
         Health: "healthy" | "unhealthy";
         /**
          * @description One line of an artist's or album's History: an album's events of one kind and
-         *     release, or one file note, on one UTC day.
+         *     release, or one file note, on one of the server's local days.
          */
         HistoryLineView: {
             /** Format: int64 */
@@ -4986,6 +5050,8 @@ export interface components {
         };
         /** @description Everything Home shows. */
         HomeView: {
+            /** @description What cider's downloads brought in during the last 7 days. */
+            arrived: components["schemas"]["ArrivedView"];
             /** @description The conditions that need the operator. */
             attention: components["schemas"]["AttentionView"];
             /** @description What the library holds on disk. */
@@ -5761,16 +5827,14 @@ export interface components {
         MovieView: {
             /** @description When the movie was added (RFC3339). */
             added_at: string;
-            /**
-             * @description When cider stopped watching the movie on its own because a grab's import
-             *     brought it to its quality profile's cutoff (RFC3339), while that is why
-             *     it is unmonitored; `null` for a monitored movie, one cider never
-             *     unmonitored, one monitored again since, and one unmonitored before this
-             *     was recorded. `null` on the add response.
-             */
-            auto_unmonitored_at: string | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
+            /**
+             * @description Whether the movie is unmonitored because cider stopped watching it on its
+             *     own, and its best file meets its quality profile's cutoff as it stands
+             *     now; `false` on the add response and in the calendar.
+             */
+            best_quality_reached: boolean;
             /** @description Digital release date (RFC3339), when known. */
             digital_release_at?: string | null;
             /** @description TMDB genre names. */
@@ -5881,6 +5945,17 @@ export interface components {
          * @enum {string}
          */
         NameMatchView: "exact" | "starts" | "words";
+        /** @description What happens to a series' seasons that have not started. */
+        NewSeasonsView: {
+            /** @description Whether they download when they air. */
+            monitored: boolean;
+            /**
+             * Format: int32
+             * @description The first of them this holds for: a listed season, else the one after the
+             *     last listed.
+             */
+            season_number: number;
+        };
         /** @description The episode of a series that airs next. */
         NextAiringView: {
             /** @description Its air date (RFC3339). */
@@ -6462,13 +6537,6 @@ export interface components {
             size_bytes: number;
             /** @description Raw release title. */
             title: string;
-        };
-        /** @description A file cleanup removed after its episode was watched. */
-        RemovedAfterWatchingView: {
-            /** @description When cleanup removed the file (RFC3339). */
-            at: string;
-            /** @description The removed file's quality tier, when it was known. */
-            quality: string | null;
         };
         /**
          * @description What a requester can do with a request of their own.
@@ -7151,13 +7219,11 @@ export interface components {
         /** @description Read view of one season paired with its episode counts (series detail). */
         SeasonDetailView: {
             /**
-             * @description When cider stopped watching the season on its own because every episode
-             *     of the ended series' season reached its quality profile's cutoff
-             *     (RFC3339), while that is why it is unmonitored; `null` for a monitored
-             *     season, one cider never unmonitored, one monitored again since, and one
-             *     unmonitored before this was recorded.
+             * @description Whether the season is unmonitored because cider stopped watching it on
+             *     its own, and every episode of it has a file meeting its series' quality
+             *     profile's cutoff as it stands now.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * Format: int32
              * @description Episodes with at least one attached file.
@@ -7395,6 +7461,7 @@ export interface components {
          *     history.
          */
         SeriesDetailView: {
+            new_seasons: null | components["schemas"]["NewSeasonsView"];
             /** @description Recent episode history across the series, newest first. */
             recent_history: components["schemas"]["EpisodeHistoryView"][];
             /** @description The series' seasons, each with its episode counts. */
@@ -7464,6 +7531,13 @@ export interface components {
              *     set.
              */
             aliases: components["schemas"]["SeriesAliasView"][];
+            /**
+             * Format: int32
+             * @description The first regular season listed with episodes and a date for none of
+             *     them; `null` with none, for an ended series, and on the add, update,
+             *     release-name and refresh responses.
+             */
+            announced_season: number | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
             /**
@@ -7487,7 +7561,10 @@ export interface components {
              *     not downloading now.
              */
             missing_episodes: number;
-            /** @description Whether the search loop includes this series. */
+            /**
+             * @description Whether cider follows this series: a season or an episode of it is
+             *     monitored, or it has not ended and its new seasons are.
+             */
             monitored: boolean;
             /** @description Originating network / broadcaster, when known. */
             network?: string | null;
@@ -7808,6 +7885,71 @@ export interface components {
             /** @description `"delivered"`, `"rejected"`, or `"exhausted"`. */
             outcome: string;
         };
+        /** @description One library title on one of the server's local days. */
+        TitleDayView: {
+            /** @description The album's artist. */
+            artist: string | null;
+            /**
+             * Format: int32
+             * @description The copies that failed: all of the day's when nothing arrived, else those
+             *     before the last arrival.
+             */
+            copies: number;
+            /**
+             * Format: int32
+             * @description How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.
+             */
+            count: number;
+            /** @description The day, `YYYY-MM-DD`. */
+            day: string;
+            /**
+             * Format: int64
+             * @description The episode, when the day was about exactly one.
+             */
+            episodeId: number | null;
+            /**
+             * Format: int64
+             * @description The episode number, for one episode.
+             */
+            episodeNumber: number | null;
+            /** @description The episode's title, for one episode that has a non-empty one. */
+            episodeTitle: string | null;
+            /** @description The row's unique position; also the cursor that pages past it. */
+            key: string;
+            /** @description The library of the title. */
+            mediaType: components["schemas"]["ActivityMediaView"];
+            /** @description How the day ended. */
+            outcome: components["schemas"]["DayOutcomeView"];
+            /** @description Why they failed, newest first; empty on a day something arrived. */
+            reasons: components["schemas"]["TriedReasonView"][];
+            /**
+             * Format: int64
+             * @description The season, for one episode or several of one season.
+             */
+            seasonNumber: number | null;
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description The movie, series or album id.
+             */
+            titleId: number;
+        };
+        /** @description One newest-first page of the activity timeline by title and day. */
+        TitleDaysPage: {
+            /** @description Up to `limit` rows, newest first. */
+            items: components["schemas"]["TitleDayView"][];
+            /** @description Pass back as `cursor` for the next, older page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description Titles that got nothing. */
+        TitlesGotNothingView: {
+            /**
+             * Format: int32
+             * @description How many.
+             */
+            count: number;
+        };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
         TrackFileAggregateView: {
             /** @description The most recent import time (RFC3339), when any file exists. */
@@ -7929,6 +8071,16 @@ export interface components {
             state: components["schemas"]["TrackState"];
             /** @description Track title. */
             title: string;
+        };
+        /** @description Copies of a title that failed for one reason. */
+        TriedReasonView: {
+            /**
+             * Format: int32
+             * @description How many copies.
+             */
+            copies: number;
+            /** @description The reason (download-client text, sanitised on write). */
+            reason: string;
         };
         /**
          * @description Why an album adoption left a file of its unit unrecorded.
@@ -8221,7 +8373,8 @@ export interface components {
             stall_ttl_secs: number;
         };
         /**
-         * @description Body for `PATCH /api/series/{id}` — partial update of editable placement.
+         * @description Body for `PATCH /api/series/{id}` — partial update of monitoring and
+         *     editable placement.
          *
          *     An absent field leaves the column unchanged; a present field replaces it.
          *     Identity (`tvdb_id`), metadata, and file-derived state are not editable here.
@@ -8229,12 +8382,17 @@ export interface components {
         UpdateSeriesRequest: {
             /**
              * @description Set the series monitored (`true`) or unmonitored (`false`), or absent to
-             *     leave unchanged. Top-level monitored is DERIVED from the seasons, so this
-             *     is a BULK fan-out: it sets EVERY season and episode of the series to the
-             *     given value in one transaction (the field name is kept for compatibility;
-             *     its meaning is the fan-out).
+             *     leave unchanged. It sets every season and episode of the series, and
+             *     whether the seasons it gains later are monitored, to the given value.
              */
             monitored?: boolean | null;
+            /**
+             * @description Whether the seasons that have not started download when they air, those
+             *     the series gains later included; absent to leave unchanged. A season that
+             *     has started is never changed. Turning it on first reads the series'
+             *     metadata again, and changes nothing when that fails.
+             */
+            new_seasons?: boolean | null;
             /**
              * Format: int64
              * @description New quality profile, or absent to leave unchanged. Must reference an
@@ -8483,6 +8641,47 @@ export interface operations {
             };
         };
     };
+    listActivityDays: {
+        parameters: {
+            query?: {
+                /** @description A previous page's nextCursor; returns older rows */
+                cursor?: string;
+                /** @description Page size, clamped to 1..=50 (default 25) */
+                limit?: number;
+                /** @description Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed) */
+                show?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One newest-first page of titles by day. A failure of a title the library no longer holds is not listed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDaysPage"];
+                };
+            };
+            /** @description A malformed cursor, or a show the read does not serve */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_requests: {
         parameters: {
             query?: {
@@ -8551,6 +8750,13 @@ export interface operations {
             };
             /** @description Request is not pending */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The metadata provider does not list a season asked for; the request stays pending */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13420,7 +13626,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such series */
+            /** @description No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13910,6 +14116,13 @@ export interface operations {
             };
             /** @description No such series */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata provider failure while turning new seasons on; nothing changed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

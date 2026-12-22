@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT event.subject_id AS \"subject_id!: i64\"\n               FROM activity_event event\n               WHERE event.subject_kind = ?1\n                 AND event.subject_id IN (SELECT value FROM json_each(?2))\n                 AND event.kind = 'auto_unmonitored'\n                 AND event.id = (\n                     SELECT max(newest.id) FROM activity_event newest\n                     WHERE newest.subject_kind = event.subject_kind\n                       AND newest.subject_id = event.subject_id\n                       AND newest.kind IN ('auto_unmonitored', 'remonitored')\n                 )",
+  "describe": {
+    "columns": [
+      {
+        "name": "subject_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "activity_event",
+            "name": "subject_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5098149cf61ce1dcf9ad0789a274afcb70e1485f367c05e4ea67146f8dde3d2b"
+}

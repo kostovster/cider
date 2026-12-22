@@ -17,6 +17,23 @@ describe("an available movie", () => {
     });
     expect(state).toEqual({ sentence, detail: null });
   });
+
+  it.each([
+    [true, "Best quality reached"],
+    [false, "Not monitored"],
+  ])("unmonitored, with best_quality_reached %j, says %j", (best_quality_reached, detail) => {
+    const state = movieSentence({
+      movie: makeMovie({
+        state: "available",
+        quality: "WebDl2160p",
+        monitored: false,
+        best_quality_reached,
+      }),
+      acquisition: makeAcquisitionStatus(),
+      progress: undefined,
+    });
+    expect(state).toEqual({ sentence: "Available in WEB-DL 2160p", detail });
+  });
 });
 
 describe("an available movie below its cutoff", () => {

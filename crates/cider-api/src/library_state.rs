@@ -9,10 +9,13 @@ use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, LibraryState};
 use cider_search::QueueStateView;
 use cider_storage::Storage;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::acquisition_routes::{episode, movie};
 use crate::client_queues::ClientQueues;
+use crate::music_routes::view as music_view;
 use crate::ws::EventHub;
 
 /// The unified per-title library state on the wire.
@@ -199,6 +202,106 @@ pub(crate) async fn downloading_episode_ids(
         })
         .map(|row| row.episode_id)
         .collect())
+}
+
+/// Which of `titles` cider still searches for at `now`: a monitored movie with
+/// no file or sought in a better copy, a series missing an aired monitored
+/// episode or seeking a better copy of one, and a monitored album that is not
+/// whole on disk. A title the library no longer holds is not among them.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn still_wanted(
+    storage: &Storage,
+    titles: &[(GrabTargetKind, i64)],
+    now: Timestamp,
+) -> Result<HashSet<(GrabTargetKind, i64)>, CiderError> {
+    let of = |wanted| {
+        titles
+            .iter()
+            .filter(move |(kind, _id)| *kind == wanted)
+            .map(|(_kind, id)| *id)
+            .collect::<Vec<i64>>()
+    };
+    let movies = wanted_movies(storage, &of(GrabTargetKind::Movie), now).await?;
+    let series = wanted_series(storage, &of(GrabTargetKind::Series), now).await?;
+    let albums = wanted_albums(storage, &of(GrabTargetKind::Album), now).await?;
+    Ok(movies
+        .into_iter()
+        .map(|id| (GrabTargetKind::Movie, id))
+        .chain(series.into_iter().map(|id| (GrabTargetKind::Series, id)))
+        .chain(albums.into_iter().map(|id| (GrabTargetKind::Album, id)))
+        .collect())
+}
+
+async fn wanted_movies(
+    storage: &Storage,
+    ids: &[i64],
+    now: Timestamp,
+) -> Result<Vec<i64>, CiderError> {
+    let mut monitored = Vec::new();
+    for id in ids {
+        monitored.extend(
+            storage
+                .movies()
+                .by_id(*id)
+                .await?
+                .filter(|tracked| tracked.movie.monitored),
+        );
+    }
+    let schedules = movie::schedules(storage, &monitored, &HashSet::new(), now).await?;
+    Ok(monitored
+        .iter()
+        .filter(|tracked| {
+            tracked.last_imported_at.is_none()
+                || schedules
+                    .get(&tracked.movie.id)
+                    .is_some_and(|schedule| schedule.seeks_better_copy)
+        })
+        .map(|tracked| tracked.movie.id)
+        .collect())
+}
+
+async fn wanted_series(
+    storage: &Storage,
+    ids: &[i64],
+    now: Timestamp,
+) -> Result<Vec<i64>, CiderError> {
+    let counts = storage
+        .episodes()
+        .monitored_counts_for_series(ids, &HashSet::new(), now.as_second())
+        .await?;
+    let mut wanted = Vec::new();
+    for (id, counts) in counts {
+        let is_wanted = 0 < counts.aired_missing_count || {
+            let episodes = storage.episodes().by_series_with_file_presence(id).await?;
+            episode::wants_better_copy(storage, id, &episodes, now).await?
+        };
+        if is_wanted {
+            wanted.push(id);
+        }
+    }
+    Ok(wanted)
+}
+
+async fn wanted_albums(
+    storage: &Storage,
+    ids: &[i64],
+    now: Timestamp,
+) -> Result<Vec<i64>, CiderError> {
+    let facets = storage.albums().list_track_facets_for_albums(ids).await?;
+    let mut wanted = Vec::new();
+    for id in ids {
+        let Some(album) = storage.albums().by_id(*id).await? else {
+            continue;
+        };
+        let facets = facets.get(id).copied().unwrap_or_default();
+        let state = music_view::album_library_state(&album, facets, false, now);
+        if album.monitored && state != LibraryState::Available {
+            wanted.push(*id);
+        }
+    }
+    Ok(wanted)
 }
 
 #[cfg(test)]

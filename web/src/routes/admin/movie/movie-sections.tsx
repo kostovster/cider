@@ -176,9 +176,15 @@ function BlocklistedRow({
   });
   const why = dotJoin([failureLabel(release.reason), release.indexer]);
   return (
-    <li className={cn("flex items-start gap-3 px-4 py-3", divider && "border-b border-border")}>
+    <li
+      className={cn(
+        "flex flex-wrap items-start gap-3 px-4 py-3",
+        divider && "border-b border-border",
+      )}
+    >
       <Ban className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="min-w-0 flex-1">
+      {/* Enlarged text leaves the name no room beside the button, which then takes a line. */}
+      <div className="min-w-0 flex-1 basis-[min(10rem,60%)]">
         <p className="font-mono text-small wrap-anywhere">
           {release.release_title === null ? title : <ReleaseName name={release.release_title} />}
         </p>
@@ -264,7 +270,7 @@ export function BlockedReleasesRow({ movie, blocked }: { movie: MovieView; block
       to={{ pathname: BLOCKLIST_PATH, search: `?${new URLSearchParams({ q: movie.title })}` }}
       className={cn(
         CARD,
-        "mt-2 flex min-h-11 items-center gap-3 px-4 text-body-m text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-body",
+        "mt-2 flex min-h-11 items-center gap-3 px-4 py-2 text-body-m text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-body",
       )}
     >
       <span className="flex-1">

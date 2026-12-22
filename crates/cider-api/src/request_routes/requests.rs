@@ -273,7 +273,7 @@ pub async fn create_movie_request(
         (status = 401, description = "No active request session"),
         (status = 403, description = "CSRF check failed"),
         (status = 409, description = "The series, or a season asked for, is not open to request (held, downloading or already requested)"),
-        (status = 422, description = "No such series"),
+        (status = 422, description = "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"),
         (status = 502, description = "Metadata provider failure, or a library add failure on auto-approve"),
         (status = 503, description = "TV library disabled, or missing its root folder or quality profile on auto-approve")
     )
@@ -501,6 +501,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         let view = RequestView::new(request, None, None);
         assert_eq!("Breaking Bad", view.title);
@@ -526,6 +527,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         let movie = RequestTarget::Movie {
             tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),

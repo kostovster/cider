@@ -1,6 +1,5 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 
 import type { CalendarItemView } from "@/lib/api";
 import { addDays, dayKey, isSameDay } from "@/lib/calendarDates";
@@ -9,10 +8,10 @@ import { formatCountOf, formatDayHeading } from "@/lib/format";
 import { episodeReleasesSubject, movieReleasesSubject } from "@/lib/releaseHeading";
 import {
   keeps,
-  pastSummary,
   rowKey,
   rowTitle,
   splitAtDay,
+  stillMissing,
   upcomingDays,
   type UpcomingDay,
   type UpcomingLens,
@@ -20,6 +19,7 @@ import {
 } from "@/lib/upcoming";
 import { cn, unreachable } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
+import { useOpenParts } from "@/hooks/useOpenParts";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { UpcomingDesktopRow, UpcomingPhoneRow } from "@/components/blocks/upcoming-row";
@@ -30,6 +30,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Windows } from "@/routes/admin/home/upcoming-reads";
 
 const PHONE_FIRST_DAYS = 7;
+// The list's parts that open on request, as the address names them.
+const PARTS = { rest: "rest", after: "after" } as const;
 
 interface Pick {
   readonly rowTitle: string;
@@ -53,7 +55,7 @@ function pickOf(row: UpcomingRow): Pick | null {
     }
     case "movie": {
       const { movie } = row.item;
-      return movie.state === "missing"
+      return movie.state === "missing" && movie.only_in_cinemas_since === null
         ? {
             rowTitle: rowTitle(row),
             target: { kind: "movie", id: movie.id },
@@ -93,9 +95,9 @@ function PickButton({
       type="button"
       aria-label={`${FIND_RELEASES}: ${pick.rowTitle}`}
       onClick={() => onPick(pick)}
-      className={PHONE_ICON_BUTTON}
+      className={cn(PHONE_ICON_BUTTON, "size-[44px]")}
     >
-      <FindReleasesIcon className="size-5" aria-hidden />
+      <FindReleasesIcon className="size-[20px]" aria-hidden />
     </button>
   );
 }
@@ -120,32 +122,24 @@ function DayHeading({ day, now, layout }: { day: Date; now: Date; layout: Layout
   );
 }
 
-// The phone groups each day's rows in a card of their own, except inside the
-// Last 7 days card, which frames them already.
+// The phone groups each day's rows in a card of their own.
 function Days({
   days,
   now,
   layout,
   onPick,
-  framed = true,
 }: {
   days: readonly UpcomingDay[];
   now: Date;
   layout: Layout;
   onPick: (pick: Pick) => void;
-  framed?: boolean;
 }) {
   return (
     <ol className={cn(layout === "desktop" && "divide-y divide-border")}>
       {days.map(({ day, rows }) => (
         <li key={dayKey(day)}>
           <DayHeading day={day} now={now} layout={layout} />
-          <ul
-            className={cn(
-              layout === "phone" && "divide-y divide-border",
-              layout === "phone" && (framed ? CARD_SURFACE : "-mx-4 border-t border-border"),
-            )}
-          >
+          <ul className={cn(layout === "phone" && [CARD_SURFACE, "divide-y divide-border"])}>
             {rows.map((row) => {
               const pick = pickOf(row);
               const action = pick ? (
@@ -174,84 +168,6 @@ function ListSkeleton() {
   );
 }
 
-function Past({
-  past,
-  lens,
-  windows,
-  layout,
-  onPick,
-}: {
-  past: UseQueryResult<CalendarItemView[]>;
-  lens: UpcomingLens;
-  windows: Windows;
-  layout: Layout;
-  onPick: (pick: Pick) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const listId = useId();
-  const items = past.data?.filter((item) => keeps(lens, item)) ?? [];
-  if (past.error) {
-    return (
-      <QueryBand query={past} fallbackMessage="Could not load the last 7 days.">
-        {() => null}
-      </QueryBand>
-    );
-  }
-  if (past.isPending || items.length === 0) {
-    return null;
-  }
-  const Chevron = layout === "desktop" || open ? ChevronDown : ChevronRight;
-  return (
-    <section aria-labelledby={`${listId}-title`} className={CARD_SURFACE}>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => setOpen((was) => !was)}
-        className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset max-lg:min-h-16 max-lg:py-2.5 max-lg:pr-2"
-      >
-        {layout === "desktop" ? (
-          <Chevron
-            className={cn(
-              "size-5 text-muted-foreground transition-transform",
-              !open && "-rotate-90",
-            )}
-            aria-hidden
-          />
-        ) : (
-          <span className="grid size-8 place-items-center rounded-lg bg-secondary" aria-hidden>
-            <Clock className="size-4.5" />
-          </span>
-        )}
-        <span className="min-w-0 flex-1">
-          <span id={`${listId}-title`} className="block text-body font-semibold max-lg:text-body-m">
-            Last 7 days
-          </span>
-          <span className="block text-small text-muted-foreground">
-            {pastSummary(items, { short: layout === "phone" })}
-          </span>
-        </span>
-        {layout === "phone" ? (
-          <span className="flex w-11 justify-center text-muted-foreground" aria-hidden>
-            <Chevron className="size-5" />
-          </span>
-        ) : null}
-      </button>
-      {open ? (
-        <div id={listId} className="border-t border-border max-lg:px-4">
-          <Days
-            days={upcomingDays(items)}
-            now={windows.now}
-            layout={layout}
-            onPick={onPick}
-            framed={false}
-          />
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
 function ShowMore({
   layout,
   label,
@@ -266,7 +182,7 @@ function ShowMore({
       type="button"
       onClick={onClick}
       className={cn(
-        "flex h-12 w-full items-center font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+        "flex min-h-12 w-full items-center px-4 py-1 font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
         layout === "desktop"
           ? "justify-center border-t border-border text-body"
           : "mt-3 justify-center rounded-lg border border-border bg-card text-body-m shadow-card",
@@ -294,9 +210,9 @@ function LaterWeeks({
   layout: Layout;
   onPick: (pick: Pick) => void;
 }) {
-  const [shown, setShown] = useState(false);
+  const { isOpen, setOpen } = useOpenParts();
   const items = after.data?.filter((item) => keeps(lens, item)) ?? [];
-  if (shown) {
+  if (isOpen(PARTS.after)) {
     return (
       <QueryBand query={after} fallbackMessage="Could not load the 4 weeks after.">
         {() => (
@@ -312,7 +228,7 @@ function LaterWeeks({
     <ShowMore
       layout={layout}
       label={`Show the 4 weeks after · ${releases(items.length)}`}
-      onClick={() => setShown(true)}
+      onClick={() => setOpen(PARTS.after, true)}
     />
   );
 }
@@ -344,9 +260,9 @@ function PhoneWeeks({
   windows: Windows;
   onPick: (pick: Pick) => void;
 }) {
-  const [rest, setRest] = useState(false);
+  const { isOpen, setOpen } = useOpenParts();
   const { before, from } = splitAtDay(visible, addDays(windows.now, PHONE_FIRST_DAYS));
-  const shown = rest || from.length === 0;
+  const shown = isOpen(PARTS.rest) || from.length === 0;
   return (
     <>
       <Days
@@ -361,7 +277,7 @@ function PhoneWeeks({
         <ShowMore
           layout="phone"
           label={`Show the rest of the 4 weeks · ${releases(from.length)}`}
-          onClick={() => setRest(true)}
+          onClick={() => setOpen(PARTS.rest, true)}
         />
       )}
     </>
@@ -369,8 +285,9 @@ function PhoneWeeks({
 }
 
 /**
- * The last 7 days folded, the next 4 weeks by day (the phone's first week until asked),
- * then the 4 weeks after on request; a missing title's action opens the release picker.
+ * What the last 7 days still miss, the next 4 weeks by day (the phone's first week until
+ * asked), then the 4 weeks after on request; a missing title's action opens the release
+ * picker.
  */
 export function UpcomingList({
   next,
@@ -390,6 +307,7 @@ export function UpcomingList({
   layout: Layout;
 }) {
   const [pick, setPick] = useState<Pick | null>(null);
+  const missing = stillMissing(past.data?.filter((item) => keeps(lens, item)) ?? []);
   const weeks = (
     <QueryBand
       query={next}
@@ -429,8 +347,15 @@ export function UpcomingList({
   );
   return (
     <div className={cn("flex flex-col", layout === "desktop" ? "gap-4" : "gap-2")}>
-      <Past past={past} lens={lens} windows={windows} layout={layout} onPick={setPick} />
+      <QueryBand query={past} fallbackMessage="Could not load the last 7 days.">
+        {() => null}
+      </QueryBand>
       <section aria-label="The next 4 weeks" className={cn(layout === "desktop" && CARD_SURFACE)}>
+        {missing.length > 0 ? (
+          <div className={cn(layout === "desktop" && "border-b border-border")}>
+            <Days days={upcomingDays(missing)} now={windows.now} layout={layout} onPick={setPick} />
+          </div>
+        ) : null}
         {weeks}
       </section>
       <ReleasePickerDialog

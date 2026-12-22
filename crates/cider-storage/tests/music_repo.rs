@@ -7,10 +7,11 @@ use cider_core::{
 };
 use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
 use cider_storage::repo::{
-    AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistUpdate, ArtistWrite,
-    EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum, NewArtist,
-    NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack, RecordingFile,
-    ShelfTotals, SourceTrack, StudioMonitoring, TrackUpdate,
+    ActivityFilter, ActivityKind, ActivityKinds, AlbumCounts, AlbumFill, AlbumTrackFacets,
+    AlbumUpdate, ArtistUpdate, ArtistWrite, DayOffset, EditionRewrite, EditionTrack, FileAdoption,
+    FolderOwnFile, KeptTrack, NewAlbum, NewArtist, NewMetadataProfile, NewTrack, NewTrackFile,
+    NewTrackHistory, PlannedTrack, RecordingFile, ShelfTotals, SourceTrack, StudioMonitoring,
+    TrackUpdate,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
 use cider_storage::{
@@ -20,6 +21,7 @@ use cider_storage::{
     Replacement, SettledUnit, Storage, StorageError, TRACK_DELETED_REASON,
 };
 use jiff::Timestamp;
+use jiff::tz::{self, Offset};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 fn mbid(s: &str) -> MbId {
@@ -5399,6 +5401,7 @@ async fn track_history_by_track_orders_newest_first() {
 }
 
 const DAY: i64 = 86_400;
+const UTC_DAYS: DayOffset = DayOffset::of(Offset::UTC);
 
 async fn album_with_tracks(
     storage: &Storage,
@@ -5505,10 +5508,64 @@ async fn an_artists_history_lines_group_one_album_kind_release_and_day() {
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 20)
+            .lines_by_artist(artist, 20, UTC_DAYS)
             .await
             .expect("lines"),
-        "one line per album, kind, release and UTC day, counting each track once, newest first",
+        "one line per album, kind, release and day, counting each track once, newest first",
+    );
+}
+
+#[tokio::test]
+async fn a_history_line_s_day_is_cut_at_the_offset_never_at_utc_midnight() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Late").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    let midnight = 10 * DAY;
+    for (track, secs) in [
+        (tracks[0], midnight - 9_000),
+        (tracks[1], midnight - 5_400),
+        (tracks[2], midnight + 1_800),
+    ] {
+        history_row(
+            &storage,
+            track,
+            TrackHistoryKind::Grabbed,
+            Some("Rel"),
+            secs,
+        )
+        .await;
+    }
+
+    let two_hours_east = DayOffset::of(tz::offset(2));
+    let expected = vec![
+        line(
+            album,
+            TrackHistoryKind::Grabbed,
+            Some("Rel"),
+            2,
+            midnight + 1_800,
+        ),
+        line(
+            album,
+            TrackHistoryKind::Grabbed,
+            Some("Rel"),
+            1,
+            midnight - 9_000,
+        ),
+    ];
+    let history = storage.track_history();
+    assert_eq!(
+        (expected.clone(), expected),
+        (
+            history
+                .lines_by_album(album, 20, two_hours_east)
+                .await
+                .expect("the album's lines"),
+            history
+                .lines_by_artist(artist, 20, two_hours_east)
+                .await
+                .expect("the artist's lines"),
+        ),
     );
 }
 
@@ -5546,7 +5603,7 @@ async fn an_import_line_counts_every_track_imported_that_day_whatever_its_path()
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 20)
+            .lines_by_artist(artist, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "an import line names no release (its rows store file paths) and counts the day's tracks",
@@ -5579,7 +5636,7 @@ async fn an_albums_upgrade_line_counts_every_track_upgraded_that_day_whatever_it
         )],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
     );
@@ -5609,7 +5666,7 @@ async fn history_lines_are_newest_first_and_capped() {
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 3)
+            .lines_by_artist(artist, 3, UTC_DAYS)
             .await
             .expect("lines"),
         "the newest lines, up to the cap",
@@ -5655,8 +5712,14 @@ async fn another_artists_rows_never_reach_the_lines() {
             Vec::new(),
         ),
         (
-            history.lines_by_artist(artists[0], 20).await.expect("mine"),
-            history.lines_by_artist(9_999, 20).await.expect("unknown"),
+            history
+                .lines_by_artist(artists[0], 20, UTC_DAYS)
+                .await
+                .expect("mine"),
+            history
+                .lines_by_artist(9_999, 20, UTC_DAYS)
+                .await
+                .expect("unknown"),
         ),
         "an artist's lines hold only its own albums' rows; an unknown artist has none",
     );
@@ -5702,7 +5765,7 @@ async fn an_albums_import_line_counts_every_track_imported_that_day_whatever_its
         ],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "50 rows read as two lines: the imports name no release and every track counts",
@@ -5744,8 +5807,14 @@ async fn an_albums_lines_leave_out_the_artists_other_albums_and_are_capped() {
             Vec::new(),
         ),
         (
-            history.lines_by_album(album, 2).await.expect("lines"),
-            history.lines_by_album(9_999, 20).await.expect("unknown"),
+            history
+                .lines_by_album(album, 2, UTC_DAYS)
+                .await
+                .expect("lines"),
+            history
+                .lines_by_album(9_999, 20, UTC_DAYS)
+                .await
+                .expect("unknown"),
         ),
         "the album's newest lines up to the cap, none of its artist's other albums",
     );
@@ -5797,7 +5866,7 @@ async fn an_albums_conflict_and_vanished_rows_read_as_one_line_each_per_day() {
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 20)
+            .lines_by_artist(artist, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "a day's import conflicts and vanished files on one album read as one line each, \
@@ -5986,7 +6055,7 @@ async fn an_albums_own_conflict_and_vanished_rows_read_as_one_line_each_per_day(
         ],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "the album's conflicts and vanished files read as one line each that names no release, \
@@ -6032,7 +6101,7 @@ async fn a_grabbed_release_named_like_a_file_note_keeps_its_release() {
         ],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "a note's lead marks a file note only on its own kind of row; a grab keeps its release",
@@ -7068,6 +7137,23 @@ async fn covered(storage: &Storage, grab_id: i64) -> Vec<(Option<i64>, String)> 
         .collect()
 }
 
+// When each failed grab ended, newest first.
+async fn failure_times(storage: &Storage) -> Vec<i64> {
+    let failures = ActivityFilter {
+        kinds: ActivityKinds::new(vec![ActivityKind::Failed]),
+        ..ActivityFilter::default()
+    };
+    storage
+        .activity()
+        .page(failures, None, 50)
+        .await
+        .expect("the failures read")
+        .items
+        .into_iter()
+        .map(|failure| failure.at)
+        .collect()
+}
+
 async fn grab_state(storage: &Storage, grab_id: i64) -> (GrabStatus, Option<String>) {
     storage
         .grab_history()
@@ -7287,18 +7373,12 @@ async fn a_track_delete_retires_the_open_item_grab_it_leaves_covering_no_track()
         (
             (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
             (GrabStatus::Grabbed, None),
-            1,
+            vec![5_000],
         ),
         (
             grab_state(&storage, item.id).await,
             grab_state(&storage, whole.id).await,
-            storage
-                .grab_history()
-                .outcomes_since(5_000)
-                .await
-                .expect("the outcomes read")
-                .album
-                .failed,
+            failure_times(&storage).await,
         ),
         "the item grab ends failed when its track is deleted, and the album grab stays open",
     );
@@ -7341,7 +7421,7 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
             true,
             (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
             (GrabStatus::Grabbed, None),
-            1,
+            vec![5_000],
             Vec::<BlocklistEntry>::new(),
             vec![TrackHistoryKind::Imported],
         ),
@@ -7349,13 +7429,7 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
             rewritten,
             grab_state(&storage, item.id).await,
             grab_state(&storage, whole.id).await,
-            storage
-                .grab_history()
-                .outcomes_since(5_000)
-                .await
-                .expect("the outcomes read")
-                .album
-                .failed,
+            failure_times(&storage).await,
             storage
                 .blocklist()
                 .list()
@@ -7526,7 +7600,7 @@ async fn an_album_merge_retires_the_removed_album_s_item_grab_with_no_blocklist_
 }
 
 #[tokio::test]
-async fn home_counts_an_item_grab_as_an_album_grab() {
+async fn a_failed_item_grab_counts_its_album_among_the_titles_that_got_nothing() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = listed_album(&storage).await;
     let item = grab_covering(
@@ -7537,39 +7611,24 @@ async fn home_counts_an_item_grab_as_an_album_grab() {
         &[album.paranoid],
     )
     .await;
-    let imported = grab_covering(
-        &storage,
-        album.id,
-        "rid-imported",
-        GrabStatus::Grabbed,
-        &[album.bonus],
-    )
-    .await;
     storage
         .grab_history()
         .fail_by_id(
             item.id,
             "the download holds no copy of the wanted track",
-            5_000,
+            // A day after the album's own import.
+            10 * DAY,
         )
         .await
         .expect("the item grab fails");
-    storage
-        .grab_history()
-        .mark_status(imported.id, GrabStatus::Imported, 5_000)
-        .await
-        .expect("the item grab imports");
-
-    let outcomes = storage
-        .grab_history()
-        .outcomes_since(5_000)
-        .await
-        .expect("the outcomes read");
 
     assert_eq!(
-        (1, 1),
-        (outcomes.album.failed, outcomes.album.imported),
-        "an item grab that ended counts among the album grabs Home and Downloads read",
+        1,
+        storage
+            .activity()
+            .titles_without_arrival_since(10 * DAY, UTC_DAYS)
+            .await
+            .expect("the count reads"),
     );
 }
 

@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  announcedWord,
   nextAiringCell,
   nextAiringLine,
   noAiringWord,
@@ -129,6 +130,10 @@ function phoneLead(series: SeriesView, now: Date): LinePart {
   if (series.next_airing) {
     return { cut: nextAiringLine(series.next_airing, now) };
   }
+  const announced = announcedWord(series);
+  if (announced !== null) {
+    return { cut: announced };
+  }
   return series.network ? { cut: series.network } : seasonsLabel(series);
 }
 
@@ -150,7 +155,7 @@ export function SeriesList({
     return <SeriesTable series={series} sort={sort} progress={progress} now={now} />;
   }
   return (
-    <ul aria-label="Series" className="-mx-4 border-t border-border">
+    <ul aria-label="Series" className="-mx-[16px] border-t border-border">
       {series.map((row) => (
         <ListRow
           key={row.id}

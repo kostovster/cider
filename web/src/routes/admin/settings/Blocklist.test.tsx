@@ -100,6 +100,40 @@ describe("Blocklist", () => {
     expect(screen.queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
   });
 
+  it("keeps how many it shows in the URL, so Back opens the list at the same length", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve(makeBlocklistMockup(NOW));
+    const first = renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Show 50 more · 143 left" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("?shown=100 REPLACE");
+    first.unmount();
+
+    renderPage(`${ROUTE}?shown=100`);
+    await screen.findByRole("list", { name: "Blocked releases" });
+    expect(rows()).toHaveLength(100);
+  });
+
+  it.each(["none", "-50", "1.5"])("shows the first 50 when the URL asks for %s", async (asked) => {
+    stubDesktop();
+    serve(makeBlocklistMockup(NOW));
+    renderPage(`${ROUTE}?shown=${asked}`);
+
+    await screen.findByRole("list", { name: "Blocked releases" });
+    expect(rows()).toHaveLength(50);
+  });
+
+  it("starts again at the first 50 for a new search", async () => {
+    stubDesktop();
+    serve(makeBlocklistMockup(NOW));
+    renderPage(`${ROUTE}?shown=100`);
+
+    await userEvent.type(await screen.findByRole("searchbox"), "e");
+
+    expect(screen.getByTestId("where")).toHaveTextContent("?q=e REPLACE");
+  });
+
   it("starts again at the first 50 when the lens changes, keeping it in the URL", async () => {
     stubDesktop();
     const user = userEvent.setup();

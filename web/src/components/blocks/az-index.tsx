@@ -28,7 +28,7 @@ function letterAt(event: PointerEvent<HTMLElement>): IndexLetter {
 }
 
 /**
- * The phone list's A–Z scrub strip, 20×432: clicking a letter, or pressing and dragging
+ * The phone list's A–Z scrub strip, 20×432 at every text size: clicking a letter, or pressing and dragging
  * along the strip, selects the letter under the pointer, or the nearest letter after it
  * that has a section (else before it). It is the one control below 44 px.
  */
@@ -62,7 +62,7 @@ export function AzIndex({
     <nav
       aria-label="Jump to letter"
       data-visual-exempt
-      className="flex w-5 touch-none flex-col items-center select-none"
+      className="flex w-[20px] touch-none flex-col items-center select-none"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
     >
@@ -73,7 +73,7 @@ export function AzIndex({
           tabIndex={-1}
           aria-label={letter === "#" ? "Numbers and symbols" : letter}
           onClick={() => handleLetter(letter)}
-          className="h-4 w-5 text-caption leading-4 font-semibold text-link"
+          className="h-[16px] w-[20px] text-[12px] leading-[16px] font-semibold text-link"
         >
           {letter}
         </button>
@@ -104,7 +104,7 @@ export function LetterSections<T>({
     <div
       aria-label={label}
       role="region"
-      className="relative -mx-4 [&>section:last-child>ul>li:last-child]:border-b-0"
+      className="relative -mx-[16px] [&>section:last-child>ul>li:last-child]:border-b-0"
     >
       <div className="absolute top-8 right-1 bottom-0 z-10">
         <div className="sticky top-2">

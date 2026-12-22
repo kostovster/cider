@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT status = ?2 AS \"ended!: bool\",\n                      monitors_new_seasons AS \"monitors_new_seasons!: bool\"\n               FROM series WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "ended!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "monitors_new_seasons!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "monitors_new_seasons"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1085463f9e3c4985264d0ad74809b9a7e55a18f7434cdfec21ee29339d235857"
+}

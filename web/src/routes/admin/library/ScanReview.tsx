@@ -13,6 +13,7 @@ import {
 
 import { api, ApiError, errorMessage, isNotFound } from "@/lib/api";
 import type { ReviewItemView, ScanStatusView } from "@/lib/api";
+import { useBackTo } from "@/hooks/useBackTo";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useScanStatus } from "@/hooks/useLibraryScan";
 import { formatCount, formatCountOf } from "@/lib/format";
@@ -23,6 +24,7 @@ import { cn, unreachable } from "@/lib/utils";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
 import { PageHeader } from "@/components/primitives/page-header";
+import { PageTitle } from "@/components/primitives/page-title";
 import { TableSkeleton } from "@/components/primitives/skeletons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -319,6 +321,7 @@ function ItemPane({
 
 function PhoneTaskBar({ title, neighbours }: { title: string; neighbours: Neighbours | null }) {
   const step = "grid size-11 place-items-center rounded-full disabled:opacity-40";
+  const goBack = useBackTo(HOME_PATH);
   return (
     <div
       className={cn(
@@ -326,13 +329,18 @@ function PhoneTaskBar({ title, neighbours }: { title: string; neighbours: Neighb
         "sticky top-0 z-10 -mt-2 flex h-14 items-center border-b border-border bg-background px-1",
       )}
     >
-      <Link to={HOME_PATH} aria-label="Close" className="grid size-11 place-items-center">
+      <Link
+        to={HOME_PATH}
+        onClick={goBack}
+        aria-label="Close"
+        className="grid size-11 place-items-center"
+      >
         <X className="size-5.5" aria-hidden />
       </Link>
       {neighbours ? (
         <p className="flex-1 text-center text-body-m font-semibold">{title}</p>
       ) : (
-        <h1 className="flex-1 text-center text-body-m font-semibold">{title}</h1>
+        <PageTitle className="flex-1 text-center text-body-m">{title}</PageTitle>
       )}
       {neighbours ? (
         <>

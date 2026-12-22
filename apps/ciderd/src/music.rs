@@ -25,6 +25,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
+use cider_api::config_routes::time;
 use cider_api::music_routes::port::{
     AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
     ArtistPatch, ManualImportDownload, TrackWantOutcome,
@@ -966,7 +967,7 @@ impl ArtistLibrary for MusicCollaborators {
         let history = self
             .storage
             .track_history()
-            .lines_by_artist(id, HISTORY_LINE_LIMIT)
+            .lines_by_artist(id, HISTORY_LINE_LIMIT, time::day_offset(Timestamp::now()))
             .await?;
         let album_ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
         let album_facets = self
@@ -1016,7 +1017,11 @@ impl ArtistLibrary for MusicCollaborators {
         let history = self
             .storage
             .track_history()
-            .lines_by_album(album_id, HISTORY_LINE_LIMIT)
+            .lines_by_album(
+                album_id,
+                HISTORY_LINE_LIMIT,
+                time::day_offset(Timestamp::now()),
+            )
             .await?;
         Ok(Some(AlbumDetail {
             album,

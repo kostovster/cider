@@ -320,7 +320,7 @@ describe("ArtistDetail releases", () => {
     ]);
 
     await user.click(screen.getByRole("button", { name: "Singles 2" }));
-    expect(address()).toEqual({ open: "Ep,Single", from: "home", how: "REPLACE" });
+    expect(address()).toEqual({ open: "Ep,Mixtape,Single", from: "home", how: "REPLACE" });
     expect(screen.getByRole("link", { name: /^Heart of the Congos/ })).toHaveAttribute(
       "href",
       "/admin/albums/402",
@@ -328,7 +328,7 @@ describe("ArtistDetail releases", () => {
 
     await user.click(screen.getByRole("button", { name: "EPs 1" }));
     await user.click(screen.getByRole("button", { name: "Singles 2" }));
-    expect(address()).toEqual({ open: null, from: "home", how: "REPLACE" });
+    expect(address()).toEqual({ open: "Mixtape", from: "home", how: "REPLACE" });
     expect(screen.queryByText("Heart of the Congos")).not.toBeInTheDocument();
   });
 
@@ -497,7 +497,7 @@ describe("ArtistDetail history", () => {
     await loaded();
     expect(historyLines()).toEqual([
       ["Be Strong · Deleted 3 tracks · disappeared outside cider", formatDayMonth(at)],
-      ["Be Strong · Failed 3 tracks · import conflict", formatDayMonth(at)],
+      ["Be Strong · Failed 3 tracks · another file has its name", formatDayMonth(at)],
     ]);
   });
 

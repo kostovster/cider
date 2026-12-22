@@ -41,7 +41,7 @@ export function LensChips<V extends string>({
       onValueChange={handleValueChange}
       orientation="horizontal"
       className={cn(
-        "-mr-4 flex [scrollbar-width:none] gap-2 overflow-x-auto pr-4 lg:mr-0 lg:overflow-visible lg:pr-0",
+        "-mr-[16px] flex [scrollbar-width:none] gap-2 overflow-x-auto pr-[16px] lg:mr-0 lg:overflow-visible lg:pr-0",
         className,
       )}
     >
