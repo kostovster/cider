@@ -1525,6 +1525,7 @@ mod test {
         // query, so the kind need not carry one).
         let body = r#"{
             "name":"slskd","kind":"soulseek","url":"http://slskd.example:5030",
+            "downloads_dir":"/downloads",
             "auth":{"kind":"api_key","key":"slskd-key"},
             "categories":[],"enabled":true,"priority":1
         }"#;
@@ -1557,6 +1558,7 @@ mod test {
         // rejected up front, not left to fail at /test.
         let body = r#"{
             "name":"slskd","kind":"soulseek","url":"http://slskd.example:5030",
+            "downloads_dir":"/downloads",
             "auth":{"kind":"none"},
             "categories":[],"enabled":true,"priority":1
         }"#;
@@ -1570,6 +1572,7 @@ mod test {
         let (app, key, storage, _dir) = authed_router().await;
         let create_body = r#"{
             "name":"slskd","kind":"soulseek","url":"http://slskd.example:5030",
+            "downloads_dir":"/downloads",
             "auth":{"kind":"api_key","key":"slskd-key"},
             "categories":[],"enabled":true,"priority":1
         }"#;
