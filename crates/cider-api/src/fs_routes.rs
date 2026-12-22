@@ -2,7 +2,7 @@
 //!
 //! A read-only listing of immediate sub-directories, confined to the browse
 //! roots saved in Settings, or with none saved to the top folders cider can see
-//! but the system's and its own data folder.
+//! but the system's. cider's own data folder is never part of it.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -52,7 +52,7 @@ pub struct BrowseParams {
     /// Absolute directory to list. Absent, empty, or exactly `/` returns the
     /// folders the picker is confined to as the top-level entries: the saved
     /// browse roots, or with none saved the top folders cider can see but the
-    /// system's and its own data folder.
+    /// system's. cider's own data folder, and all below it, is never listed.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -96,7 +96,7 @@ impl From<BrowseReject> for CiderError {
     responses(
         (status = 200, description = "Immediate sub-directory entries", body = [DirEntryView]),
         (status = 400, description = "Path is a file, not a directory"),
-        (status = 403, description = "Path is outside every configured browse root"),
+        (status = 403, description = "Path is outside every folder the picker lists, or in cider's own data folder"),
         (status = 404, description = "Path inside a root does not exist")
     ),
     security(("api_key" = []))
@@ -116,34 +116,57 @@ pub async fn browse(
     // pool in one hop.
     let listing = browse_blocking(context, move || {
         let top = Path::new(TOP_FOLDER);
-        let roots = picker_roots(saved, top, &data_dir)?;
+        let own = OwnFolder::at(&data_dir)?;
+        let roots = picker_roots(saved, top, &own)?;
         if requested.as_os_str().is_empty() || requested == top {
             return Ok(roots_listing(&roots));
         }
-        let dir = resolve_within_roots(&requested, &roots)?;
-        list_subdirectories(&dir)
+        let dir = resolve_within_roots(&requested, &roots, &own)?;
+        list_subdirectories(&dir, &own)
     })
     .await?;
     Ok(Json(listing))
 }
 
+// cider's data folder by its canonical path; the picker neither lists nor opens it or anything below it.
+struct OwnFolder(PathBuf);
+
+impl OwnFolder {
+    fn at(data_dir: &Path) -> Result<Self, CiderError> {
+        std::fs::canonicalize(data_dir)
+            .map(Self)
+            .map_err(|err| CiderError::Internal(err.to_string()))
+    }
+
+    fn holds(&self, canonical: &Path) -> bool {
+        canonical.starts_with(&self.0)
+    }
+
+    // A path that is not there is judged by the nearest folder above it that is.
+    fn holds_named(&self, path: &Path) -> bool {
+        path.ancestors()
+            .find_map(|above| std::fs::canonicalize(above).ok())
+            .is_some_and(|canonical| self.holds(&canonical))
+    }
+}
+
 // The folders the picker is confined to: the saved ones, else each folder of
-// `top` but the system's and `data_dir`, cider's own.
+// `top` but the system's.
 fn picker_roots(
     saved: Vec<PathBuf>,
     top: &Path,
-    data_dir: &Path,
+    own: &OwnFolder,
 ) -> Result<Vec<PathBuf>, CiderError> {
-    if !saved.is_empty() {
-        return Ok(saved);
+    if saved.is_empty() {
+        return Ok(list_subdirectories(top, own)?
+            .into_iter()
+            .filter(|entry| !SYSTEM_FOLDERS.contains(&entry.name.as_str()))
+            .map(|entry| PathBuf::from(entry.path))
+            .collect());
     }
-    let own =
-        std::fs::canonicalize(data_dir).map_err(|err| CiderError::Internal(err.to_string()))?;
-    Ok(list_subdirectories(top)?
+    Ok(saved
         .into_iter()
-        .filter(|entry| !SYSTEM_FOLDERS.contains(&entry.name.as_str()))
-        .map(|entry| PathBuf::from(entry.path))
-        .filter(|path| *path != own)
+        .filter(|root| !own.holds_named(root))
         .collect())
 }
 
@@ -188,9 +211,14 @@ fn entry_view(path: &Path) -> DirEntryView {
 
 // Stage 1 (lexical): the lexically-normalised path must be under a root, else [`BrowseReject::Forbidden`] — no filesystem access happens first.
 // Stage 2 (canonical): the path is canonicalised and its real form must `starts_with` a canonicalised root, else `Forbidden`: a symlink inside a root that points outside every root is caught here, after the lexical precheck has already passed.
-fn resolve_within_roots(requested: &Path, roots: &[PathBuf]) -> Result<PathBuf, BrowseReject> {
+// A path in cider's own folder is `Forbidden` before anything is told of it, whether it exists included.
+fn resolve_within_roots(
+    requested: &Path,
+    roots: &[PathBuf],
+    own: &OwnFolder,
+) -> Result<PathBuf, BrowseReject> {
     let lexical = lexically_normalise(requested);
-    if !roots.iter().any(|root| lexical.starts_with(root)) {
+    if !roots.iter().any(|root| lexical.starts_with(root)) || own.holds_named(&lexical) {
         return Err(BrowseReject::Forbidden);
     }
     let canonical = match std::fs::canonicalize(&lexical) {
@@ -245,14 +273,16 @@ fn lexically_normalise(path: &Path) -> PathBuf {
     normalised
 }
 
-// `dir` is already confirmed to be a directory inside a root.
-fn list_subdirectories(dir: &Path) -> Result<Vec<DirEntryView>, CiderError> {
+// `dir` is canonical and already confirmed to be a directory inside a root, so an entry that is no symlink is canonical too.
+fn list_subdirectories(dir: &Path, own: &OwnFolder) -> Result<Vec<DirEntryView>, CiderError> {
     let entries = std::fs::read_dir(dir).map_err(|err| CiderError::Internal(err.to_string()))?;
     let mut listing: Vec<DirEntryView> = entries
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|file_type| file_type.is_dir()))
         .filter(|entry| !is_dotfile(&entry.file_name()))
-        .map(|entry| entry_view(&entry.path()))
+        .map(|entry| entry.path())
+        .filter(|path| !own.holds(path))
+        .map(|path| entry_view(&path))
         .collect();
     listing.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(listing)
@@ -273,13 +303,13 @@ mod test {
 
     use cider_common::api::AppQuery;
     use cider_common::error::CiderError;
-    use cider_storage::test_util::{TestStorage, storage};
+    use cider_storage::test_util::{TestStorage, seed_at, storage};
 
     use cider_storage::{BrowseSettingsUpdate, Storage};
 
     use super::{
-        BrowseParams, BrowseReject, browse, browse_blocking, lexically_normalise, picker_roots,
-        resolve_within_roots, roots_listing,
+        BrowseParams, BrowseReject, OwnFolder, browse, browse_blocking, lexically_normalise,
+        picker_roots, resolve_within_roots, roots_listing,
     };
 
     async fn save_roots(storage: &Storage, roots: &[PathBuf]) {
@@ -300,6 +330,11 @@ mod test {
 
     fn roots(paths: &[&Path]) -> Vec<PathBuf> {
         paths.iter().map(|p| p.to_path_buf()).collect()
+    }
+
+    // With cider's data folder outside every root.
+    fn resolve(requested: &Path, roots: &[PathBuf]) -> Result<PathBuf, BrowseReject> {
+        resolve_within_roots(requested, roots, &OwnFolder(PathBuf::from("/cider-data")))
     }
 
     #[test]
@@ -329,8 +364,8 @@ mod test {
         let dir = TempDir::new().expect("tempdir");
         let root = dir.path().join("root");
         std::fs::create_dir_all(&root).expect("mkdir");
-        let err = resolve_within_roots(Path::new("/etc"), &roots(&[&root]))
-            .expect_err("/etc is outside the root");
+        let err =
+            resolve(Path::new("/etc"), &roots(&[&root])).expect_err("/etc is outside the root");
         assert_eq!(BrowseReject::Forbidden, err);
     }
 
@@ -342,8 +377,8 @@ mod test {
         // `<root>/../` lexically normalises to the temp dir, which is not under
         // the root — rejected at the lexical stage, before any fs access.
         let escape = root.join("..");
-        let err = resolve_within_roots(&escape, &roots(&[&root]))
-            .expect_err("parent traversal escapes the root");
+        let err =
+            resolve(&escape, &roots(&[&root])).expect_err("parent traversal escapes the root");
         assert_eq!(BrowseReject::Forbidden, err);
     }
 
@@ -359,8 +394,8 @@ mod test {
         std::os::unix::fs::symlink(&outside, &link).expect("symlink");
         // Lexically `<root>/escape` is inside the root (stage 1 passes), but its
         // canonical target is `outside`, outside every root — stage 2 rejects.
-        let err = resolve_within_roots(&link, &roots(&[&root]))
-            .expect_err("symlink out of root must be forbidden");
+        let err =
+            resolve(&link, &roots(&[&root])).expect_err("symlink out of root must be forbidden");
         assert_eq!(BrowseReject::Forbidden, err);
     }
 
@@ -370,8 +405,8 @@ mod test {
         let root = dir.path().join("root");
         std::fs::create_dir_all(&root).expect("mkdir");
         let missing = root.join("does-not-exist");
-        let err = resolve_within_roots(&missing, &roots(&[&root]))
-            .expect_err("missing path inside a root is 404");
+        let err =
+            resolve(&missing, &roots(&[&root])).expect_err("missing path inside a root is 404");
         assert_eq!(BrowseReject::NotFound, err);
     }
 
@@ -382,8 +417,7 @@ mod test {
         std::fs::create_dir_all(&root).expect("mkdir");
         let file = root.join("movie.mkv");
         std::fs::write(&file, b"bytes").expect("write");
-        let err =
-            resolve_within_roots(&file, &roots(&[&root])).expect_err("a file is not browsable");
+        let err = resolve(&file, &roots(&[&root])).expect_err("a file is not browsable");
         assert_eq!(BrowseReject::NotADirectory, err);
     }
 
@@ -393,8 +427,7 @@ mod test {
         let root = dir.path().join("root");
         let child = root.join("Movies");
         std::fs::create_dir_all(&child).expect("mkdir child");
-        let resolved =
-            resolve_within_roots(&child, &roots(&[&root])).expect("a real child dir resolves");
+        let resolved = resolve(&child, &roots(&[&root])).expect("a real child dir resolves");
         assert_eq!(
             std::fs::canonicalize(&child).expect("canon"),
             resolved,
@@ -404,8 +437,9 @@ mod test {
 
     #[tokio::test]
     async fn browse_treats_root_slash_as_the_roots_listing() {
-        let TestStorage { storage, dir } = storage().await;
-        let root = dir.path().join("root");
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let media = TempDir::new().expect("tempdir");
+        let root = media.path().join("root");
         std::fs::create_dir_all(&root).expect("mkdir");
         save_roots(&storage, std::slice::from_ref(&root)).await;
         let params = BrowseParams {
@@ -419,8 +453,9 @@ mod test {
 
     #[tokio::test]
     async fn browse_still_forbids_a_path_outside_every_root() {
-        let TestStorage { storage, dir } = storage().await;
-        let root = dir.path().join("root");
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let media = TempDir::new().expect("tempdir");
+        let root = media.path().join("root");
         std::fs::create_dir_all(&root).expect("mkdir");
         save_roots(&storage, &[root]).await;
         let params = BrowseParams {
@@ -453,14 +488,18 @@ mod test {
         fn folder(&self, name: &str) -> PathBuf {
             self.top.path().join(name)
         }
+
+        fn picker(&self, saved: Vec<PathBuf>, data_dir: &Path) -> Vec<PathBuf> {
+            let own = OwnFolder::at(data_dir).expect("the data folder is there");
+            picker_roots(saved, self.top.path(), &own).expect("the top folder lists")
+        }
     }
 
     #[test]
     fn with_no_saved_roots_the_picker_lists_the_top_folders_but_the_systems_and_ciders_own() {
         let machine = Machine::new();
 
-        let listed = picker_roots(Vec::new(), machine.top.path(), &machine.data)
-            .expect("the top folder lists");
+        let listed = machine.picker(Vec::new(), &machine.data);
 
         assert_eq!(
             vec![machine.folder("downloads"), machine.folder("media")],
@@ -474,8 +513,7 @@ mod test {
         let machine = Machine::new();
         let written = machine.folder("media").join("..").join("data");
 
-        let listed =
-            picker_roots(Vec::new(), machine.top.path(), &written).expect("the top folder lists");
+        let listed = machine.picker(Vec::new(), &written);
 
         assert!(
             !listed.contains(&machine.data),
@@ -488,8 +526,7 @@ mod test {
         let machine = Machine::new();
         let saved = vec![machine.folder("media").join("movies")];
 
-        let listed = picker_roots(saved.clone(), machine.top.path(), &machine.data)
-            .expect("saved roots need no reading");
+        let listed = machine.picker(saved.clone(), &machine.data);
 
         assert_eq!(saved, listed);
     }
@@ -508,12 +545,91 @@ mod test {
         }
     }
 
+    // cider's data folder two levels below a folder of the picker.
+    async fn data_below(top: &Path) -> (Storage, PathBuf) {
+        let data = top.join("srv").join("cider");
+        std::fs::create_dir_all(data.join("backups")).expect("mkdir");
+        std::fs::create_dir(top.join("srv").join("media")).expect("mkdir");
+        let database = data.join("cider.db");
+        seed_at(&database);
+        let storage = Storage::open(&database).await.expect("the database opens");
+        (storage, data)
+    }
+
+    async fn ask(storage: &Storage, path: &Path) -> Result<Vec<PathBuf>, CiderError> {
+        let params = BrowseParams {
+            path: Some(path.to_string_lossy().into_owned()),
+        };
+        let Json(listing) = browse(State(storage.clone()), AppQuery::new(params)).await?;
+        Ok(listing
+            .into_iter()
+            .map(|entry| PathBuf::from(entry.path))
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn below_a_saved_root_ciders_data_folder_is_neither_listed_nor_opened() {
+        let top = TempDir::new().expect("tempdir");
+        let (storage, data) = data_below(top.path()).await;
+        save_roots(&storage, &[top.path().to_path_buf()]).await;
+        let link = top.path().join("link");
+        std::os::unix::fs::symlink(&data, &link).expect("symlink");
+
+        assert_eq!(
+            vec![top.path().join("srv").join("media")],
+            ask(&storage, &top.path().join("srv"))
+                .await
+                .expect("the folder around it lists"),
+        );
+        for path in [
+            data.clone(),
+            data.join("backups"),
+            data.join("cider.db"),
+            data.join("nothing-here"),
+            link.clone(),
+            link.join("backups"),
+        ] {
+            let answer = ask(&storage, &path).await;
+            assert!(
+                matches!(answer, Err(CiderError::Forbidden)),
+                "{} answers like a path outside the roots, got {answer:?}",
+                path.display(),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_root_in_ciders_data_folder_is_not_listed() {
+        let top = TempDir::new().expect("tempdir");
+        let (storage, data) = data_below(top.path()).await;
+        let link = top.path().join("link");
+        std::os::unix::fs::symlink(&data, &link).expect("symlink");
+        let media = top.path().join("srv").join("media");
+        let unmounted = top.path().join("nas");
+        save_roots(
+            &storage,
+            &[
+                data.clone(),
+                data.join("backups"),
+                link,
+                media.clone(),
+                unmounted.clone(),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            vec![media, unmounted],
+            ask(&storage, Path::new("/")).await.expect("the roots list"),
+        );
+    }
+
     #[test]
     fn resolve_with_no_roots_forbids_everything() {
         let dir = TempDir::new().expect("tempdir");
         let path = dir.path().join("anything");
         std::fs::create_dir_all(&path).expect("mkdir");
-        let err = resolve_within_roots(&path, &[]).expect_err("no roots forbids all");
+        let err = resolve(&path, &[]).expect_err("no roots forbids all");
         assert_eq!(BrowseReject::Forbidden, err);
     }
 

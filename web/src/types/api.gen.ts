@@ -10451,7 +10451,7 @@ export interface operations {
                  * @description Absolute directory to list. Absent, empty, or exactly `/` returns the
                  *     folders the picker is confined to as the top-level entries: the saved
                  *     browse roots, or with none saved the top folders cider can see but the
-                 *     system's and its own data folder.
+                 *     system's. cider's own data folder, and all below it, is never listed.
                  */
                 path?: string;
             };
@@ -10477,7 +10477,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Path is outside every configured browse root */
+            /** @description Path is outside every folder the picker lists, or in cider's own data folder */
             403: {
                 headers: {
                     [name: string]: unknown;

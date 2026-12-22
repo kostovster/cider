@@ -13260,7 +13260,7 @@
         "operationId": "browse",
         "parameters": [
           {
-            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nfolders the picker is confined to as the top-level entries: the saved\nbrowse roots, or with none saved the top folders cider can see but the\nsystem's and its own data folder.",
+            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nfolders the picker is confined to as the top-level entries: the saved\nbrowse roots, or with none saved the top folders cider can see but the\nsystem's. cider's own data folder, and all below it, is never listed.",
             "in": "query",
             "name": "path",
             "required": false,
@@ -13287,7 +13287,7 @@
             "description": "Path is a file, not a directory"
           },
           "403": {
-            "description": "Path is outside every configured browse root"
+            "description": "Path is outside every folder the picker lists, or in cider's own data folder"
           },
           "404": {
             "description": "Path inside a root does not exist"
