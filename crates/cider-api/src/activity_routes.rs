@@ -1,13 +1,8 @@
 //! `GET /api/activity` — the activity timeline, one newest-first page at a time
 //! — and `GET /api/activity/days`, its arrivals and failures by title and day.
 //!
-//! What cider grabbed, imported, upgraded, failed to download, deleted, and
-//! stopped watching once the best quality was reached. Each page carries the
-//! `nextCursor` that reads the page after it.
-//!
-//! Mounted inside the `require_admin_either` data surface. The cursor and the
-//! filters are validated here and a value outside the served set is a `400`;
-//! every value reaches SQL as a bound parameter. No field carries secret
+//! Each page carries the `nextCursor` that reads the page after it; a cursor or
+//! a filter value outside the served set is a `400`. No field carries secret
 //! material: titles, release names, failure reasons and ids only.
 
 use axum::Json;
