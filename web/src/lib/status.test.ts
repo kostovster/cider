@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   AdminRequestView,
+  AlbumView,
   HardlinkStateView,
   LibraryState,
   RootFolderView,
@@ -10,9 +11,10 @@ import type {
   TrackView,
 } from "@/lib/api";
 import type { MovieCardView } from "@/lib/requestApi";
-import { EMPTY_ROOT_FOLDER, makeSeriesView } from "@/test/fixtures";
+import { EMPTY_ROOT_FOLDER, makeAlbum, makeSeriesView } from "@/test/fixtures";
 import {
   albumChip,
+  albumStateChip,
   artistChip,
   BLOCKLISTED,
   CANT_EDIT,
@@ -126,26 +128,101 @@ describe("artistChip", () => {
   });
 });
 
-describe("albumChip", () => {
-  const counts = { have_track_count: 1234, track_count: 2000 };
-  const SERVED = {
-    available: { tone: "available", word: "Complete" },
-    missing: { tone: "missing", word: "1,234 of 2,000 tracks" },
-    downloading: { tone: "downloading", word: "Downloading" },
-    upcoming: { tone: "upcoming", word: "Upcoming" },
-  } as const satisfies Record<LibraryState, unknown>;
+const NOW_MS = Date.parse("2026-12-22T12:00:00Z");
+const PAST = "2026-01-01T00:00:00Z";
+const AHEAD = "2027-02-01T00:00:00Z";
 
-  it.each(Object.entries(SERVED))("words a monitored %s album", (state, expected) => {
-    expect(word(albumChip({ state: state as LibraryState, monitored: true, ...counts }))).toEqual(
-      expected,
-    );
+function album(overrides: Partial<AlbumView>): AlbumView {
+  return makeAlbum({ track_count: 13, have_track_count: 0, released_at: PAST, ...overrides });
+}
+
+const ALBUM_ROWS = [
+  [
+    "downloading",
+    album({ state: "downloading", have_track_count: 12 }),
+    { tone: "downloading", word: "Downloading 45%" },
+  ],
+  [
+    "held whole, not monitored",
+    album({ state: "available", have_track_count: 13, monitored: false }),
+    { tone: "available", word: "Complete" },
+  ],
+  [
+    "with nothing on disk, not monitored",
+    album({ state: "upcoming", track_count: 0, monitored: false }),
+    { tone: "off", word: "Not in library" },
+  ],
+  [
+    "with a release date ahead",
+    album({ state: "upcoming", released_at: AHEAD, track_count: 0 }),
+    { tone: "upcoming", word: "Upcoming" },
+  ],
+  [
+    "whose tracks are not listed yet",
+    album({ state: "upcoming", track_count: 0 }),
+    { tone: "upcoming", word: "No track list yet" },
+  ],
+  [
+    "with nothing on disk, monitored",
+    album({ state: "missing" }),
+    { tone: "missing", word: "Missing" },
+  ],
+] as const;
+
+describe("albumChip", () => {
+  it.each([
+    ...ALBUM_ROWS,
+    [
+      "missing a track",
+      album({ state: "missing", have_track_count: 12 }),
+      { tone: "missing", word: "12 of 13 tracks" },
+    ],
+    [
+      "held in part, not monitored",
+      album({ state: "missing", have_track_count: 12, monitored: false }),
+      { tone: "available", word: "12 of 13 tracks" },
+    ],
+    [
+      "holding some of its tracks, all optional",
+      album({ state: "available", have_track_count: 2, track_count: 6 }),
+      { tone: "available", word: "2 of 6 tracks" },
+    ],
+  ] as const)("words an album %s", (_, view, expected) => {
+    expect(word(albumChip(view, { progress: 0.45, nowMs: NOW_MS }))).toEqual(expected);
   });
 
-  it("reads Unmonitored for an unmonitored album, even one without files", () => {
-    expect(word(albumChip({ state: "missing", monitored: false, ...counts }))).toEqual({
-      tone: "off",
-      word: "Unmonitored",
-    });
+  it("says Upcoming only of an album with a release date ahead", () => {
+    const undated = album({ state: "upcoming", released_at: null, track_count: 0 });
+
+    expect(
+      [PAST, null, AHEAD].map(
+        (released_at) =>
+          albumChip({ ...undated, released_at }, { progress: null, nowMs: NOW_MS }).word,
+      ),
+    ).toEqual(["No track list yet", "No track list yet", "Upcoming"]);
+  });
+});
+
+describe("albumStateChip", () => {
+  it.each([
+    ...ALBUM_ROWS,
+    [
+      "missing a track",
+      album({ state: "missing", have_track_count: 12 }),
+      { tone: "missing", word: "Missing" },
+    ],
+    [
+      "held in part, not monitored",
+      album({ state: "missing", have_track_count: 12, monitored: false }),
+      { tone: "missing", word: "Missing" },
+    ],
+    [
+      "holding some of its tracks, all optional",
+      album({ state: "available", have_track_count: 2, track_count: 6 }),
+      { tone: "available", word: "Complete" },
+    ],
+  ] as const)("words the page of an album %s", (_, view, expected) => {
+    expect(word(albumStateChip(view, { progress: 0.45, nowMs: NOW_MS }))).toEqual(expected);
   });
 });
 

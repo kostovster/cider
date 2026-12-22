@@ -8,7 +8,7 @@ import { api, type AlbumDetailView, type AlbumRescanView } from "@/lib/api";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { stoppedWatchingText } from "@/lib/status";
+import { albumStateChip, stoppedWatchingText } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
@@ -43,7 +43,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { AlbumHistory } from "@/routes/admin/album/album-history";
-import { albumStateChip } from "@/routes/admin/album/album-state";
 import { Tracks } from "@/routes/admin/album/tracks";
 
 /** The album page (`/admin/albums/:id`): its header, tracklist with files, folder and history. */
@@ -84,7 +83,12 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
         title={album.title}
         meta={<AlbumMeta detail={detail} />}
         state={{
-          sentence: <StatusChip status={albumStateChip(album, progress)} variant="line" />,
+          sentence: (
+            <StatusChip
+              status={albumStateChip(album, { progress: progress ?? null })}
+              variant="line"
+            />
+          ),
           detail: <AcquisitionLine detail={detail} error={acquisition.error} />,
         }}
         actions={<AlbumActionRow {...row} phone={false} />}
@@ -147,7 +151,7 @@ function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
       >
         {detail.artist_name}
       </Link>
-      {phone ? null : ` · ${album.monitored ? "Monitored" : "Unmonitored"}`}
+      {phone ? null : ` · ${album.monitored ? "Monitored" : "Not monitored"}`}
     </>
   );
 }

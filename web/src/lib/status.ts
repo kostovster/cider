@@ -27,7 +27,7 @@ import {
   upperFirst,
   wholePercent,
 } from "@/lib/format";
-import { searchResultWord } from "@/lib/musicMeta";
+import { searchResultWord, trackCountLabel } from "@/lib/musicMeta";
 import type { ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
 import type { MovieCardView, RequestView, SeriesBrowseDetailView } from "@/lib/requestApi";
 import { unreachable } from "@/lib/utils";
@@ -143,18 +143,61 @@ export function artistChip(
   });
 }
 
+type AlbumStatus = Pick<
+  AlbumListItemView,
+  "state" | "monitored" | "have_track_count" | "track_count" | "released_at"
+>;
+
+function isHeldInPart(album: AlbumStatus): boolean {
+  return 0 < album.have_track_count && album.have_track_count < album.track_count;
+}
+
+// Of an album held whole, not at all, or downloading.
+function albumEntry(
+  album: AlbumStatus,
+  { progress, nowMs }: { progress: number | null; nowMs: number },
+): ChipStatus {
+  if (album.state === "downloading") {
+    return libraryChip("downloading", { progress });
+  }
+  if (album.have_track_count > 0) {
+    return libraryChip("available", COMPLETE);
+  }
+  if (!album.monitored) {
+    return chip("off", "Not in library");
+  }
+  if (album.released_at && Date.parse(album.released_at) > nowMs) {
+    return libraryChip("upcoming");
+  }
+  return album.track_count === 0
+    ? libraryChip("upcoming", { word: "No track list yet" })
+    : libraryChip("missing");
+}
+
 /**
- * The chip of an album in the music list: Unmonitored for an unmonitored album, else
- * its served state, Complete for available and "N of M tracks" for missing.
+ * The chip of an album: its download, what it holds ("Complete", "12 of 13 tracks", amber
+ * while a track is missing), or with nothing on disk Not in library, Upcoming, No track
+ * list yet or Missing.
  */
 export function albumChip(
-  album: Pick<AlbumListItemView, "state" | "monitored" | "have_track_count" | "track_count">,
+  album: AlbumStatus,
+  { progress, nowMs = Date.now() }: { progress: number | null; nowMs?: number },
 ): ChipStatus {
-  return listChip(album, {
-    available: "Complete",
-    missing: `${formatCount(album.have_track_count)} of ${formatCount(album.track_count)} tracks`,
-    progress: null,
-  });
+  return album.state !== "downloading" && isHeldInPart(album)
+    ? libraryChip(isMissing(album) ? "missing" : "available", {
+        word: `${formatCount(album.have_track_count)} of ${trackCountLabel(album.track_count)}`,
+      })
+    : albumEntry(album, { progress, nowMs });
+}
+
+/** The one state word of an album's own page: its chip's, but its served state's while it is held in part. */
+export function albumStateChip(
+  album: AlbumStatus,
+  { progress, nowMs = Date.now() }: { progress: number | null; nowMs?: number },
+): ChipStatus {
+  return album.state !== "downloading" && isHeldInPart(album)
+    ? libraryChip(album.state, album.state === "available" ? COMPLETE : {})
+    : albumEntry(album, { progress, nowMs });
 }
 
 const EPISODES = { one: "episode", many: "episodes" } as const;

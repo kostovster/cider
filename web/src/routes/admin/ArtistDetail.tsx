@@ -14,7 +14,7 @@ import {
 } from "@/lib/musicMeta";
 import { downloadProgressByArtist } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumChip, libraryChip } from "@/lib/status";
+import { albumChip, isMissing, libraryChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
@@ -44,7 +44,6 @@ import {
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { lineEntry } from "@/routes/admin/music/history";
 import { HistoryLines } from "@/routes/admin/music/history-lines";
-import { isMissing } from "@/routes/admin/music/music-list";
 
 /**
  * The artist page: its header, the discography grouped by release type, the biography and its
@@ -87,7 +86,7 @@ function ArtistPage({ detail }: { detail: ArtistDetailView }) {
           fallback: { initials: artistInitial(artist.name) },
         }}
         title={artist.name}
-        meta={`${releasesLabel(artist.album_count)} · ${artist.monitored ? "Monitored" : "Unmonitored"}`}
+        meta={`${releasesLabel(artist.album_count)} · ${artist.monitored ? "Monitored" : "Not monitored"}`}
         state={{
           sentence: <ArtistSentence detail={detail} complete={complete} progress={progress} />,
           phone: (
@@ -223,7 +222,7 @@ function ReleaseCard({ album }: { album: AlbumView }) {
         <span className="block text-small text-muted-foreground">
           {year === null ? meta : `${year} · ${meta}`}
         </span>
-        <StatusChip status={albumChip(album)} className="mt-2" />
+        <StatusChip status={albumChip(album, { progress: null })} className="mt-2" />
       </Link>
     </li>
   );

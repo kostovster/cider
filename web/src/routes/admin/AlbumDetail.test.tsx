@@ -108,9 +108,18 @@ describe("AlbumDetail header", () => {
   it.each([
     [{ state: "available" as const, have_track_count: 5 }, "Complete"],
     [{ state: "missing" as const }, "Missing"],
-    [{ state: "upcoming" as const, released_at: "2099-11-27T12:00:00Z" }, "Upcoming"],
-    [{ state: "upcoming" as const, track_count: 0, have_track_count: 0 }, "Upcoming"],
-  ])("reads the served state %o as %s", async (album, word) => {
+    [
+      {
+        state: "upcoming" as const,
+        released_at: "2099-11-27T12:00:00Z",
+        track_count: 0,
+        have_track_count: 0,
+      },
+      "Upcoming",
+    ],
+    [{ state: "upcoming" as const, track_count: 0, have_track_count: 0 }, "No track list yet"],
+    [{ state: "missing" as const, have_track_count: 0, monitored: false }, "Not in library"],
+  ])("reads an album served %o as %s", async (album, word) => {
     stubDesktop();
     serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, ...album } } });
     renderAlbum();
@@ -194,7 +203,7 @@ describe("AlbumDetail header", () => {
     await loaded();
     await screen.findByText(/^Searched · /);
     const banner = screen.getByRole("banner");
-    expect(banner).toHaveTextContent("Unmonitored");
+    expect(banner).toHaveTextContent("Not monitored");
     expect(within(banner).getByText("Missing")).toBeInTheDocument();
     expect(within(banner).queryByText(/Next search/)).not.toBeInTheDocument();
   });
