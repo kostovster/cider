@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
 const ICON_TARGET =
-  "grid size-11 shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "grid size-[44px] shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 const EPISODE_GRID =
   "grid grid-cols-[28px_1fr_44px_44px] items-center gap-x-3 lg:grid-cols-[40px_1fr_112px_152px_80px_44px_44px]";
 
@@ -427,7 +427,7 @@ export function SeasonSection({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="overflow-hidden border-y border-border bg-card max-lg:-mx-4 lg:rounded-lg lg:border-x lg:shadow-card"
+      className="overflow-hidden border-y border-border bg-card max-lg:-mx-[16px] lg:rounded-lg lg:border-x lg:shadow-card"
     >
       <SeasonHeader
         seriesId={seriesId}

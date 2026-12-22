@@ -75,9 +75,9 @@ describe("Switch DS form-controls fidelity", () => {
     const root = screen.getByRole("switch");
     expect(root).toHaveAttribute("data-size", "target");
     expect(root).toHaveClass(
-      "data-[size=target]:size-11",
-      "data-[size=target]:before:inset-x-1",
-      "data-[size=target]:before:inset-y-3",
+      "data-[size=target]:size-[44px]",
+      "data-[size=target]:before:inset-x-[4px]",
+      "data-[size=target]:before:inset-y-[12px]",
       "data-[size=target]:data-[state=checked]:before:bg-primary",
     );
   });

@@ -175,9 +175,15 @@ function BlocklistedRow({
   });
   const why = [upperFirst(release.reason), release.indexer].filter(Boolean).join(" · ");
   return (
-    <li className={cn("flex items-start gap-3 px-4 py-3", divider && "border-b border-border")}>
+    <li
+      className={cn(
+        "flex flex-wrap items-start gap-3 px-4 py-3",
+        divider && "border-b border-border",
+      )}
+    >
       <Ban className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="min-w-0 flex-1">
+      {/* Enlarged text leaves the name no room beside the button, which then takes a line. */}
+      <div className="min-w-0 flex-1 basis-[min(10rem,60%)]">
         <p className="font-mono text-small wrap-anywhere">
           {release.release_title === null ? title : <ReleaseName name={release.release_title} />}
         </p>
