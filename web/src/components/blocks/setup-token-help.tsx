@@ -16,8 +16,8 @@ export function SetupTokenHelp() {
       <FormDescription className="text-small">
         It is in cider&apos;s log. With Docker:
       </FormDescription>
-      <div className="flex items-center gap-2 rounded-md border border-border bg-background py-1.5 pr-1.5 pl-3">
-        <code className="min-w-0 flex-1 font-mono text-small wrap-anywhere select-all">
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-background py-1.5 pr-1.5 pl-3">
+        <code className="min-w-0 flex-1 basis-48 font-mono text-small wrap-anywhere select-all">
           {TOKEN_COMMAND}
         </code>
         {canCopy() ? (

@@ -178,6 +178,7 @@ function SetupWizard({
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
       <PageHeader
         title="Welcome to cider"
+        tab="Setup"
         description="Five steps to a working library."
         phoneActions={phoneActions}
       />
@@ -239,6 +240,9 @@ function StepButton({
   );
 }
 
+// Where a row wraps, its end stands under its words.
+const UNDER_TILE = "@max-[16rem]:ml-[calc(32px+0.75rem)]";
+
 function FolderRows({
   primary,
   onAdd,
@@ -248,15 +252,18 @@ function FolderRows({
 }) {
   const folders = useQuery(queries.rootFolders()).data ?? [];
   return (
-    <div className={SETTINGS_CARD}>
+    <div className={cn("@container", SETTINGS_CARD)}>
       {LIBRARY_MEDIA.map((media, index) => {
         const { label, icon } = MEDIA[media];
         const added = folders.filter((folder) => folder.media_type === media);
         const broken = added.map((folder) => rootStateChip(folder.state)).find((chip) => chip);
         return (
-          <div key={media} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+          <div
+            key={media}
+            className="flex min-h-14 items-center gap-3 px-4 py-2.5 @max-[16rem]:flex-wrap"
+          >
             <RowTile icon={icon} />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 @max-[16rem]:basis-[calc(100%-32px-0.75rem)]">
               <h3 className="text-body font-medium">{label}</h3>
               {added.map((folder) => (
                 <p
@@ -268,11 +275,11 @@ function FolderRows({
               ))}
             </div>
             {added.length > 0 ? (
-              <StatusChip status={broken ?? ADDED} className="shrink-0" />
+              <StatusChip status={broken ?? ADDED} className={cn("shrink-0", UNDER_TILE)} />
             ) : (
               <Button
                 variant={primary && index === 0 ? "default" : "outline"}
-                className="shrink-0 max-lg:h-11"
+                className={cn("shrink-0 max-lg:h-11", UNDER_TILE)}
                 aria-label={`Add ${label} folder`}
                 onClick={() => onAdd(media)}
               >
@@ -322,8 +329,8 @@ function SilentClients() {
   return clients
     .filter((client) => client.enabled)
     .map((client) => (
-      <p key={client.id} className="flex items-center gap-2 text-body">
-        <span className="min-w-0 truncate font-medium">{client.name}</span>
+      <p key={client.id} className="flex flex-wrap items-center gap-x-2 text-body">
+        <span className="min-w-0 font-medium wrap-anywhere">{client.name}</span>
         <StatusChip status={clientChip(client)} variant="line" className="shrink-0 text-small" />
       </p>
     ));
@@ -424,15 +431,17 @@ function ServersDialog({ open, onOpenChange }: WizardDialogProps) {
 
 function StepCard({ number, step, isNext }: { number: number; step: WizardStep; isNext: boolean }) {
   return (
-    <li>
+    <li className="@container">
       <Card
         className="gap-2 px-4 py-5 lg:gap-1 lg:px-6"
         {...(isNext ? { "aria-current": "step" } : {})}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-x-3 gap-y-1 @max-[16rem]:flex-wrap">
           <StepBadge number={number} done={step.done} />
-          <h2 className="min-w-0 flex-1 text-body-m font-semibold lg:text-body">{step.title}</h2>
-          {step.done ? <StatusChip status={DONE} className="shrink-0" /> : null}
+          <h2 className="min-w-0 flex-1 text-body-m font-semibold lg:text-body @max-[16rem]:basis-[calc(100%-2.5rem)]">
+            {step.title}
+          </h2>
+          {step.done ? <StatusChip status={DONE} className="shrink-0 @max-[16rem]:ml-10" /> : null}
         </div>
         <div className="flex flex-col gap-3 lg:pl-10">
           <p className="text-body text-muted-foreground">{step.text}</p>

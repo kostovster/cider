@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 
 export interface PageHeaderProps {
   title: string;
+  /** The page's name in the browser tab, where that is not the title. */
+  tab?: string;
   /** Sets the title in the mono face, for a path. */
   mono?: boolean;
   /** The page this one was pushed from: a crumb from `lg`, a back link above the title below it. */
@@ -24,6 +26,7 @@ export interface PageHeaderProps {
  */
 export function PageHeader({
   title,
+  tab = title,
   mono = false,
   back,
   description,
@@ -40,6 +43,7 @@ export function PageHeader({
       <div data-visual-part="shell" className="min-w-0 flex-1 basis-full lg:basis-0">
         <div className="mt-1 flex min-h-13 items-center gap-1 lg:mt-0 lg:min-h-0">
           <PageTitle
+            tab={tab}
             className={cn("min-w-0 flex-1", mono && "font-mono font-medium tracking-normal")}
           >
             {title}

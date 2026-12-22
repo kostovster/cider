@@ -7,7 +7,7 @@ import { hasRun, scanCounts, useScanStatus, useStartScan } from "@/hooks/useLibr
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { PageHeader } from "@/components/primitives/page-header";
-import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
+import { DESKTOP_ROW_ACTION, PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
@@ -110,7 +110,7 @@ function ReviewRow({ pending, variant = "default" }: ReviewProps) {
 function ReviewButton({ pending, variant = "default" }: ReviewProps) {
   return (
     <div className="px-4 py-3">
-      <Button asChild variant={variant} className="h-11 w-full text-body-m font-medium">
+      <Button asChild variant={variant} className={PHONE_WIDE_ACTION}>
         <Link to={SCAN_REVIEW_PATH}>
           {`Review ${formatCountOf(pending.count, { one: "folder", many: "folders" })}`}
         </Link>
@@ -279,7 +279,7 @@ export function LibraryScanPage() {
           <StartScanButton
             view={status.data}
             variant="outline"
-            className="h-11 w-full text-body-m font-medium"
+            className={PHONE_WIDE_ACTION}
             onStart={() => scan.start.mutate()}
             pending={scan.start.isPending}
           />

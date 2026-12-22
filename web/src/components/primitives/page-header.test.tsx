@@ -13,6 +13,13 @@ describe("PageHeader", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Movies");
   });
 
+  it("names the browser tab after the title, or after its own name for it", () => {
+    const { rerender } = render(<PageHeader title="Movies" />);
+    expect(document.title).toBe("Movies · cider");
+    rerender(<PageHeader title="Welcome to cider" tab="Setup" />);
+    expect(document.title).toBe("Setup · cider");
+  });
+
   it("renders the description muted at the 16/24 body size", () => {
     render(<PageHeader title="Movies" description="12 monitored movies have no file" />);
     const desc = screen.getByText("12 monitored movies have no file");

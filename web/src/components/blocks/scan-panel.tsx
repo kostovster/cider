@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 
 import { ScanBar } from "@/components/blocks/attention-list";
 import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
+import { PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import { hasRun, scanCounts } from "@/hooks/useLibraryScan";
@@ -45,6 +46,8 @@ function Cell({
         index % 2 === 1 && "max-lg:border-l max-lg:border-border",
         index >= 2 && "max-lg:border-t max-lg:border-border",
         index === count - 1 && count % 2 === 1 && "max-lg:col-span-2 max-lg:border-l-0",
+        "max-lg:@max-[12rem]:col-span-1 max-lg:@max-[12rem]:border-l-0",
+        index > 0 && "max-lg:@max-[12rem]:border-t",
       )}
     >
       <p className="text-section tracking-normal">{value}</p>
@@ -58,16 +61,18 @@ function Cell({
 function ScanOutcome({ view }: { view: ScanStatusView }) {
   const counts = scanCounts(view);
   return counts.length === 0 ? null : (
-    <div className="grid grid-cols-2 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
-      {counts.map(({ label, count }, index) => (
-        <Cell
-          key={label}
-          value={formatCount(count)}
-          label={label}
-          index={index}
-          count={counts.length}
-        />
-      ))}
+    <div className="@container">
+      <div className="grid grid-cols-2 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none max-lg:@max-[12rem]:grid-cols-1">
+        {counts.map(({ label, count }, index) => (
+          <Cell
+            key={label}
+            value={formatCount(count)}
+            label={label}
+            index={index}
+            count={counts.length}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -105,9 +110,11 @@ function RootProgress({ root }: { root: ScanRootView }) {
   return (
     <div className="flex min-h-16 items-center gap-3 py-3 pr-7 pl-4">
       <RowTile icon={MEDIA[root.media_type].icon} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="truncate font-mono text-body font-medium">{root.path}</span>
+      <div className="@container min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3 @max-[14rem]:flex-wrap">
+          <span className="truncate font-mono text-body font-medium @max-[14rem]:wrap-anywhere @max-[14rem]:whitespace-normal">
+            {root.path}
+          </span>
           {unseen ? null : (
             <span className="shrink-0 text-small text-muted-foreground">{figure}</span>
           )}
@@ -148,8 +155,7 @@ function missingSettings(view: ScanStatusView): MissingSetting[] {
   return [...new Set(settings)];
 }
 
-const MISSING_SETTING =
-  "h-11 w-full text-body-m font-medium lg:h-8 lg:w-auto lg:text-small" as const;
+const MISSING_SETTING = cn(PHONE_WIDE_ACTION, "lg:h-8 lg:min-h-0 lg:w-auto lg:text-small");
 
 function MissingSettings({
   view,
