@@ -453,12 +453,18 @@ async fn a_test_of_a_new_slskd_tries_both_halves_and_says_which_failed() {
     let folder = tempfile::tempdir().expect("a downloads folder");
     let readable = folder.path().display().to_string();
     let gone = folder.path().join("gone").display().to_string();
+    let not_found = format!("cider can't find the folder {gone}.");
     let up = slskd(true).await;
     let off = slskd(false).await;
 
     for (url, downloads, starts, holds) in [
         (up.uri(), &readable, "", ""),
-        (up.uri(), &gone, "As a download client: ", gone.as_str()),
+        (
+            up.uri(),
+            &gone,
+            "As a download client: ",
+            not_found.as_str(),
+        ),
         (off.uri(), &readable, "", "slskd is not logged in"),
         (
             "http://127.0.0.1:1".to_owned(),

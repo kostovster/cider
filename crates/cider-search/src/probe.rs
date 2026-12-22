@@ -428,8 +428,8 @@ async fn probe_built_client(
                 "a download client failed its probe"
             );
             let reason = client.endpoint().failure(&err);
-            // No error says whether the queue reads: an unreadable folder and a
-            // refused login are both a refusal. So it is read.
+            // No error says whether the queue reads: an unreadable folder is found
+            // before the client is asked anything. So it is read.
             let left = deadline.saturating_duration_since(Instant::now());
             if matches!(within_budget(left, client.queue()).await, Ok(Ok(_items))) {
                 ClientProbe::Faulty { reason }

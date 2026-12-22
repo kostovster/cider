@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -588,6 +589,16 @@ pub enum DownloadError {
         /// Human-readable cause.
         reason: String,
     },
+    /// cider cannot list the folder the client's finished downloads land in.
+    /// Its text is the operator's sentence.
+    #[error("{}", unread_folder(.path, .source))]
+    FolderUnread {
+        /// The folder, as cider sees it.
+        path: PathBuf,
+        /// Why it cannot be listed.
+        #[source]
+        source: io::Error,
+    },
     /// cider refused or failed to delete a finished download's files and kept
     /// them; the client still holds the download.
     #[error("the finished download's files were kept: {source}")]
@@ -613,6 +624,16 @@ pub enum DownloadError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+}
+
+fn unread_folder(path: &Path, source: &io::Error) -> String {
+    let path = path.display();
+    match source.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            format!("cider can't find the folder {path}.")
+        }
+        _ => format!("cider can't read {path}. Run cider as the user who owns that folder."),
+    }
 }
 
 /// Another program answers at the client's address: it does not know a page
@@ -659,6 +680,7 @@ impl DownloadError {
             | Self::Unreachable { .. }
             | Self::NoAnswer { .. }
             | Self::Offline { .. }
+            | Self::FolderUnread { .. }
             | Self::Other { .. } => None,
         }
     }
@@ -867,6 +889,8 @@ fn selection_digest(release: &Url, wanted: &WantedFiles) -> String {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::io;
+
     use cider_core::ReleaseUrlKind;
     use proptest::prelude::*;
     use url::Url;
@@ -903,6 +927,31 @@ mod test {
                 .iter()
                 .map(ReleaseUrlKind::from)
                 .collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_told_in_a_sentence() {
+        let told = [
+            io::ErrorKind::NotFound,
+            io::ErrorKind::NotADirectory,
+            io::ErrorKind::PermissionDenied,
+        ]
+        .map(|kind| {
+            DownloadError::FolderUnread {
+                path: "/downloads".into(),
+                source: kind.into(),
+            }
+            .to_string()
+        });
+
+        assert_eq!(
+            [
+                "cider can't find the folder /downloads.",
+                "cider can't find the folder /downloads.",
+                "cider can't read /downloads. Run cider as the user who owns that folder.",
+            ],
+            told.each_ref().map(String::as_str),
         );
     }
 

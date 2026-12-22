@@ -310,11 +310,13 @@ impl SoulseekClient {
         .map_err(|err| DownloadError::Other {
             source: Box::new(err),
         })?
-        .map_err(|(dir, err)| DownloadError::Rejected {
-            reason: format!(
-                "downloads directory `{}` is not readable: {err}",
-                dir.display()
-            ),
+        .map_err(|(path, source)| {
+            tracing::debug!(
+                folder = %path.display(),
+                error = %source,
+                "cider cannot list slskd's downloads folder"
+            );
+            DownloadError::FolderUnread { path, source }
         })
     }
 
@@ -3949,7 +3951,10 @@ mod test {
         let client = client_with_dir(&server, Some(dir.path().join("does-not-exist")));
 
         assert!(
-            matches!(client.health().await, Err(DownloadError::Rejected { .. })),
+            matches!(
+                client.health().await,
+                Err(DownloadError::FolderUnread { .. })
+            ),
             "the probe fails on the missing downloads directory"
         );
         assert_eq!(
@@ -4243,7 +4248,7 @@ mod test {
         let server = MockServer::start().await;
         assert!(matches!(
             client_with_dir(&server, Some(missing)).health().await,
-            Err(DownloadError::Rejected { .. })
+            Err(DownloadError::FolderUnread { .. })
         ));
     }
 
