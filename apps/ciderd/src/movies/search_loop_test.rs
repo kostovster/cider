@@ -1,20 +1,5 @@
-use std::os::unix::fs::MetadataExt as _;
-
-use jiff::SignedDuration;
-use jiff::Timestamp;
-use jiff::fmt::rfc2822;
-use jiff::tz::TimeZone;
-
-// The import pipeline gates a candidate on whether it could hold the movie's known runtime at a plausible bitrate.
-const FIXTURE_MEDIA_BYTES: u64 = 700 * 1024 * 1024;
-
-fn stage_feature_sized_media(path: &std::path::Path) {
-    let file = std::fs::File::create(path).expect("create media fixture");
-    file.set_len(FIXTURE_MEDIA_BYTES)
-        .expect("size media fixture");
-}
-
 use std::fs::OpenOptions;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +10,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::EgressPolicy;
 use cider_core::{
     GrabStatus, GrabTargetKind, ImdbId, Language, LanguageCode, LeafWant, MediaType,
-    MovieHistoryKind, ProfileLanguage, QualityProfile, QualityTier, TmdbId, TrackerKind,
+    MovieHistoryKind, ProfileLanguage, QualityTier, TmdbId, TrackerKind,
 };
 use cider_download::{
     CIDER_CATEGORY, DownloadClientAuthKind, DownloadClientKind, DownloadHandle, ReleaseUrl,
@@ -33,8 +18,7 @@ use cider_download::{
 use cider_events::{BusConfig, EventBus};
 use cider_import::{AddMovie, ImportError, SearchResult};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
-use cider_search::AdapterCache;
-use cider_search::ReleaseSearchView;
+use cider_search::{AdapterCache, ReleaseSearchView};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
     BlocklistKind, ConsecutiveFailures, GrabTarget, GrabbedBy, MovieFilter, NewDownloadClient,
@@ -49,12 +33,14 @@ use cider_test_support::mocks::{
     plex_mock, plex_refreshed_section_paths, sabnzbd_capture, sabnzbd_client_row, sabnzbd_deletes,
     sabnzbd_mock_serving, torznab_item, tv_newznab_mock,
 };
+use jiff::fmt::rfc2822;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 use url::Url;
 use wiremock::matchers;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{MovieCollaborators, movie_search_once, movie_want};
 use crate::acquire::engine::due_for_recheck;
 use crate::acquire::shared::test::{
     ALWAYS_BLOCKED_CLIENT_URL, Held, SOULSEEK_URL, held_response, qbit_adds, recorded_clients,
@@ -64,6 +50,23 @@ use crate::acquire::strategy::TickMetrics;
 use crate::acquire::test_support::{dialling_cache, no_throttle};
 use crate::acquire::{ClientList, ClientRouter as _, StoredClients};
 use crate::reconcile::dead_post::{self, DeadPosts};
+
+use super::test_support::{
+    FOUR_K_ORDER, ROUTED_MAGNET, ROUTED_RELEASE_TITLE, UHD_COPY, hold_file, hold_file_as,
+    movie_target, quiet_collaborators, seed_four_k_movie, seed_indexer, seed_movie, seed_movie_in,
+    seed_movie_wanting, seed_movie_with_imdb, seed_named_indexer, seed_usenet_indexer,
+    unfetched_nzb_host,
+};
+use super::{MovieCollaborators, movie_search_once, movie_want};
+
+// The import pipeline gates a candidate on whether it could hold the movie's known runtime at a plausible bitrate.
+const FIXTURE_MEDIA_BYTES: u64 = 700 * 1024 * 1024;
+
+fn stage_feature_sized_media(path: &std::path::Path) {
+    let file = std::fs::File::create(path).expect("create media fixture");
+    file.set_len(FIXTURE_MEDIA_BYTES)
+        .expect("size media fixture");
+}
 
 // A feature-sized Matroska file whose header states a 100-minute length, so
 // two of them are the same content to an upgrade.
@@ -99,62 +102,6 @@ impl StoredMovieImport {
     fn landed_as_a_hard_link(&self) -> bool {
         std::fs::metadata(&self.landed).is_ok_and(|landed| landed.ino() == self.downloaded_inode)
     }
-}
-
-async fn seed_movie(storage: &Storage) -> i64 {
-    seed_movie_with_imdb(storage, None).await
-}
-
-async fn seed_movie_with_imdb(storage: &Storage, imdb_id: Option<ImdbId>) -> i64 {
-    seed_movie_in(storage, imdb_id, ProfileLanguage::Any, None).await
-}
-
-async fn seed_movie_in(
-    storage: &Storage,
-    imdb_id: Option<ImdbId>,
-    language: ProfileLanguage,
-    original_language: Option<LanguageCode>,
-) -> i64 {
-    let placement = Placement::seed(
-        storage,
-        "/data/movies",
-        QualityProfile {
-            language,
-            ..test_util::quality_profile(
-                "Test",
-                MediaType::Movies,
-                &[QualityTier::WebDl1080p],
-                QualityTier::WebDl1080p,
-            )
-        },
-    )
-    .await;
-    let movie = storage
-        .movies()
-        .create(&NewMovie {
-            imdb_id,
-            original_language,
-            year: Some(2024),
-            runtime_minutes: Some(128),
-            digital_release_at: Some(at(1_000)),
-            added_at: at(2_000),
-            ..test_util::new_movie(533_535, "Deadpool & Wolverine", placement)
-        })
-        .await
-        .expect("create movie");
-    movie.id
-}
-
-fn quiet_collaborators(storage: &Storage) -> Arc<MovieCollaborators> {
-    let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-    let metadata = TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
-        .expect("provider");
-    Arc::new(MovieCollaborators::from_parts(
-        storage.clone(),
-        metadata,
-        Arc::new(bus),
-        dialling_cache(),
-    ))
 }
 
 #[tokio::test]
@@ -204,23 +151,6 @@ async fn a_movie_search_outcome_is_recorded_on_the_movie() {
     storage.close().await;
 }
 
-async fn seed_indexer(storage: &Storage, server: &MockServer) {
-    seed_named_indexer(storage, "primary", server).await;
-}
-
-async fn seed_named_indexer(storage: &Storage, name: &str, server: &MockServer) {
-    storage
-        .indexers()
-        .create(&test_util::new_indexer(
-            name,
-            TrackerKind::Torznab,
-            &format!("{}/api", server.uri()),
-            &[2040],
-        ))
-        .await
-        .expect("indexer");
-}
-
 // A movie wanted for over 30 days is searched daily: five hours after a
 // search that found nothing it is not due, while the 4 h re-search interval
 // has passed.
@@ -251,7 +181,6 @@ async fn a_movie_missing_for_over_thirty_days_is_not_searched_again_within_a_day
 
 const HD_COPY: &str = "Test.Movie.2024.1080p.WEB-DL.x264-GRP";
 const HD_720_COPY: &str = "Test.Movie.2024.720p.WEB-DL.x264-GRP";
-const UHD_COPY: &str = "Test.Movie.2024.2160p.WEB-DL.x265-GRP";
 const UHD_OTHER_COPY: &str = "Test.Movie.2024.2160p.WEB-DL.DDP5.1.x265-OTHER";
 
 // A torrent indexer offering each `(title, seeders)`, a 4K-sized copy on a
@@ -882,13 +811,6 @@ async fn the_eighth_dead_post_of_a_movie_in_a_day_backs_it_off() {
     storage.close().await;
 }
 
-const fn movie_target(id: i64) -> GrabTarget {
-    GrabTarget {
-        kind: GrabTargetKind::Movie,
-        id,
-    }
-}
-
 // Acceptance: a release seen on the indexer that parses to no quality
 // tier never becomes a grab candidate, but is reported as `unmatched` so a
 // parser gap is diagnosable.
@@ -1473,32 +1395,6 @@ async fn failed_grab_with_no_file_is_wanted_again() {
 // The temp root lets the import pipeline hardlink the fixture file.
 async fn seed_movie_rooted(storage: &Storage, root_path: &str) -> i64 {
     seed_movie_wanting(storage, root_path, &[QualityTier::WebDl1080p], Some(120)).await
-}
-
-async fn seed_movie_wanting(
-    storage: &Storage,
-    root_path: &str,
-    tiers: &[QualityTier],
-    runtime_minutes: Option<u16>,
-) -> i64 {
-    let placement = Placement::seed(
-        storage,
-        root_path,
-        test_util::quality_profile("Test", MediaType::Movies, tiers, QualityTier::WebDl1080p),
-    )
-    .await;
-    storage
-        .movies()
-        .create(&NewMovie {
-            year: Some(2024),
-            runtime_minutes,
-            digital_release_at: Some(at(1_000)),
-            added_at: at(2_000),
-            ..test_util::new_movie(603, "Test Movie", placement)
-        })
-        .await
-        .expect("create movie")
-        .id
 }
 
 fn removal_collaborators(storage: &Storage) -> Arc<MovieCollaborators> {
@@ -2550,70 +2446,6 @@ async fn a_hand_picked_better_copy_replaces_the_held_file_whatever_its_content()
     storage.close().await;
 }
 
-const FOUR_K_ORDER: [QualityTier; 4] = [
-    QualityTier::WebDl2160p,
-    QualityTier::BluRay1080p,
-    QualityTier::WebDl1080p,
-    QualityTier::WebDl720p,
-];
-
-// Production's movie profile: upgrades on, up to its 4K cutoff.
-async fn seed_four_k_movie(storage: &Storage, root_path: &str) -> i64 {
-    let placement = Placement::seed(
-        storage,
-        root_path,
-        test_util::quality_profile(
-            "4K",
-            MediaType::Movies,
-            &FOUR_K_ORDER,
-            QualityTier::WebDl2160p,
-        ),
-    )
-    .await;
-    storage
-        .movies()
-        .create(&NewMovie {
-            year: Some(2024),
-            digital_release_at: Some(at(1_000)),
-            added_at: at(2_000),
-            ..test_util::new_movie(603, "Test Movie", placement)
-        })
-        .await
-        .expect("create movie")
-        .id
-}
-
-// A file of `tier` the movie holds on disk, named as the import names it.
-async fn hold_file(storage: &Storage, lib: &Path, movie_id: i64, tier: QualityTier) -> PathBuf {
-    hold_file_as(storage, lib, movie_id, tier, "mkv").await
-}
-
-async fn hold_file_as(
-    storage: &Storage,
-    lib: &Path,
-    movie_id: i64,
-    tier: QualityTier,
-    extension: &str,
-) -> PathBuf {
-    let name = format!("Test Movie (2024)/Test Movie (2024) {tier:?}.{extension}");
-    let held = lib.join(name);
-    std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
-    std::fs::write(&held, b"the held copy").expect("write the held file");
-    storage
-        .movie_files()
-        .insert(&NewMovieFile {
-            movie_id,
-            path: held.display().to_string(),
-            size_bytes: 13,
-            quality: tier,
-            added_at: at(3_000),
-            grab_id: None,
-        })
-        .await
-        .expect("the held row");
-    held
-}
-
 async fn held_tiers(storage: &Storage, movie_id: i64) -> Vec<QualityTier> {
     storage
         .movie_files()
@@ -3287,10 +3119,6 @@ async fn untargeted_download_matching_no_movie_logs_a_debug_skip_not_a_warn() {
 
     storage.close().await;
 }
-
-const ROUTED_RELEASE_TITLE: &str = "Deadpool.Wolverine.2024.1080p.WEB-DL.x264-GROUP";
-// Its `btih` is no info-hash, so the grab adds it without asking qBittorrent for it first.
-const ROUTED_MAGNET: &str = "magnet:?xt=urn:btih:fightclubdeadbeef";
 
 fn routed_release(download_url: &str) -> SearchResult {
     SearchResult {
@@ -4563,34 +4391,6 @@ async fn a_broken_nzb_refused_twice_is_blocklisted_and_the_next_copy_is_grabbed(
 const NEEDS_A_USENET_CLIENT: &str = "no enabled download client can service this release: \
                                          an .nzb release needs an enabled SABnzbd or NZBGet \
                                          download client";
-
-async fn seed_usenet_indexer(storage: &Storage, server: &MockServer) {
-    storage
-        .indexers()
-        .create(&test_util::new_indexer(
-            "primary",
-            TrackerKind::Newznab,
-            &format!("{}/api", server.uri()),
-            &[2040],
-        ))
-        .await
-        .expect("indexer");
-}
-
-async fn unfetched_nzb_host() -> MockServer {
-    use wiremock::{Mock, ResponseTemplate};
-
-    let server = MockServer::start().await;
-    Mock::given(wiremock::matchers::any())
-        .respond_with(ResponseTemplate::new(200).set_body_raw(
-            b"<?xml version=\"1.0\"?><nzb></nzb>".as_slice(),
-            "application/x-nzb",
-        ))
-        .expect(0)
-        .mount(&server)
-        .await;
-    server
-}
 
 // The loop's release names its indexer, so a Usenet release whose link sits
 // on another host than the indexer is still told from a torrent: without the
