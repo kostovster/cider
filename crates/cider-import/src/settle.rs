@@ -15,6 +15,7 @@ use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
 use crate::fs::{self, FileOpError};
 use crate::{landing, naming};
 
+mod child;
 // Public as a namespace: its items read by their path, `fingerprint::of`,
 // `fingerprint::Program`, `fingerprint::answer`.
 pub mod fingerprint;

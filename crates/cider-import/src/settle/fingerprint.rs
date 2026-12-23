@@ -41,7 +41,6 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -58,11 +57,12 @@ use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptio
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::Timestamp;
-use tokio::io::AsyncReadExt as _;
-use tokio::process::{Child, Command};
 
+use super::child::Failure as ChildFailure;
 use super::{AUDIO_LENGTH_BAR, Heard, SlotCopy};
 use crate::fs::{self, FileOpError};
+
+pub use super::child::Program;
 
 /// The `ciderd` subcommand a fingerprint's child process runs, as
 /// `fingerprint --span-ms <milliseconds> -- <file>`.
@@ -71,7 +71,6 @@ pub const SUBCOMMAND: &str = "fingerprint";
 /// The long flag, without its dashes, naming [`SUBCOMMAND`]'s span.
 pub const SPAN_FLAG: &str = "span-ms";
 
-const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
 // A file longer than this is never printed, so its whole audio is never
 // compared.
 const LONGEST: Duration = Duration::from_mins(15);
@@ -219,34 +218,6 @@ impl Fingerprint {
     }
 }
 
-/// The `ciderd` binary whose [`SUBCOMMAND`] fingerprints a file in a child
-/// process.
-#[derive(Debug)]
-pub struct Program {
-    binary: PathBuf,
-}
-
-impl Program {
-    pub const fn new(binary: PathBuf) -> Self {
-        Self { binary }
-    }
-
-    fn command(&self, path: &Path, span: Duration) -> Command {
-        let mut command = Command::new(&self.binary);
-        command
-            .arg(SUBCOMMAND)
-            .arg(format!("--{SPAN_FLAG}"))
-            .arg(span.as_millis().to_string())
-            .arg("--")
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        command
-    }
-}
-
 /// Why a file's fingerprint was not answered.
 #[derive(Debug, thiserror::Error)]
 pub enum AnswerError {
@@ -349,24 +320,6 @@ impl Stated<'_> {
     fn is_covered(self) -> bool {
         self.print.covers().abs_diff(self.length) <= AUDIO_LENGTH_BAR
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum ChildFailure {
-    #[error("the child process did not start")]
-    Spawn(#[source] io::Error),
-    #[error("the child process's output did not read")]
-    Read(#[source] io::Error),
-    #[error("the child process's end did not read")]
-    Wait(#[source] io::Error),
-    #[error("the child process ran past {CHILD_TIMEOUT:?} and was stopped")]
-    TimedOut,
-    #[error("the child process wrote more than a fingerprint of the span")]
-    Oversize,
-    #[error("the child process ended with {0}")]
-    Exited(ExitStatus),
-    #[error("the child process wrote no fingerprint form")]
-    Malformed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -876,7 +829,9 @@ impl Classifier {
 /// or its decode stops or skips before the file's end, and when the child
 /// fails, runs past 30 s or writes more or other than a fingerprint.
 pub async fn of(program: &Program, path: &Path, span: Duration) -> Option<Fingerprint> {
-    ask(program.command(path, span), wire_limit(span))
+    let options = [format!("--{SPAN_FLAG}"), span.as_millis().to_string()];
+    program
+        .ask(SUBCOMMAND, &options, path, widen(wire_limit(span)))
         .await
         .and_then(|output| Fingerprint::from_wire(&output))
         .inspect_err(|failure| {
@@ -905,39 +860,6 @@ where
     out.write_all(&printed.map(|print| print.to_wire()).unwrap_or_default())
         .and_then(|()| out.flush())
         .map_err(AnswerError::Write)
-}
-
-async fn ask(mut command: Command, limit: usize) -> Result<Vec<u8>, ChildFailure> {
-    let mut child = command.spawn().map_err(ChildFailure::Spawn)?;
-    let answered = tokio::time::timeout(CHILD_TIMEOUT, output_of(&mut child, limit))
-        .await
-        .unwrap_or(Err(ChildFailure::TimedOut));
-    if answered.is_err() {
-        child.kill().await.unwrap_or_else(
-            |err| tracing::debug!(error = %err, "the fingerprint child was already gone"),
-        );
-    }
-    answered
-}
-
-async fn output_of(child: &mut Child, limit: usize) -> Result<Vec<u8>, ChildFailure> {
-    let mut output = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        stdout
-            .take(widen(limit) + 1)
-            .read_to_end(&mut output)
-            .await
-            .map_err(ChildFailure::Read)?;
-    }
-    if output.len() <= limit {
-        let status = child.wait().await.map_err(ChildFailure::Wait)?;
-        status
-            .success()
-            .then_some(output)
-            .ok_or(ChildFailure::Exited(status))
-    } else {
-        Err(ChildFailure::Oversize)
-    }
 }
 
 async fn decoded(path: &Path, span: Duration) -> Result<Option<Fingerprint>, AnswerError> {
