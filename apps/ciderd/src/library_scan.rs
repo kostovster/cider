@@ -168,10 +168,8 @@ impl Unanswered {
 /// providers and the adoption entry points lives behind this seam.
 #[async_trait]
 pub trait ScanPipeline: Send + Sync {
-    /// `true` when the unit's entity
-    /// already resolves by provider id AND its leaf files are present by
-    /// `*_files.by_path` — an already-adopted unit the tick skips without a
-    /// provider search.
+    /// `true` when the unit holds a file and the library records every file of
+    /// it by path.
     ///
     /// # Errors
     /// [`ScanError::Storage`] on a persistence failure.
@@ -193,9 +191,8 @@ pub trait ScanPipeline: Send + Sync {
     /// [`ScanError`] on a persistence or blocking-pool failure.
     async fn settle_review(&self, id: i64) -> Result<bool, ScanError>;
 
-    /// Scan-grain side effects, run ONCE when the
-    /// walk completes: one Plex refresh per media type and the post-loop music
-    /// album events — never per file.
+    /// Refresh every media server once per wired media type, best-effort.
+    /// Called once per run, when its walk completes.
     async fn finalize(&self);
 }
 
