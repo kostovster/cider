@@ -264,16 +264,15 @@ impl LibraryScanEngine {
     ///
     /// # Errors
     /// [`ScanError::Storage`] on a persistence failure.
-    // allow-reason: scan_tick is the cohesive per-tick orchestration (resume-cursor resolution, the bounded walk -> resume-guard -> process loop, and the counter/cursor/completion commit) whose phases share the same accumulators; extracting a phase threads more state across the boundary than it removes.
+    // allow-reason: scan_tick is the cohesive per-tick orchestration (resume-cursor resolution, the bounded walk, and the counter/cursor/completion commit) whose phases share the same accumulators; extracting a phase threads more state across the boundary than it removes.
     #[allow(clippy::too_many_lines)]
     pub async fn scan_tick(&self, now: i64) -> Result<TickOutcome, ScanError> {
         let run = self.storage.scan_run().get().await?;
-        let mut outcome = TickOutcome::default();
         if run.state != ScanPhase::Running {
             // Idle / terminal: nothing is waiting on a provider, so the live
             // deferral state must not keep reporting a wait that ended.
             self.waits.clear_deferral();
-            return Ok(outcome);
+            return Ok(TickOutcome::default());
         }
 
         let roots = self.storage.root_folders().list().await?;
@@ -281,14 +280,10 @@ impl LibraryScanEngine {
         let held = |root: &RootFolder| stats.get(&root.id).copied().unwrap_or_default();
         let mut position = ScanPosition::of(&run, &roots);
         let probe_waiting = self.waiting_probe_due(now);
-        let mut confident = 0usize;
-        let mut needs_review = 0usize;
-        let mut no_match = 0usize;
-        let mut deferred = 0usize;
-        let mut unanswered = 0usize;
-        let mut exhausted: Option<ScanError> = None;
-        let mut processed = 0usize;
+        let mut outcome = TickOutcome::default();
         let mut passed = 0usize;
+        let mut unanswered = false;
+        let mut exhausted: Option<ScanError> = None;
         let mut current_root: Option<String> = None;
         let mut current_unit: Option<String> = None;
 
@@ -324,7 +319,7 @@ impl LibraryScanEngine {
             let mut left = left.into_iter();
             loop {
                 // No more units than both limits still allow, so no folder is read that the tick has no room for.
-                let room = (SCAN_MAX_UNITS_PER_TICK - processed)
+                let room = (SCAN_MAX_UNITS_PER_TICK - outcome.units_processed)
                     .min(SCAN_MAX_UNITS_PASSED_PER_TICK - passed);
                 let chunk: Vec<String> = left.by_ref().take(room).collect();
                 if chunk.is_empty() {
@@ -339,60 +334,25 @@ impl LibraryScanEngine {
                         break 'roots;
                     }
                     let key = unit.key.as_str();
-                    let review_row = self.storage.scan_review_items().by_path(key).await?;
-                    let terminal_row = review_row
-                        .as_ref()
-                        .is_some_and(|row| !is_reclassifiable(row));
-                    if terminal_row || self.pipeline.is_adopted(&unit).await? {
-                        if let Some(row) = review_row.as_ref().filter(|row| is_reclassifiable(row))
-                        {
-                            self.pipeline.settle_review(row.id).await?;
+                    match self.step(&unit, now).await? {
+                        None => {
+                            passed += 1;
+                            at.pass(unit.key_path());
+                            continue;
                         }
-                        passed += 1;
-                        at.pass(unit.key_path());
-                        continue;
-                    }
-                    match self.pipeline.process(&unit, now).await? {
-                        UnitVerdict::Confident => {
-                            // A re-searched row whose unit is now in the library must
-                            // leave the review queue with it, or the operator is left
-                            // looking at a pending decision for media cider already
-                            // adopted.
-                            if let Some(row) = review_row {
-                                let resolved = self
-                                    .storage
-                                    .scan_review_items()
-                                    .resolve(row.id, ReviewStatus::Adopted, now)
-                                    .await?;
-                                if !resolved {
-                                    tracing::info!(
-                                        review_item = row.id,
-                                        unit = %crate::acquire::shared::sanitize_release_title(key),
-                                        "[scan] the operator decided this review row while the scan adopted its unit; the decision stands and the adopted files stay recorded",
-                                    );
-                                }
-                            }
-                            confident += 1;
-                            self.waits.note_verdict(key);
-                        }
-                        UnitVerdict::NeedsReview => {
-                            needs_review += 1;
-                            self.waits.note_verdict(key);
-                        }
-                        UnitVerdict::NoMatch => {
-                            no_match += 1;
-                            self.waits.note_verdict(key);
-                        }
+                        Some(UnitVerdict::Confident) => outcome.confident += 1,
+                        Some(UnitVerdict::NeedsReview) => outcome.needs_review += 1,
+                        Some(UnitVerdict::NoMatch) => outcome.no_match += 1,
                         // Every deferral leaves `position` at the unit so it is
                         // retried, and counts it toward neither limit — the unit
                         // was looked at, not seen through.
-                        UnitVerdict::Deferred(Deferral::Unanswered(reason)) => {
+                        Some(UnitVerdict::Deferred(Deferral::Unanswered(reason))) => {
                             // Held, not propagated: the units decided earlier this
                             // tick already wrote their rows, so their counters and
                             // the cursor must commit before the run fails.
                             exhausted = self.waits.note_unanswered(key, &reason).err();
-                            deferred += 1;
-                            unanswered += 1;
+                            outcome.deferred += 1;
+                            unanswered = true;
                             at.unanswered();
                             break 'roots;
                         }
@@ -401,13 +361,14 @@ impl LibraryScanEngine {
                         // keeps draining the roots whose providers ARE wired.
                         // One probe per waiting leg per idle interval is all it takes
                         // to notice the setting arriving mid-run.
-                        UnitVerdict::Deferred(Deferral::Unconfigured(reason)) => {
+                        Some(UnitVerdict::Deferred(Deferral::Unconfigured(reason))) => {
                             at.wait_for(reason);
-                            deferred += 1;
+                            outcome.deferred += 1;
                             continue 'roots;
                         }
                     }
-                    processed += 1;
+                    self.waits.note_verdict(key);
+                    outcome.units_processed += 1;
                     current_unit = Some(key.to_owned());
                     at.pass(unit.key_path());
                 }
@@ -422,11 +383,11 @@ impl LibraryScanEngine {
 
         self.hub
             .set_scan_roots(run.started_at, position.progress(&roots));
-        let more_remaining = position.owes_units();
+        outcome.more_remaining = position.owes_units();
         if probe_waiting {
             self.mark_waiting_probe(now);
         }
-        if unanswered == 0 {
+        if !unanswered {
             // The watched unit did not defer this tick: it vanished from the
             // walk, was resume-guard-skipped, or the run moved past it. A wedged
             // unit always ends its tick WITH a deferral, so this cannot reset the
@@ -446,7 +407,7 @@ impl LibraryScanEngine {
                 waits::rest_of_scan(&position),
             ))
         };
-        if unanswered == 0 {
+        if !unanswered {
             // A wired provider that went silent takes the status slot when both
             // waits are live: it is the one that can still fail the run, and
             // `note_unanswered` has already published it.
@@ -456,10 +417,10 @@ impl LibraryScanEngine {
             .scan_run()
             .add_progress(
                 ScanProgress {
-                    total_seen: i64::try_from(processed + passed).unwrap_or(i64::MAX),
-                    confident: i64::try_from(confident).unwrap_or(i64::MAX),
-                    needs_review: i64::try_from(needs_review).unwrap_or(i64::MAX),
-                    no_match: i64::try_from(no_match).unwrap_or(i64::MAX),
+                    total_seen: i64::try_from(outcome.units_processed + passed).unwrap_or(i64::MAX),
+                    confident: i64::try_from(outcome.confident).unwrap_or(i64::MAX),
+                    needs_review: i64::try_from(outcome.needs_review).unwrap_or(i64::MAX),
+                    no_match: i64::try_from(outcome.no_match).unwrap_or(i64::MAX),
                 },
                 now,
             )
@@ -473,14 +434,7 @@ impl LibraryScanEngine {
             return Err(err);
         }
 
-        outcome.units_processed = processed;
-        outcome.confident = confident;
-        outcome.needs_review = needs_review;
-        outcome.no_match = no_match;
-        outcome.deferred = deferred;
-        outcome.more_remaining = more_remaining;
-
-        if !more_remaining {
+        if !outcome.more_remaining {
             self.waits.clear_deferral();
             self.pipeline.finalize().await;
             self.storage
@@ -499,6 +453,39 @@ impl LibraryScanEngine {
         self.publish_tick_frame(shown, current_root, current_unit)
             .await;
         Ok(outcome)
+    }
+
+    // What the scan does for one unit; `None` for one already decided, which it passes over: the library holds it, or the operator answered its review row.
+    async fn step(&self, unit: &ScanUnit, now: i64) -> Result<Option<UnitVerdict>, ScanError> {
+        let review_row = self.storage.scan_review_items().by_path(&unit.key).await?;
+        let terminal_row = review_row
+            .as_ref()
+            .is_some_and(|row| !is_reclassifiable(row));
+        if terminal_row || self.pipeline.is_adopted(unit).await? {
+            if let Some(row) = review_row.as_ref().filter(|row| is_reclassifiable(row)) {
+                self.pipeline.settle_review(row.id).await?;
+            }
+            return Ok(None);
+        }
+        let verdict = self.pipeline.process(unit, now).await?;
+        // A re-searched row whose unit is now in the library must leave the review queue with it, or the operator is left looking at a pending decision for media cider already adopted.
+        if matches!(verdict, UnitVerdict::Confident)
+            && let Some(row) = review_row
+        {
+            let resolved = self
+                .storage
+                .scan_review_items()
+                .resolve(row.id, ReviewStatus::Adopted, now)
+                .await?;
+            if !resolved {
+                tracing::info!(
+                    review_item = row.id,
+                    unit = %crate::acquire::shared::sanitize_release_title(&unit.key),
+                    "[scan] the operator decided this review row while the scan adopted its unit; the decision stands and the adopted files stay recorded",
+                );
+            }
+        }
+        Ok(Some(verdict))
     }
 
     // What a look at a waiting or passed-over root finds changes only once an operator supplies the setting or the folder is back, and a look re-walks the whole tree of a root that is there.
