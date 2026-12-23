@@ -65,6 +65,7 @@ const SOULSEEK_LEG: &str = "Soulseek";
 const SOULSEEK_LEG_FAILED: &str = "Soulseek search failed";
 
 mod download_lock;
+mod enrich;
 mod fill;
 mod import;
 mod manual_import;
@@ -172,7 +173,7 @@ pub fn build_collaborators(
     plex: Option<Arc<PlexClient>>,
     jellyfin: Option<Arc<JellyfinClient>>,
 ) -> Result<Option<MusicCollaborators>, String> {
-    let Some(provider) = crate::movies::build_musicbrainz(&config.metadata.music)? else {
+    let Some(provider) = crate::adapters::build_musicbrainz(&config.metadata.music)? else {
         return Ok(None);
     };
     tracing::info!(
@@ -188,7 +189,7 @@ pub fn build_collaborators(
         adapter_cache,
     );
     Ok(Some(
-        match crate::movies::build_wikimedia(&config.metadata.music) {
+        match crate::adapters::build_wikimedia(&config.metadata.music) {
             Ok(Some(client)) => {
                 tracing::info!("wikimedia artist enrichment configured");
                 collaborators.with_enrichment(Box::new(client))
@@ -221,7 +222,7 @@ impl MusicCollaborators {
             adapter_cache,
             metadata: Arc::from(metadata),
             events,
-            notifiers: crate::movies::media_servers(plex, jellyfin),
+            notifiers: crate::adapters::media_servers(plex, jellyfin),
             enrichment: None,
             download_locks: download_lock::DownloadLocks::default(),
             adoptions: AdoptionLock::default(),
@@ -431,7 +432,7 @@ impl MusicCollaborators {
             }
         }
 
-        self.enrich_artist(artist.id, wikidata_qid.as_deref(), now)
+        self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
             .await;
         // Re-read so the returned record carries the now-derived `monitored`
         // (the `create` above ran before any album existed, so its derived value
@@ -535,7 +536,7 @@ impl MusicCollaborators {
             .create(&new_artist(request, metadata, now))
             .await;
         if let Ok(artist) = &created {
-            self.enrich_artist(artist.id, wikidata_qid.as_deref(), now)
+            self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
                 .await;
         }
         match created {
@@ -661,33 +662,6 @@ impl MusicCollaborators {
             },
             Ok(None) | Err(MetadataError::NotFound) => Err(not_listed()),
             Err(err) => Err(map_metadata_error(err)),
-        }
-    }
-
-    // A transport error leaves the four columns NULL and unstamped so the refresh pass retries.
-    async fn enrich_artist(&self, artist_id: i64, wikidata_qid: Option<&str>, now: Timestamp) {
-        let (Some(source), Some(qid)) = (self.enrichment(), wikidata_qid) else {
-            return;
-        };
-        match source.fetch_artist(qid).await {
-            Ok(enrichment) => {
-                let record = to_storage_enrichment(enrichment);
-                if let Err(err) = self
-                    .storage
-                    .artists()
-                    .record_enrichment(artist_id, &record, now)
-                    .await
-                {
-                    tracing::warn!(artist_id, error = %err, "add-artist could not persist enrichment");
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    artist_id,
-                    error = %err,
-                    "add-artist enrichment hit a transport error; leaving unstamped for a later refresh retry",
-                );
-            }
         }
     }
 
@@ -1396,17 +1370,6 @@ fn map_metadata_error(err: cider_metadata::MetadataError) -> ImportError {
         | E::Malformed { .. }
         | E::Unreachable { .. }
         | E::Other { .. }) => ImportError::Metadata(other),
-    }
-}
-
-// Fully qualified to disambiguate the two identically named `ArtistEnrichment` types.
-fn to_storage_enrichment(
-    enrichment: cider_metadata::wikimedia::ArtistEnrichment,
-) -> cider_storage::repo::ArtistEnrichment {
-    cider_storage::repo::ArtistEnrichment {
-        image_url: enrichment.image_url,
-        bio: enrichment.bio,
-        bio_source_url: enrichment.bio_source_url,
     }
 }
 

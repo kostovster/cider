@@ -7,8 +7,7 @@ import { BrowseRootsPage } from "@/routes/admin/settings/BrowseRootsCard";
 import { LibraryScanPage } from "@/routes/admin/settings/ScanCard";
 import { SettingsLayout } from "@/routes/admin/settings/SettingsLayout";
 import { CleanupPage } from "@/routes/admin/settings/cleanup/CleanupCard";
-import { RootFolderPage } from "@/routes/admin/settings/groups/RootFoldersGroup";
-import { UserPage } from "@/routes/admin/settings/groups/UsersGroup";
+import { RootFolderPage } from "@/routes/admin/settings/root-folders/RootFolderPage";
 import { Account, AccountPassword } from "@/routes/admin/settings/sections/Account";
 import { Downloading } from "@/routes/admin/settings/sections/Downloading";
 import { Index } from "@/routes/admin/settings/sections/Index";
@@ -18,6 +17,7 @@ import { PlexCleanup } from "@/routes/admin/settings/sections/PlexCleanup";
 import { Quality } from "@/routes/admin/settings/sections/Quality";
 import { Sources } from "@/routes/admin/settings/sections/Sources";
 import { UsersAccess } from "@/routes/admin/settings/sections/UsersAccess";
+import { UserPage } from "@/routes/admin/settings/users/UserPage";
 
 // Settings paths, kept as deep links into the section and group that replaced them.
 const LEGACY_SETTINGS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [

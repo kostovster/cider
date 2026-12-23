@@ -43,14 +43,15 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
+use crate::held;
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths};
 use crate::length::Ruler;
 use crate::naming::episode_destination_path;
-use crate::place::Destination;
+use crate::place::{self, Destination};
 use crate::reference;
 use crate::settle;
 use crate::settle::fingerprint::Program;
-use crate::settle::video::{self, EpisodeClaim, EpisodeCopies};
+use crate::settle::video::{EpisodeClaim, EpisodeCopies};
 use crate::weigh::{Arrival, Held, Pick, Supersession, Weighed};
 
 // A module, not re-exported items: its path names the boot pass apart from the import (`tv::refile::run`).
@@ -506,7 +507,7 @@ impl<'a> TvImportPipeline<'a> {
             None => None,
         };
         let held: Vec<Held<EpisodeFile>> =
-            video::held_outside_extras(self.storage, arriving.episodes.ids)
+            held::held_outside_extras(self.storage, arriving.episodes.ids)
                 .await?
                 .into_iter()
                 .map(|held| Held {
@@ -881,7 +882,7 @@ impl<'a> TvImportPipeline<'a> {
                             },
                             now,
                         },
-                        quality: video::adopted_tier(file),
+                        quality: held::adopted_tier(file),
                         supersession: &Supersession::beside(Vec::new()),
                         grab_id: None,
                         monitors_landed: true,
@@ -1148,10 +1149,10 @@ async fn series_destination(
     scheme: &Path,
 ) -> Result<PathBuf, ImportError> {
     let roots = storage.root_folders().paths_for(MediaType::Tv).await?;
-    let home = video::series_home(storage, series, &roots).await?;
+    let home = place::series_home(storage, series, &roots).await?;
     let destination = match &home {
         Some(home) => {
-            let siblings = video::season_files(storage, series.id, season).await?;
+            let siblings = place::season_files(storage, series.id, season).await?;
             Destination::for_episode(home.clone(), &siblings, scheme)
                 .map(|destination| destination.path().to_path_buf())
         }

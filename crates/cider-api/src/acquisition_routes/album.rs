@@ -13,6 +13,7 @@ use jiff::Timestamp;
 use crate::acquisition_routes::shared::{self, ItemRows};
 use crate::acquisition_routes::view::{AcquisitionFacts, AcquisitionGate, AcquisitionStatusView};
 use crate::config_routes::time;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 /// `GET /api/albums/{id}/acquisition` — why an album is or is not downloading.
@@ -82,7 +83,9 @@ async fn album_status(
         upcoming,
         open_grab: open,
         in_flight: open
-            && shared::target_in_flight(storage, hub, GrabTargetKind::Album, id).await?,
+            && InFlight::read(storage, hub)
+                .await?
+                .has(GrabTargetKind::Album, id),
         better_copy: None,
         optional_missing: files.optional_missing,
         failures: storage.track_history().album_failures(id).await?,

@@ -1,8 +1,6 @@
 //! The status line under an approved or completed request: what the requested
 //! title is doing now.
 
-use std::collections::HashMap;
-
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
 use cider_core::{GrabTargetKind, Movie, Request, RequestStatus, RequestTarget, SeasonDelivery};
@@ -16,7 +14,7 @@ use crate::acquisition_routes::movie;
 use crate::acquisition_routes::view::{
     AcquisitionGate, AwaitedReleaseView, ReleaseGateView, SearchResultView,
 };
-use crate::library_state;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 /// A download of the movie, or of an episode of the requested seasons, is in
@@ -240,29 +238,14 @@ pub struct ProgressReads<'reads> {
     // `None` while a download client does not answer or when the open-grab read
     // failed: an approved row with nothing ready then has no line, never "not
     // downloading".
-    downloads: Option<Downloads>,
+    downloads: Option<InFlight>,
     now: Timestamp,
-}
-
-struct Downloads {
-    handles: HashMap<String, f32>,
-    titles: HashMap<(GrabTargetKind, i64), f32>,
-}
-
-impl Downloads {
-    async fn read(storage: &Storage, hub: &EventHub) -> Result<Option<Self>, CiderError> {
-        let Some(handles) = library_state::known_in_flight_handles(storage, hub).await? else {
-            return Ok(None);
-        };
-        let titles = library_state::downloading_progress(storage, &handles).await?;
-        Ok(Some(Self { handles, titles }))
-    }
 }
 
 impl<'reads> ProgressReads<'reads> {
     /// Reads the downloads in flight at `now`; a failed read is logged.
     pub async fn read(storage: &'reads Storage, hub: &'reads EventHub, now: Timestamp) -> Self {
-        let downloads = Downloads::read(storage, hub).await.unwrap_or_else(|err| {
+        let downloads = InFlight::known(storage, hub).await.unwrap_or_else(|err| {
             tracing::warn!(error = %err, "request status lines could not read the open grabs");
             None
         });
@@ -287,13 +270,11 @@ impl<'reads> ProgressReads<'reads> {
     /// Whether what `request` asks for is open to a request again; a failed
     /// read is logged and says no.
     pub async fn admits_again(&self, request: &Request) -> bool {
-        let nothing = HashMap::new();
+        let nothing = InFlight::default();
         Eligibility::read(
             self.storage,
             request.target,
-            self.downloads
-                .as_ref()
-                .map_or(&nothing, |downloads| &downloads.titles),
+            self.downloads.as_ref().unwrap_or(&nothing).titles(),
             self.now,
         )
         .await
@@ -361,7 +342,7 @@ impl<'reads> ProgressReads<'reads> {
     fn movie_download(&self, id: i64) -> Option<f32> {
         self.downloads
             .as_ref()
-            .and_then(|downloads| downloads.titles.get(&(GrabTargetKind::Movie, id)).copied())
+            .and_then(|downloads| downloads.progress(GrabTargetKind::Movie, id))
     }
 
     // Only of the seasons asked for: another season's download says nothing of
@@ -374,8 +355,7 @@ impl<'reads> ProgressReads<'reads> {
         let Some(downloads) = &self.downloads else {
             return Ok(None);
         };
-        let seasons =
-            library_state::downloading_seasons(self.storage, &downloads.handles, series_id).await?;
+        let seasons = downloads.seasons_of(self.storage, series_id).await?;
         Ok(seasons
             .into_iter()
             .filter(|&(number, _fraction)| {

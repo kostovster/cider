@@ -18,7 +18,7 @@ use super::convert::{
     u16_to_i64_opt, unix_to_datetime, unix_to_datetime_opt, url_to_string_opt, write_error,
 };
 use super::episode::{self, NewEpisode};
-use super::grab_history::GrabTarget;
+use super::grab_target::GrabTarget;
 use super::request;
 use super::season::{self, NewSeason};
 use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
