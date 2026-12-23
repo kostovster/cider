@@ -18,12 +18,14 @@ pub struct SharedParts {
     pub adapter_cache: AdapterCache,
     pub plex: Option<Arc<PlexClient>>,
     pub jellyfin: Option<Arc<JellyfinClient>>,
-    /// The turn every adoption, album rescan, movie or TV landing, music
-    /// replacement and boot pass changes the library's files on.
+    /// The turn taken by every adoption, album rescan and merge, movie or TV
+    /// landing and music replacement, and at boot by the episode re-file, the
+    /// album folder split, each set of files the re-judge carries out and each
+    /// album whose unrecorded files are judged.
     pub adoptions: AdoptionLock,
-    /// The binary a file's length and fingerprint are read through. With none,
-    /// no download whose length must be known lands and no audio is compared by
-    /// fingerprint.
+    /// The binary a video's length and a song's fingerprint are read through.
+    /// With none, no movie or episode download whose length must be known lands
+    /// and no audio is compared by fingerprint.
     pub program: Option<Program>,
 }
 

@@ -22,9 +22,10 @@ pub struct BootPasses {
 }
 
 impl BootPasses {
-    /// Start the passes of each library that is configured. The album passes
-    /// read audio through `program`, when given, and tell `library` about each
-    /// artist whose files they changed.
+    /// Start the passes of each library that is configured. The re-judge of
+    /// recorded album files reads audio through `program`, when given. It and
+    /// the recording of unrecorded ones tell `library` about each artist whose
+    /// album gained or lost a file; the other passes tell it nothing.
     pub fn start(
         tv: Option<&Arc<TvCollaborators>>,
         music: Option<&Arc<MusicCollaborators>>,
@@ -60,7 +61,7 @@ impl BootPasses {
     }
 
     /// Tell the passes that cider stops. The re-judge of recorded files then
-    /// starts no further change; the others run to their end.
+    /// ends before its next set of files; the others run to their end.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
     }

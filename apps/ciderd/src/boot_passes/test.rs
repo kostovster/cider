@@ -64,8 +64,9 @@ async fn the_shutdown_leaves_a_boot_pass_at_the_deadline() {
     );
 }
 
-// The passes change files on the adoption lock's turn, so one that is taken
-// holds them, and with them the shutdown.
+// The re-file and the split start on the adoption lock's turn and the re-judge
+// waits for the split, so a turn that is taken holds every pass, and with them
+// the shutdown.
 #[tokio::test]
 async fn the_shutdown_waits_for_the_passes_of_every_configured_library() {
     let TestStorage { storage, dir: _dir } = storage().await;
