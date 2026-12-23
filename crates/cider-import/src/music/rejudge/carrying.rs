@@ -283,7 +283,7 @@ async fn place<'set>(
         .filter(|planned| matches!(planned.action, Action::SetAside { .. }))
     {
         let recorded = &planned.recorded;
-        let name = fs::link_aside(roots.to_vec(), PathBuf::from(&recorded.file.path))
+        let name = fs::aside::link_aside(roots.to_vec(), PathBuf::from(&recorded.file.path))
             .await
             .map_err(Refusal::LinkAside)?;
         placed.asides.push(Aside { recorded, name });

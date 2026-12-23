@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{
-    EmptiedFolder, FileOpError, MAX_PATH_BYTES, exists, identity, link_aside, move_subtitles,
+    EmptiedFolder, FileOpError, MAX_PATH_BYTES, exists, identity, move_subtitles,
     path_within_limit, prune_emptied_folders,
 };
 
@@ -129,41 +129,6 @@ async fn a_panicking_blocking_task_is_a_typed_task_error() {
     assert!(
         matches!(&err, FileOpError::Task { path } if path == "/lib/corrupt.mkv"),
         "a panicked blocking task is a typed Task error naming its path, got {err:?}",
-    );
-}
-
-#[tokio::test]
-async fn a_name_aside_already_linking_the_file_is_taken_and_another_file_s_is_not() {
-    let root = TempDir::new().expect("root");
-    let path = root.path().join("01 - Song.flac");
-    write(&path, b"audio");
-    let first = link_aside(roots(&[&root]), path.clone())
-        .await
-        .expect("the first link");
-    let again = link_aside(roots(&[&root]), path.clone())
-        .await
-        .expect("the same link again");
-    fs::remove_file(&first).expect("the name aside goes");
-    write(&first, b"another file");
-    let beside = link_aside(roots(&[&root]), path.clone())
-        .await
-        .expect("a counted link");
-
-    assert_eq!(
-        (
-            root.path().join("01 - Song.flac.set-aside"),
-            root.path().join("01 - Song.flac.set-aside"),
-            root.path().join("01 - Song (1).flac.set-aside"),
-            b"another file".to_vec(),
-        ),
-        (
-            first.clone(),
-            again,
-            beside,
-            fs::read(&first).expect("the name another file holds"),
-        ),
-        "a name aside that already links the file is its name aside; one another file \
-             holds is left to it",
     );
 }
 
