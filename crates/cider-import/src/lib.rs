@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, MutexGuard};
 mod audio_fixtures;
 pub mod error;
 pub mod fs;
+mod held;
 mod landing;
 // Public as a module: its items read under its name (`length::of`,
 // `length::answer`, `length::SUBCOMMAND`).
