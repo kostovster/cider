@@ -38,8 +38,6 @@ use crate::operator_routes::OperatorRoutes;
 #[cfg(test)]
 use crate::ws::EventHub;
 
-pub use crate::time;
-
 pub(crate) fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()
         .merge(cleanup::operator_routes())
