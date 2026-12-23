@@ -220,7 +220,6 @@ fn key_io(path: &Path, source: io::Error) -> CryptoError {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::fs;
     use std::io::ErrorKind;
     use std::path::Path;

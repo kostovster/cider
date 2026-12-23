@@ -197,7 +197,6 @@ impl From<String> for SecretString {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::io::Write;
 
     use super::{ConfigError, CookieSecureMode, SecretString, ServerConfig, load_toml};

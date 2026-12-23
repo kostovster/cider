@@ -1,3 +1,8 @@
 msrv = "1.95"
 cognitive-complexity-threshold = 25
 avoid-breaking-exported-api = false
+# A test step that fails must panic its test. The settings reach `#[test]` functions and `#[cfg(test)]` modules;
+# a helper in tests/*.rs, `test-util` code and a `#[cfg(all(test, ...))]` module still carry an allow.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

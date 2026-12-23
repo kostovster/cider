@@ -259,7 +259,6 @@ pub(crate) async fn delete_sessions_of<'e>(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::NewSession;
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, storage};

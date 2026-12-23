@@ -137,7 +137,6 @@ pub trait SessionStore: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{Session, TOKEN_BYTES};
     use base64ct::{Base64UrlUnpadded, Encoding};
 

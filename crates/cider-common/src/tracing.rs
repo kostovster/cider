@@ -215,7 +215,6 @@ impl Error for EscapedError {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::init;
 
     #[test]

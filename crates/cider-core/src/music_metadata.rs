@@ -226,7 +226,6 @@ impl Editions {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         AlbumCredit, ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions,
         TrackMetadata,

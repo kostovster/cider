@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { ChevronDown, Disc3, Film, Tv, type LucideIcon } from "lucide-react";
 
 import { formatBytes, formatCount } from "@/lib/format";
-import { TONE_TEXT } from "@/lib/status";
+import { TONE_TEXT } from "@/lib/status/chip";
 import { tmdbImage } from "@/lib/tmdbImage";
 import {
   phoneLines,

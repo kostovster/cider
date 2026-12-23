@@ -141,8 +141,6 @@ fn canonical_number(digits: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use proptest::prelude::*;
 
     use super::{CandidateRef, MusicRef};

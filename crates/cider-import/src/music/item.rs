@@ -825,7 +825,6 @@ fn reach_blocking(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::time::Duration;
 
     use cider_core::{MbId, Track};

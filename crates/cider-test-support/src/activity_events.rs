@@ -4,10 +4,6 @@
 //! row back itself: production reads only the derived "stopped watching" time,
 //! never the rows. That needs raw SQL, which `apps/ciderd` does not carry, so it lives here beside [`crate::file_grab_link`].
 
-// Test-harness code: a read a test cannot perform is a test failure that must
-// panic the calling test (mirrors the sibling fault / file_grab_link modules).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_storage::{ActivitySubject, Storage};
 
 /// One stored `activity_event` row, as written.

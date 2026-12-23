@@ -138,7 +138,6 @@ fn redact_userinfo(scrubbed: &str) -> String {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{MAX_LOG_EXCERPT_CHARS, log_excerpt, redact_url_for_display, redact_url_to_origin};
 
     const SECRET: &str = "supersecretapikey";

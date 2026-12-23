@@ -101,7 +101,6 @@ pub fn verify_calendar_token(plain: &str, stored_hash: &str, hmac_key: &[u8]) ->
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         GeneratedCalendarToken, PREFIX_LEN, TOKEN_PREFIX, lookup_prefix, verify_calendar_token,
     };

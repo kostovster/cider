@@ -704,7 +704,6 @@ impl CalendarEntryView {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{
         EpisodeCopyView, EpisodeView, NextAiring, NextAiringView, SeriesCounts, SeriesView, ToCome,
     };

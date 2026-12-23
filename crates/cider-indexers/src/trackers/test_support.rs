@@ -1,7 +1,5 @@
 // [`fixture`] reads them relative to `CARGO_MANIFEST_DIR`, so the path is stable regardless of the test runner's working directory.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use std::fs;
 use std::path::PathBuf;
 

@@ -4,9 +4,6 @@
 //! serve MUST agree — they share the constants below, which are the single
 //! source of truth for both sides.
 
-// allow-reason: test-support fixture staging — a filesystem/tag setup failure is unrecoverable and panics loudly (documented in each `# Panics`), matching the sibling fixture builder `fault.rs` in this crate.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;

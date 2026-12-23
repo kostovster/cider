@@ -118,7 +118,6 @@ pub enum SearchOpening {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use jiff::Timestamp;
 
     use super::{MovieRelease, ReleaseDate, ReleaseDates, SearchOpening};

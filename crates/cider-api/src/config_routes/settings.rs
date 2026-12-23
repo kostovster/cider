@@ -139,8 +139,6 @@ pub(crate) fn guard_stored_secret_against_url_change(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use super::{SecretUpdate, merge_secret};
 
     #[test]

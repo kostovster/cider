@@ -1317,7 +1317,6 @@ pub async fn apply_scan_review(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
     use std::path::Path;

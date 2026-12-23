@@ -86,7 +86,6 @@ pub async fn me(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use cider_storage::test_util::{TestStorage, storage};

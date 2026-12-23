@@ -766,7 +766,6 @@ fn user_agent(headers: &HeaderMap) -> Option<String> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use cider_core::Role;

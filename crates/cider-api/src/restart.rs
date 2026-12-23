@@ -44,8 +44,6 @@ impl Default for RestartTrigger {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
-
     use std::time::Duration;
 
     use super::RestartTrigger;

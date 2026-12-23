@@ -8,12 +8,6 @@
 //! fault-injection test. `cider-test-support` is dev-dependency-only, so this
 //! seam never reaches a production build.
 
-// Test-harness code: a fault a test cannot arm is a test failure that must panic
-// the calling test, so the panic / expect / unwrap denials guarding the production
-// crates do not apply here (mirrors the sibling fake_* modules in this
-// test-only crate).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_storage::Storage;
 
 /// Drop `table` from `storage`, so every later read against it errors.

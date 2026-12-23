@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used)]
-
 use cider_common::settings_validation::EgressPolicy;
 use cider_events::{BusConfig, EventBus};
 use cider_search::AdapterCache;

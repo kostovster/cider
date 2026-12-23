@@ -271,7 +271,6 @@ impl GrabSeriesRequest {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{AddSeriesRequest, SeasonMonitorInput, TMDB_ID_REQUIRED};
     use crate::series_routes::port::{SeasonMonitor, SeriesSource};
 

@@ -524,7 +524,6 @@ fn page_view(rows: ActivityRows) -> Result<ActivityPage, CiderError> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use serde_json::{Value, json};

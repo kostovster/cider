@@ -144,8 +144,6 @@ struct JellyfinSettingsRow {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_common::crypto::{CryptoError, Encryptor};
     use sqlx::Row as _;
     use sqlx::sqlite::SqliteRow;

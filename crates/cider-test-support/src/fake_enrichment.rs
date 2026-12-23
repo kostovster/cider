@@ -67,7 +67,6 @@ impl ArtistEnrichmentSource for FakeEnrichmentSource {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_metadata::MetadataError;
     use cider_metadata::wikimedia::{ArtistEnrichment, ArtistEnrichmentSource};
 

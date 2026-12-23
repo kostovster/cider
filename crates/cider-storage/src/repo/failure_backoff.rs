@@ -133,7 +133,6 @@ impl ConsecutiveFailures {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{BACKOFF_CAP, ConsecutiveFailures, backoff_window};
     use crate::error::StorageError;
     use crate::test_util::at;

@@ -120,7 +120,6 @@ async fn title_of(storage: &Storage, named: Named, id: i64) -> Option<(MediaType
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
     use axum::http::Method;

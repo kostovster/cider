@@ -657,7 +657,6 @@ fn copy_of(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::{BTreeMap, BTreeSet};
 
     use proptest::prelude::*;

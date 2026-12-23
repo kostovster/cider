@@ -293,7 +293,6 @@ impl FromRef<ApiState> for Pool {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use cider_common::auth::api_key::{GeneratedApiKey, verify_api_key};
     use zeroize::Zeroizing;
 

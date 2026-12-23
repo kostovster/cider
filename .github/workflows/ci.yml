@@ -154,7 +154,7 @@ jobs:
           cargo sqlx prepare --workspace --check
 
       # Two guards: unjustified `#[allow(...)]` in production code, and
-      # cider-import's blocking-pool discipline.
+      # cider-import's blocking-pool discipline. The guards' own test runs first.
       - name: Grep guards (allow-attributes + blocking discipline)
         run: cargo xtask lint:grep
       - name: Dep-direction check

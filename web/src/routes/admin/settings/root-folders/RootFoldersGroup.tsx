@@ -7,7 +7,7 @@ import { formatUnixDayMonth } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { queries } from "@/lib/queries";
 import { settingsSection } from "@/lib/settingsSections";
-import { rootFolderChip } from "@/lib/status";
+import { rootFolderChip } from "@/lib/status/connections";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { QueryBand } from "@/components/blocks/query-band";

@@ -53,8 +53,6 @@ async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, S
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::collections::BTreeSet;
 
     use cider_common::base_url::BaseUrl;

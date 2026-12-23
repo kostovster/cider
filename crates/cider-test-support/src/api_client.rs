@@ -1,8 +1,5 @@
 //! An authenticated HTTP client over a spawned `ciderd`, for the e2e tests.
 
-// allow-reason: test-support e2e client; a failed request, an unreadable body or an unexpected status is an unrecoverable test failure with no fallback, and the panic names the request.
-#![allow(clippy::expect_used)]
-
 use std::net::SocketAddr;
 
 use reqwest::{Client, Response, StatusCode};

@@ -328,7 +328,6 @@ impl<'a> SubscriberRepo<'a> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use crate::test_util::{TestStorage, at, storage};
 
     use super::{NewSubscriber, SubscriberUpdate};

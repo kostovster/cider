@@ -338,7 +338,6 @@ pub(crate) struct Searches {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{MovieView, Searches};
     use crate::acquisition_routes::movie::MovieSchedule;
     use crate::acquisition_routes::view::{AwaitedReleaseView, ReleaseGateView, SearchTierView};

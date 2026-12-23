@@ -79,7 +79,6 @@ impl fmt::Debug for Session {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::Session;
 
     #[test]

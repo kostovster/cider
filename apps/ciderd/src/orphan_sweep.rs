@@ -100,8 +100,6 @@ pub async fn run(storage: Storage) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use jiff::Timestamp;
     use std::time::Duration;
 

@@ -174,7 +174,6 @@ pub async fn revoke_calendar_token(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::resolve_expiry;
 
     #[test]

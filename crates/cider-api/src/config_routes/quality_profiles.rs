@@ -404,8 +404,6 @@ pub async fn delete_quality_profile(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_storage::ProfileReferenceCounts;
 
     use super::describe_references;

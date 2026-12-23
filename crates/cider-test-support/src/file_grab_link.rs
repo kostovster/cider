@@ -8,10 +8,6 @@
 //! link to a grab row that is gone). Both need raw SQL, which `apps/ciderd` and
 //! `cider-api` do not carry, so it lives here.
 
-// Test-harness code: a read or seed a test cannot perform is a test failure that
-// must panic the calling test (mirrors the sibling fault / fake_* modules).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_storage::Storage;
 
 /// A library file table that records the grab its file landed from.

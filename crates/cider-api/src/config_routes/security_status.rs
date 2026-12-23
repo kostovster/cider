@@ -47,7 +47,6 @@ pub async fn get_security_status(State(status): State<SecurityStatus>) -> Json<S
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::http::StatusCode;
 
     use crate::router::test_harness::{authed_router, json, settings_req};
