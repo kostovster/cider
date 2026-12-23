@@ -67,7 +67,9 @@ pub(crate) async fn movie_status(
             has_file: tracked.last_imported_at.is_some(),
             open,
             in_flight: open
-                && shared::target_in_flight(storage, hub, GrabTargetKind::Movie, id).await?,
+                && InFlight::read(storage, hub)
+                    .await?
+                    .has(GrabTargetKind::Movie, id),
             failures: storage.movie_history().consecutive_failures(id).await?,
             searched: searched_item(storage, &tracked, now).await?,
             better_copy: better_copy(storage, &tracked).await?,

@@ -91,8 +91,8 @@ impl InFlight {
     }
 
     async fn listed(storage: &Storage, queues: &ClientQueues) -> Result<Self, CiderError> {
-        let handles = in_flight(storage, queues).await?;
-        let titles = downloading_progress(storage, &handles).await?;
+        let handles = handles_in_flight(storage, queues).await?;
+        let titles = titles_in_flight(storage, &handles).await?;
         Ok(Self { handles, titles })
     }
 
@@ -194,7 +194,20 @@ impl InFlight {
         storage: &Storage,
         series_id: i64,
     ) -> Result<Vec<(EpisodeGrabCoverage, f32)>, CiderError> {
-        covered_in_flight(storage, &self.handles, series_id).await
+        if self.handles.is_empty() {
+            return Ok(Vec::new());
+        }
+        let coverage = storage
+            .episode_history()
+            .open_grab_coverage_for_series(series_id)
+            .await?;
+        Ok(coverage
+            .into_iter()
+            .filter_map(|covered| {
+                let fraction = *self.handles.get(covered.external_id.as_ref()?)?;
+                Some((covered, fraction))
+            })
+            .collect())
     }
 }
 
@@ -209,20 +222,7 @@ const fn is_in_flight(state: &QueueStateView) -> bool {
     )
 }
 
-/// The downloads in flight as the clients were last read, by client-side
-/// handle, each with its completion fraction in `0.0..=1.0`; one grabbed since
-/// counts at `0.0`. It asks no client, and leaves out one that does not answer.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab read failure.
-pub(crate) async fn in_flight_handles(
-    storage: &Storage,
-    hub: &EventHub,
-) -> Result<HashMap<String, f32>, CiderError> {
-    in_flight(storage, &hub.client_queues()).await
-}
-
-async fn in_flight(
+async fn handles_in_flight(
     storage: &Storage,
     queues: &ClientQueues,
 ) -> Result<HashMap<String, f32>, CiderError> {
@@ -245,13 +245,7 @@ async fn in_flight(
         .collect())
 }
 
-/// The library targets downloading now, keyed by `(kind, target_id)`: an
-/// open typed grab whose handle is in `handles`, with the highest fraction
-/// among its downloads.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab read failure.
-pub(crate) async fn downloading_progress(
+async fn titles_in_flight(
     storage: &Storage,
     handles: &HashMap<String, f32>,
 ) -> Result<HashMap<(GrabTargetKind, i64), f32>, CiderError> {
@@ -279,80 +273,6 @@ where
             .or_insert(fraction);
         best
     })
-}
-
-/// The library targets downloading now: an open typed grab whose handle is in
-/// `handles`, keyed by `(kind, target_id)`.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab read failure (a local persistence fault, not a
-/// download-client one).
-pub(crate) async fn downloading_targets(
-    storage: &Storage,
-    handles: &HashMap<String, f32>,
-) -> Result<HashSet<(GrabTargetKind, i64)>, CiderError> {
-    Ok(downloading_progress(storage, handles)
-        .await?
-        .into_keys()
-        .collect())
-}
-
-/// The episode ids of `series_id` currently downloading — an episode whose open
-/// `Grabbed` grab's handle is in flight.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab-coverage read failure.
-pub(crate) async fn downloading_episode_ids(
-    storage: &Storage,
-    handles: &HashMap<String, f32>,
-    series_id: i64,
-) -> Result<HashSet<i64>, CiderError> {
-    Ok(covered_in_flight(storage, handles, series_id)
-        .await?
-        .into_iter()
-        .map(|(covered, _fraction)| covered.episode_id)
-        .collect())
-}
-
-async fn covered_in_flight(
-    storage: &Storage,
-    handles: &HashMap<String, f32>,
-    series_id: i64,
-) -> Result<Vec<(EpisodeGrabCoverage, f32)>, CiderError> {
-    if handles.is_empty() {
-        return Ok(Vec::new());
-    }
-    let coverage = storage
-        .episode_history()
-        .open_grab_coverage_for_series(series_id)
-        .await?;
-    Ok(coverage
-        .into_iter()
-        .filter_map(|covered| {
-            let fraction = *handles.get(covered.external_id.as_ref()?)?;
-            Some((covered, fraction))
-        })
-        .collect())
-}
-
-/// The episodes of `series` downloading now; `downloading` holds the titles
-/// that are.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab-coverage read failure.
-pub(crate) async fn downloading_episodes(
-    storage: &Storage,
-    handles: &HashMap<String, f32>,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
-    series: &[i64],
-) -> Result<HashSet<i64>, CiderError> {
-    let mut episodes = HashSet::new();
-    for &id in series {
-        if downloading.contains(&(GrabTargetKind::Series, id)) {
-            episodes.extend(downloading_episode_ids(storage, handles, id).await?);
-        }
-    }
-    Ok(episodes)
 }
 
 /// Which of `titles` cider still searches for at `now`: a monitored movie with
