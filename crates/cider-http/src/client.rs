@@ -50,15 +50,14 @@ pub enum RedirectPolicy {
     /// the adapters' status check). The safest choice for credential-in-URL
     /// clients that never legitimately redirect (TMDB, Plex).
     None,
-    /// Follow redirects only while the target stays the same *origin* — the
-    /// scheme, host, and port all match the original request. A cross-origin
-    /// hop is stopped, so a credential bound to the original origin is never
-    /// replayed elsewhere. This includes an https→http downgrade or a
-    /// port-shift on the same host: both change the origin and would replay
-    /// the credential over a different (possibly cleartext or internal)
-    /// endpoint, so both are stopped. The correct policy for a client whose
-    /// request URL carries a credential and may legitimately redirect within
-    /// its own origin (a tracker's `.torrent` link to its own file host).
+    /// Follow up to `MAX_REDIRECTS` redirects while the target stays the same
+    /// *origin* — the scheme, host, and port all match the original request.
+    /// A cross-origin hop is stopped, so a credential bound to the original
+    /// origin is never replayed elsewhere; an https→http downgrade or a
+    /// port-shift on the same host changes the origin and is stopped too. The
+    /// correct policy for a client whose request URL carries a credential and
+    /// may legitimately redirect within its own origin (a tracker's `.torrent`
+    /// link to its own file host).
     SameOriginOnly,
 }
 
@@ -81,20 +80,23 @@ impl RedirectPolicy {
         match self {
             Self::Limited => Policy::limited(MAX_REDIRECTS),
             Self::None => Policy::none(),
-            Self::SameOriginOnly => Policy::custom(move |attempt| {
-                let Some(origin) = attempt.previous().first() else {
-                    return attempt.follow();
-                };
-                let target = attempt.url();
-                let same_origin = origin.scheme() == target.scheme()
-                    && origin.host_str() == target.host_str()
-                    && origin.port_or_known_default() == target.port_or_known_default();
-                if same_origin {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }),
+            Self::SameOriginOnly => {
+                let limited = Policy::limited(MAX_REDIRECTS);
+                Policy::custom(move |attempt| {
+                    let Some(origin) = attempt.previous().first() else {
+                        return attempt.follow();
+                    };
+                    let target = attempt.url();
+                    let same_origin = origin.scheme() == target.scheme()
+                        && origin.host_str() == target.host_str()
+                        && origin.port_or_known_default() == target.port_or_known_default();
+                    if same_origin {
+                        limited.redirect(attempt)
+                    } else {
+                        attempt.stop()
+                    }
+                })
+            }
         }
     }
 }
@@ -438,6 +440,32 @@ mod test {
             302,
             resp.status().as_u16(),
             "cross-host 3xx must surface unfollowed",
+        );
+    }
+
+    #[tokio::test]
+    async fn same_origin_only_gives_up_on_an_endless_redirect() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/start"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/start"))
+            .mount(&server)
+            .await;
+        let client = Builder::new()
+            .with_redirect_policy(RedirectPolicy::SameOriginOnly)
+            .with_timeout(Duration::from_secs(1))
+            .build()
+            .expect("build");
+        let err = client
+            .get(format!("{}/start", server.uri()))
+            .send()
+            .await
+            .expect_err("a redirect that leads back to itself never answers");
+        let requests = server.received_requests().await.expect("recorded requests");
+        assert_eq!(
+            (true, 11),
+            (err.is_redirect(), requests.len()),
+            "the request and ten redirects, then an error: {err:?}",
         );
     }
 
