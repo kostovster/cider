@@ -11,7 +11,8 @@ import { RELEASE_LINE } from "@/lib/movieMeta";
 import { releaseTypeSingularLabel } from "@/lib/musicMeta";
 import { seasonName } from "@/lib/seasons";
 import { episodeCode } from "@/lib/seriesMeta";
-import { AWAITED_RELEASE, inCinemasSince, libraryChip, type ChipStatus } from "@/lib/status";
+import type { ChipStatus } from "@/lib/status/chip";
+import { AWAITED_RELEASE, inCinemasSince, libraryChip } from "@/lib/status/library";
 import { titlePath } from "@/lib/titlePath";
 import { unreachable } from "@/lib/utils";
 

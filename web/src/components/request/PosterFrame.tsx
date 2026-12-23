@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Artwork } from "@/components/primitives/artwork";
 import { kindThumb } from "@/components/primitives/kind-thumb";
 import { StatusChip } from "@/components/primitives/status-chip";
-import type { ChipStatus } from "@/lib/status";
+import type { ChipStatus } from "@/lib/status/chip";
 import { wholePercent } from "@/lib/format";
 import { KIND_LABEL, type PortalKind } from "@/lib/portalKind";
 import { cn } from "@/lib/utils";

@@ -7,7 +7,7 @@ import type {
 import { dotJoin, formatDayMonth, formatNearTime, upperFirst, wholePercent } from "@/lib/format";
 import { nextSearchWords, outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
 import { searchResultSentence } from "@/lib/musicMeta";
-import { BEST_QUALITY, inCinemasSince, notMonitored } from "@/lib/status";
+import { BEST_QUALITY, inCinemasSince, notMonitored } from "@/lib/status/library";
 import { unreachable } from "@/lib/utils";
 
 interface MovieSentence {

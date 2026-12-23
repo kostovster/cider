@@ -1,7 +1,7 @@
 import type { MovieView, QualityProfileView } from "@/lib/api";
 import { formatDayMonth, formatNearTime, SECS_PER_HOUR, SECS_PER_MINUTE } from "@/lib/format";
 import { audioQualityLabel } from "@/lib/musicMeta";
-import { AWAITED_RELEASE } from "@/lib/status";
+import { AWAITED_RELEASE } from "@/lib/status/library";
 
 /**
  * Quality tiers in the cider-core ladder order (worst → best). The wire values
