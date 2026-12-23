@@ -95,12 +95,15 @@ use crate::movie_routes::handlers::{
 };
 use crate::music_routes::ArtistLibrary;
 use crate::music_routes::files::{delete_album_file, list_album_files};
+use crate::music_routes::handlers::metadata_profiles::{
+    create_metadata_profile, delete_metadata_profile, list_metadata_profiles,
+    update_metadata_profile,
+};
 use crate::music_routes::handlers::{
-    self as music_handlers, add_artist, add_to_artist, artist_history, create_metadata_profile,
-    delete_album, delete_artist, delete_metadata_profile, get_album, get_artist, grab_album,
-    list_albums, list_artists, list_metadata_profiles, lookup_albums, lookup_artists,
+    self as music_handlers, add_artist, add_to_artist, artist_history, delete_album, delete_artist,
+    get_album, get_artist, grab_album, list_albums, list_artists, lookup_albums, lookup_artists,
     refresh_album, search_album, search_album_missing, search_artist, search_artist_missing,
-    set_album_monitored, set_track_monitored, update_artist, update_metadata_profile,
+    set_album_monitored, set_track_monitored, update_artist,
 };
 use crate::music_routes::manual_import::{
     list_manual_import_downloads, list_manual_import_files, manual_import,

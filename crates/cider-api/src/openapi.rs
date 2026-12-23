@@ -231,10 +231,10 @@ pub struct SeriesApiDoc;
     crate::music_routes::search_all::search_all_missing,
     crate::music_routes::handlers::grab_album,
     crate::music_routes::handlers::artist_history,
-    crate::music_routes::handlers::list_metadata_profiles,
-    crate::music_routes::handlers::create_metadata_profile,
-    crate::music_routes::handlers::update_metadata_profile,
-    crate::music_routes::handlers::delete_metadata_profile,
+    crate::music_routes::handlers::metadata_profiles::list_metadata_profiles,
+    crate::music_routes::handlers::metadata_profiles::create_metadata_profile,
+    crate::music_routes::handlers::metadata_profiles::update_metadata_profile,
+    crate::music_routes::handlers::metadata_profiles::delete_metadata_profile,
 ))]
 pub struct MusicApiDoc;
 
