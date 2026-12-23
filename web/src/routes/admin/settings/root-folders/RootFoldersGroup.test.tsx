@@ -14,7 +14,10 @@ import { stubDesktop } from "@/test/music";
 import { Where } from "@/test/where";
 import { useHome } from "@/hooks/useHome";
 import { useScanStatus } from "@/hooks/useLibraryScan";
-import { RootFolderPage, RootFoldersGroup } from "@/routes/admin/settings/groups/RootFoldersGroup";
+import {
+  RootFolderPage,
+  RootFoldersGroup,
+} from "@/routes/admin/settings/root-folders/RootFoldersGroup";
 
 const MOVIE_ROOT: RootFolderView = {
   ...EMPTY_ROOT_FOLDER,
