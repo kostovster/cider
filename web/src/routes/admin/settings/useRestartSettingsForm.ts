@@ -14,7 +14,7 @@ import { useRestarting, useSaveThenRestart } from "@/components/blocks/restart-w
  */
 export function useRestartSettingsForm<S extends FormSchema, TServer, TSaved = TServer>(
   options: UseSettingsFormOptions<S, TServer, TSaved>,
-  onSavingChange?: ((saving: boolean) => void) | undefined,
+  onSavingChange?: (saving: boolean) => void,
 ) {
   const restart = useSaveThenRestart();
   const restarting = useRestarting();

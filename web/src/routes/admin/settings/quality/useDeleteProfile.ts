@@ -53,6 +53,7 @@ export function useDeleteProfile({
       // A failed delete may still have changed the list (a 404 for a profile
       // deleted elsewhere), so refresh however a sent request ends; a plain
       // cancel sent nothing.
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `action` sets it, which TypeScript does not follow
       if (requested) {
         await queryClient.invalidateQueries({ queryKey: listKey });
       }
