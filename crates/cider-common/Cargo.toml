@@ -39,7 +39,6 @@ clap = ["dep:clap"]
 test-util = []
 
 [dependencies]
-cider-core = { path = "../cider-core" }
 axum = { workspace = true, features = ["matched-path", "query"] }
 jiff = { workspace = true }
 clap = { workspace = true, optional = true }

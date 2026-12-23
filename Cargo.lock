@@ -374,7 +374,6 @@ dependencies = [
  "base64ct",
  "chacha20poly1305",
  "cider-common",
- "cider-core",
  "clap",
  "hmac 0.12.1",
  "ipnet",
@@ -467,13 +466,11 @@ version = "0.72.0"
 dependencies = [
  "base64ct",
  "cider-common",
- "cider-core",
  "jiff",
  "reqwest",
  "serde_json",
  "thiserror",
  "tokio",
- "tower",
  "tracing",
  "url",
  "wiremock",
@@ -548,7 +545,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -664,11 +660,9 @@ dependencies = [
  "bytes",
  "cider-core",
  "cider-download",
- "cider-events",
  "cider-http",
  "cider-metadata",
  "cider-storage",
- "jiff",
  "lofty",
  "reqwest",
  "rustix",
@@ -676,8 +670,6 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
- "tracing",
- "url",
  "wiremock",
 ]
 
@@ -4040,7 +4032,6 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 name = "xtask"
 version = "0.72.0"
 dependencies = [
- "serde",
  "toml",
 ]
 
