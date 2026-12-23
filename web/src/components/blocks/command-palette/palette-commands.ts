@@ -1,11 +1,11 @@
 import { useNavigate } from "react-router";
 import { Plus, Settings, SunMoon } from "lucide-react";
 
+import { searchSettings, settingsPageLabel } from "@/lib/settingsRegistry";
 import { settingsHref } from "@/lib/settingsSections";
 import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
 import { namedCommands, PAGES, type Command } from "@/components/blocks/command-palette/commands";
-import { searchSettings, settingsPageLabel } from "@/routes/admin/settings/settings-registry";
 
 const SETTINGS_HITS = 6;
 

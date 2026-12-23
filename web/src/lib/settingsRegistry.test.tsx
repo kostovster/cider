@@ -3,16 +3,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse, ws } from "msw";
 
 import { App } from "@/App";
+import { SETTINGS_REGISTRY, searchSettings, type SettingsEntry } from "@/lib/settingsRegistry";
 import { SECTION_ANCHORS, settingsHref } from "@/lib/settingsSections";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { makeIdentity } from "@/test/fixtures";
-import {
-  SETTINGS_REGISTRY,
-  searchSettings,
-  type SettingsEntry,
-} from "@/routes/admin/settings/settings-registry";
 
 const ids = (entries: SettingsEntry[]) => entries.map((e) => e.id);
 
