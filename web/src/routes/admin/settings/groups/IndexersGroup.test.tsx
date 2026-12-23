@@ -876,6 +876,34 @@ describe("IndexersGroup", () => {
     await waitFor(() =>
       expect(within(row("My Indexer")).queryByText("Disabled")).not.toBeInTheDocument(),
     );
+    // The Undo is the last word: it offers no Undo of its own.
+    expect(screen.queryByText("My Indexer enabled")).not.toBeInTheDocument();
+  });
+
+  it("shows the server's message under the row when Undo fails", async () => {
+    const user = userEvent.setup();
+    const backend = serveIndexers([INDEXER]);
+
+    renderWithProviders(
+      <>
+        <IndexersGroup />
+        <Toaster />
+      </>,
+    );
+    await screen.findByText("My Indexer");
+
+    await chooseRowAction(user, "My Indexer", "Disable");
+    await screen.findByText("My Indexer disabled");
+    server.use(
+      http.patch("/api/indexers/:id", () => apiError(500, "internal", "database is locked")),
+    );
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(await within(row("My Indexer")).findByRole("alert")).toHaveTextContent(
+      "database is locked",
+    );
+    expect(backend.rows[0]?.enabled).toBe(false);
+    expect(within(row("My Indexer")).getByText("Disabled")).toBeInTheDocument();
   });
 
   it("enables a disabled indexer from its menu", async () => {

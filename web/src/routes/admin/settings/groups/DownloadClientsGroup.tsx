@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { ChevronDown, Download, Plus, Power, PowerOff, RadioTower, Trash2 } from "lucide-react";
 
-import { api } from "@/lib/api";
 import type { DownloadClientView } from "@/lib/api";
 import {
   CLIENT_PROTOCOLS,
@@ -22,11 +21,13 @@ import { useFocusOnClose } from "@/components/blocks/connection-editor";
 import { NewConnectionPane } from "@/components/blocks/connection-pane";
 import { ConnectionRow } from "@/components/blocks/connection-row";
 import { DownloadClientPane } from "@/components/blocks/download-client-editor";
-import { useDownloadClientEditor } from "@/components/blocks/download-client-editor-state";
+import {
+  useDownloadClientEditor,
+  type DownloadClientEditorState,
+} from "@/components/blocks/download-client-editor-state";
 import { QueryBand } from "@/components/blocks/query-band";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD } from "@/components/blocks/settings-row";
-import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,9 +37,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
-import { useConnectionTests } from "./connection-test";
+import { useClientActions, type ClientActions } from "./client-actions";
 
 function ProtocolItems({
   protocol,
@@ -106,6 +106,62 @@ function clientDetail(client: DownloadClientView): ReactNode {
   );
 }
 
+function ClientListRow({
+  client,
+  editor,
+  actions,
+}: {
+  client: DownloadClientView;
+  editor: DownloadClientEditorState;
+  actions: ClientActions;
+}) {
+  const open = editor.isOpen(client.id);
+  return (
+    <ConnectionRow
+      icon={isSoulseek(client) ? RadioTower : Download}
+      name={client.name}
+      chip={clientChip(client)}
+      reason={client.enabled && isUnhealthy(client) ? client.last_error : null}
+      detail={clientDetail(client)}
+      phoneDetail={clientSince(client) ?? (isSoulseek(client) ? "Soulseek" : hostOf(client.url))}
+      // Fire-and-forget is safe: the test shows every outcome itself.
+      onTest={() => void actions.test(client)}
+      testPending={actions.isTesting(client.id)}
+      open={open}
+      onEdit={open ? editor.requestClose : () => editor.open({ stored: client })}
+      pane={<DownloadClientPane editor={editor} />}
+      actions={[
+        client.enabled
+          ? {
+              id: "disable",
+              label: "Disable",
+              icon: PowerOff,
+              // Fire-and-forget is safe: a refused disable stays in its dialog, and one whose
+              // dialog another confirm replaced shows under the row.
+              onSelect: () => void actions.disable(client),
+            }
+          : {
+              id: "enable",
+              label: "Enable",
+              icon: Power,
+              // Fire-and-forget is safe: enable shows every failure under the row.
+              onSelect: () => void actions.enable(client),
+            },
+        {
+          id: "delete",
+          label: "Delete",
+          icon: Trash2,
+          destructive: true,
+          // Fire-and-forget is safe: a refused delete stays in its dialog, and one whose
+          // dialog another confirm replaced shows under the row.
+          onSelect: () => void actions.remove(client),
+        },
+      ]}
+      note={actions.note(client.id)}
+    />
+  );
+}
+
 /**
  * Settings › Downloading › Download clients: one row per client with how it
  * answers, where it is and since when it is silent; Edit opens its fields in
@@ -115,56 +171,14 @@ function clientDetail(client: DownloadClientView): ReactNode {
  */
 export function DownloadClientsGroup() {
   const layout = useLayout();
-  const { confirm, dialog } = useConfirmDialog();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const clients = useQuery(queries.downloadClients());
-  const refresh = useConnectionsChanged();
   const editor = useDownloadClientEditor({
     guardId: "downloading.download-clients",
     listed: clients.data,
   });
-  const tests = useConnectionTests<DownloadClientView>({
-    run: (client) => api.testDownloadClient(client.id),
-    refresh,
-    passed: (client) => `${client.name} answered`,
-  });
-
-  const enable = (client: DownloadClientView) =>
-    tests.write(
-      client.id,
-      () => api.updateDownloadClient(client.id, { enabled: true }),
-      `Couldn't enable ${client.name}.`,
-    );
-
-  const disable = (client: DownloadClientView) =>
-    tests.write(
-      client.id,
-      () =>
-        confirm({
-          title: `Disable ${client.name}?`,
-          description: "cider stops sending downloads to this client until you enable it again.",
-          confirmLabel: "Disable",
-          action: async () => {
-            await api.updateDownloadClient(client.id, { enabled: false });
-          },
-        }),
-      `Couldn't disable ${client.name}.`,
-    );
-
-  const remove = (client: DownloadClientView) =>
-    tests.write(
-      client.id,
-      () =>
-        confirm({
-          title: `Delete ${client.name}?`,
-          description: "cider stops sending downloads to this client. This can't be undone.",
-          confirmLabel: "Delete",
-          action: () => api.deleteDownloadClient(client.id),
-          returnFocus: (deleted) => (deleted ? addButton.current : null),
-        }),
-      `Couldn't delete ${client.name}.`,
-    );
+  const actions = useClientActions(addButton);
 
   const handleAdd = (kind: DownloadClientKind) => editor.open({ seed: kind });
   const added = new Set((clients.data ?? []).map((client) => client.kind));
@@ -207,56 +221,9 @@ export function DownloadClientsGroup() {
                 No download clients yet. Add one so cider can download what it finds.
               </p>
             ) : null}
-            {list.map((client) => {
-              const open = editor.isOpen(client.id);
-              return (
-                <ConnectionRow
-                  key={client.id}
-                  icon={isSoulseek(client) ? RadioTower : Download}
-                  name={client.name}
-                  chip={clientChip(client)}
-                  reason={client.enabled && isUnhealthy(client) ? client.last_error : null}
-                  detail={clientDetail(client)}
-                  phoneDetail={
-                    clientSince(client) ?? (isSoulseek(client) ? "Soulseek" : hostOf(client.url))
-                  }
-                  // Fire-and-forget is safe: the test shows every outcome itself.
-                  onTest={() => void tests.test(client)}
-                  testPending={tests.isTesting(client.id)}
-                  open={open}
-                  onEdit={open ? editor.requestClose : () => editor.open({ stored: client })}
-                  pane={<DownloadClientPane editor={editor} />}
-                  actions={[
-                    client.enabled
-                      ? {
-                          id: "disable",
-                          label: "Disable",
-                          icon: PowerOff,
-                          // Fire-and-forget is safe: a refused disable stays in its dialog, and one
-                          // whose dialog another confirm replaced shows under the row.
-                          onSelect: () => void disable(client),
-                        }
-                      : {
-                          id: "enable",
-                          label: "Enable",
-                          icon: Power,
-                          // Fire-and-forget is safe: enable shows every failure under the row.
-                          onSelect: () => void enable(client),
-                        },
-                    {
-                      id: "delete",
-                      label: "Delete",
-                      icon: Trash2,
-                      destructive: true,
-                      // Fire-and-forget is safe: a refused delete stays in its dialog, and one
-                      // whose dialog another confirm replaced shows under the row.
-                      onSelect: () => void remove(client),
-                    },
-                  ]}
-                  note={tests.note(client.id)}
-                />
-              );
-            })}
+            {list.map((client) => (
+              <ClientListRow key={client.id} client={client} editor={editor} actions={actions} />
+            ))}
             {adding ? (
               <NewConnectionPane
                 title={`New ${newKind === undefined ? "download client" : DOWNLOAD_CLIENT_FORMS[newKind].label}`}
@@ -283,7 +250,7 @@ export function DownloadClientsGroup() {
         )}
       </QueryBand>
       {editor.discardDialog}
-      {dialog}
+      {actions.dialog}
     </SettingsGroup>
   );
 }
