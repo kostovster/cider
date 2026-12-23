@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 
-import { api, ApiError, errorMessage, isNotFound } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import type { ReviewItemView, ScanStatusView } from "@/lib/api";
 import { useBackTo } from "@/hooks/useBackTo";
 import { useLayout, type Layout } from "@/hooks/useLayout";
@@ -19,8 +19,7 @@ import { useScanStatus } from "@/hooks/useLibraryScan";
 import { formatCount, formatCountOf } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { queryKeys } from "@/lib/queryKeys";
-import { itemSearch } from "@/lib/scanReview";
-import { cn, unreachable } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -38,6 +37,11 @@ import {
 } from "@/routes/admin/library/review-evidence";
 import { ReviewQueue } from "@/routes/admin/library/review-queue";
 import { SearchAnotherTitle } from "@/routes/admin/library/review-search";
+import {
+  useQueueSelection,
+  type Neighbours,
+  type Selection,
+} from "@/routes/admin/library/review-selection";
 import { settingsHref } from "@/routes/admin/settings/sections";
 import { PHONE_BLEED } from "@/routes/admin/shell/gutter";
 import { useTaskScreen } from "@/routes/admin/shell/task-screen";
@@ -47,8 +51,6 @@ const QUEUE_LIMIT = 200;
 // While a scan runs it sends new folders to review.
 const QUEUE_POLL_MS = 10_000;
 const HOME_PATH = "/admin";
-// A linked row that is no longer pending answers this status.
-const DECIDED = 409;
 
 function rowKey(item: ReviewItemView): string {
   return [item.id, ...item.candidates.map((candidate) => candidate.id)].join(" ");
@@ -129,11 +131,6 @@ function Kbd({ children, primary = false }: { children: string; primary?: boolea
       {children}
     </kbd>
   );
-}
-
-interface Neighbours {
-  previous: (() => void) | null;
-  next: (() => void) | null;
 }
 
 interface ReviewKeys {
@@ -366,143 +363,6 @@ function PhoneTaskBar({ title, neighbours }: { title: string; neighbours: Neighb
       ) : null}
     </div>
   );
-}
-
-type Selection =
-  | { kind: "row"; item: ReviewItemView; place: string; neighbours: Neighbours }
-  | { kind: "loading" }
-  | { kind: "gone"; decided: boolean }
-  | { kind: "failed"; error: Error; retry: () => void }
-  | { kind: "empty" };
-
-type LinkedRow =
-  | { kind: "none" }
-  | { kind: "loading" }
-  | { kind: "row"; item: ReviewItemView }
-  | { kind: "gone"; decided: boolean }
-  | { kind: "failed"; error: Error; retry: () => void };
-
-const NO_LINKED_ROW = -1;
-const NO_NEIGHBOURS: Neighbours = { previous: null, next: null };
-
-function useLinkedRow(wanted: number | null): LinkedRow {
-  const id = wanted !== null && Number.isSafeInteger(wanted) ? wanted : null;
-  const linked = useQuery({
-    queryKey: queryKeys.scanReviewItem(id ?? NO_LINKED_ROW),
-    queryFn: id === null ? skipToken : ({ signal }) => api.getScanReviewItem(id, signal),
-  });
-  if (wanted === null) return { kind: "none" };
-  if (id === null) return { kind: "gone", decided: false };
-  if (linked.isError) {
-    const { error } = linked;
-    if (isNotFound(error)) return { kind: "gone", decided: false };
-    if (error instanceof ApiError && error.status === DECIDED)
-      return { kind: "gone", decided: true };
-    return { kind: "failed", error, retry: () => void linked.refetch() };
-  }
-  return linked.data === undefined ? { kind: "loading" } : { kind: "row", item: linked.data };
-}
-
-interface IndexChoice {
-  found: number;
-  wanted: number | null;
-  leftAt: number | null;
-  linkedLeft: boolean;
-  length: number;
-}
-
-function selectedIndex({ found, wanted, leftAt, linkedLeft, length }: IndexChoice): number | null {
-  if (found >= 0) return found;
-  if (wanted === null || linkedLeft) return 0;
-  if (leftAt !== null) return Math.max(Math.min(leftAt, length - 1), 0);
-  return null;
-}
-
-function linkedSelection(linked: LinkedRow): Selection {
-  switch (linked.kind) {
-    case "none":
-    case "loading":
-      return { kind: "loading" };
-    case "row":
-      return { kind: "row", item: linked.item, place: "Scan review", neighbours: NO_NEIGHBOURS };
-    case "gone":
-    case "failed":
-      return linked;
-    default:
-      return unreachable(linked, `unknown linked row: ${JSON.stringify(linked)}`);
-  }
-}
-
-interface Shown {
-  id: number;
-  listedAt: number | null;
-}
-
-type SetParams = ReturnType<typeof useSearchParams>[1];
-
-function selectRow(setParams: SetParams, id: number): void {
-  setParams(new URLSearchParams(itemSearch(id)), { replace: true });
-}
-
-interface ListedChoice {
-  listed: readonly ReviewItemView[];
-  index: number;
-  total: number;
-  setParams: SetParams;
-}
-
-function listedSelection({ listed, index, total, setParams }: ListedChoice): Selection {
-  const item = listed[index];
-  if (item === undefined) return { kind: "empty" };
-  const neighbourAt = (at: number) => {
-    const row = listed[at];
-    return row ? () => selectRow(setParams, row.id) : null;
-  };
-  return {
-    kind: "row",
-    item,
-    place: `${index + 1} of ${formatCount(total)}`,
-    neighbours: { previous: neighbourAt(index - 1), next: neighbourAt(index + 1) },
-  };
-}
-
-function shownBefore(shown: Shown | null, wanted: number | null): Shown | null {
-  return shown?.id === wanted ? shown : null;
-}
-
-interface LinkedChoice {
-  wanted: number | null;
-  found: number;
-  leftAt: number | null;
-  loaded: boolean;
-}
-
-function linkedWanted({ wanted, found, leftAt, loaded }: LinkedChoice): number | null {
-  return loaded && found < 0 && leftAt === null ? wanted : null;
-}
-
-function useQueueSelection(items: readonly ReviewItemView[] | undefined, total: number): Selection {
-  const [params, setParams] = useSearchParams();
-  const shown = useRef<Shown | null>(null);
-  const raw = params.get("item");
-  const wanted = raw === null ? null : Number(raw);
-  const listed = items ?? [];
-  const found = listed.findIndex((row) => row.id === wanted);
-  const before = shownBefore(shown.current, wanted);
-  const leftAt = before?.listedAt ?? null;
-  const linked = useLinkedRow(linkedWanted({ wanted, found, leftAt, loaded: items !== undefined }));
-  const linkedLeft = before !== null && linked.kind === "gone";
-  const index = selectedIndex({ found, wanted, leftAt, linkedLeft, length: listed.length });
-  const selection =
-    index === null ? linkedSelection(linked) : listedSelection({ listed, index, total, setParams });
-  const onScreen = selection.kind === "row" ? selection.item : undefined;
-  const handedOver = index !== null && found < 0 && raw !== null;
-  useEffect(() => {
-    if (onScreen === undefined) return;
-    shown.current = { id: onScreen.id, listedAt: index };
-    if (handedOver) selectRow(setParams, onScreen.id);
-  }, [onScreen, index, handedOver, setParams]);
-  return selection;
 }
 
 function LinkNotice({ decided, queued }: { decided: boolean; queued: boolean }) {
