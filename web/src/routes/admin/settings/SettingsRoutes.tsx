@@ -7,7 +7,7 @@ import { BrowseRootsPage } from "@/routes/admin/settings/BrowseRootsCard";
 import { CleanupPage } from "@/routes/admin/settings/CleanupCard";
 import { LibraryScanPage } from "@/routes/admin/settings/ScanCard";
 import { SettingsLayout } from "@/routes/admin/settings/SettingsLayout";
-import { RootFolderPage } from "@/routes/admin/settings/root-folders/RootFoldersGroup";
+import { RootFolderPage } from "@/routes/admin/settings/root-folders/RootFolderPage";
 import { Account, AccountPassword } from "@/routes/admin/settings/sections/Account";
 import { Downloading } from "@/routes/admin/settings/sections/Downloading";
 import { Index } from "@/routes/admin/settings/sections/Index";
