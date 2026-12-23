@@ -632,8 +632,8 @@ async fn a_disk_lost_during_a_tick_never_makes_the_run_skip_its_folders() {
 
 #[tokio::test]
 async fn finalize_fires_once_per_scan_not_per_unit() {
-    // The scan-grain side effects (Plex refresh, music events)
-    // run once at completion, never per file — asserted via the fake's
+    // The scan-grain side effect, the media servers' refresh,
+    // runs once at completion, never per file — asserted via the fake's
     // finalize counter against a multi-unit scan that completes in one tick.
     let (engine, _dir, pipeline) = engine_with(Arc::new(FakePipeline::default())).await;
     let lib = TempDir::new().expect("tempdir");
@@ -1478,6 +1478,56 @@ async fn a_unit_deferred_past_the_cap_fails_the_run_naming_the_unit() {
         matches!(err, ScanError::DeferralExhausted { attempts, .. }
             if attempts == MAX_CONSECUTIVE_DEFERRALS),
         "the cap is what ended it, got {err:?}",
+    );
+}
+
+#[tokio::test]
+async fn an_unanswered_wait_counts_the_ticks_of_one_unit_alone() {
+    let pipeline = Arc::new(FakePipeline {
+        defer_first: AtomicUsize::new(3),
+        ..FakePipeline::default()
+    });
+    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let lib = TempDir::new().expect("tempdir");
+    write_movie_files(lib.path(), 2);
+    add_root(&engine.storage, lib.path(), MediaType::Movies).await;
+    start_scan(&engine.storage).await;
+
+    engine.scan_tick(1_100).await.expect("the first film waits");
+    engine.scan_tick(1_200).await.expect("it waits again");
+    let first = hub.scan_deferral().deferred;
+    fs::remove_dir_all(lib.path().join("Film 00")).expect("the first film goes away");
+    engine
+        .scan_tick(1_300)
+        .await
+        .expect("the second film waits");
+
+    assert_eq!(
+        (2, 1),
+        (first, hub.scan_deferral().deferred),
+        "the second film's wait takes over nothing of the first one's",
+    );
+}
+
+#[tokio::test]
+async fn a_wait_for_a_setting_counts_from_one_once_its_words_change() {
+    let staged = two_root_scan(
+        FakePipeline::unconfigured(&[MediaType::Movies]),
+        2,
+        2 * SCAN_MAX_UNITS_PER_TICK + 1,
+    )
+    .await;
+
+    let mut counts = Vec::new();
+    for now in 1_100..1_104 {
+        staged.engine.scan_tick(now).await.expect("tick");
+        counts.push(staged.hub.scan_deferral().deferred);
+    }
+
+    assert_eq!(
+        vec![1, 2, 1, 2],
+        counts,
+        "two ticks while the series are scanned, two after the last of them",
     );
 }
 
