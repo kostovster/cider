@@ -12,8 +12,8 @@ use super::{self as fs, FileOpError, temp_name};
 // file at staging and at its commit; any change means a writer came between.
 // The size and time catch an inode number reused by a newer file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileStamp {
-    pub len: u64,
+pub(super) struct FileStamp {
+    pub(super) len: u64,
     modified: Option<SystemTime>,
     dev: u64,
     ino: u64,
@@ -21,7 +21,7 @@ pub struct FileStamp {
 
 // Whether a cross-device copy must find its source unchanged once it is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CopyCheck {
+pub(super) enum CopyCheck {
     Unchecked,
     SourceUnchanged,
 }
@@ -108,7 +108,7 @@ fn stage_release_blocking(items: &[(PathBuf, PathBuf)]) -> Result<StagedRelease,
 }
 
 // A cross-device fallback logs a `WARN` (it doubles disk usage and loses hardlink dedup) so the degradation is observable rather than silent.
-pub fn hardlink_or_copy_blocking(
+pub(super) fn hardlink_or_copy_blocking(
     src: &Path,
     dst_tmp: &Path,
     check: CopyCheck,
@@ -132,13 +132,13 @@ pub fn hardlink_or_copy_blocking(
     }
 }
 
-pub fn create_parent_blocking(path: &Path) -> Result<(), FileOpError> {
+pub(super) fn create_parent_blocking(path: &Path) -> Result<(), FileOpError> {
     path.parent().map_or(Ok(()), |parent| {
         std::fs::create_dir_all(parent).map_err(|e| FileOpError::from_io(parent, e))
     })
 }
 
-pub fn is_cross_device(err: &io::Error) -> bool {
+pub(super) fn is_cross_device(err: &io::Error) -> bool {
     const EXDEV: i32 = 18;
     err.raw_os_error() == Some(EXDEV)
 }
@@ -155,7 +155,7 @@ fn copy_fallback_blocking(src: &Path, dst_tmp: &Path) -> Result<(), FileOpError>
 }
 
 // On the same filesystem the rename is atomic, so an observer (Plex) never sees a partial file.
-pub fn commit_blocking(dst_tmp: &Path, dst_final: &Path) -> Result<(), FileOpError> {
+pub(super) fn commit_blocking(dst_tmp: &Path, dst_final: &Path) -> Result<(), FileOpError> {
     if dst_final.exists() {
         return Err(FileOpError::DestinationExists {
             path: dst_final.display().to_string(),
@@ -176,7 +176,7 @@ pub fn commit_blocking(dst_tmp: &Path, dst_final: &Path) -> Result<(), FileOpErr
 }
 
 // A staged file a failed step leaves; one already gone is fine.
-pub fn remove_staged_blocking(path: &Path) {
+pub(super) fn remove_staged_blocking(path: &Path) {
     if let Err(err) = std::fs::remove_file(path)
         && err.kind() != io::ErrorKind::NotFound
     {
@@ -184,7 +184,7 @@ pub fn remove_staged_blocking(path: &Path) {
     }
 }
 
-pub fn file_stamp_blocking(path: &Path) -> Result<FileStamp, FileOpError> {
+pub(super) fn file_stamp_blocking(path: &Path) -> Result<FileStamp, FileOpError> {
     std::fs::metadata(path)
         .map(|meta| FileStamp {
             len: meta.len(),
@@ -196,7 +196,7 @@ pub fn file_stamp_blocking(path: &Path) -> Result<FileStamp, FileOpError> {
 }
 
 // `before` is the stamp taken right before the copy started.
-pub fn copy_unchanged_blocking(
+pub(super) fn copy_unchanged_blocking(
     src: &Path,
     dst_tmp: &Path,
     before: &FileStamp,

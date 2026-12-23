@@ -18,7 +18,7 @@ const TMP_SEPARATOR: &str = ".";
 const TMP_RAND_HEX_DIGITS: usize = 16;
 
 // Mixed into temp suffixes so two staged files created in the same nanosecond by the same process still differ.
-pub static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+pub(super) static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Build the temporary staging path for a final destination: the same path with
 /// a `.tmp.<pid>.<rand>` suffix appended to the file name.
@@ -26,7 +26,7 @@ pub static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// The pid + process-local counter + nanosecond clock make collisions between
 /// concurrent stagers or across a restart vanishingly unlikely.
 #[must_use]
-pub fn temp_path_for(dst_final: &Path) -> PathBuf {
+pub(super) fn temp_path_for(dst_final: &Path) -> PathBuf {
     let pid = std::process::id();
     let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
@@ -45,7 +45,7 @@ pub fn temp_path_for(dst_final: &Path) -> PathBuf {
 }
 
 // A real library file like `Film.2024.tmp.1080p.mkv` merely *contains* `.tmp.` and must never be deleted — and release-derived committed names can contain `.tmp.`, so a substring match would delete cider's own imports.
-pub fn is_mint_temp_name(name: &str) -> bool {
+pub(super) fn is_mint_temp_name(name: &str) -> bool {
     let Some((rest, hex)) = name.rsplit_once('.') else {
         return false;
     };

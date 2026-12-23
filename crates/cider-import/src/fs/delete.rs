@@ -204,7 +204,7 @@ fn copy_stands_apart_blocking(copy: &Path, kept: &Path) -> Result<(), CopyRefusa
     Ok(())
 }
 
-pub fn delete_blocking(path: &Path) -> Result<(), FileOpError> {
+pub(super) fn delete_blocking(path: &Path) -> Result<(), FileOpError> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
