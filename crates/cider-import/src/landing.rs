@@ -8,8 +8,9 @@ use cider_storage::Storage;
 
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError, Move};
+use crate::held::VideoRow;
 use crate::length::Ruler;
-use crate::settle::video::{self, VideoRow};
+use crate::settle::video;
 use crate::weigh::{Held, Pick, Supersession};
 
 // Matched case-insensitively against the file name, so a sample clip is never
@@ -148,6 +149,10 @@ pub fn too_long(path: &Path) -> ImportError {
             "destination path exceeds filesystem limit",
         ),
     })
+}
+
+pub fn display(path: &Path) -> String {
+    path.display().to_string()
 }
 
 pub fn file_stem_lossy(path: &Path) -> String {

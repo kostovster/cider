@@ -26,7 +26,7 @@ import {
 } from "@/lib/format";
 import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
-import { scanChip, skippedFolders } from "@/lib/status";
+import { scanChip, skippedFolders } from "@/lib/status/scan";
 
 const LIBRARY_PATH = settingsSection("library").path;
 const SCAN_PAGE = `${LIBRARY_PATH}/scan`;

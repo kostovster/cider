@@ -13,7 +13,7 @@ use crate::pool::Pool;
 use crate::redact;
 
 use super::blocklist::{self, BlocklistKind, NewBlocklistEntry, TEMPORARY_BLOCKLIST_SECS};
-use super::grab_history::{GrabTarget, TitleColumns};
+use super::grab_target::{GrabTarget, TitleColumns};
 
 const REFUSALS_TO_BLOCKLIST: i64 = 2;
 
@@ -297,7 +297,7 @@ mod test {
     use super::{GrabRefusal, NewGrabRefusal, Refusal, TEMPORARY_BLOCKLIST_SECS};
     use crate::pool::contention::run_against_a_held_write_lock;
     use crate::repo::blocklist::BlocklistKind;
-    use crate::repo::grab_history::GrabTarget;
+    use crate::repo::grab_target::GrabTarget;
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, seed_title, storage};
 
