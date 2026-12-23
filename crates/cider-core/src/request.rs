@@ -253,9 +253,40 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
-    use super::{Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial};
+    use super::{
+        Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, asks_for_season,
+    };
     use crate::MediaType;
     use crate::identifiers::{TmdbId, TvdbId};
+
+    #[test]
+    fn a_whole_series_asks_for_all_but_the_specials_and_chosen_seasons_for_themselves() {
+        let chosen = SeasonPartial {
+            season_numbers: BTreeSet::from([0, 2]),
+        };
+
+        let asked = [None, Some(&chosen)].map(|partial| {
+            (0..4)
+                .filter(|&number| asks_for_season(partial, number))
+                .collect::<Vec<_>>()
+        });
+
+        assert_eq!([vec![1, 2, 3], vec![0, 2]], asked);
+    }
+
+    #[test]
+    fn a_series_own_id_leaves_out_its_cross_reference() {
+        let movie = RequestTarget::Movie { tmdb_id: tmdb() };
+        let series = |tmdb_id| RequestTarget::Series {
+            tvdb_id: tvdb(),
+            tmdb_id,
+        };
+
+        assert_eq!(
+            (movie, series(None)),
+            (movie.by_own_id(), series(Some(tmdb())).by_own_id()),
+        );
+    }
 
     fn tmdb() -> TmdbId {
         TmdbId::try_from(550_u32).expect("valid tmdb id")

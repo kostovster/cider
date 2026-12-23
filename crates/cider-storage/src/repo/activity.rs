@@ -225,7 +225,6 @@ pub struct Arrivals {
     pub albums: u32,
 }
 
-/// A movie that arrived.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArrivedMovie {
     pub movie_id: i64,
@@ -244,7 +243,6 @@ pub struct ArrivedSeries {
     pub episodes: ArrivedEpisodes,
 }
 
-/// Which episodes of a series arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArrivedEpisodes {
     One {

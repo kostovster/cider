@@ -4,6 +4,9 @@ const LEADING_THE: &str = "the ";
 
 const WORD_SEPARATOR: char = ' ';
 
+const AMPERSAND: char = '&';
+const AMPERSAND_READ: &str = " and ";
+
 /// A name as someone typed it, ready to be compared with stored ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameQuery {
@@ -173,7 +176,7 @@ fn fold_words(name: &str) -> String {
         .collect();
     letters
         .to_lowercase()
-        .replace('&', " and ")
+        .replace(AMPERSAND, AMPERSAND_READ)
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .fold(String::with_capacity(name.len()), |mut words, word| {

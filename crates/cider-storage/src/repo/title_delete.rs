@@ -64,8 +64,8 @@ impl RetiredOpenGrabs {
         }
     }
 
-    /// The retired grabs' downloads, for a caller that removes them.
-    pub fn into_downloads(self) -> impl Iterator<Item = LeftDownload> {
+    /// The download of each retired grab that has one.
+    pub fn into_downloads(self) -> impl Iterator<Item = LeftDownload> + use<> {
         self.grabs
             .into_iter()
             .filter_map(RetiredGrab::into_download)

@@ -20,7 +20,7 @@ use sqlx::{Executor, Sqlite, SqliteConnection};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::repo::SitOut;
-use crate::repo::sit_out::{self, edit, edit::DialEdit};
+use crate::repo::sit_out::{self, DialEdit};
 use crate::repo::slskd::{self, SharedEdit, SlskdHalf};
 
 /// A configured indexer with its auth in plaintext.
@@ -429,7 +429,7 @@ pub async fn write(
     };
     let categories = encode_categories(&next.categories)?;
     let timeout_secs = next.timeout_secs.map(encode_timeout);
-    edit::note(conn, id, at, dial).await?;
+    sit_out::note_edit(conn, id, at, dial).await?;
     let row = super::with_sql!(sqlx::query_as {
         IndexerRow,
         r#"UPDATE indexers

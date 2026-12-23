@@ -12,7 +12,10 @@ use crate::repo::indexer_search_outcome::{self, Via};
 use crate::repo::{AnswerCache, IndexerSearchOutcome, SearchOutcomeKind};
 
 #[cfg(feature = "crypto")]
-pub mod edit;
+mod edit;
+
+#[cfg(feature = "crypto")]
+pub use edit::{DialEdit, note_edit};
 
 // The third source-fault search failure in a row starts a run.
 const RUN_AFTER_FAILURES: u32 = 3;

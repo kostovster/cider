@@ -84,6 +84,7 @@ mod test {
 
     use super::{MIGRATOR, run};
     use crate::pool::Pool;
+    use crate::repo::RequestRepo;
     use sqlx::Error as SqlxError;
     use sqlx::Row as _;
     use tempfile::TempDir;
@@ -5596,7 +5597,7 @@ mod test {
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = music_last_resort_pool(&dir).await;
         let pre_last_resort_schema = schema_objects(&pool).await;
-        run(&pool).await.expect("0100 to 0132 apply");
+        run(&pool).await.expect("0100 to the newest apply");
         let profiles = profile_rows(&pool).await;
 
         run_soft_rollback(&pool, &soft_rollback_through(100)).await;
@@ -5605,7 +5606,7 @@ mod test {
             schema_objects(&pool).await,
             profile_rows(&pool).await,
         );
-        run(&pool).await.expect("0100 to 0132 apply again");
+        run(&pool).await.expect("0100 to the newest apply again");
 
         assert_eq!(
             (
@@ -9714,7 +9715,7 @@ mod test {
         .await
         .expect("the requests")
         {
-            crate::repo::RequestRepo::new(&pool)
+            RequestRepo::new(&pool)
                 .take_back(request.0, request.1)
                 .await
                 .expect("the request is taken back");
@@ -9761,7 +9762,7 @@ mod test {
                 .fetch_one(pool.read())
                 .await
                 .expect("the request");
-        crate::repo::RequestRepo::new(&pool)
+        RequestRepo::new(&pool)
             .take_back(id, requester)
             .await
             .expect("the request is taken back");

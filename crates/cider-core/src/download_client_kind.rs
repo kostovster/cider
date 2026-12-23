@@ -162,6 +162,20 @@ mod test {
     use super::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 
     #[test]
+    fn each_kind_is_named_as_its_program_names_itself() {
+        assert_eq!(
+            ["qBittorrent", "slskd", "SABnzbd", "NZBGet"],
+            [
+                DownloadClientKind::Qbittorrent,
+                DownloadClientKind::Soulseek,
+                DownloadClientKind::Sabnzbd,
+                DownloadClientKind::Nzbget,
+            ]
+            .map(DownloadClientKind::product_name),
+        );
+    }
+
+    #[test]
     fn every_kind_round_trips_through_its_storage_string() {
         for kind in DownloadClientKind::ALL {
             assert_eq!(Some(kind), DownloadClientKind::parse(kind.as_str()));

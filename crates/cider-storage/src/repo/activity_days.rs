@@ -11,9 +11,9 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use super::activity::{
-    ACTIVITY_PAGE_MAX, ActivityCursor, ActivityMedia, ActivityRepo, UNION_SQL, malformed,
+    self, ACTIVITY_PAGE_MAX, ActivityCursor, ActivityMedia, ActivityRepo, UNION_SQL,
 };
-use super::convert::unix_to_datetime;
+use super::convert;
 use crate::error::StorageError;
 
 const DAY_SECS: i64 = 86_400;
@@ -184,8 +184,10 @@ impl ActivityRepo<'_> {
         let mut builder = page_query(show, before, limit, offset);
         let joined = builder.build().fetch_all(self.pool.read()).await?;
         let mut rows = gather(&joined)?;
-        let next = if i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit {
-            rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        let next = if let Ok(shown) = usize::try_from(limit)
+            && shown < rows.len()
+        {
+            rows.truncate(shown);
             rows.last().map(|row| row.cursor)
         } else {
             None
@@ -316,7 +318,7 @@ impl DayRow {
     }
 
     fn into_title_day(self, about: DayAbout) -> Result<TitleDay, StorageError> {
-        let start = unix_to_datetime(self.day * DAY_SECS, "activity day")?;
+        let start = convert::unix_to_datetime(self.day * DAY_SECS, "activity day")?;
         let tried = copies_by_reason(&self.tries);
         Ok(TitleDay {
             cursor: self.cursor,
@@ -412,7 +414,8 @@ pub(super) fn push_day_of(
     builder.push(column);
     builder.push(" + ");
     builder.push_bind(offset.seconds());
-    builder.push(") / 86400");
+    builder.push(") / ");
+    builder.push_bind(DAY_SECS);
 }
 
 fn page_query(
@@ -534,8 +537,8 @@ fn gather(joined: &[SqliteRow]) -> Result<Vec<DayRow>, StorageError> {
 
 fn day_row(row: &SqliteRow, cursor: ActivityCursor) -> Result<DayRow, StorageError> {
     let media: String = row.try_get("media_type")?;
-    let media =
-        ActivityMedia::parse(&media).ok_or_else(|| malformed(&format!("media {media:?}")))?;
+    let media = ActivityMedia::parse(&media)
+        .ok_or_else(|| activity::malformed(&format!("media {media:?}")))?;
     let arrived_at: Option<i64> = row.try_get("arrived_at")?;
     let items: Option<u32> = row.try_get("items")?;
     Ok(DayRow {

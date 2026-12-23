@@ -487,7 +487,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         ConsecutiveFailures, EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo,
-        NewEpisodeHistory,
+        EpisodeRemoval, NewEpisodeHistory,
     };
     use crate::repo::episode::NewEpisode;
     use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
@@ -594,7 +594,7 @@ mod test {
         let removal = |secs, after_watching| {
             HashMap::from([(
                 id,
-                super::EpisodeRemoval {
+                EpisodeRemoval {
                     at: at(secs),
                     quality: Some(QualityTier::WebDl1080p),
                     after_watching,
