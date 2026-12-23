@@ -13,9 +13,7 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
-## v0.71.1
-
-Nothing to do. This version runs no migration and changes no setting.
+## Unreleased
 
 - **cider refuses a movie or episode file that is far shorter than the title, before it replaces anything.** v0.71.0 judged a downloaded movie by its size alone, so a clip of a few minutes in a large file could pass as the better copy of a whole movie and replace it. cider now reads from the file's header how long it is, and refuses it when that is less than half of:
   - the movie's runtime, whether you hold the movie or not. A movie with no known runtime is held to the file the copy would replace.
@@ -25,10 +23,10 @@ Nothing to do. This version runs no migration and changes no setting.
 - The same goes when the length of the file you hold cannot be read, but for a movie whose runtime is known. The copy then ends with "Your file's length couldn't be read", and since that is not its fault its release is blocklisted for 14 days only. **If you hold episodes as AVI, WMV or TS files** and "Allow upgrades" is on, every better copy cider downloads for them by itself is refused: pick the copy in the release list, which replaces your file, or stop monitoring the episode.
 - When cider itself fails to read a length, because a disk does not answer for example, nothing is decided: the download stays, nothing is blocklisted, and cider tries again at its next look at the finished downloads.
 - cider believes the length a header states, so a file whose header lies is not caught. The check of a movie's size stays beside this one.
-- Nothing already in your library is touched, and music works as before. So does the library scan, but it now knows how long an MP4 without sound is, so it can settle a duplicate of one. A file that v0.71.0 replaced stays replaced: "Get another copy" on the short one deletes it, blocks its release and searches again.
+- Nothing already in your library is touched, and music works as before. So does the library scan, but it now knows how long an MP4 without sound is, so it can settle a duplicate of one. The check runs no migration and changes no setting. A file that v0.71.0 replaced stays replaced: "Get another copy" on the short one deletes it, blocks its release and searches again.
 - If you use scripts: the reason of a grab or a blocklist entry can be three new sentences: "completed download's video is only 6 of 107 minutes long", with its own numbers, "completed download's video states no length cider can read, so it replaced no file" and "the file in the library states no length cider can read, so it was not replaced".
 
-**To go back to v0.71.0**, start its image; the database stays as it is.
+**To go back to v0.71.0**, the length check needs nothing but that version's image: it leaves nothing in the database that v0.71.0 does not read.
 
 ## v0.71.0
 
