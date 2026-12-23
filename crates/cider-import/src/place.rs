@@ -11,9 +11,8 @@ use jiff::Timestamp;
 
 use crate::error::ImportError;
 use crate::fs::{self, EmptiedFolder, FileOpError, Move};
-use crate::landing;
 use crate::music::tags::TitleTags;
-use crate::settle;
+use crate::{held, landing};
 
 // Folders below a root that name a title: a series, then an artist and album.
 const SERIES_TITLE_DEPTH: usize = 1;
@@ -60,7 +59,7 @@ impl TitleLevel {
         // A movie's featurette in an extras folder is stepped over as a disc
         // folder is, so every file of one movie prunes up to the movie's folder.
         let titled = match self {
-            Self::Movie if settle::video::is_extra(path) => path.parent(),
+            Self::Movie if held::is_extra(path) => path.parent(),
             Self::Movie | Self::Series | Self::Album | Self::Artist => Some(path),
         };
         titled
@@ -152,7 +151,7 @@ impl Destination {
         let used: Vec<PathBuf> = siblings
             .iter()
             .map(AsRef::as_ref)
-            .filter(|sibling| !settle::video::is_extra(sibling))
+            .filter(|sibling| !held::is_extra(sibling))
             .filter_map(Path::parent)
             .filter(|folder| folder.parent() == Some(home.path()) || *folder == home.path())
             .map(Path::to_path_buf)

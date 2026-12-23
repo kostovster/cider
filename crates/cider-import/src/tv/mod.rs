@@ -43,6 +43,7 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
+use crate::held;
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
 use crate::length::Ruler;
 use crate::naming::episode_destination_path;
@@ -496,7 +497,7 @@ impl<'a> TvImportPipeline<'a> {
             None => None,
         };
         let held: Vec<Held<EpisodeFile>> =
-            video::held_outside_extras(self.storage, arriving.episode_ids)
+            held::held_outside_extras(self.storage, arriving.episode_ids)
                 .await?
                 .into_iter()
                 .map(|held| Held {
@@ -896,7 +897,7 @@ impl<'a> TvImportPipeline<'a> {
                         episode_ids: &episode_ids,
                         source: file,
                         destination: file,
-                        quality: video::adopted_tier(file),
+                        quality: held::adopted_tier(file),
                         supersession: &Supersession::beside(Vec::new()),
                         grab_id: None,
                         monitors_landed: true,

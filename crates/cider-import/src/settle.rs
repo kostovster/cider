@@ -25,7 +25,7 @@ mod mp4;
 pub(crate) mod video;
 mod watched;
 
-pub use video::{VideoRow, episode_better_copy, held_tiers, movie_better_copy};
+pub use crate::held::{VideoRow, episode_better_copy, held_tiers, movie_better_copy};
 
 const TIMED_CONTAINERS: [&str; 5] = ["mkv", "webm", "mp4", "m4v", "3gp"];
 
