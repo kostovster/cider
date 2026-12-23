@@ -4,7 +4,7 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { ApiError, isLocalNetworkRefusal } from "@/lib/api";
 import { asksForHome, refusedAtHome, type ProbeResult } from "@/lib/normalizeProbe";
 import { queryKeys, type ConnectionTarget } from "@/lib/queryKeys";
-import type { ConnectionCheck } from "@/lib/status";
+import type { ConnectionCheck } from "@/lib/status/connections";
 
 /** The reason a failed check gives, for a row's reason line; none for any other check. */
 export function checkReason(check: ConnectionCheck): string | undefined {

@@ -26,7 +26,7 @@ import { cleanupMode, type CleanupMode } from "@/lib/cleanup";
 import { queryKeys } from "@/lib/queryKeys";
 import { episodeCode } from "@/lib/seriesMeta";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
-import { factChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { useSettingsForm } from "@/hooks/useSettingsForm";

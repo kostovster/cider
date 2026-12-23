@@ -80,4 +80,24 @@ export default [
   },
   mayNotImport(["src/components/**", "src/store/**"], [ROUTES]),
   mayNotImport(["src/lib/**", "src/hooks/**"], [ROUTES, BLOCKS]),
+  {
+    files: ["**/*.{ts,tsx}"],
+    ignores: ["src/lib/status/**"],
+    rules: {
+      // The plugin's own rule: a second no-restricted-imports would replace the layers' one.
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/status/chip"],
+              importNames: ["chip"],
+              message:
+                "Only the files of lib/status build a status: add its mapper or its fixed chip there.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ];
