@@ -3742,6 +3742,52 @@ pub mod test {
     }
 
     #[tokio::test]
+    async fn a_download_imported_in_part_is_kept_though_a_newer_grab_on_it_was_taken_back() {
+        for (imported_at, removals) in [(NOW + 60, 0), (NOW - 60, 1)] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let qbit = qbittorrent_expecting_removals(removals).await;
+            let client =
+                seed_download_client(&storage, DownloadClientKind::Qbittorrent, &qbit, None).await;
+            let (series, _episode) = seed_series(&storage, 81_189).await;
+            let pack = GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: series,
+            };
+            for (grabbed_at, end, at) in [
+                (NOW - 120, GrabStatus::Imported, imported_at),
+                (NOW, GrabStatus::Failed, NOW + 30),
+            ] {
+                let grab = storage
+                    .grab_history()
+                    .insert(&NewGrab {
+                        download_client: client,
+                        external_id: Some(REFUSED_HASH.to_owned()),
+                        media_target: Some(pack),
+                        ..test_util::new_grab("rid-pack", "Series.S01.1080p.WEB-DL", grabbed_at)
+                    })
+                    .await
+                    .expect("the grab");
+                storage
+                    .grab_history()
+                    .mark_status(grab.id, end, at)
+                    .await
+                    .expect("its end");
+            }
+
+            reconcile_items(
+                &storage,
+                &[item_on(client, REFUSED_HASH, QueueStateView::Completed)],
+                &config(),
+            )
+            .await;
+
+            // Zero removals for the gap the import left, one for a refused download whose hash an
+            // earlier download had.
+            qbit.verify().await;
+        }
+    }
+
+    #[tokio::test]
     async fn a_completed_download_no_retired_movie_or_series_grab_is_behind_is_never_swept() {
         // An untargeted grab's download, one behind an imported grab (a partial
         // import keeps its download) and an album's (the music loop re-walks

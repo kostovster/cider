@@ -1014,10 +1014,9 @@ impl<'a> GrabHistoryRepo<'a> {
 
     /// The handles among `external_ids` on download client `download_client`
     /// whose grab cider already retired: the newest grab row on the
-    /// `(download_client, external_id)` pair reads `failed`. A handle with no
-    /// grab on that client, or whose newest grab is open (`grabbed`) or
-    /// `imported`, is absent. An empty slice returns an empty set without
-    /// touching the database.
+    /// `(download_client, external_id)` pair reads `failed`, and no other on it
+    /// was imported since that one was made. An empty slice returns an empty set
+    /// without touching the database.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
@@ -1032,7 +1031,7 @@ impl<'a> GrabHistoryRepo<'a> {
 
     /// The handles among `external_ids` on download client `download_client`
     /// whose newest grab on the pair reads `failed` and names a movie or a
-    /// series.
+    /// series, with no other on it imported since that one was made.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
@@ -1057,7 +1056,12 @@ impl<'a> GrabHistoryRepo<'a> {
         // A variable-length `IN (…)` list cannot be a `query!` macro; every id is
         // still bound, never interpolated.
         let mut builder = QueryBuilder::new(
-            "SELECT external_id, status, movie_id IS NOT NULL OR series_id IS NOT NULL AS video \
+            "SELECT external_id, status, movie_id IS NOT NULL OR series_id IS NOT NULL AS video, \
+                    status = ",
+        );
+        builder.push_bind(GrabStatus::Imported.as_str());
+        builder.push(
+            " AND finished_at >= MAX(grabbed_at) OVER (PARTITION BY external_id) AS imported_since \
              FROM grab_history WHERE download_client = ",
         );
         builder.push_bind(download_client);
@@ -1069,15 +1073,25 @@ impl<'a> GrabHistoryRepo<'a> {
         builder.push(") ORDER BY grabbed_at DESC, id DESC");
         let rows = builder.build().fetch_all(self.pool.read()).await?;
         let mut newest: HashMap<String, (String, bool)> = HashMap::new();
+        let mut imported_since = HashSet::new();
         for row in rows {
+            let external_id: String = row.try_get("external_id")?;
+            if row
+                .try_get::<Option<bool>, _>("imported_since")?
+                .unwrap_or(false)
+            {
+                imported_since.insert(external_id.clone());
+            }
             newest
-                .entry(row.try_get("external_id")?)
+                .entry(external_id)
                 .or_insert((row.try_get("status")?, row.try_get("video")?));
         }
         Ok(newest
             .into_iter()
-            .filter(|(_external_id, (status, video))| {
-                status == GrabStatus::Failed.as_str() && (naming == NewestFailed::Any || *video)
+            .filter(|(external_id, (status, video))| {
+                status == GrabStatus::Failed.as_str()
+                    && (naming == NewestFailed::Any || *video)
+                    && !imported_since.contains(external_id)
             })
             .map(|(external_id, _newest)| external_id)
             .collect())
@@ -3270,6 +3284,50 @@ mod test {
             HashSet::from(["h-movie".to_owned(), "h-series".to_owned()]),
             retired,
             "an album's, an untargeted and an imported grab's handles are left out",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_download_imported_since_its_newest_grab_was_made_is_not_retired() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let pack = GrabTarget {
+            kind: GrabTargetKind::Series,
+            id: 7,
+        };
+        seed_title(&storage, pack).await;
+        let repo = storage.grab_history();
+        for (handle, imported_at) in [
+            ("h-kept", 300),
+            ("h-same-second", 200),
+            ("h-earlier-life", 199),
+        ] {
+            for (grabbed_at, end, at) in [
+                (100, GrabStatus::Imported, imported_at),
+                (200, GrabStatus::Failed, 250),
+            ] {
+                let grab = repo
+                    .insert(&NewGrab {
+                        media_target: Some(pack),
+                        ..grab_on(1, handle, GrabStatus::Grabbed, grabbed_at)
+                    })
+                    .await
+                    .expect("the grab");
+                repo.mark_status(grab.id, end, at).await.expect("its end");
+            }
+        }
+        let handles = ["h-kept", "h-same-second", "h-earlier-life"];
+
+        let retired = [
+            repo.retired_video_handles(1, &handles).await,
+            repo.retired_handles(1, &handles).await,
+        ]
+        .map(|read| read.expect("the retired handles"));
+
+        assert_eq!(
+            [(); 2].map(|()| HashSet::from(["h-earlier-life".to_owned()])),
+            retired,
+            "an import after the failed grab was made keeps the download; one before it, of an \
+             earlier life of the same handle, does not",
         );
     }
 
