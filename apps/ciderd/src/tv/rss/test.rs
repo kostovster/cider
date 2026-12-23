@@ -3265,7 +3265,7 @@ fn pack_candidate(release_id: &str, title: &str, blocklisted: bool) -> ReleaseVi
         size_bytes: 1,
         seeders: Some(1),
         leechers: None,
-        quality: "web-dl-1080p".to_owned(),
+        quality: QualityTier::WebDl1080p,
         published_at: 0,
         categories: vec![5040],
         served_by: "primary".to_owned(),
@@ -4514,7 +4514,7 @@ async fn a_named_episode_another_run_is_grabbing_is_left_to_that_run() {
 
 fn uhd_release(release_id: &str, title: &str) -> ReleaseView {
     let mut release = pack_candidate(release_id, title, false);
-    release.quality = "WebDl2160p".to_owned();
+    release.quality = QualityTier::WebDl2160p;
     release
 }
 

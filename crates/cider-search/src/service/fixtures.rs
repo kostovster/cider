@@ -1,6 +1,6 @@
 //! The release views the tests of several modules share.
 
-use cider_core::ReleaseProtocol;
+use cider_core::{QualityTier, ReleaseProtocol};
 
 use crate::service::{ReleaseView, ScoreView};
 
@@ -13,7 +13,7 @@ pub fn album_candidate(id: &str, url: &str) -> ReleaseView {
         size_bytes: 100,
         seeders: Some(10),
         leechers: None,
-        quality: "flac".to_owned(),
+        quality: QualityTier::Flac,
         published_at: 0,
         categories: vec![3040],
         served_by: "primary".to_owned(),

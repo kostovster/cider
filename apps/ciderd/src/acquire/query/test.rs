@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
-use cider_core::{ReleaseProtocol, TrackerKind};
+use cider_core::{QualityTier, ReleaseProtocol, TrackerKind};
 use cider_download::ReleaseUrlKind;
 use cider_search::{ReleaseView, ReleaseViewParts, ScoreView};
 use cider_storage::test_util::{self, TestStorage, storage};
@@ -27,7 +27,7 @@ fn seeded(release_id: &str, seeders: Option<u32>, blocklisted: bool) -> ReleaseV
         size_bytes: 1,
         seeders,
         leechers: None,
-        quality: "web-dl-1080p".to_owned(),
+        quality: QualityTier::WebDl1080p,
         published_at: 0,
         categories: vec![5040],
         served_by: "primary".to_owned(),

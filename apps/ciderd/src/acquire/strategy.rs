@@ -10,7 +10,7 @@ use std::ops::Add;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use cider_core::{BetterCopy, ImdbId, QualityTier, SearchTurn, SearchedItem};
+use cider_core::{BetterCopy, ImdbId, SearchTurn, SearchedItem};
 use cider_download::ReleaseUrlKind;
 use cider_parser::ParsedRelease;
 use cider_search::{Diagnosed, ReleaseView};
@@ -352,7 +352,7 @@ pub trait MediaAcquisition: Send + Sync {
 
 /// Whether `better` admits the tier `release` states.
 pub fn is_better_copy(better: &BetterCopy, release: &ReleaseView) -> bool {
-    QualityTier::parse(&release.quality).is_some_and(|tier| better.admits(tier))
+    better.admits(release.quality)
 }
 
 // `n` as a stored count, saturating: no search returns `u32::MAX` releases, nor

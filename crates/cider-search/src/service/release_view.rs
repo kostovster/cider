@@ -66,7 +66,8 @@ pub struct ReleaseView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leechers: Option<u32>,
     /// Resolved quality-tier discriminant for this release.
-    pub quality: String,
+    #[schema(value_type = String)]
+    pub quality: QualityTier,
     /// Publication time as reported by the tracker, Unix seconds. Matches
     /// the project's `i64`-timestamp wire convention (see the config views).
     pub published_at: i64,
@@ -279,11 +280,7 @@ impl ReleaseView {
             size_bytes: ranked.release.size_bytes,
             seeders: ranked.release.seeders,
             leechers: ranked.release.leechers,
-            quality: ranked
-                .tier
-                .unwrap_or(QualityTier::Unknown)
-                .as_str()
-                .to_owned(),
+            quality: ranked.tier.unwrap_or(QualityTier::Unknown),
             published_at: ranked.release.published_at.as_second(),
             categories: ranked
                 .release
@@ -340,8 +337,8 @@ pub struct ReleaseViewParts {
     pub seeders: Option<u32>,
     /// Leecher count, when the tracker reported it.
     pub leechers: Option<u32>,
-    /// Resolved quality-tier discriminant.
-    pub quality: String,
+    /// The tier the release ranked on.
+    pub quality: QualityTier,
     /// Publication time, Unix seconds.
     pub published_at: i64,
     /// Newznab numeric category codes.

@@ -391,9 +391,9 @@ fn the_album_candidates_are_reordered_only_once_a_free_folder_joins_them() {
 #[test]
 fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outranks_it() {
     let ranked =
-        |id: &str, url: &str, protocol, quality: &str, tier: i32, total: i32| ReleaseView {
+        |id: &str, url: &str, protocol, quality: QualityTier, tier: i32, total: i32| ReleaseView {
             protocol,
-            quality: quality.to_owned(),
+            quality,
             score: ScoreView {
                 total,
                 components: BTreeMap::from([("tier".to_owned(), tier)]),
@@ -404,7 +404,7 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
         "usenet-mp3",
         "https://indexer.invalid/1.nzb",
         ReleaseProtocol::Usenet,
-        "Mp3_320",
+        QualityTier::Mp3_320,
         990,
         1010,
     );
@@ -412,7 +412,7 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
         "usenet-flac",
         "https://indexer.invalid/2.nzb",
         ReleaseProtocol::Usenet,
-        "Flac",
+        QualityTier::Flac,
         1000,
         1020,
     );
@@ -426,7 +426,7 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
             "folder-flac",
             "slsk://peer/Music%5CAlbum",
             ReleaseProtocol::Soulseek,
-            "Flac",
+            QualityTier::Flac,
             1000,
             1000,
         )

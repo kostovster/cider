@@ -2994,7 +2994,7 @@ fn pack_release(id: &str, url: &str) -> cider_search::ReleaseView {
         size_bytes: 1,
         seeders: Some(10),
         leechers: None,
-        quality: "flac".to_owned(),
+        quality: QualityTier::Flac,
         published_at: 0,
         categories: vec![3040],
         served_by: "primary".to_owned(),
