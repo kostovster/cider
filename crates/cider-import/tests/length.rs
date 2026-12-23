@@ -608,15 +608,14 @@ async fn a_file_of_several_episodes_is_held_to_all_of_them_together() {
 
             let outcomes = season.import(by, &[(numbers, copy)]).await;
 
-            let (refusal, tags) = match of_minutes {
-                Some(of_minutes) => (
-                    Some(LengthRefusal::TooShort {
-                        minutes,
-                        of_minutes,
-                    }),
-                    vec!["held".to_owned(); held.len()],
-                ),
-                None => (None, vec!["new".to_owned()]),
+            let refusal = of_minutes.map(|of_minutes| LengthRefusal::TooShort {
+                minutes,
+                of_minutes,
+            });
+            let tags = if refusal.is_some() {
+                vec!["held".to_owned(); held.len()]
+            } else {
+                vec!["new".to_owned()]
             };
             assert_eq!(
                 (vec![refusal], tags),

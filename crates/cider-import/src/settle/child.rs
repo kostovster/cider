@@ -50,15 +50,11 @@ impl Program {
             .kill_on_drop(true)
             .spawn()
             .map_err(Failure::Spawn)?;
-        let answered = tokio::time::timeout(TIMEOUT, output_of(&mut child, limit))
+        // A child given up is dropped, which kills it and leaves its end to the
+        // runtime: one stuck in a read of a silent disk ends no sooner than that.
+        tokio::time::timeout(TIMEOUT, output_of(&mut child, limit))
             .await
-            .unwrap_or(Err(Failure::TimedOut));
-        if answered.is_err() {
-            child.kill().await.unwrap_or_else(
-                |err| tracing::debug!(error = %err, "the child process was already gone"),
-            );
-        }
-        answered
+            .unwrap_or(Err(Failure::TimedOut))
     }
 }
 
@@ -115,5 +111,71 @@ async fn output_of(child: &mut Child, limit: u64) -> Result<Vec<u8>, Failure> {
             .ok_or(Failure::Exited(status))
     } else {
         Err(Failure::Oversize)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    #![allow(clippy::expect_used)]
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use super::{Failure, Program, TIMEOUT};
+
+    const UNREAPABLE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/unreapable-child.py"
+    );
+
+    #[tokio::test]
+    async fn a_child_that_cannot_be_reaped_is_killed_and_given_up_at_its_timeout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("film.mkv");
+        let beside = |end: &str| PathBuf::from(format!("{}.{end}", file.display()));
+        let program = Program::new(PathBuf::from(UNREAPABLE));
+        tokio::time::pause();
+        let hangs = beside("hangs");
+        // The clock stands still while a blocking task runs.
+        let stuck = tokio::task::spawn_blocking(move || {
+            until(|| hangs.exists());
+            std::fs::read_to_string(hangs).expect("the child's process id")
+        });
+        let step = async {
+            let pid = stuck.await.expect("the wait for the child");
+            tokio::time::advance(TIMEOUT + Duration::from_secs(1)).await;
+            pid
+        };
+
+        let (answered, pid) = tokio::join!(program.ask("media-length", &[], &file, 20), step);
+
+        let process = PathBuf::from(format!("/proc/{pid}/stat"));
+        until(|| state(&process).is_none_or(|state| state == 'Z'));
+        let left = state(&process);
+        std::fs::write(beside("let-go"), b"").expect("let the child go");
+        tokio::time::resume();
+        for _wait in 0..1_000 {
+            if process.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        assert!(matches!(answered, Err(Failure::TimedOut)), "{answered:?}");
+        assert_eq!(
+            (Some('Z'), false),
+            (left, process.exists()),
+            "killed and still unreaped when the answer came, reaped once it could be",
+        );
+    }
+
+    fn until(done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // The process's one-letter state, after its parenthesised name.
+    fn state(process: &Path) -> Option<char> {
+        let stat = std::fs::read_to_string(process).ok()?;
+        stat.rsplit_once(") ")?.1.chars().next()
     }
 }
