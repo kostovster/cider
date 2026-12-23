@@ -623,7 +623,7 @@ impl NzbChecks {
     }
 }
 
-impl<'a> SearchService<'a> {
+impl SearchService<'_> {
     /// The torrent `candidates` whose `.torrent` holds the wanted album in one
     /// folder, in input order, each marked a pack and stamped with the files to
     /// download as its `pack_files` (`None` when they are every audio and video

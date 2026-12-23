@@ -210,7 +210,7 @@ impl HandleOnClient {
     }
 }
 
-impl<'a> SearchService<'a> {
+impl SearchService<'_> {
     /// Every enabled download client's queue, lowest id first; never a partial view.
     ///
     /// # Errors

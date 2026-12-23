@@ -111,7 +111,7 @@ struct SoulseekIndexers {
     sat_out: IndexerFailures,
 }
 
-impl<'a> SearchService<'a> {
+impl SearchService<'_> {
     /// Run the Soulseek leg for one album: every enabled Soulseek indexer's
     /// matched folders as scored releases, the rejected folders' unmatched tally,
     /// and the indexers that failed or timed out (empty lists with no such
@@ -233,9 +233,7 @@ impl<'a> SearchService<'a> {
             .await
             .map_err(SearchServiceError::from)
     }
-}
 
-impl SearchService<'_> {
     async fn ask_soulseek_indexers(
         &self,
         soulseek: &SoulseekIndexers,
