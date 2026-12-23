@@ -205,7 +205,8 @@ impl MusicImportOutcome {
 }
 
 /// Why a file resolved no track of its album, as
-/// [`MusicImportPipeline::explain_refusal`] reconstructs it for the operator.
+/// [`MusicImportPipeline::explain_refusal`](super::MusicImportPipeline::explain_refusal)
+/// reconstructs it for the operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackRefusal {
     /// The disc the file resolved to: its tag, its name, an enclosing `Disc N`

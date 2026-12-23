@@ -17,7 +17,7 @@ use crate::error::ImportError;
 use crate::reference;
 use crate::settle::fingerprint::Listener;
 
-impl<'a> MusicImportPipeline<'a> {
+impl MusicImportPipeline<'_> {
     /// Adopt `files`, on-disk audio files the walk located inside a root
     /// folder (not re-validated), onto `album` where they lie, settling their
     /// duplicate copies of its tracks; the unit's rows and `album`'s monitored
