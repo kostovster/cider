@@ -6,6 +6,7 @@
 //! not used to dispatch. Routing is by library match inside each pipeline.
 
 mod acquisition;
+mod plan;
 mod port;
 mod rss;
 
