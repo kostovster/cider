@@ -56,9 +56,10 @@ use crate::config_routes::indexers::{
     update_indexer,
 };
 use crate::config_routes::jellyfin_settings;
+use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::config_routes::library_scan::{
-    ReviewDecisionLock, ScanReviewExecutor, apply_scan_review, get_scan_review_item,
-    list_scan_review, list_scan_review_files, scan_status, search_scan_review, start_scan,
+    ReviewDecisionLock, apply_scan_review, get_scan_review_item, list_scan_review,
+    list_scan_review_files, scan_status, search_scan_review, start_scan,
 };
 use crate::config_routes::metadata_settings::{
     get_metadata_settings, test_metadata_settings, update_metadata_settings,
@@ -134,7 +135,7 @@ use crate::version::version_handler;
 use crate::ws::{EventHub, ws_handler};
 #[cfg(feature = "test-util")]
 use crate::{
-    config_routes::cleanup::NullCleanup, config_routes::library_scan::NullScanReviewExecutor,
+    config_routes::cleanup::NullCleanup, config_routes::library_scan::port::NullScanReviewExecutor,
     credential_probe::NoopProbe, movie_routes::test_fake::FakeMovieLibrary,
 };
 
