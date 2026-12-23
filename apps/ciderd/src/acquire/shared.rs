@@ -2,87 +2,22 @@
 //! import loops.
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
-use cider_core::{MediaType, QualityProfile};
+use cider_core::MediaType;
 use cider_download::{
     DownloadClient, DownloadClientKind, DownloadError, DownloadHandle, QueueItem, QueueState,
     ReleaseUrlKind,
 };
-use cider_import::settle::VideoRow;
-use cider_import::settle::fingerprint::Program;
-use cider_import::{ImportError, length};
+use cider_import::ImportError;
 use cider_search::{
     AdapterCache, PushError, ReleaseView, SearchServiceError, StoredClients, UnmatchedRelease,
 };
 use cider_storage::{GrabRecord, GrabTarget, NewGrabRefusal, Refusal, Storage};
 use tracing::Instrument as _;
-
-/// What one turn of a search asks held files for their length through. After one
-/// ask that ran out of time it asks no more: the disk they lie on is silent.
-pub struct HeldLengths<'a> {
-    program: Option<&'a Program>,
-    is_silent: AtomicBool,
-}
-
-impl<'a> HeldLengths<'a> {
-    #[must_use]
-    pub const fn new(program: Option<&'a Program>) -> Self {
-        Self {
-            program,
-            is_silent: AtomicBool::new(false),
-        }
-    }
-
-    /// Whether the import could judge a better copy of `library_target` by the
-    /// length of the files of `held` it would replace: no, for this turn, where
-    /// one states none, or could not be asked.
-    pub async fn could_judge_a_better_copy<Row>(
-        &self,
-        loop_kind: &str,
-        library_target: &str,
-        profile: &QualityProfile,
-        held: &[Row],
-    ) -> bool
-    where
-        Row: VideoRow,
-    {
-        if self.is_silent.load(Ordering::Relaxed) {
-            return false;
-        }
-        match length::held_files_state_theirs(self.program, profile, held).await {
-            Ok(true) => true,
-            Ok(false) => {
-                tracing::debug!(
-                    loop_kind,
-                    library_target,
-                    "acquisition seeks no better copy of a file that states no length",
-                );
-                false
-            }
-            Err(err) => {
-                let is_silent = matches!(
-                    &err,
-                    ImportError::MeasureLength { source, .. } if source.ran_out_of_time()
-                );
-                if is_silent {
-                    self.is_silent.store(true, Ordering::Relaxed);
-                }
-                tracing::warn!(
-                    loop_kind,
-                    library_target,
-                    error = %err,
-                    asks_no_other = is_silent,
-                    "acquisition could not ask a held file for its length; seeking no better copy of it this turn",
-                );
-                false
-            }
-        }
-    }
-}
 
 /// Max "seen but unmatched" release samples logged at `info` per search tick.
 pub const UNMATCHED_SAMPLE_PER_TICK: usize = 5;

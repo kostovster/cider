@@ -25,8 +25,8 @@ use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
 use cider_import::settle::fingerprint::Program;
 use cider_import::{
     AddMovie, AdoptionLock, GrabRequest, ImportError, ImportOutcome, ImportPipeline, MatchHint,
-    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, length,
-    reference, settle,
+    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, reference,
+    settle,
 };
 use cider_mediaserver::{
     JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
@@ -49,7 +49,6 @@ use tokio::sync::Notify;
 
 use crate::acquire;
 use crate::acquire::query::{self, SearchCategories};
-use crate::acquire::shared::HeldLengths;
 use crate::acquire::strategy::{
     Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
@@ -774,7 +773,6 @@ struct MovieAcquisition<'a> {
     collaborators: &'a MovieCollaborators,
     clients: Arc<dyn ClientRouter>,
     gate: ReleaseGate,
-    lengths: HeldLengths<'a>,
 }
 
 struct MovieSub {
@@ -816,23 +814,7 @@ impl<'a> MovieAcquisition<'a> {
             collaborators,
             clients: Arc::new(collaborators.clients()),
             gate,
-            lengths: HeldLengths::new(collaborators.lengths.as_ref()),
         }
-    }
-
-    // The import holds a copy to the stored runtime where there is one, else to
-    // the held files.
-    async fn could_judge_a_better_copy(&self, sub: &MovieSub) -> Result<bool, ImportError> {
-        if length::stored_runtime(&sub.movie).is_some() {
-            return Ok(true);
-        }
-        let storage = &self.collaborators.storage;
-        let held = storage.movie_files().by_movie(sub.movie.id).await?;
-        let profile = reference::quality_profile(storage, sub.movie.quality_profile_id).await?;
-        Ok(self
-            .lengths
-            .could_judge_a_better_copy(LOOP_KIND, &movie_target(&sub.movie), &profile, &held)
-            .await)
     }
 
     async fn release_ids_grabbed(&self, movie_id: i64) -> Result<HashSet<String>, ImportError> {
@@ -1012,7 +994,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         Ok(match (&sub.want, sought) {
             (MovieWant::File, Some(LeafWant::File)) => true,
             (MovieWant::BetterCopy { better, .. }, Some(LeafWant::BetterCopy(now))) => {
-                *better == now && self.could_judge_a_better_copy(sub).await?
+                *better == now
             }
             (MovieWant::File | MovieWant::BetterCopy { .. }, _) => false,
         })
@@ -2252,215 +2234,61 @@ mod search_loop_test {
         storage.close().await;
     }
 
+    // The search goes by the held file's name, so a disk that does not answer
+    // holds up neither the loop nor "Search now".
     #[tokio::test]
-    async fn no_better_copy_is_sought_of_a_movie_held_to_a_file_that_gives_no_length() {
-        let unstated = LengthAnswer::Unstated;
-        for (runtime, length, sought) in [
-            (None, unstated, false),
-            (None, LengthAnswer::Panics, false),
-            (None, LengthAnswer::Fails, false),
-            (None, TWO_HOURS, true),
-            (Some(120), unstated, true),
-            (Some(120), LengthAnswer::Fails, true),
+    async fn the_search_for_a_better_copy_asks_no_held_movie_file() {
+        for (extension, runtime, answer, sought) in [
+            ("mkv", None, LengthAnswer::Hangs, true),
+            ("mkv", None, LengthAnswer::Fails, true),
+            ("avi", None, LengthAnswer::Fails, false),
+            ("avi", Some(120), LengthAnswer::Hangs, true),
         ] {
-            let lib = TempDir::new().expect("library dir");
-            let TestStorage { storage, dir: _db } = storage().await;
-            let root_path = lib.path().to_string_lossy();
-            let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
-            let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime).await;
-            let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl720p).await;
-            std::fs::write(held, length.file_end()).expect("write the held file");
-            let indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
-            let _qbit = qbit_taking(&storage, HD_COPY).await;
+            for by_hand in [false, true] {
+                let lib = TempDir::new().expect("library dir");
+                let TestStorage { storage, dir: _db } = storage().await;
+                let root_path = lib.path().to_string_lossy();
+                let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
+                let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime).await;
+                let held = hold_file_as(&storage, lib.path(), movie_id, tiers[1], extension).await;
+                std::fs::write(&held, answer.file_end()).expect("write the held file");
+                let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
+                let _qbit = qbit_taking(&storage, HD_COPY).await;
 
-            let by_hand = search_missing_now(&storage, movie_id).await;
-            let searches = indexer
-                .received_requests()
-                .await
-                .expect("the mock records its requests")
-                .len();
+                let considered = if by_hand {
+                    search_missing_now(&storage, movie_id).await.considered
+                } else {
+                    let collaborators = quiet_collaborators(&storage);
+                    let tick =
+                        movie_search_once(&collaborators, no_throttle(), || at(10_000)).await;
+                    u32::try_from(tick.considered).expect("one movie")
+                };
 
-            assert_eq!(
-                (u32::from(sought), sought),
-                (by_hand.grabbed, 0 < searches),
-                "{runtime:?}, {length:?}",
-            );
-            if !sought {
-                let tick =
-                    movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(20_000))
-                        .await;
-                assert_eq!((0, 0), (tick.considered, tick.grabbed), "{length:?}");
                 assert_eq!(
-                    None,
-                    storage
-                        .movies()
-                        .by_id(movie_id)
-                        .await
-                        .expect("the movie reads")
-                        .expect("the movie")
-                        .movie
-                        .last_search_at,
-                    "{length:?}: nothing is stamped as searched",
+                    (
+                        u32::from(sought),
+                        usize::from(sought),
+                        Vec::<PathBuf>::new()
+                    ),
+                    (
+                        considered,
+                        open_grab_titles(&storage).await.len(),
+                        asked_beside(&held),
+                    ),
+                    "{extension}, {runtime:?}, {answer:?}, by hand: {by_hand}",
                 );
+                storage.close().await;
             }
-            storage.close().await;
         }
     }
 
-    #[tokio::test]
-    async fn a_movie_held_in_a_container_that_states_no_length_is_neither_asked_nor_searched() {
-        for (extension, runtime, sought, asked) in [
-            ("avi", None, 0, false),
-            ("mkv", None, 0, true),
-            ("avi", Some(120), 1, false),
-        ] {
-            let lib = TempDir::new().expect("library dir");
-            let TestStorage { storage, dir: _db } = storage().await;
-            let root_path = lib.path().to_string_lossy();
-            let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
-            let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime).await;
-            let tier = QualityTier::WebDl720p;
-            let held = hold_file_as(&storage, lib.path(), movie_id, tier, extension).await;
-            std::fs::write(&held, LengthAnswer::Fails.file_end()).expect("write the held file");
-            let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
-            let _qbit = qbit_taking(&storage, HD_COPY).await;
-
-            let tick =
-                movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(10_000))
-                    .await;
-
-            assert_eq!(
-                (sought, sought, asked),
-                (tick.considered, tick.grabbed, 0 < times_asked(&held)),
-                "{extension}, {runtime:?}",
-            );
-            storage.close().await;
-        }
-    }
-
-    // One turn over two held movies, whose files answer `held` in the order they
-    // are walked, and a missing one, every one of them on the indexer.
-    #[derive(Debug, PartialEq, Eq)]
-    struct HeldTurn {
-        grabbed: usize,
-        // Whether each movie was stamped as searched, the missing one last.
-        stamped: Vec<bool>,
-        warnings: usize,
-    }
-
-    async fn turn_over_held(held: [LengthAnswer; 2]) -> HeldTurn {
-        const TITLES: [(u32, &str); 3] = [
-            (601, "First Held"),
-            (602, "Second Held"),
-            (603, "Test Movie"),
-        ];
-        let capture = crate::acquire::shared::test::capture();
-        let lib = TempDir::new().expect("library dir");
-        let TestStorage { storage, dir: _db } = storage().await;
-        let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
-        let placement = Placement::seed(
-            &storage,
-            &lib.path().to_string_lossy(),
-            test_util::quality_profile("Test", MediaType::Movies, &tiers, tiers[0]),
-        )
-        .await;
-        let mut movies = Vec::new();
-        for (tmdb, title) in TITLES {
-            let movie = NewMovie {
-                year: Some(2024),
-                digital_release_at: Some(at(1_000)),
-                ..test_util::new_movie(tmdb, title, placement)
-            };
-            movies.push(storage.movies().create(&movie).await.expect("a movie").id);
-        }
-        let mut files = Vec::new();
-        for (index, answer) in held.into_iter().enumerate() {
-            let folder = lib.path().join(index.to_string());
-            let file = hold_file(&storage, &folder, movies[index], tiers[1]).await;
-            std::fs::write(&file, answer.file_end()).expect("write the held file");
-            files.push(file);
-        }
-        let copies = TITLES.map(|(_tmdb, title)| {
-            format!("{}.2024.1080p.WEB-DL.x264-GRP", title.replace(' ', "."))
-        });
-        let offers: Vec<(&str, u32)> = copies.iter().map(|copy| (copy.as_str(), 80)).collect();
-        let _indexer = indexer_offering(&storage, &offers).await;
-        let _qbit = qbit_taking(&storage, HD_COPY).await;
-        let collaborators = quiet_collaborators(&storage);
-        let turn = movie_search_once(&collaborators, no_throttle(), || at(10_000));
-
-        let tick = if held.contains(&LengthAnswer::Hangs) {
-            cider_test_support::past_a_hang(turn, &files, Duration::from_secs(31)).await
-        } else {
-            turn.await
-        };
-
-        let mut stamped = Vec::new();
-        for movie_id in &movies {
-            let tracked = storage.movies().by_id(*movie_id).await.expect("a read");
-            stamped.push(tracked.expect("the movie").movie.last_search_at.is_some());
-        }
-        storage.close().await;
-        let library = lib.path().display().to_string();
-        HeldTurn {
-            grabbed: tick.grabbed,
-            stamped,
-            warnings: capture
-                .text()
-                .lines()
-                .filter(|line| line.contains("WARN") && line.contains(&library))
-                .count(),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_held_movie_cider_could_not_ask_at_once_is_put_off_alone() {
-        assert_eq!(
-            HeldTurn {
-                grabbed: 2,
-                stamped: vec![false, true, true],
-                warnings: 1,
-            },
-            turn_over_held([LengthAnswer::Fails, TWO_HOURS]).await,
-        );
-    }
-
-    #[tokio::test]
-    async fn a_held_movie_that_never_answers_ends_the_asking_of_its_turn() {
-        assert_eq!(
-            HeldTurn {
-                grabbed: 1,
-                stamped: vec![false, false, true],
-                warnings: 1,
-            },
-            turn_over_held([LengthAnswer::Hangs, TWO_HOURS]).await,
-            "the other held movie is put off unasked, and the missing one is searched",
-        );
-    }
-
-    #[tokio::test]
-    async fn a_better_copy_is_sought_of_a_movie_whose_file_is_gone_from_the_disk() {
-        let lib = TempDir::new().expect("library dir");
-        let TestStorage { storage, dir: _db } = storage().await;
-        let root_path = lib.path().to_string_lossy();
-        let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
-        let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, None).await;
-        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl720p).await;
-        std::fs::remove_file(held).expect("the held file goes");
-        let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
-        let _qbit = qbit_taking(&storage, HD_COPY).await;
-
-        let tick =
-            movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(10_000)).await;
-
-        assert_eq!((1, 1), (tick.considered, tick.grabbed));
-        storage.close().await;
-    }
-
-    // How often the stand-in was asked for the length of a file it cannot read.
-    fn times_asked(file: &Path) -> usize {
-        std::fs::read_to_string(format!("{}.asked", file.display()))
-            .map_or(0, |asked| asked.lines().count())
+    // What the stand-in leaves beside a file it hangs on or cannot read.
+    fn asked_beside(file: &Path) -> Vec<PathBuf> {
+        ["hangs", "asked"]
+            .map(|left| PathBuf::from(format!("{}.{left}", file.display())))
+            .into_iter()
+            .filter(|left| left.exists())
+            .collect()
     }
 
     #[tokio::test]
@@ -4657,9 +4485,8 @@ mod search_loop_test {
         tier: QualityTier,
         extension: &str,
     ) -> PathBuf {
-        let held = lib.join(format!(
-            "Test Movie (2024)/Test Movie (2024) {tier:?}.{extension}"
-        ));
+        let name = format!("Test Movie (2024)/Test Movie (2024) {tier:?}.{extension}");
+        let held = lib.join(name);
         std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
         std::fs::write(&held, b"the held copy").expect("write the held file");
         storage
@@ -6065,6 +5892,17 @@ mod search_loop_test {
             },
             verdict,
             "the release is not at fault for a held file of unknown length",
+        );
+        let failures = staged
+            .storage
+            .movie_history()
+            .consecutive_failures(staged.movie_id)
+            .await
+            .expect("the movie's failure streak");
+        assert_ne!(
+            ConsecutiveFailures::none(),
+            failures,
+            "the refusal counts for the backoff, which spaces the next searches",
         );
         staged.storage.close().await;
     }

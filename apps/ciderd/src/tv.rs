@@ -162,10 +162,6 @@ impl TvCollaborators {
         &self.adoptions
     }
 
-    pub(super) const fn lengths(&self) -> Option<&Program> {
-        self.lengths.as_ref()
-    }
-
     fn import_pipeline(&self) -> TvImportPipeline<'_> {
         TvImportPipeline::new(
             &self.storage,
@@ -841,8 +837,8 @@ mod test {
     use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
-        BlocklistKind, GrabTarget, NewDownloadClient, NewEpisode, NewEpisodeHistory, NewGrab,
-        NewSeason, NewSeries, QualityProfileUpdate,
+        BlocklistKind, ConsecutiveFailures, GrabTarget, NewDownloadClient, NewEpisode,
+        NewEpisodeHistory, NewGrab, NewSeason, NewSeries, QualityProfileUpdate,
     };
     use cider_test_support::FakeDownloadClient;
     use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
@@ -2040,6 +2036,7 @@ mod test {
         client: FakeDownloadClient,
         release: PathBuf,
         held: Vec<PathBuf>,
+        episodes: Vec<i64>,
         _dirs: [TempDir; 3],
     }
 
@@ -2085,6 +2082,7 @@ mod test {
                 client,
                 release: dl.path().join("Series.S01.1080p.WEB-DL"),
                 held: files,
+                episodes,
                 _dirs: [lib, db, dl],
             };
             for (number, answer) in (1..).zip(copies) {
@@ -2217,6 +2215,19 @@ mod test {
             verdict,
             "the release is not at fault for held files of unknown length",
         );
+        for episode in &staged.episodes {
+            let failures = staged
+                .storage
+                .episode_history()
+                .consecutive_failures(*episode)
+                .await
+                .expect("the episode's failure streak");
+            assert_ne!(
+                ConsecutiveFailures::none(),
+                failures,
+                "the refusal counts for the backoff, which spaces the next searches",
+            );
+        }
         staged.storage.close().await;
     }
 
