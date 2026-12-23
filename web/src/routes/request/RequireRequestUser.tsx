@@ -3,7 +3,7 @@ import { Outlet, useLocation } from "react-router";
 
 import { useRequestIdentity } from "@/hooks/useRequestPortal";
 import { ForcedNavigate } from "@/components/primitives/unsaved-changes";
-import { Skeleton } from "@/components/ui/skeleton";
+import { IdentitySkeleton } from "@/routes/request/portal-skeleton";
 
 /**
  * Gates the request portal's authenticated routes. While identity is loading it
@@ -17,12 +17,7 @@ export function RequireRequestUser({ children }: { children?: ReactNode }): Reac
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="mx-auto flex max-w-md flex-col gap-3 p-6" aria-busy="true">
-        <Skeleton className="h-8 w-full" />
-        <Skeleton className="h-8 w-full" />
-      </div>
-    );
+    return <IdentitySkeleton />;
   }
 
   if (!isAuthenticated) {

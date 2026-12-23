@@ -6,6 +6,7 @@ import { ForcedNavigate, useForcedNavigate } from "@/components/primitives/unsav
 import { useRequestIdentity } from "@/hooks/useRequestPortal";
 import { api } from "@/lib/api";
 import { requestKeys } from "@/lib/requestQueryKeys";
+import { PortalSkeleton } from "@/routes/request/portal-skeleton";
 import { portalRedirectTo } from "@/routes/request/redirect";
 
 /**
@@ -20,7 +21,7 @@ export function Login() {
   const { isLoading, isAuthenticated } = useRequestIdentity();
 
   if (isLoading) {
-    return <main className="min-h-dvh" aria-busy="true" />;
+    return <PortalSkeleton />;
   }
   if (isAuthenticated) {
     return <ForcedNavigate to={destination} replace />;

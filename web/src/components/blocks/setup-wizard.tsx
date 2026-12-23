@@ -43,34 +43,8 @@ import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";
 import { SCAN_CAPTION, ScanBody } from "@/routes/admin/settings/ScanCard";
 
-const CLIENT_POLL_MS = 3_000;
 const DONE = factChip("available", "Done");
 const ADDED = factChip("available", "Added");
-
-/**
- * The first-run guide in place of `children` until it is finished or skipped; `phoneActions`
- * stand in its header below `lg`. A reader the setup status refuses gets `children`.
- */
-export function SetupWizardGate({
-  children,
-  phoneActions,
-}: {
-  children: ReactNode;
-  phoneActions?: ReactNode;
-}) {
-  const { data: status } = useQuery({
-    ...queries.setupStatus(),
-    // A client added a moment ago counts once cider has read it.
-    refetchInterval: ({ state }) =>
-      state.data?.completed_at === null && !state.data.has_download_client ? CLIENT_POLL_MS : false,
-  });
-
-  // A failed re-read keeps the guide, and the dialog open in it: saving a key restarts cider.
-  if (status === undefined || status.completed_at != null) {
-    return <>{children}</>;
-  }
-  return <SetupWizard status={status} phoneActions={phoneActions} />;
-}
 
 type WizardDialog = "metadata" | "servers" | "folder" | "client" | "indexer";
 
@@ -82,7 +56,8 @@ interface WizardStep {
   readonly body: (primary: boolean) => ReactNode;
 }
 
-function SetupWizard({
+/** The guide itself; `phoneActions` stand in its header below `lg`. */
+export function SetupWizard({
   status,
   phoneActions,
 }: {

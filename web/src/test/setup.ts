@@ -46,6 +46,11 @@ if (typeof window !== "undefined" && typeof window.matchMedia === "undefined") {
   });
 }
 
+// jsdom has no idle callback, so a shell would fetch the other parts of the app 2 s into a test
+// that never opens them. A test of that installs its own.
+window.requestIdleCallback = () => 0;
+window.cancelIdleCallback = () => undefined;
+
 // On a loaded machine a starved worker misses Testing Library's 1 s default wait
 // for UI that renders fine.
 const ASYNC_UTIL_TIMEOUT_MS = 3000;

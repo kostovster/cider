@@ -14,7 +14,7 @@ import {
   makeSetupStatus,
 } from "@/test/fixtures";
 import { makeLibraryScanRunning } from "@/test/library";
-import { SetupWizardGate } from "@/components/blocks/setup-wizard";
+import { SetupWizardGate } from "@/components/blocks/setup-wizard-gate";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 import { DownloadClientEditor } from "@/components/blocks/download-client-editor";
 import { IndexerEditor } from "@/components/blocks/indexer-editor";

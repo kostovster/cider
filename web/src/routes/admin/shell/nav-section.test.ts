@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { navSectionFor, type NavSection } from "@/routes/admin/shell/nav-section";
 
-// Every admin route App.tsx serves, with the item selected on desktop and on the phone;
+// Every admin route the app serves, with the item selected on desktop and on the phone;
 // `/admin/upcoming` redirects to Home.
 const ROUTES: readonly (readonly [string, NavSection, NavSection])[] = [
   ["/admin", "home", "home"],

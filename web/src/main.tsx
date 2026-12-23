@@ -10,6 +10,7 @@ import { UnsavedChangesProvider } from "@/components/primitives/unsaved-changes"
 import { createAppQueryClient } from "@/lib/queryClient";
 import { notePageLoad } from "@/lib/restart";
 import { appRoutes } from "@/router";
+import { loadOpeningParts } from "@/routes/parts";
 import "@/styles/globals.css";
 
 const queryClient = createAppQueryClient();
@@ -30,6 +31,7 @@ if (!rootEl) {
 }
 
 notePageLoad();
+loadOpeningParts(window.location.pathname);
 
 createRoot(rootEl).render(
   <StrictMode>

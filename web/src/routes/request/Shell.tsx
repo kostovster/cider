@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent, type RefObject } from "react";
+import { useEffect, useRef } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Inbox, LogOut, Search, User, UserRound, type LucideIcon } from "lucide-react";
 
@@ -14,8 +14,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { PHONE_GUTTER } from "@/routes/admin/shell/gutter";
 import { initialOf } from "@/lib/format";
+import { onceIdle } from "@/lib/lazyPart";
 import { cn } from "@/lib/utils";
+import { adminPart } from "@/routes/parts";
 import { usePortalLogout } from "@/routes/request/logout";
+import { SignedOutShell, SkipLink } from "@/routes/request/signed-out-shell";
 
 type PortalSection = "browse" | "requests" | "account";
 
@@ -141,49 +144,6 @@ function PortalHeader({
   );
 }
 
-function SkipLink({ main }: { main: RefObject<HTMLElement | null> }) {
-  // Focus <main> directly rather than following #main: settings pages read the hash as an anchor.
-  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    main.current?.focus();
-  };
-
-  return (
-    <a
-      href="#main"
-      onClick={handleClick}
-      className="sr-only rounded-md bg-background text-sm font-medium text-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3 focus:py-2 focus:ring-2 focus:ring-ring focus:outline-none"
-    >
-      Skip to content
-    </a>
-  );
-}
-
-// Signed out, only the not-found page and the identity check render here; the
-// sign-in at /request is a page of its own.
-function SignedOutShell() {
-  const mainRef = useRef<HTMLElement>(null);
-  return (
-    <div className="flex min-h-dvh flex-col">
-      <SkipLink main={mainRef} />
-      <header className="sticky top-0 z-20 flex h-15 items-center gap-3.5 border-b border-border bg-[color-mix(in_oklab,var(--background)_82%,transparent)] pr-[calc(16px+var(--inset-right))] pl-[calc(16px+var(--inset-left))] backdrop-blur-[12px] sm:pr-[calc(24px+var(--inset-right))] sm:pl-[calc(24px+var(--inset-left))]">
-        <Link to="/request/browse" aria-label="cider home">
-          <BrandMark />
-        </Link>
-        <span className="text-[14px] text-muted-foreground">Request</span>
-      </header>
-      <main
-        id="main"
-        ref={mainRef}
-        tabIndex={-1}
-        className="flex-1 pr-(--inset-right) pl-(--inset-left) focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      >
-        <Outlet />
-      </main>
-    </div>
-  );
-}
-
 function SignedInShell({ username }: { username: string }) {
   const { pathname } = useLocation();
   const selected = portalSectionFor(pathname);
@@ -217,5 +177,15 @@ function SignedInShell({ username }: { username: string }) {
  */
 export function RequestShell() {
   const { user } = useRequestIdentity();
-  return user === undefined ? <SignedOutShell /> : <SignedInShell username={user.username} />;
+  // Browse leads an administrator back to the admin app; a household user never opens it.
+  const isAdmin = user?.role === "admin";
+  useEffect(() => (isAdmin ? onceIdle(() => void adminPart.loadAhead()) : undefined), [isAdmin]);
+
+  return user === undefined ? (
+    <SignedOutShell>
+      <Outlet />
+    </SignedOutShell>
+  ) : (
+    <SignedInShell username={user.username} />
+  );
 }
