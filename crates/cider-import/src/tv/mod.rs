@@ -47,11 +47,11 @@ use crate::held;
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
 use crate::length::Ruler;
 use crate::naming::episode_destination_path;
-use crate::place::Destination;
+use crate::place::{self, Destination};
 use crate::reference;
 use crate::settle;
 use crate::settle::fingerprint::Program;
-use crate::settle::video::{self, EpisodeClaim, EpisodeCopies};
+use crate::settle::video::{EpisodeClaim, EpisodeCopies};
 use crate::weigh::{Arrival, Held, Pick, Supersession, Weighed};
 
 // A module, not re-exported items: its path names the boot pass apart from the import (`tv::refile::run`).
@@ -1201,10 +1201,10 @@ async fn series_destination(
     scheme: &Path,
 ) -> Result<PathBuf, ImportError> {
     let roots = storage.root_folders().paths_for(MediaType::Tv).await?;
-    let home = video::series_home(storage, series, &roots).await?;
+    let home = place::series_home(storage, series, &roots).await?;
     let destination = match &home {
         Some(home) => {
-            let siblings = video::season_files(storage, series.id, season).await?;
+            let siblings = place::season_files(storage, series.id, season).await?;
             Destination::for_episode(home.clone(), &siblings, scheme)
                 .map(|destination| destination.path().to_path_buf())
         }

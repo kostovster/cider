@@ -109,7 +109,7 @@ impl<'a> EpisodeCopies<'a> {
         let roots = storage.root_folders().paths_for(MediaType::Tv).await?;
         let disk = Disk {
             media: MediaType::Tv,
-            home: series_home(storage, series, &roots).await?,
+            home: place::series_home(storage, series, &roots).await?,
             roots,
         };
         Ok(Self {
@@ -202,75 +202,6 @@ pub async fn retire_replaced(media: MediaType, roots: Vec<PathBuf>, replaced: &P
     if disk.delete_copy(replaced, kept).await && disk.subtitles_follow(replaced, kept).await {
         disk.prune(&[replaced]).await;
     }
-}
-
-/// The title folder of `series` among `roots`, the one holding most of its
-/// recorded files.
-///
-/// # Errors
-/// [`ImportError`] when storage fails.
-pub async fn series_home(
-    storage: &Storage,
-    series: &Series,
-    roots: &[PathBuf],
-) -> Result<Option<TitleFolder>, ImportError> {
-    let episode_ids: Vec<i64> = storage
-        .episodes()
-        .by_series(series.id)
-        .await?
-        .iter()
-        .map(|episode| episode.id)
-        .collect();
-    let mut files: Vec<EpisodeFile> = storage
-        .episode_files()
-        .held_by_episodes(&episode_ids)
-        .await?
-        .into_iter()
-        .map(|held| held.file)
-        .collect();
-    files.sort_by_key(|file| (file.imported_at, file.id));
-    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-    Ok(place::home_of(MediaType::Tv, &paths, roots))
-}
-
-/// The recorded files of season `season` of the series `series_id`.
-///
-/// # Errors
-/// [`ImportError`] when storage fails.
-pub async fn season_files(
-    storage: &Storage,
-    series_id: i64,
-    season: u16,
-) -> Result<Vec<PathBuf>, ImportError> {
-    let Some(season) = storage
-        .seasons()
-        .by_series_and_number(series_id, season)
-        .await?
-    else {
-        return Ok(Vec::new());
-    };
-    let episode_ids: Vec<i64> = storage
-        .episodes()
-        .by_series(series_id)
-        .await?
-        .iter()
-        .filter(|episode| episode.season_id == season.id)
-        .map(|episode| episode.id)
-        .collect();
-    let held = storage
-        .episode_files()
-        .held_by_episodes(&episode_ids)
-        .await?;
-    // Once per episode a file backs, in episode order, newest first within one:
-    // the season folder the most entries name wins, a tie going to the first.
-    Ok(episode_ids
-        .iter()
-        .flat_map(|episode| {
-            held.iter()
-                .filter(|held| held.episodes.contains(episode))
-                .map(|held| PathBuf::from(&held.file.path))
-        })
-        .collect())
 }
 
 trait Title: Sync {
@@ -462,7 +393,7 @@ impl Title for EpisodeTitle<'_> {
             tier,
             &landing::extension_lossy(source),
         );
-        let siblings = season_files(self.storage, self.series.id, claim.season).await?;
+        let siblings = place::season_files(self.storage, self.series.id, claim.season).await?;
         Ok(disk.destination(&scheme, &siblings))
     }
 
@@ -1105,154 +1036,5 @@ async fn landed_size(at: &Path, staged: Option<&Staged>) -> Result<u64, ImportEr
     }) {
         Some(pending) => Ok(pending.size_bytes()),
         None => landing::file_size(at).await,
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use std::collections::BTreeSet;
-    use std::path::{Path, PathBuf};
-
-    use cider_core::{
-        MediaType, ProfileLanguage, QualityProfile, QualityTier, SeriesStatus, TvdbId,
-    };
-    use cider_storage::test_util::{TestStorage, at, storage};
-    use cider_storage::{
-        NewEpisode, NewEpisodeFile, NewQualityProfile, NewRootFolder, NewSeason, NewSeries, Storage,
-    };
-
-    use crate::place::{Destination, TitleFolder};
-
-    use super::season_files;
-
-    // B's files are newer than A's, and both folders hold two of the season's
-    // episodes: the tie goes to the folder of the season's first episode.
-    #[tokio::test]
-    async fn a_season_file_counts_once_per_episode_in_episode_order() {
-        let TestStorage { storage, dir: _db } = storage().await;
-        let (series_id, [e1, e2, e3, e4]) = season_of_four(&storage).await;
-        let double = "/data/tv/Show/Season 1/Show - S01E01-E02.mkv";
-        let third = "/data/tv/Show/Season 01/Show - S01E03.mkv";
-        let fourth = "/data/tv/Show/Season 01/Show - S01E04.mkv";
-        record(&storage, double, 100, &[e1, e2]).await;
-        record(&storage, third, 200, &[e3]).await;
-        record(&storage, fourth, 300, &[e4]).await;
-
-        let siblings = season_files(&storage, series_id, 1)
-            .await
-            .expect("season files");
-        let home = TitleFolder::of(MediaType::Tv, Path::new(double), &["/data/tv"]).expect("home");
-        let destination = Destination::for_episode(
-            home,
-            &siblings,
-            Path::new("/data/tv/Show/Season 01/Show - S01E05.mkv"),
-        )
-        .expect("destination");
-        assert_eq!(
-            (
-                [double, double, third, fourth].map(PathBuf::from).to_vec(),
-                Path::new("/data/tv/Show/Season 1/Show - S01E05.mkv"),
-            ),
-            (siblings, destination.path()),
-            "each file once per episode it backs, in episode order; the tie keeps season 1's folder",
-        );
-        storage.close().await;
-    }
-
-    async fn season_of_four(storage: &Storage) -> (i64, [i64; 4]) {
-        let root = storage
-            .root_folders()
-            .create(&NewRootFolder {
-                path: "/data/tv".to_owned(),
-                media_type: MediaType::Tv,
-                created_at: at(1),
-            })
-            .await
-            .expect("root");
-        let profile = storage
-            .quality_profiles()
-            .create(&NewQualityProfile {
-                profile: QualityProfile {
-                    name: "HD".to_owned(),
-                    media_type: MediaType::Tv,
-                    allowed: BTreeSet::from([QualityTier::WebDl1080p]),
-                    preferred_order: vec![QualityTier::WebDl1080p],
-                    upgrade_allowed: true,
-                    cutoff: QualityTier::WebDl1080p,
-                    language: ProfileLanguage::Any,
-                },
-                created_at: at(1),
-            })
-            .await
-            .expect("profile");
-        let series = storage
-            .series()
-            .create(&NewSeries {
-                tvdb_id: TvdbId::try_from(81_189_i64).expect("tvdb"),
-                tmdb_id: None,
-                imdb_id: None,
-                title: "Show".to_owned(),
-                original_title: None,
-                original_language: None,
-                year: Some(2008),
-                status: SeriesStatus::Continuing,
-                overview: None,
-                network: None,
-                poster_url: None,
-                backdrop_url: None,
-                quality_profile_id: profile.id,
-                root_folder_id: root.id,
-                path: None,
-                added_at: at(1),
-            })
-            .await
-            .expect("series");
-        let season = storage
-            .seasons()
-            .create(&NewSeason {
-                series_id: series.id,
-                number: 1,
-                monitored: true,
-            })
-            .await
-            .expect("season");
-        let mut episodes = [0; 4];
-        for (number, id) in (1..).zip(&mut episodes) {
-            *id = storage
-                .episodes()
-                .create(&NewEpisode {
-                    series_id: series.id,
-                    season_id: season.id,
-                    number,
-                    absolute_number: None,
-                    title: None,
-                    aired_at: None,
-                    monitored: true,
-                })
-                .await
-                .expect("episode")
-                .id;
-        }
-        (series.id, episodes)
-    }
-
-    async fn record(storage: &Storage, path: &str, imported_at: i64, episodes: &[i64]) {
-        let file = storage
-            .episode_files()
-            .create(&NewEpisodeFile {
-                path: path.to_owned(),
-                size_bytes: 1,
-                quality: None,
-                parsed: None,
-                imported_at: at(imported_at),
-                grab_id: None,
-            })
-            .await
-            .expect("file row");
-        storage
-            .episode_files()
-            .attach(file.id, episodes)
-            .await
-            .expect("attach");
     }
 }
