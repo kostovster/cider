@@ -7,7 +7,7 @@ import type { ApiKeyView } from "@/lib/api";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { apiError, makeApiKeyView, makeUserView } from "@/test/fixtures";
-import { UserKeysList } from "@/routes/admin/settings/groups/UserKeysList";
+import { UserKeysList } from "@/routes/admin/settings/users/UserKeysList";
 
 const NOW_SECS = Math.floor(Date.now() / 1000);
 
