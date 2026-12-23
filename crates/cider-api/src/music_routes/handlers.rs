@@ -1,6 +1,5 @@
 //! `/api/artists` + `/api/albums` — the music-library REST surface.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -8,23 +7,18 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
-use cider_core::{
-    Album, Artist, GrabTargetKind, LibraryState, MbId, MediaType, MonitoredChild, ReleaseType,
-};
+use cider_core::{Artist, GrabTargetKind, MbId, MediaType, ReleaseType};
 use cider_search::ReleaseSearchView;
-use cider_storage::{ActivitySubjectKind, AlbumWithArtist, Storage};
-use jiff::Timestamp;
+use cider_storage::Storage;
 
-use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
 use crate::library_state::InFlight;
 use crate::movie_routes::error::map_import_error;
+use crate::music_routes::lists;
 use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
-use crate::music_routes::shelf::{self, ShelvedAlbum};
-use crate::music_routes::view::album_library_state;
 use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
@@ -34,9 +28,8 @@ use crate::music_routes::request::{
     SetTrackMonitoredRequest, UpdateArtistRequest,
 };
 use crate::music_routes::view::{
-    AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
-    ArtistCandidateView, ArtistDetailView, ArtistView, MissingAlbumView, StudioAlbumsView,
-    TrackHistoryView,
+    AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumRescanView, AlbumView,
+    ArtistCandidateView, ArtistDetailView, ArtistView, StudioAlbumsView, TrackHistoryView,
 };
 
 // The module path is the name openapi.rs and router.rs list the handlers by.
@@ -56,37 +49,12 @@ pub struct GrabAck {
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
 
-async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, CiderError> {
-    let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
-    let unmonitored: Vec<i64> = albums
-        .iter()
-        .filter(|album| !album.monitored)
-        .map(|album| album.id)
-        .collect();
-    Ok(AlbumNotes {
-        best_quality_reached: storage
-            .cutoff()
-            .best_quality_reached(ActivitySubjectKind::Album, &unmonitored)
-            .await?,
-        edition_judged_at: storage.albums().edition_judged_at(&ids).await?,
-    })
-}
-
 /// Resolve the optional [`ArtistLibrary`] port, or a `503` when it is unwired.
 /// The port is `None` exactly when no music-metadata provider is configured.
 pub(crate) fn require(
     library: Option<Arc<dyn ArtistLibrary>>,
 ) -> Result<Arc<dyn ArtistLibrary>, CiderError> {
     library.ok_or(CiderError::Unavailable(MUSIC_DISABLED))
-}
-
-// The one artist-image rule the artists list and the artist page share: the
-// enrichment portrait when one resolved, else the newest album cover from `covers`.
-fn with_cover_fallback(mut artist: Artist, covers: &HashMap<i64, String>) -> Artist {
-    if artist.image_url.is_none() {
-        artist.image_url = covers.get(&artist.id).cloned();
-    }
-    artist
 }
 
 /// `GET /api/artists` — list tracked artists, optionally filtered.
@@ -112,7 +80,7 @@ pub async fn list_artists(
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
     let in_flight = InFlight::read(&storage, &hub).await?;
-    artist_views(
+    lists::artist_views(
         &storage,
         library.as_ref(),
         artists,
@@ -121,63 +89,6 @@ pub async fn list_artists(
     )
     .await
     .map(Json)
-}
-
-/// Each of `artists` as the artists list serves it, in their order.
-///
-/// # Errors
-/// [`CiderError`] on a storage failure.
-pub(crate) async fn artist_views(
-    storage: &Storage,
-    library: &dyn ArtistLibrary,
-    artists: Vec<Artist>,
-    in_flight: &InFlight,
-    now: Timestamp,
-) -> Result<Vec<ArtistView>, CiderError> {
-    let downloading = in_flight.artists(storage).await?;
-    let ids: Vec<i64> = artists.iter().map(|artist| artist.id).collect();
-    let counts = library.album_counts(&ids).await.map_err(map_import_error)?;
-    // Portrait enrichment (Wikidata P18) resolves for a minority of artists; the
-    // rest fall back to their newest album's cover so the grid is not a sea of
-    // placeholders. The real enrichment image, when present, always wins.
-    let covers = library
-        .album_cover_fallbacks(&ids)
-        .await
-        .map_err(map_import_error)?;
-    let mut shelves: HashMap<i64, Vec<ShelvedAlbum>> = HashMap::new();
-    for shelved in shelf::monitored_of(storage, &ids, in_flight, now).await? {
-        shelves
-            .entry(shelved.album.artist_id)
-            .or_default()
-            .push(shelved);
-    }
-    Ok(artists
-        .into_iter()
-        .map(|artist| {
-            let shelf = shelves.remove(&artist.id).unwrap_or_default();
-            let state = if downloading.contains(&artist.id) {
-                LibraryState::Downloading
-            } else {
-                cider_core::rollup(shelf.iter().map(|shelved| MonitoredChild {
-                    state: shelved.state,
-                    monitored: shelved.album.monitored,
-                }))
-            };
-            let count = counts.get(&artist.id).copied().unwrap_or_default();
-            let missing_albums = shelf
-                .iter()
-                .filter_map(|shelved| {
-                    MissingAlbumView::of(&shelved.album, shelved.facets, shelved.state)
-                })
-                .collect();
-            ArtistView::with_counts(
-                with_cover_fallback(artist, &covers),
-                count,
-                missing_albums,
-                state.into(),
-            )
-        })
-        .collect())
 }
 
 /// `GET /api/artists/lookup` — search MusicBrainz for artist candidates.
@@ -281,9 +192,9 @@ pub async fn get_artist(
         .album_cover_fallbacks(&[id])
         .await
         .map_err(map_import_error)?;
-    detail.artist = with_cover_fallback(detail.artist, &covers);
+    detail.artist = lists::with_cover_fallback(detail.artist, &covers);
     let in_flight = InFlight::read(&storage, &hub).await?;
-    let notes = album_notes(&storage, &detail.albums).await?;
+    let notes = lists::album_notes(&storage, &detail.albums).await?;
     let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
         detail,
@@ -339,7 +250,7 @@ pub async fn get_album(
     let album_is_downloading = InFlight::read(&storage, &hub)
         .await?
         .has(GrabTargetKind::Album, id);
-    let notes = album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
+    let notes = lists::album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
     Ok(Json(AlbumDetailView::assemble(
         detail,
         album_is_downloading,
@@ -455,55 +366,9 @@ pub async fn list_albums(
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
     let in_flight = InFlight::read(&storage, &hub).await?;
-    album_views(&storage, filtered, &in_flight, time::now_whole_second())
+    lists::album_views(&storage, filtered, &in_flight, time::now_whole_second())
         .await
         .map(Json)
-}
-
-/// Each of `albums` as the album list serves it, in their order.
-///
-/// # Errors
-/// [`CiderError`] on a storage failure.
-pub(crate) async fn album_views(
-    storage: &Storage,
-    albums: Vec<AlbumWithArtist>,
-    in_flight: &InFlight,
-    now: Timestamp,
-) -> Result<Vec<AlbumListItemView>, CiderError> {
-    let album_ids: Vec<i64> = albums.iter().map(|entry| entry.album.id).collect();
-    let facets = storage
-        .albums()
-        .list_track_facets_for_albums(&album_ids)
-        .await?;
-    let aggregates = storage
-        .albums()
-        .list_file_aggregates_for_albums(&album_ids)
-        .await?;
-    let mut outcomes = storage
-        .activity_events()
-        .search_outcomes(ActivitySubjectKind::Album, &album_ids)
-        .await?;
-    Ok(albums
-        .into_iter()
-        .map(|entry| {
-            let facet = facets.get(&entry.album.id).copied().unwrap_or_default();
-            let quality = aggregates
-                .get(&entry.album.id)
-                .and_then(|aggregate| aggregate.dominant_quality)
-                .map(|tier| tier.as_str().to_owned());
-            let state = album_library_state(
-                &entry.album,
-                facet,
-                in_flight.has(GrabTargetKind::Album, entry.album.id),
-                now,
-            )
-            .into();
-            let last_outcome = outcomes
-                .remove(&entry.album.id)
-                .map(LastSearchOutcomeView::from);
-            AlbumListItemView::from_parts(entry, facet, quality, state, last_outcome)
-        })
-        .collect())
 }
 
 /// `POST /api/artists` — add an artist from a MusicBrainz id, then fill its

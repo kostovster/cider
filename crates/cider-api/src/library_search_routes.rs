@@ -249,16 +249,15 @@ impl Shelf<'_> {
             }
             Self::Artists(library) => {
                 let artists = storage.artists().by_ids(&ids).await?;
-                let views = music_routes::handlers::artist_views(
-                    storage, *library, artists, in_flight, now,
-                )
-                .await?;
+                let views =
+                    music_routes::lists::artist_views(storage, *library, artists, in_flight, now)
+                        .await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Artist))
             }
             Self::Albums => {
                 let albums = storage.albums().list_with_artist(&ids).await?;
                 let views =
-                    music_routes::handlers::album_views(storage, albums, in_flight, now).await?;
+                    music_routes::lists::album_views(storage, albums, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Album))
             }
         }
