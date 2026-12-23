@@ -22,9 +22,9 @@ use cider_core::{DAY, Episode, MovieRelease, SearchOpening};
 use cider_storage::Storage;
 
 use crate::calendar_routes::items::{self, AlbumDay, CalendarItem, MovieDay};
-use crate::config_routes::time::parse_rfc3339;
 use crate::series_routes::port::{CalendarEntry, SeriesLibrary};
 use crate::state::ApiKeyVerifier;
+use crate::time::parse_rfc3339;
 
 const DEFAULT_WINDOW_PAST_DAYS: i32 = 7;
 const DEFAULT_WINDOW_FUTURE_DAYS: i32 = 28;

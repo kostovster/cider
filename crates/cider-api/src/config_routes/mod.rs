@@ -22,7 +22,6 @@ pub mod security_status;
 pub mod settings;
 pub mod setup_status;
 mod slskd;
-pub mod time;
 pub mod view;
 pub mod webhooks;
 pub mod webhooks_settings;
@@ -38,6 +37,8 @@ use crate::credential_probe::ProbeError;
 use crate::operator_routes::OperatorRoutes;
 #[cfg(test)]
 use crate::ws::EventHub;
+
+pub use crate::time;
 
 pub(crate) fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()

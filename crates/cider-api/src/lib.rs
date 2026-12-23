@@ -38,6 +38,7 @@ pub mod spa;
 pub mod state;
 #[cfg(feature = "test-util")]
 pub mod test_util;
+pub mod time;
 mod title_writes;
 pub mod trust;
 pub mod user_routes;
