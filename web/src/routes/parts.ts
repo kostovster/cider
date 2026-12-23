@@ -1,4 +1,3 @@
-/** The parts of the app that come in files of their own. */
 import { lazyPart } from "@/lib/lazyPart";
 
 export const adminPart = lazyPart(
