@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tempfile::TempDir;
 
@@ -921,31 +921,18 @@ where
     F: Future,
 {
     let end = LengthAnswer::Hangs.file_end();
-    let Some(asked) = folders
+    let hanging: Vec<PathBuf> = folders
         .into_iter()
         .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten())
         .map(|entry| entry.expect("an entry").path())
-        .find(|path| std::fs::read_to_string(path).is_ok_and(|content| content.ends_with(&end)))
-        .map(|path| PathBuf::from(format!("{}{HANGS}", path.display())))
-    else {
-        return work.await;
-    };
-    tokio::time::pause();
-    // The clock stands still while a blocking task runs. The wait is bounded for
-    // a file nobody asks.
-    let asked = tokio::task::spawn_blocking(move || {
-        let started = Instant::now();
-        while !asked.exists() && started.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    });
-    let step = async {
-        asked.await.expect("the wait for the child");
-        tokio::time::advance(PAST_THE_CHILD_LIMIT).await;
-    };
-    let (output, ()) = tokio::join!(work, step);
-    tokio::time::resume();
-    output
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|content| content.ends_with(&end)))
+        .collect();
+    let work = Box::pin(work);
+    if hanging.is_empty() {
+        work.await
+    } else {
+        cider_test_support::past_a_hang(work, &hanging, PAST_THE_CHILD_LIMIT).await
+    }
 }
 
 fn write(path: &Path, tag: &str, length: LengthAnswer) {

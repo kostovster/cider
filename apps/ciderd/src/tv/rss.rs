@@ -32,6 +32,7 @@ use super::acquisition::{self, TvMatch, TvQueryForm, episode_query, matches, sea
 use crate::acquire;
 use crate::acquire::engine;
 use crate::acquire::query::{self, AcquisitionQuery, SearchCategories};
+use crate::acquire::shared::HeldLengths;
 use crate::acquire::strategy::{
     self, Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
@@ -825,8 +826,7 @@ struct TvAcquisition<'a> {
     // grabbing: a failure of that grab is not theirs. Shared with the grab's
     // own task, which outlives the call that started it.
     left_to_other_runs: Arc<Mutex<HashSet<i64>>>,
-    // What reads the length of a held file a better copy would replace.
-    lengths: Option<&'a Program>,
+    lengths: HeldLengths<'a>,
 }
 
 impl<'a> TvAcquisition<'a> {
@@ -845,12 +845,12 @@ impl<'a> TvAcquisition<'a> {
             indexers,
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
-            lengths: None,
+            lengths: HeldLengths::new(None),
         })
     }
 
-    const fn measured_by(mut self, program: Option<&'a Program>) -> Self {
-        self.lengths = program;
+    fn measured_by(mut self, program: Option<&'a Program>) -> Self {
+        self.lengths = HeldLengths::new(program);
         self
     }
 
@@ -867,14 +867,15 @@ impl<'a> TvAcquisition<'a> {
             .into_iter()
             .map(|held| held.file)
             .collect();
-        Ok(acquire::shared::could_judge_a_better_copy(
-            self.loop_kind(),
-            &self.target_label(sub),
-            self.lengths,
-            sub.profile(),
-            &held,
-        )
-        .await)
+        Ok(self
+            .lengths
+            .could_judge_a_better_copy(
+                self.loop_kind(),
+                &self.target_label(sub),
+                sub.profile(),
+                &held,
+            )
+            .await)
     }
 
     // A release of one file for several episodes lands on each of them, so the
@@ -1950,8 +1951,8 @@ mod test {
     use cider_test_support::media_files::{LENGTH_CHILD, LengthAnswer};
 
     use super::{
-        SeasonCoverage, Seeking, SeriesVisit, TvAcquisition, TvMatch, TvSub, episode_target,
-        grab_series_release, season_target,
+        HeldLengths, SeasonCoverage, Seeking, SeriesVisit, TvAcquisition, TvMatch, TvSub,
+        episode_target, grab_series_release, season_target,
     };
     use crate::acquire::shared::test::{
         ALWAYS_BLOCKED_CLIENT_URL, Held, SOULSEEK_URL, held_response, qbit_adds, recorded_clients,
@@ -3081,7 +3082,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
-            lengths: None,
+            lengths: HeldLengths::new(None),
         };
         let series = storage
             .series()
@@ -4734,7 +4735,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
-            lengths: None,
+            lengths: HeldLengths::new(None),
         };
         let series = storage
             .series()
@@ -4776,7 +4777,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
-            lengths: None,
+            lengths: HeldLengths::new(None),
         };
         let series = Arc::new(
             storage
@@ -4860,7 +4861,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
-            lengths: None,
+            lengths: HeldLengths::new(None),
         };
         let series = storage
             .series()
@@ -6008,6 +6009,97 @@ mod test {
                  on the held one too",
             );
         }
+    }
+
+    // One turn over the missing E07 and the held E08 and E09, whose files answer
+    // `held`, each episode with a 4K release of its own: which were grabbed and
+    // stamped, and how many warnings name the library.
+    async fn turn_over_held(held: [LengthAnswer; 2]) -> ([bool; 3], [bool; 3], usize) {
+        let capture = crate::acquire::shared::test::capture();
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let folder = TempDir::new().expect("the library");
+        let ids = seed_series_in(&storage, 81189, &[7, 8, 9], four_k_profile(), None).await;
+        let mut files = Vec::new();
+        for (episode, answer) in [(8, ids[1]), (9, ids[2])].into_iter().zip(held) {
+            files.push(hold_on_disk(&storage, folder.path(), episode, answer, "mkv").await);
+        }
+        let releases: Vec<(String, String)> = [7, 8, 9]
+            .map(|number| {
+                (
+                    format!("Breaking.Bad.S03E0{number}.2160p.WEB-DL.x265-FLUX"),
+                    format!("magnet:?xt=urn:btih:4c03e0{number}deadbeefcafef00dba5eba11feedface0"),
+                )
+            })
+            .to_vec();
+        let offers: Vec<(&str, &str)> = releases
+            .iter()
+            .map(|(title, magnet)| (title.as_str(), magnet.as_str()))
+            .collect();
+        let indexer = ranked_tv_indexer(&offers).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+        let turn = tick_at(&storage, &client, no_throttle(), 10_000);
+
+        if held.contains(&LengthAnswer::Hangs) {
+            cider_test_support::past_a_hang(turn, &files, Duration::from_secs(31)).await;
+        } else {
+            turn.await;
+        }
+
+        let stamps = storage
+            .episodes()
+            .last_searched(1)
+            .await
+            .expect("the episodes' stamps");
+        let mut grabbed = [false; 3];
+        let mut stamped = [false; 3];
+        for (index, id) in ids.iter().enumerate() {
+            grabbed[index] = 0 < grabbed_rows(&storage, *id).await;
+            stamped[index] = stamps.contains_key(id);
+        }
+        let library = folder.path().display().to_string();
+        let warnings = capture
+            .text()
+            .lines()
+            .filter(|line| line.contains("WARN") && line.contains(&library))
+            .count();
+        (grabbed, stamped, warnings)
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_cider_could_not_ask_at_once_is_put_off_alone() {
+        let sought = [true, false, true];
+        assert_eq!(
+            (sought, sought, 1),
+            turn_over_held([LengthAnswer::Fails, WHOLE]).await,
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_that_never_answers_ends_the_asking_of_its_turn() {
+        let sought = [true, false, false];
+        assert_eq!(
+            (sought, sought, 1),
+            turn_over_held([LengthAnswer::Hangs, WHOLE]).await,
+            "the other held episode is put off unasked, and the missing one is searched",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_better_copy_is_sought_of_an_episode_whose_file_is_gone_from_the_disk() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let folder = TempDir::new().expect("the library");
+        let episodes = seed_series_in(&storage, 81189, &[7], four_k_profile(), None).await;
+        let e7 = (7, episodes[0]);
+        let held = hold_on_disk(&storage, folder.path(), e7, WHOLE, "mkv").await;
+        std::fs::remove_file(held).expect("the held file goes");
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let tick = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!((1, 1), (tick.considered, client.enqueued_count()));
     }
 
     // How often the stand-in was asked for the length of a file it cannot read.

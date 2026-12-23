@@ -23,7 +23,7 @@ pub mod plain_user;
 pub mod scan_fixture;
 
 pub use api_client::ApiClient;
-pub use clock::{freeze_clock, step_once_asked};
+pub use clock::{freeze_clock, past_a_hang, step_once_asked};
 pub use e2e::{Harness, HarnessBuilder};
 pub use fake_download::FakeDownloadClient;
 pub use fake_enrichment::FakeEnrichmentSource;
