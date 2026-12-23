@@ -308,11 +308,9 @@ fn earliest(a: Option<Timestamp>, b: Option<Timestamp>) -> Option<Timestamp> {
     }
 }
 
-/// Whether an episode is a search candidate at `now`.
-///
-/// The pure form of the TV RSS loop's candidate filter (`tv/rss.rs`):
-/// monitored, file-less, and aired. An undated episode counts as aired once
-/// its season has an aired episode.
+/// Whether an episode is a search candidate at `now`: monitored, file-less,
+/// and aired. An undated episode counts as aired once its season has an aired
+/// episode.
 #[must_use]
 pub fn episode_is_wanted(
     monitored: bool,
