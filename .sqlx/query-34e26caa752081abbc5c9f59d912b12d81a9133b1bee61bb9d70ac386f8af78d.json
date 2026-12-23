@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   track_id AS \"track_id!: i64\",\n                   path,\n                   size_bytes AS \"size_bytes!: i64\",\n                   quality AS \"quality?: String\",\n                   parsed AS \"parsed?: String\",\n                   imported_at AS \"imported_at!: i64\",\n                   grab_id AS \"grab_id?: i64\"\n               FROM track_files WHERE track_id = ?1 ORDER BY imported_at, id",
+  "query": "SELECT\n                   track_files.id AS \"id!: i64\",\n                   track_files.track_id AS \"track_id!: i64\",\n                   track_files.path,\n                   track_files.size_bytes AS \"size_bytes!: i64\",\n                   track_files.quality AS \"quality?: String\",\n                   track_files.parsed AS \"parsed?: String\",\n                   track_files.imported_at AS \"imported_at!: i64\",\n                   track_files.grab_id AS \"grab_id?: i64\"\n               FROM track_files WHERE track_id = ?1 ORDER BY imported_at, id",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "dd13e1586098b343b9253652d951bd74fa6c7ff5ea11c093968bda857f486075"
+  "hash": "34e26caa752081abbc5c9f59d912b12d81a9133b1bee61bb9d70ac386f8af78d"
 }
