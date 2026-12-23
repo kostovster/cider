@@ -8,6 +8,7 @@ use cider_storage::Storage;
 
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError, Move};
+use crate::length::Ruler;
 use crate::settle::video::{self, VideoRow};
 use crate::weigh::{Held, Pick, Supersession};
 
@@ -236,22 +237,24 @@ where
 
 // Only a pick takes the name of a file it replaces: to a copy cider chose, a
 // taken name is a conflict. `collision` is awaited for every other taken name.
+// Every answer that lets the file land has passed `ruler`.
 pub async fn at_destination<Row, Outcome, Colliding>(
     unfinished: Option<Row>,
     pick: Option<&Pick>,
     supersession: &Supersession<Row>,
     source: &Path,
     destination: &Path,
+    ruler: Ruler<'_>,
     collision: Colliding,
 ) -> Result<AtDestination<Row, Outcome>, ImportError>
 where
     Row: VideoRow,
     Colliding: Future<Output = Result<Collided<Outcome>, ImportError>>,
 {
-    if let Some(recorded) = unfinished {
-        Ok(AtDestination::Unfinished(recorded))
+    let found = if let Some(recorded) = unfinished {
+        AtDestination::Unfinished(recorded)
     } else if !fs::exists(destination).await? {
-        Ok(AtDestination::Free)
+        AtDestination::Free
     } else if pick.is_some()
         && supersession.replaces(destination)
         && matches!(
@@ -259,10 +262,14 @@ where
             CollisionVerdict::Conflict
         )
     {
-        Ok(AtDestination::ReplacedFile)
+        AtDestination::ReplacedFile
     } else {
-        collision.await.map(AtDestination::Collided)
+        AtDestination::Collided(collision.await?)
+    };
+    if !matches!(found, AtDestination::Collided(Collided::Settled(_))) {
+        ruler.admit(source, supersession, pick.is_some()).await?;
     }
+    Ok(found)
 }
 
 pub async fn finish<Row>(

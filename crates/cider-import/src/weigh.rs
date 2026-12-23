@@ -215,9 +215,10 @@ where
                     supersession.beside.push(held.row.clone());
                 }
                 if !lost.is_empty() {
-                    supersession.unlinked.push(Held {
+                    supersession.unlinked.push(Unlinked {
                         row: held.row,
                         leaves: lost,
+                        kept,
                     });
                 }
             }
@@ -227,12 +228,33 @@ where
     }
 }
 
-// `superseded` files leave the disk once the new file lands; an `unlinked` one
-// loses only the named leaves and stays.
+// A held file that loses `leaves` to the landing and stays for `kept`.
+#[derive(Debug)]
+pub struct Unlinked<Row> {
+    pub row: Row,
+    pub leaves: BTreeSet<i64>,
+    kept: BTreeSet<i64>,
+}
+
+impl<Row> Unlinked<Row> {
+    pub fn taken(&self) -> u32 {
+        count(&self.leaves)
+    }
+
+    pub fn backed(&self) -> u32 {
+        count(&self.leaves) + count(&self.kept)
+    }
+}
+
+fn count(leaves: &BTreeSet<i64>) -> u32 {
+    leaves.iter().map(|_leaf| 1).sum()
+}
+
+// `superseded` files leave the disk once the new file lands.
 #[derive(Debug)]
 pub struct Supersession<Row> {
     pub superseded: Vec<Row>,
-    pub unlinked: Vec<Held<Row>>,
+    pub unlinked: Vec<Unlinked<Row>>,
     pub upgraded: BTreeSet<i64>,
     pub previous_quality: Option<QualityTier>,
     pub beside: Vec<Row>,

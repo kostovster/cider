@@ -36,6 +36,7 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         ImportError::NoMovieMatch { .. }
         | ImportError::NoMediaFile { .. }
         | ImportError::ImplausibleForRuntime { .. }
+        | ImportError::LengthRefused { .. }
         | ImportError::NoEpisodeMatch { .. }
         | ImportError::DownloadRefused { .. }
         | ImportError::NoDownloadClient

@@ -1,7 +1,7 @@
 //! Error types for the movies orchestrator — the import pipeline and
 //! [`MovieService`](crate::MovieService).
 
-use cider_core::QualityTier;
+use cider_core::{LengthRefusal, QualityTier};
 use cider_download::{CopyFault, DownloadError};
 use cider_metadata::MetadataError;
 use cider_storage::StorageError;
@@ -144,6 +144,15 @@ pub enum ImportError {
         actual_bytes_per_minute: u64,
         /// The floor its advertised resolution must clear.
         minimum_bytes_per_minute: u64,
+    },
+
+    /// A movie or episode file was refused for how long it is, before anything
+    /// was placed.
+    #[error("file {path} was not imported: {refusal}")]
+    LengthRefused {
+        /// The source path that was refused.
+        path: String,
+        refusal: LengthRefusal,
     },
 
     /// A movie operation referenced a movie that does not exist. Names only a

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_core::{
-    GrabTargetKind, MediaType, Movie, MovieHistoryKind, QualityProfile, QualityTier, Series,
+    GrabTargetKind, LengthRefusal, MediaType, Movie, MovieHistoryKind, QualityProfile, QualityTier,
+    Series,
 };
 use cider_events::{BusConfig, EventBus};
 use cider_import::pipeline::{ImportOutcome, ImportPipeline, MatchHint};
@@ -18,9 +19,12 @@ use cider_storage::{
     GrabTarget, NewEpisode, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewSeason, NewSeries,
     QualityProfileUpdate, Storage,
 };
-use cider_test_support::FakeDownloadClient;
+use cider_test_support::{FakeDownloadClient, media_files};
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
+
+// `pub`: this binary uses only part of the module, and a private module's unused items fail the build as dead code.
+pub mod common;
 
 const RUNTIME: Duration = Duration::from_mins(100);
 const EPISODE: Duration = Duration::from_mins(45);
@@ -1572,6 +1576,7 @@ async fn try_import_claimed_movie(
         grab_id,
     };
     ImportPipeline::new(storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()))
         .on_download_complete(client, DOWNLOAD, &hint, at(7_000))
         .await
         .map(|mut outcomes| outcomes.remove(0))
@@ -1682,7 +1687,7 @@ async fn a_better_copy_of_another_cut_replaces_the_held_file() {
 }
 
 #[tokio::test]
-async fn a_better_copy_replaces_a_held_file_whose_length_cannot_be_read() {
+async fn a_better_copy_cider_chose_leaves_a_held_file_whose_length_cannot_be_read() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = TempDir::new().expect("library");
     let movie = seed_upgradable_movie(&storage, library.path()).await;
@@ -1690,27 +1695,27 @@ async fn a_better_copy_replaces_a_held_file_whose_length_cannot_be_read() {
         &library
             .path()
             .join("Heat (1995)/Heat (1995) WEBDL-720p.avi"),
-        AVI_HEADER,
+        &[AVI_HEADER, media_files::stated_length(None).as_bytes()].concat(),
     );
     record_movie(&storage, &movie, &held, QualityTier::WebDl720p).await;
     let (_downloads, client, _source) = download("Heat.1995.1080p.BluRay.x264-GRP", RUNTIME);
 
-    let outcome = import_movie(&storage, &movie, &client).await;
+    let outcome = try_import_movie(&storage, &movie, &client).await;
 
-    let landed = movie_scheme(library.path(), QualityTier::BluRay1080p, "mkv");
+    assert!(
+        matches!(
+            outcome,
+            Err(ImportError::LengthRefused {
+                refusal: LengthRefusal::Unread,
+                ..
+            })
+        ),
+        "nothing says that the copy is as long as the held film: {outcome:?}",
+    );
     assert_eq!(
-        (
-            Some(QualityTier::WebDl720p),
-            vec![(text(&landed), QualityTier::BluRay1080p)],
-            false,
-        ),
-        (
-            replaced_quality(&outcome),
-            movie_files(&storage, &movie).await,
-            held.exists(),
-        ),
-        "a better copy replaces a held file whatever its length, a length no header \
-         states included: {outcome:?}",
+        (vec![(text(&held), QualityTier::WebDl720p)], true),
+        (movie_files(&storage, &movie).await, held.exists()),
+        "the held film stays, recorded and on disk",
     );
 }
 
@@ -2249,6 +2254,7 @@ async fn a_movie_upgrade_waits_for_a_running_scan_settle() {
                 grab_id: None,
             };
             ImportPipeline::new(&storage, &bus, &[], adoptions)
+                .measured_by(Some(common::lengths()))
                 .on_download_complete(&client, DOWNLOAD, &hint, at(7_000))
                 .await
                 .expect("the import runs")
@@ -2313,6 +2319,7 @@ async fn import_episode(
 ) -> Result<TvImportOutcome, ImportError> {
     let (bus, _dispatcher) = EventBus::start(BusConfig::default(), Vec::new()).expect("bus");
     TvImportPipeline::new(storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()))
         .on_download_complete(client, DOWNLOAD, None, at(7_000))
         .await
         .map(|mut outcomes| outcomes.remove(0))
