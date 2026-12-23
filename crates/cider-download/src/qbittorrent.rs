@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
 use cider_core::DownloadClientKind;
+use cider_http::client::{Builder, RedirectPolicy};
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use cider_http::retry::{self, RetryPolicy};
@@ -306,7 +307,8 @@ impl QbitClient {
         egress: EgressGuard,
     ) -> Result<Self, DownloadError> {
         let session = Arc::new(Jar::default());
-        cider_http::client::Builder::new()
+        Builder::new()
+            .with_redirect_policy(RedirectPolicy::SameOriginOnly)
             .with_cookie_jar(Arc::clone(&session))
             .with_egress_guard(egress)
             .build()
@@ -1010,6 +1012,16 @@ mod test {
             "qBittorrent rejected the login (HTTP 403 Forbidden)",
         ),
     ];
+    const REDIRECTS: [(u16, &str); 2] = [
+        (
+            307,
+            "download client unreachable: upstream 307 Temporary Redirect: ",
+        ),
+        (
+            308,
+            "download client unreachable: upstream 308 Permanent Redirect: ",
+        ),
+    ];
 
     fn info_json(hash: &str, name: &str, state: &str) -> serde_json::Value {
         info_json_in(hash, name, state, CIDER_CATEGORY)
@@ -1172,9 +1184,9 @@ mod test {
         assert_eq!(None, map_eta(8_640_001));
     }
 
-    // The qBittorrent client follows redirects, so a 302 toward the
-    // cloud-metadata address is refused by its egress guard — private egress
-    // allowed or not — and never dialled.
+    // The egress guard judges a redirect before the redirect policy does, so a
+    // 302 toward the cloud-metadata address reads as its refusal — private
+    // egress allowed or not — and is never dialled.
     #[tokio::test]
     async fn a_redirect_to_the_metadata_address_is_refused_even_opted_in() {
         let server = MockServer::start().await;
@@ -1206,6 +1218,118 @@ mod test {
             ),
             "refused by the egress guard: {err:?}",
         );
+    }
+
+    #[tokio::test]
+    async fn a_login_redirected_to_another_address_is_not_followed() {
+        for (status, sentence) in REDIRECTS {
+            let other = MockServer::start().await;
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v2/torrents/info"))
+                .respond_with(ResponseTemplate::new(403))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/v2/auth/login"))
+                .and(asks_a_login)
+                .respond_with(redirect(status, &other.uri()))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let err = client_for(&server, credentials())
+                .queue()
+                .await
+                .expect_err("a login answered with a redirect elsewhere fails");
+
+            assert_eq!(
+                (0, sentence),
+                (request_count(&other).await, err.to_string().as_str()),
+                "the {status} ends the call at the client's own address"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_redirected_to_another_address_is_not_followed() {
+        for (status, sentence) in REDIRECTS {
+            let other = MockServer::start().await;
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v2/torrents/info"))
+                .respond_with(redirect(status, &other.uri()))
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let err = client_for(&server, credentials())
+                .queue()
+                .await
+                .expect_err("a read answered with a redirect elsewhere fails");
+
+            assert_eq!(
+                (0, sentence),
+                (request_count(&other).await, err.to_string().as_str()),
+                "the {status} ends the call at the client's own address"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_within_the_clients_own_address_is_followed() {
+        for (status, _) in REDIRECTS {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v2/torrents/info"))
+                .respond_with(ResponseTemplate::new(403))
+                .up_to_n_times(1)
+                .with_priority(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/v2/auth/login"))
+                .respond_with(redirect(status, "/moved/login"))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/moved/login"))
+                .and(asks_a_login)
+                .respond_with(ResponseTemplate::new(200).set_body_string("Ok."))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/api/v2/torrents/info"))
+                .respond_with(redirect(status, "/moved/info"))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/moved/info"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    info_json(HASH_A, "Show", "downloading")
+                ])))
+                .mount(&server)
+                .await;
+
+            let items = client_for(&server, credentials())
+                .queue()
+                .await
+                .expect("the login and the read follow the redirect");
+
+            assert_eq!(1, items.len(), "the {status} leads to the queue");
+        }
+    }
+
+    fn redirect(status: u16, location: &str) -> ResponseTemplate {
+        ResponseTemplate::new(status).insert_header("location", location)
+    }
+
+    fn credentials() -> QbitAuth {
+        QbitAuth::Credentials {
+            username: "admin".to_owned(),
+            password: SecretString::new("secret"),
+        }
     }
 
     #[tokio::test]
