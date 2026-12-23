@@ -21,6 +21,8 @@ use cider_storage::{
 };
 use cider_test_support::{FakeMusicMetadataProvider, media_files};
 
+use crate::shared_parts::SharedParts;
+
 use super::{MusicCollaborators, map_metadata_error};
 
 mod add_album;
@@ -484,7 +486,11 @@ pub(in crate::music) fn collaborators_with(
     bus: Arc<EventBus>,
     cache: AdapterCache,
 ) -> MusicCollaborators {
-    MusicCollaborators::new(storage.clone(), Box::new(provider), bus, None, None, cache)
+    let shared = SharedParts {
+        adapter_cache: cache,
+        ..SharedParts::for_tests(storage.clone(), bus)
+    };
+    MusicCollaborators::new(&shared, Box::new(provider))
 }
 
 pub(in crate::music) async fn refused_download(
