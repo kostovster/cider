@@ -12,6 +12,7 @@ use tokio::time::Instant;
 use crate::album_match::{Credit, ExpectedAlbum, SoulseekQuery};
 use crate::error::SearchServiceError;
 use crate::orchestrator::SearchTarget;
+use crate::release_fetch;
 use crate::release_order::ReleaseOrder;
 
 use super::{
@@ -416,7 +417,8 @@ impl PeerFolder {
 /// of its one-file batch names it.
 #[must_use]
 pub fn peer_file_folder(uri: &str) -> Option<PeerFolder> {
-    let Ok(ReleaseUrl::PeerFolder { peer, remote_dir }) = super::parse_release_url(uri) else {
+    let Ok(ReleaseUrl::PeerFolder { peer, remote_dir }) = release_fetch::parse_release_url(uri)
+    else {
         return None;
     };
     let file = PeerFile::of(&remote_dir)?;
@@ -429,7 +431,8 @@ pub fn peer_file_folder(uri: &str) -> Option<PeerFolder> {
 /// The peer folder the folder link or batch handle `uri` names.
 #[must_use]
 pub fn peer_folder(uri: &str) -> Option<PeerFolder> {
-    let Ok(ReleaseUrl::PeerFolder { peer, remote_dir }) = super::parse_release_url(uri) else {
+    let Ok(ReleaseUrl::PeerFolder { peer, remote_dir }) = release_fetch::parse_release_url(uri)
+    else {
         return None;
     };
     // A folder address, trimmed as the batch handle's is, so a folder candidate's link and the handle its grab recorded compare equal.

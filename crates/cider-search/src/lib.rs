@@ -20,6 +20,7 @@ mod health;
 mod movie_service;
 mod orchestrator;
 mod probe;
+mod release_fetch;
 mod release_order;
 mod removal;
 mod routing;
@@ -46,6 +47,9 @@ pub use probe::{
     ClientProbe, IndexerProbe, ProbeOutcome, StoredProbe, download_client_answers,
     probe_download_client, probe_indexer, probe_slskd, probe_stored_indexer,
 };
+pub use release_fetch::{
+    classify_release_for_indexer, parse_release_url, resolve_release_content_for_indexer,
+};
 pub use removal::remove_from_client;
 pub use routing::{ClientRouter, RoutedClient, StoredClients, unserviceable_release_message};
 pub use scoring::{
@@ -58,8 +62,6 @@ pub use service::{
     GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget, PeerFolder,
     PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView, ReleaseOrigin,
     ReleaseSearchView, ReleaseView, ScoreView, SearchService, SkippedSourceView, SourceCauseView,
-    TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor,
-    classify_release_for_indexer, default_profile, joins_torrent_fan_out, parse_release_url,
-    peer_file_folder, peer_folder, rank_releases, resolve_release_content_for_indexer,
-    searched_for,
+    TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor, default_profile,
+    joins_torrent_fan_out, peer_file_folder, peer_folder, rank_releases, searched_for,
 };
