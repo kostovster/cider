@@ -16,13 +16,12 @@ use cider_http::cache::CacheStatus;
 use cider_indexers::{IndexerCategory, IndexerId};
 use cider_storage::{
     AnswerCache, IndexerRecord, IndexerSearchOutcome, SearchDial, SearchOutcomeKind, SitOutChange,
-    SourceCause, Storage, StorageError,
+    SourceCause, Storage,
 };
 use jiff::Timestamp;
 
 use crate::AdapterCache;
 use crate::adapters;
-use crate::album_match::ExpectedAlbum;
 use crate::error::SearchServiceError;
 use crate::orchestrator::{
     self, DialOutcome, DialledIndexer, SearchContext, SearchOrchestrator, SearchOutcome,
@@ -539,25 +538,6 @@ fn indexer_display_name(names: &HashMap<IndexerId, String>, id: IndexerId) -> St
         .get(&id)
         .cloned()
         .unwrap_or_else(|| id.row().to_string())
-}
-
-impl ExpectedAlbum {
-    /// Album `album_id`'s wanted track titles: every track but the ones
-    /// optional off its standard edition.
-    ///
-    /// # Errors
-    /// [`StorageError`] when the album's tracks cannot be read.
-    pub(crate) async fn wanted(storage: &Storage, album_id: i64) -> Result<Self, StorageError> {
-        Ok(Self {
-            track_titles: storage
-                .tracks()
-                .wanted_by_album(album_id)
-                .await?
-                .into_iter()
-                .map(|track| track.title)
-                .collect(),
-        })
-    }
 }
 
 #[cfg(test)]

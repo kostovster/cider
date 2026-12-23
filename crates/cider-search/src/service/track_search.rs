@@ -190,3 +190,6 @@ fn track_view(
     view.track_file = Some(candidate.filename.clone());
     view
 }
+
+#[cfg(test)]
+mod tests;

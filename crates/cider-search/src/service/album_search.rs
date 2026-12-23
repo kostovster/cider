@@ -4,8 +4,8 @@ use std::time::Duration;
 use cider_common::slsk::SlskAddress;
 use cider_core::{IndexerCategory, QualityProfile, ReleaseProtocol, TitledAlbum, TrackerKind};
 use cider_download::{AlbumFolder, PeerFile, ReleaseUrl};
-use cider_storage::JudgedRelease;
 use cider_storage::repo::search_outcome::SAMPLE_TITLES;
+use cider_storage::{JudgedRelease, Storage, StorageError};
 use jiff::Timestamp;
 use tokio::time::Instant;
 
@@ -379,6 +379,25 @@ impl SearchService<'_> {
     }
 }
 
+impl ExpectedAlbum {
+    /// Album `album_id`'s wanted track titles: every track but the ones
+    /// optional off its standard edition.
+    ///
+    /// # Errors
+    /// [`StorageError`] when the album's tracks cannot be read.
+    pub(crate) async fn wanted(storage: &Storage, album_id: i64) -> Result<Self, StorageError> {
+        Ok(Self {
+            track_titles: storage
+                .tracks()
+                .wanted_by_album(album_id)
+                .await?
+                .into_iter()
+                .map(|track| track.title)
+                .collect(),
+        })
+    }
+}
+
 const fn serves_torrents(kind: TrackerKind) -> bool {
     matches!(kind.protocol(), ReleaseProtocol::Torrent)
 }
@@ -498,139 +517,4 @@ struct JudgedSplit {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::{BTreeMap, HashSet};
-
-    use cider_core::{ReleaseProtocol, SourceSignals};
-
-    use super::{ReleaseView, merge_folders};
-    use crate::service::ScoreView;
-
-    // The loop grabs the first candidate, so a torrent-only result keeps the
-    // order the verify pass gave it: a verified copy stays ahead of a judged
-    // one scoring higher until a free folder joins the list.
-    #[test]
-    fn the_album_candidates_are_reordered_only_once_a_free_folder_joins_them() {
-        let verified = view("verified", "magnet:?xt=urn:btih:verified", 900, None);
-        let judged = view("judged", "magnet:?xt=urn:btih:judged", 1000, None);
-        let folder = ReleaseView {
-            protocol: ReleaseProtocol::Soulseek,
-            ..view(
-                "folder",
-                "slsk://peer/Music%5CAlbum",
-                950,
-                Some(SourceSignals {
-                    free_slot: true,
-                    avg_speed_bps: 1,
-                    queue_len: 0,
-                }),
-            )
-        };
-        let mut alone = vec![verified.clone(), judged.clone()];
-        let mut merged = vec![verified, judged];
-
-        merge_folders(&mut alone, Vec::new(), &HashSet::new());
-        merge_folders(&mut merged, vec![folder], &HashSet::new());
-
-        assert_eq!(
-            (
-                vec!["verified", "judged"],
-                vec!["judged", "folder", "verified"]
-            ),
-            (ids(&alone), ids(&merged)),
-            "no free folder leaves the torrents' order; a free folder orders the whole list",
-        );
-    }
-
-    #[test]
-    fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outranks_it() {
-        let ranked =
-            |id: &str, url: &str, protocol, quality: &str, tier: i32, total: i32| ReleaseView {
-                protocol,
-                quality: quality.to_owned(),
-                score: ScoreView {
-                    total,
-                    components: BTreeMap::from([("tier".to_owned(), tier)]),
-                },
-                ..view(id, url, total, None)
-            };
-        let usenet_mp3 = ranked(
-            "usenet-mp3",
-            "https://indexer.invalid/1.nzb",
-            ReleaseProtocol::Usenet,
-            "Mp3_320",
-            990,
-            1010,
-        );
-        let usenet_flac = ranked(
-            "usenet-flac",
-            "https://indexer.invalid/2.nzb",
-            ReleaseProtocol::Usenet,
-            "Flac",
-            1000,
-            1020,
-        );
-        let folder = ReleaseView {
-            source_signals: Some(SourceSignals {
-                free_slot: true,
-                avg_speed_bps: 1,
-                queue_len: 0,
-            }),
-            ..ranked(
-                "folder-flac",
-                "slsk://peer/Music%5CAlbum",
-                ReleaseProtocol::Soulseek,
-                "Flac",
-                1000,
-                1000,
-            )
-        };
-        let mut kept = vec![usenet_mp3, usenet_flac];
-
-        merge_folders(&mut kept, vec![folder], &HashSet::new());
-
-        assert_eq!(
-            vec!["usenet-flac", "folder-flac", "usenet-mp3"],
-            ids(&kept),
-            "the better audio tier always wins; within it the higher total, so Usenet's \
-             availability leads the folder",
-        );
-    }
-
-    fn view(id: &str, url: &str, total: i32, signals: Option<SourceSignals>) -> ReleaseView {
-        ReleaseView {
-            release_id: id.to_owned(),
-            title: format!("Artist - Album {id}"),
-            download_url: url.to_owned(),
-            protocol: ReleaseProtocol::Torrent,
-            size_bytes: 100,
-            seeders: None,
-            leechers: None,
-            quality: "flac".to_owned(),
-            published_at: 0,
-            categories: vec![3040],
-            served_by: "primary".to_owned(),
-            indexers: vec!["primary".to_owned()],
-            score: ScoreView {
-                total,
-                components: BTreeMap::new(),
-            },
-            source_signals: signals,
-            imdb_id: None,
-            source: None,
-            languages: None,
-            expected_audio_count: None,
-            soulseek_match: None,
-            pack_files: None,
-            track_file: None,
-            nzb: None,
-            audio_extensions: None,
-            pack: false,
-            blocklisted: false,
-        }
-    }
-
-    fn ids(views: &[ReleaseView]) -> Vec<&str> {
-        views.iter().map(|view| view.release_id.as_str()).collect()
-    }
-}
+mod tests;
