@@ -1,5 +1,5 @@
-//! The pieces every acquisition-status read shares: the clock, the re-search
-//! interval, the in-flight check, and the item's listed rows.
+//! The pieces every acquisition-status read shares: the re-search cadence and
+//! the item's listed rows.
 
 use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, SearchCadence};
@@ -10,26 +10,10 @@ use jiff::{SignedDuration, Timestamp};
 use crate::acquisition_routes::view::{
     AcquisitionRecords, LastSearchOutcomeView, SkippedIndexerView,
 };
-use crate::library_state::{downloading_targets, in_flight_handles};
-use crate::ws::EventHub;
 
 const RECENT_FAILURES_SHOWN: usize = 5;
 const BLOCKLISTED_SHOWN: usize = 10;
 const JUDGED_SHOWN: usize = 10;
-
-/// Whether the open grab of library target `(kind, id)` is in flight in the
-/// download client.
-pub async fn target_in_flight(
-    storage: &Storage,
-    hub: &EventHub,
-    kind: GrabTargetKind,
-    id: i64,
-) -> Result<bool, CiderError> {
-    let handles = in_flight_handles(storage, hub).await?;
-    Ok(downloading_targets(storage, &handles)
-        .await?
-        .contains(&(kind, id)))
-}
 
 /// The loops' re-search cadence, over the re-search interval they read each
 /// cycle.
