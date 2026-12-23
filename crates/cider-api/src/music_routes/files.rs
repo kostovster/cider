@@ -15,6 +15,7 @@ use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
 use crate::music_routes::handlers;
 use crate::music_routes::port::ArtistLibrary;
 use crate::music_routes::view::TrackFileView;
+use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/albums/{album_id}/files` — list every imported file backing the
@@ -148,10 +149,13 @@ pub async fn delete_album_file(
         purpose,
         origin.as_ref(),
     );
-    let change = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
-    hub.publish_library(change.clone());
+    hub.publish_library(LibraryChange::new(
+        MediaType::Music,
+        LibraryAction::Changed,
+        artist_id,
+    ));
     if let Some(library) = searched_by {
-        file_delete::search_again(MediaType::Music, album_id, hub, change, async move {
+        search_missing::start_after_add(hub, MediaType::Music, artist_id, async move {
             library
                 .search_album_missing(album_id, time::now_whole_second())
                 .await

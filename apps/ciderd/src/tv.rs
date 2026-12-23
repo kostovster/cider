@@ -17,6 +17,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
+use cider_api::EventHub;
 use cider_download::QueueState;
 use cider_events::EventBus;
 use cider_import::tv::{SeriesGrab, TvImportOutcome, TvImportPipeline};
@@ -163,9 +164,9 @@ impl TvCollaborators {
             Arc::clone(&self.events),
             None,
             Some(Arc::clone(self)),
-            // The reconciles only move a request's status; they never add to the
-            // library, so they publish no `library.update` frame.
-            Arc::new(cider_events::NoopLibraryPublisher),
+            // The reconciles only move a request's status: nothing goes out, and
+            // nobody listens here.
+            EventHub::new(),
         )
     }
 }

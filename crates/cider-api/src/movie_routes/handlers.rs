@@ -326,7 +326,7 @@ pub async fn add_movie(
         movie.id,
     ));
     let id = movie.id;
-    search_missing::start_after_add(MediaType::Movies, id, async move {
+    search_missing::start_after_add(hub, MediaType::Movies, id, async move {
         library.search_missing(id, now).await
     });
     // A freshly-added movie is file-less and not yet grabbed: the gate alone

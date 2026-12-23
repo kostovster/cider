@@ -390,7 +390,7 @@ pub async fn add_series(
         series.id,
     ));
     let id = series.id;
-    search_missing::start_after_add(MediaType::Tv, id, async move {
+    search_missing::start_after_add(hub, MediaType::Tv, id, async move {
         library.search_missing(id, now).await
     });
     Ok((StatusCode::CREATED, Json(SeriesView::from(series))))
@@ -477,6 +477,7 @@ pub async fn update_series(
 )]
 pub async fn set_series_aliases(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(hub): State<EventHub>,
     Path(id): Path<i64>,
     body: AppJson<SetSeriesAliasesRequest>,
 ) -> Result<Json<SeriesView>, CiderError> {
@@ -490,7 +491,7 @@ pub async fn set_series_aliases(
         AliasWrite::Saved { series, widened } => {
             if widened {
                 let now = time::now_whole_second();
-                search_missing::start_after_add(MediaType::Tv, id, async move {
+                search_missing::start_after_add(hub, MediaType::Tv, id, async move {
                     library.search_missing(id, now).await
                 });
             }

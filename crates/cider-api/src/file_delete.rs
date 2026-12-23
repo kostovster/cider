@@ -19,8 +19,6 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::movie_routes::error;
-use crate::search_missing::{self, SearchMissingSummary};
-use crate::ws::{EventHub, LibraryChange};
 
 // The size every file the route tests seed records.
 #[cfg(test)]
@@ -272,26 +270,6 @@ where
         purpose,
         blocklist_entry.as_ref(),
     ))
-}
-
-/// Start the search for another copy of the title `id` a deleted file was of,
-/// on a task of its own, and publish `change` once it ended.
-///
-/// Call it only once the delete has committed.
-pub(crate) fn search_again<F>(
-    media: MediaType,
-    id: i64,
-    hub: EventHub,
-    change: LibraryChange,
-    search: F,
-) where
-    F: Future<Output = Result<Option<SearchMissingSummary>, ImportError>> + Send + 'static,
-{
-    search_missing::start_after_add(media, id, async move {
-        let summary = search.await;
-        hub.publish_library(change);
-        summary
-    });
 }
 
 async fn remove_from_disk(

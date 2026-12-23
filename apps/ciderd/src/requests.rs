@@ -13,8 +13,8 @@ use cider_api::request_routes::browse::ResolvedSeries;
 use cider_api::search_missing;
 use cider_api::series_routes::handlers::SERIES_DISABLED;
 use cider_api::{
-    AddSeries, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor, SeriesLibrary,
-    SeriesSource,
+    AddSeries, EventHub, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor,
+    SeriesLibrary, SeriesSource,
 };
 use cider_core::{
     MediaType, RequestTarget, SeasonPartial, Series, SeriesStatus, TargetSummary, TmdbId, TvdbId,
@@ -37,6 +37,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use tokio::sync::MutexGuard;
 
+use crate::library_publisher::HubLibraryPublisher;
 use crate::movies::{self, MovieCollaborators};
 use crate::tv::{self, TvCollaborators};
 
@@ -63,24 +64,26 @@ pub struct RequestCollaborators {
     events: Arc<EventBus>,
     movies: Option<Arc<MovieCollaborators>>,
     tv: Option<Arc<TvCollaborators>>,
-    library_publisher: Arc<dyn LibraryPublisher>,
+    hub: EventHub,
+    library_publisher: HubLibraryPublisher,
 }
 
 impl RequestCollaborators {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         storage: Storage,
         events: Arc<EventBus>,
         movies: Option<Arc<MovieCollaborators>>,
         tv: Option<Arc<TvCollaborators>>,
-        library_publisher: Arc<dyn LibraryPublisher>,
+        hub: EventHub,
     ) -> Self {
         Self {
             storage,
             events,
             movies,
             tv,
-            library_publisher,
+            library_publisher: HubLibraryPublisher::new(hub.clone()),
+            hub,
         }
     }
 
@@ -307,7 +310,7 @@ impl RequestLibrary for RequestCollaborators {
 
     fn start_search(&self, target: RequestTarget, id: i64) {
         if let Some(approval) = self.search_after_approval(target, id, Timestamp::now()) {
-            search_missing::start_after_add(approval.media, id, approval.search);
+            search_missing::start_after_add(self.hub.clone(), approval.media, id, approval.search);
         }
     }
 }
@@ -441,7 +444,7 @@ impl RequestOps for RequestCollaborators {
         self
     }
     fn library_publisher(&self) -> &dyn LibraryPublisher {
-        self.library_publisher.as_ref()
+        &self.library_publisher
     }
 }
 
@@ -725,7 +728,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::RequestCollaborators;
-    use cider_api::BrowseProvider;
+    use cider_api::ws::{LibraryAction, LibraryChange};
+    use cider_api::{BrowseProvider, EventHub, ServerEvent};
     use cider_common::base_url::BaseUrl;
     use cider_common::error::CiderError;
     use cider_core::{
@@ -733,7 +737,7 @@ mod tests {
         RequestTarget, Role, SeasonPartial, SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId,
         TvdbId,
     };
-    use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
+    use cider_events::{BusConfig, EventBus};
     use cider_import::AdoptionLock;
     use cider_requests::{
         Approver, ImportedTarget, LibraryError, RequestError, RequestLibrary, TitleHold,
@@ -795,7 +799,7 @@ mod tests {
             Arc::new(events),
             None,
             None,
-            Arc::new(cider_events::NoopLibraryPublisher),
+            EventHub::new(),
         );
         (collaborators, storage, dir)
     }
@@ -971,13 +975,8 @@ mod tests {
             Arc::clone(&events),
             cider_search::AdapterCache::default(),
         ));
-        let collaborators = RequestCollaborators::new(
-            storage.clone(),
-            events,
-            Some(movies),
-            None,
-            Arc::new(cider_events::NoopLibraryPublisher),
-        );
+        let collaborators =
+            RequestCollaborators::new(storage.clone(), events, Some(movies), None, EventHub::new());
 
         let title = collaborators
             .add_movie(tmdb(550))
@@ -1757,7 +1756,7 @@ mod tests {
     fn wired_collaborators(storage: &Storage, server: &MockServer) -> RequestCollaborators {
         use std::sync::Arc;
 
-        use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
+        use cider_events::{BusConfig, EventBus};
         use cider_search::AdapterCache;
 
         let (events, _dispatcher) =
@@ -1781,7 +1780,7 @@ mod tests {
             events,
             Some(movies),
             Some(tv),
-            Arc::new(NoopLibraryPublisher),
+            EventHub::new(),
         )
     }
 
@@ -1820,6 +1819,30 @@ mod tests {
             ),
             (series_then_movie, movie_once_stored),
             "a series approval searches the series, a movie approval the movie",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_approved_titles_search_tells_open_pages_once_it_ended() {
+        let server = MockServer::start().await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        seed_movie(&storage, tmdb(550)).await;
+        let collaborators = wired_collaborators(&storage, &server);
+        let mut frames = collaborators.hub.subscribe();
+
+        collaborators.start_search(RequestTarget::Movie { tmdb_id: tmdb(550) }, 1);
+
+        let told = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+            .await
+            .expect("a frame is sent");
+        assert_eq!(
+            Ok(ServerEvent::LibraryUpdate(LibraryChange::new(
+                MediaType::Movies,
+                LibraryAction::Changed,
+                1,
+            ))),
+            told,
         );
         storage.close().await;
     }
@@ -2178,13 +2201,8 @@ mod tests {
             Arc::clone(&events),
             AdapterCache::default(),
         ));
-        let collaborators = RequestCollaborators::new(
-            storage.clone(),
-            events,
-            None,
-            Some(tv),
-            Arc::new(NoopLibraryPublisher),
-        );
+        let collaborators =
+            RequestCollaborators::new(storage.clone(), events, None, Some(tv), EventHub::new());
         Harness {
             collaborators,
             storage,

@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
 use utoipa::ToSchema;
 
+use crate::ws::{EventHub, LibraryAction, LibraryChange};
+
 /// The port-level outcome of a `search-missing` run over one library entity.
 ///
 /// Counts are over the wanted children the run examined.
@@ -141,11 +143,13 @@ impl MissingSearchProgress {
 }
 
 /// Start the search-missing of the `media` title `id` just added, got, given a
-/// new release name or asked for another copy, on a task of its own.
+/// new release name or asked for another copy, on a task of its own. `id` is the
+/// artist's for music.
 ///
 /// The write never waits for it nor fails with it, and a failed search is logged
-/// at WARN.
-pub fn start_after_add<F>(media: MediaType, id: i64, search: F)
+/// at WARN. However it ended, `hub` then tells open pages that the title changed:
+/// they poll nothing.
+pub fn start_after_add<F>(hub: EventHub, media: MediaType, id: i64, search: F)
 where
     F: Future<Output = Result<Option<SearchMissingSummary>, ImportError>> + Send + 'static,
 {
@@ -154,6 +158,7 @@ where
             if let Err(err) = search.await {
                 tracing::warn!(media = %media, id, error = %err, "the search of a title just added, got, given a new release name or asked for another copy failed");
             }
+            hub.publish_library(LibraryChange::new(media, LibraryAction::Changed, id));
         }
         .in_current_span(),
     );
@@ -162,7 +167,36 @@ where
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
-    use super::{MissingSearchProgress, SearchMissingSummary};
+    use std::time::Duration;
+
+    use cider_core::MediaType;
+    use cider_import::ImportError;
+
+    use crate::ws::{EventHub, LibraryAction, LibraryChange, ServerEvent};
+
+    use super::{MissingSearchProgress, SearchMissingSummary, start_after_add};
+
+    #[tokio::test]
+    async fn open_pages_are_told_once_the_search_of_an_add_ended_a_failed_one_too() {
+        for ended in [Ok(None), Err(ImportError::SeriesNotFound { id: 7 })] {
+            let hub = EventHub::new();
+            let mut frames = hub.subscribe();
+
+            start_after_add(hub, MediaType::Tv, 7, async move { ended });
+
+            let told = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+                .await
+                .expect("a frame is sent");
+            assert_eq!(
+                Ok(ServerEvent::LibraryUpdate(LibraryChange::new(
+                    MediaType::Tv,
+                    LibraryAction::Changed,
+                    7,
+                ))),
+                told,
+            );
+        }
+    }
 
     #[test]
     fn a_run_adds_each_artists_counts_and_ends_at_its_last_artist() {

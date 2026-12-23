@@ -12,6 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
+use cider_api::EventHub;
 use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
@@ -402,9 +403,9 @@ impl MovieCollaborators {
             Arc::clone(&self.events),
             Some(Arc::clone(self)),
             None,
-            // The reconciles only move a request's status; they never add to the
-            // library, so they publish no `library.update` frame.
-            Arc::new(cider_events::NoopLibraryPublisher),
+            // The reconciles only move a request's status: nothing goes out, and
+            // nobody listens here.
+            EventHub::new(),
         )
     }
 }

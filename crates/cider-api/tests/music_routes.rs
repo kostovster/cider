@@ -1597,6 +1597,36 @@ async fn an_artist_delete_tells_open_lists_of_the_artist() {
 }
 
 #[tokio::test]
+async fn an_album_rescan_tells_open_pages_of_its_artist() {
+    let library = FakeArtistLibrary::default().seed_refresh_summary(AlbumRescanSummary {
+        pruned: 1,
+        added: 0,
+        ignored: 0,
+        removed: 0,
+    });
+    let h = harness(Arc::new(library)).await;
+    let artist = seed_music_artist(&h.storage).await;
+    let album = seed_album(
+        &h.storage,
+        artist,
+        "11111111-1111-1111-1111-111111111111",
+        true,
+    )
+    .await;
+    let mut frames = h.hub.subscribe();
+
+    let (status, _body) = h
+        .send("POST", &format!("/api/albums/{album}/refresh"), None)
+        .await;
+
+    assert_eq!(
+        (StatusCode::OK, music_frame("changed", artist)),
+        (status, next_frame(&mut frames).await),
+    );
+    h.close().await;
+}
+
+#[tokio::test]
 async fn an_album_delete_tells_open_pages_of_its_artist() {
     let h = harness(Arc::new(FakeArtistLibrary::default())).await;
     let artist = seed_music_artist(&h.storage).await;

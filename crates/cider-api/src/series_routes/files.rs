@@ -17,6 +17,7 @@ use cider_storage::{NewEpisodeHistory, Storage};
 
 use crate::config_routes::time;
 use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
+use crate::search_missing;
 use crate::series_routes::handlers;
 use crate::series_routes::port::SeriesLibrary;
 use crate::series_routes::view::{EpisodeFileView, SeriesOwnedFilesView};
@@ -174,10 +175,13 @@ pub async fn delete_episode_file(
         purpose,
         origin.as_ref(),
     );
-    let change = LibraryChange::new(MediaType::Tv, LibraryAction::Changed, id);
-    hub.publish_library(change.clone());
+    hub.publish_library(LibraryChange::new(
+        MediaType::Tv,
+        LibraryAction::Changed,
+        id,
+    ));
     if let Some(library) = searched_by {
-        file_delete::search_again(MediaType::Tv, id, hub, change, async move {
+        search_missing::start_after_add(hub, MediaType::Tv, id, async move {
             library.search_missing(id, time::now_whole_second()).await
         });
     }

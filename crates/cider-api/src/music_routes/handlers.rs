@@ -602,31 +602,27 @@ enum MissingOf {
 }
 
 // An album is added without its tracklist, so a search before the fill would find nothing to
-// search for. An open page polls nothing: it learns of the tracklists and of the search's end,
-// a failed one's too, from the frames.
+// search for. An open page polls nothing, so it is told of the tracklists as soon as they are in.
 fn start_fill_and_search(
     library: Arc<dyn ArtistLibrary>,
     hub: EventHub,
     artist_id: i64,
     searched: MissingOf,
 ) {
-    let id = match searched {
-        MissingOf::Artist => artist_id,
-        MissingOf::Album(album_id) => album_id,
-    };
-    search_missing::start_after_add(MediaType::Music, id, async move {
+    search_missing::start_after_add(hub.clone(), MediaType::Music, artist_id, async move {
         library
             .fill_tracklists(artist_id, time::now_whole_second())
             .await?;
-        let changed = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
-        hub.publish_library(changed.clone());
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            artist_id,
+        ));
         let now = time::now_whole_second();
-        let summary = match searched {
+        match searched {
             MissingOf::Artist => library.search_missing(artist_id, now).await,
             MissingOf::Album(album_id) => library.search_album_missing(album_id, now).await,
-        };
-        hub.publish_library(changed);
-        summary
+        }
     });
 }
 

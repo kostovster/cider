@@ -9,7 +9,8 @@ use std::time::Duration;
 use cider_api::movie_routes::test_fake::{BAD_REFERENCE_ID, FakeMovieLibrary};
 use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{
-    ClientQueue, EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, build_router,
+    ClientQueue, EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, ServerEvent,
+    build_router,
 };
 use cider_core::{
     GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
@@ -26,6 +27,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tempfile::TempDir;
+use tokio::sync::broadcast::Receiver;
 use wiremock::matchers::{method as wm_method, path as wm_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -274,6 +276,14 @@ async fn a_failed_search_after_a_movie_add_does_not_fail_the_add() {
     );
 }
 
+async fn next_frame(frames: &mut Receiver<ServerEvent>) -> Value {
+    let event = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+        .await
+        .expect("a frame is sent")
+        .expect("the hub is open");
+    serde_json::to_value(event).expect("frame json")
+}
+
 #[tokio::test]
 async fn a_movie_add_tells_open_lists_of_the_movie() {
     let library = Arc::new(FakeMovieLibrary::default().seed_detail(detail()));
@@ -293,19 +303,19 @@ async fn a_movie_add_tells_open_lists_of_the_movie() {
         )
         .await;
 
-    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
-        .map(|event| serde_json::to_value(event).expect("frame json"))
-        .collect();
+    let sent = [next_frame(&mut frames).await, next_frame(&mut frames).await];
     assert_eq!(
         (
             StatusCode::CREATED,
-            vec![json!({
-                "type": "library.update",
-                "payload": {"media_type": "movies", "action": "added", "id": 1},
-            })],
+            ["added", "changed"].map(|action| {
+                json!({
+                    "type": "library.update",
+                    "payload": {"media_type": "movies", "action": action, "id": 1},
+                })
+            }),
         ),
         (status, sent),
-        "an added movie is named in one added frame",
+        "an added movie is told once added and once its search ended",
     );
 }
 

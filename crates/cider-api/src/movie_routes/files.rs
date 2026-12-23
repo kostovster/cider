@@ -14,6 +14,7 @@ use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams, DeletePurpos
 use crate::movie_routes::handlers;
 use crate::movie_routes::port::MovieLibrary;
 use crate::movie_routes::view::MovieFileView;
+use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/movies/{id}/files` — list the imported files backing a movie.
@@ -113,10 +114,13 @@ pub async fn delete_movie_file(
     )
     .await?;
     file_delete::trace("movie", id, file_id, &file.path, purpose, origin.as_ref());
-    let change = LibraryChange::new(MediaType::Movies, LibraryAction::Changed, id);
-    hub.publish_library(change.clone());
+    hub.publish_library(LibraryChange::new(
+        MediaType::Movies,
+        LibraryAction::Changed,
+        id,
+    ));
     if let Some(library) = searched_by {
-        file_delete::search_again(MediaType::Movies, id, hub, change, async move {
+        search_missing::start_after_add(hub, MediaType::Movies, id, async move {
             library.search_missing(id, time::now_whole_second()).await
         });
     }
