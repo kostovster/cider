@@ -382,12 +382,8 @@ impl<'a> TvImportPipeline<'a> {
     /// `download_quality`, one with no title `download_name`'s.
     ///
     /// # Errors
-    /// [`ImportError::NoEpisodeMatch`] for a file of no episode,
-    /// [`ImportError::LengthRefused`] for one less than half as long as a file
-    /// it would replace, or when a copy cider chose would replace a file and one
-    /// of the two states no length, [`ImportError::MeasureLength`] when a file
-    /// could not be asked for its length, [`ImportError::GrabEnded`] or [`ImportError::SeriesNotFound`] when `grab`
-    /// or its series is gone, and any storage or filesystem error.
+    /// Any [`ImportError`] of the file, its grab or its series;
+    /// [`ImportError::MeasureLength`] decided nothing and may pass.
     pub async fn import_file(
         &self,
         source: &Path,

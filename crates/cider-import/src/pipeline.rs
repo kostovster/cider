@@ -316,22 +316,12 @@ impl<'a> ImportPipeline<'a> {
         self
     }
 
-    /// Handle the finished download `client` lists as `external_id`.
-    ///
-    /// Locates the queue item, walks its media files, picks the one feature
-    /// file, and imports it against the movie matched by `hint` (then by
-    /// title+year). Returns that single outcome.
+    /// Import the feature file of the finished download `client` lists as
+    /// `external_id` into the movie `hint` names, else the one its title does.
     ///
     /// # Errors
-    /// - [`ImportError::DownloadItemNotFound`] when no queue item has the id.
-    /// - [`ImportError::NoMediaFile`] when the item holds no importable video.
-    /// - [`ImportError::NoMovieMatch`] when a file matches no tracked movie.
-    /// - [`ImportError::LengthRefused`] when the file is less than half as long
-    ///   as the movie, or a copy cider chose would replace a file and one of the
-    ///   two states no length.
-    /// - [`ImportError::MeasureLength`] when a file could not be asked for its
-    ///   length; nothing was decided or placed.
-    /// - any [`ImportError`] from a per-file import step.
+    /// Any [`ImportError`] of the download or its file;
+    /// [`ImportError::MeasureLength`] decided nothing and may pass.
     pub async fn on_download_complete(
         &self,
         client: &dyn DownloadClient,

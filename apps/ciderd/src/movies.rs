@@ -131,7 +131,6 @@ impl MovieCollaborators {
         .measured_by_the_stand_in()
     }
 
-    /// These collaborators with lengths answered by the tests' stand-in.
     #[cfg(test)]
     #[must_use]
     fn measured_by_the_stand_in(self) -> Self {
