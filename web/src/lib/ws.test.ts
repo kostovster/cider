@@ -129,7 +129,20 @@ describe("useQueueSocket", () => {
   it("does not construct a WebSocket while disabled", () => {
     const { result } = renderSocket(false);
     expect(ctor).not.toHaveBeenCalled();
-    expect(result.current.status).toBe("closed");
+    expect(result.current).toBeNull();
+  });
+
+  it("renders its readers again for a queue frame alone, not as the socket opens, drops or comes back", () => {
+    const seen: unknown[] = [];
+    renderHook(() => seen.push(useQueueSocket()), { wrapper });
+
+    act(() => sockets[0]?.onopen?.());
+    act(() => sockets[0]?.onclose?.());
+    act(() => vi.runOnlyPendingTimers());
+    act(() => sockets[1]?.onopen?.());
+    act(() => sockets[1]?.onmessage?.({ data: '{"type":"queue.update","payload":[]}' }));
+
+    expect(seen).toEqual([null, []]);
   });
 
   it("constructs a WebSocket with the marker subprotocol only, no api key", () => {
@@ -222,7 +235,7 @@ describe("useQueueSocket", () => {
 
     deliver({ type: "queue.update", payload: [] });
 
-    expect(result.current.items).toEqual([]);
+    expect(result.current).toEqual([]);
   });
 
   it("folds a scan.progress frame into the scan-status cache", () => {
@@ -403,7 +416,7 @@ describe("useQueueSocket", () => {
       },
     });
 
-    expect(result.current.items).toBeNull();
+    expect(result.current).toBeNull();
     expect(invalidate).not.toHaveBeenCalled();
   });
   it("writes a missing_search.progress frame to the run's query data, lists untouched", () => {

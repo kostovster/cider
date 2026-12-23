@@ -22,13 +22,6 @@ const EVENT_MISSING_SEARCH_PROGRESS = "missing_search.progress";
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
 
-export type SocketStatus = "connecting" | "open" | "closed";
-
-export interface QueueSocket {
-  items: QueueItemView[] | null;
-  status: SocketStatus;
-}
-
 interface LibraryChange {
   media_type: string;
   action: string;
@@ -199,22 +192,18 @@ function applyMissingSearchProgress(queryClient: QueryClient, progress: MissingS
  * upgrade automatically — so the only subprotocol is the `cider.v1` marker.
  * Reconnects with exponential backoff until unmount.
  *
- * `queue.update` frames feed the returned `items`; `library.update` frames
- * invalidate the changed library's react-query list caches so an open list
- * reflects an external add/remove without a manual reload.
+ * Returns the downloads of the last `queue.update` frame, `null` before the first;
+ * `library.update` frames invalidate the changed library's react-query list caches so
+ * an open list reflects an external add/remove without a manual reload.
  *
- * `enabled` gates whether the socket connects at all (default `true`). The
- * shell passes `false` until identity resolves, so the socket never opens —
- * nor enters the backoff loop — behind the auth screen.
+ * With `enabled` false (default `true`) the socket never opens.
  */
-export function useQueueSocket(enabled = true): QueueSocket {
+export function useQueueSocket(enabled = true): QueueItemView[] | null {
   const queryClient = useQueryClient();
   const [items, setItems] = useState<QueueItemView[] | null>(null);
-  const [status, setStatus] = useState<SocketStatus>(enabled ? "connecting" : "closed");
 
   useEffect(() => {
     if (!enabled) {
-      setStatus("closed");
       return;
     }
 
@@ -224,7 +213,6 @@ export function useQueueSocket(enabled = true): QueueSocket {
     let retryMs = RECONNECT_BASE_MS;
 
     const scheduleReconnect = () => {
-      setStatus("closed");
       if (!unmounted) {
         timer = setTimeout(connect, retryMs);
         retryMs = Math.min(retryMs * 2, RECONNECT_MAX_MS);
@@ -232,7 +220,6 @@ export function useQueueSocket(enabled = true): QueueSocket {
     };
 
     const connect = () => {
-      setStatus("connecting");
       let ws: WebSocket;
       try {
         ws = new WebSocket(wsUrl(), [WS_MARKER]);
@@ -243,7 +230,6 @@ export function useQueueSocket(enabled = true): QueueSocket {
       socket = ws;
       ws.onopen = () => {
         retryMs = RECONNECT_BASE_MS;
-        setStatus("open");
       };
       ws.onmessage = (event) => {
         const parsed = parseServerEvent(event.data);
@@ -275,5 +261,5 @@ export function useQueueSocket(enabled = true): QueueSocket {
     };
   }, [enabled, queryClient]);
 
-  return { items, status };
+  return items;
 }
