@@ -17,7 +17,7 @@ use super::duplicates::Verdict;
 use super::matching::{self, CandidateTrack};
 use super::outcome::MusicImportOutcome;
 use super::rescan::{self, RescanFile, UnrecordedFiles};
-use super::{CopyNames, HeldFiles, NameRule, folder, folder_split};
+use super::{CopyNames, HeldFiles, NameRule, folder};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordSummary {
@@ -98,7 +98,7 @@ async fn unrecorded_of(
 ) -> Result<Vec<RescanFile>, ImportError> {
     let root = reference::root_path(storage, artist.root_folder_id).await?;
     let canonical = folder::scheme_folder(storage, album, artist, &root).await?;
-    let recorded = folder_split::album_files(storage, album.id).await?;
+    let recorded = storage.track_files().by_album(album.id).await?;
     let folders = rescan::album_folders(storage, album.id, &canonical, &recorded).await?;
     let owned = recorded
         .iter()

@@ -110,10 +110,7 @@ pub async fn rescan_album(
     let root_path = reference::root_path(storage, artist.root_folder_id).await?;
     let canonical = folder::scheme_folder(storage, &album, &artist, &root_path).await?;
     let tracks = storage.tracks().by_album(album_id).await?;
-    let mut recorded = Vec::new();
-    for track in &tracks {
-        recorded.extend(storage.track_files().by_track(track.id).await?);
-    }
+    let recorded = storage.track_files().by_album(album_id).await?;
 
     // GUARD: read every album folder once, BEFORE any prune. When none is
     // readable (absent, or a non-directory at that path, which `read_dir` also
