@@ -541,7 +541,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_ops,
         browse: browse_provider,
         probe,
-        plex_links: Arc::new(cider_api::NoPlex),
         security_status,
         restart: restart.clone(),
     });
