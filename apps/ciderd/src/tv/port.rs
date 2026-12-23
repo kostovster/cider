@@ -462,6 +462,7 @@ impl SeriesLibrary for TvCollaborators {
                 self.adapter_cache(),
                 self.events(),
                 clients,
+                self.lengths(),
                 &series,
                 now,
             )

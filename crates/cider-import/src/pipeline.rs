@@ -29,7 +29,7 @@ use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
-use crate::length::Ruler;
+use crate::length::{self, Ruler};
 use crate::naming::destination_path;
 use crate::place::{self, Destination, TitleFolder};
 use crate::reference;
@@ -177,13 +177,6 @@ fn runtime_plausibility(
     } else {
         Ok(())
     }
-}
-
-fn stored_runtime(movie: &Movie) -> Option<Duration> {
-    movie
-        .runtime_minutes
-        .filter(|minutes| 0 < *minutes)
-        .map(|minutes| Duration::from_mins(u64::from(minutes)))
 }
 
 /// Outcome of importing a single file.
@@ -460,7 +453,7 @@ impl<'a> ImportPipeline<'a> {
             &destination,
             Ruler {
                 program: self.lengths,
-                runtime: stored_runtime(arriving.movie),
+                runtime: length::stored_runtime(arriving.movie),
             },
             self.collision(arriving.movie, arriving.source, &destination, arriving.now),
         )

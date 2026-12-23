@@ -25,8 +25,8 @@ use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
 use cider_import::settle::fingerprint::Program;
 use cider_import::{
     AddMovie, AdoptionLock, GrabRequest, ImportError, ImportOutcome, ImportPipeline, MatchHint,
-    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, reference,
-    settle,
+    MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, length,
+    reference, settle,
 };
 use cider_mediaserver::{
     JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
@@ -817,6 +817,25 @@ impl<'a> MovieAcquisition<'a> {
         }
     }
 
+    // The import holds a copy to the stored runtime where there is one, else to
+    // the held files.
+    async fn could_judge_a_better_copy(&self, sub: &MovieSub) -> Result<bool, ImportError> {
+        if length::stored_runtime(&sub.movie).is_some() {
+            return Ok(true);
+        }
+        let storage = &self.collaborators.storage;
+        let held = storage.movie_files().by_movie(sub.movie.id).await?;
+        let profile = reference::quality_profile(storage, sub.movie.quality_profile_id).await?;
+        Ok(acquire::shared::could_judge_a_better_copy(
+            LOOP_KIND,
+            &movie_target(&sub.movie),
+            self.collaborators.lengths.as_ref(),
+            &profile,
+            &held,
+        )
+        .await)
+    }
+
     async fn release_ids_grabbed(&self, movie_id: i64) -> Result<HashSet<String>, ImportError> {
         Ok(self
             .collaborators
@@ -994,7 +1013,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         Ok(match (&sub.want, sought) {
             (MovieWant::File, Some(LeafWant::File)) => true,
             (MovieWant::BetterCopy { better, .. }, Some(LeafWant::BetterCopy(now))) => {
-                *better == now
+                *better == now && self.could_judge_a_better_copy(sub).await?
             }
             (MovieWant::File | MovieWant::BetterCopy { .. }, _) => false,
         })
@@ -2234,6 +2253,61 @@ mod search_loop_test {
              and records every release refused",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn no_better_copy_is_sought_of_a_movie_held_to_a_file_that_gives_no_length() {
+        let unstated = LengthAnswer::Unstated;
+        for (runtime, length, sought) in [
+            (None, unstated, false),
+            (None, LengthAnswer::Panics, false),
+            (None, LengthAnswer::Fails, false),
+            (None, TWO_HOURS, true),
+            (Some(120), unstated, true),
+            (Some(120), LengthAnswer::Fails, true),
+        ] {
+            let lib = TempDir::new().expect("library dir");
+            let TestStorage { storage, dir: _db } = storage().await;
+            let root_path = lib.path().to_string_lossy();
+            let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
+            let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime).await;
+            let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl720p).await;
+            std::fs::write(held, length.file_end()).expect("write the held file");
+            let indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
+            let _qbit = qbit_taking(&storage, HD_COPY).await;
+
+            let by_hand = search_missing_now(&storage, movie_id).await;
+            let searches = indexer
+                .received_requests()
+                .await
+                .expect("the mock records its requests")
+                .len();
+
+            assert_eq!(
+                (u32::from(sought), sought),
+                (by_hand.grabbed, 0 < searches),
+                "{runtime:?}, {length:?}",
+            );
+            if !sought {
+                let tick =
+                    movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(20_000))
+                        .await;
+                assert_eq!((0, 0), (tick.considered, tick.grabbed), "{length:?}");
+                assert_eq!(
+                    None,
+                    storage
+                        .movies()
+                        .by_id(movie_id)
+                        .await
+                        .expect("the movie reads")
+                        .expect("the movie")
+                        .movie
+                        .last_search_at,
+                    "{length:?}: nothing is stamped as searched",
+                );
+            }
+            storage.close().await;
+        }
     }
 
     #[tokio::test]

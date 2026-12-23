@@ -162,6 +162,10 @@ impl TvCollaborators {
         &self.adoptions
     }
 
+    pub(super) const fn lengths(&self) -> Option<&Program> {
+        self.lengths.as_ref()
+    }
+
     fn import_pipeline(&self) -> TvImportPipeline<'_> {
         TvImportPipeline::new(
             &self.storage,

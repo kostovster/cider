@@ -149,8 +149,8 @@ impl UnusableContent {
         }
     }
 
-    // The wrong content stays wrong; a held file of no known length bars every
-    // copy only while the library holds it.
+    // The wrong content stays wrong. A copy refused for the held file has no
+    // fault, so another title, a missing episode or a pick may take it later.
     const fn blocklist_kind(self) -> BlocklistKind {
         match self {
             Self::Length(refusal) if !refusal.blames_the_release() => BlocklistKind::Temporary,

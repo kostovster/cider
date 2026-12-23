@@ -7,11 +7,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use cider_common::redact;
-use cider_core::LengthRefusal;
+use cider_core::{LengthRefusal, Movie, QualityProfile};
 
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::settle::fingerprint::Program;
+use crate::settle::video::{self, VideoRow};
 use crate::settle::{self, child};
 use crate::weigh::{Supersession, Take};
 
@@ -82,6 +83,48 @@ where
     out.write_all(written.as_bytes())
         .and_then(|()| out.flush())
         .map_err(AnswerError::Write)
+}
+
+/// The runtime a downloaded file of `movie` is held to; `None` when none is
+/// stored.
+#[must_use]
+pub fn stored_runtime(movie: &Movie) -> Option<Duration> {
+    movie
+        .runtime_minutes
+        .filter(|minutes| 0 < *minutes)
+        .map(|minutes| Duration::from_mins(u64::from(minutes)))
+}
+
+/// Whether every file of `held` a better copy would replace states its length.
+///
+/// Where one does not, the import refuses a copy cider chose, but for a movie
+/// with a stored runtime.
+///
+/// # Errors
+/// [`ImportError::MeasureLength`] when a file could not be asked, and any
+/// filesystem error.
+pub async fn held_files_state_theirs<Row>(
+    program: Option<&Program>,
+    profile: &QualityProfile,
+    held: &[Row],
+) -> Result<bool, ImportError>
+where
+    Row: VideoRow,
+{
+    let ruler = Ruler {
+        program,
+        runtime: None,
+    };
+    for row in held {
+        let path = Path::new(row.path());
+        let is_replaced = !video::is_extra(path)
+            && profile.ranks(video::row_tier(row))
+            && fs::identity(path).await?.is_some();
+        if is_replaced && ruler.length_of(path).await?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn from_wire(output: &[u8]) -> Result<Option<Duration>, child::Failure> {
