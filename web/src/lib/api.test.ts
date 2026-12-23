@@ -60,7 +60,7 @@ describe("admin api session + CSRF", () => {
   });
 
   // The session endpoints answer with an EMPTY body: login/logout/change-password
-  // return 200 and bootstrap returns 201 with no JSON. `request()` must resolve
+  // return 200 and bootstrap returns 201 with no JSON. The client must resolve
   // these to `undefined` rather than throwing on `res.json()` of a blank body —
   // regressing this silently breaks the entire login flow.
   it("resolves an empty 200-body mutation instead of rejecting on empty JSON", async () => {

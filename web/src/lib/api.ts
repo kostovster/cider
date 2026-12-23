@@ -6,7 +6,7 @@ import {
   type Method,
   type OptionsArgument,
   type PathOf,
-  type RequestOptions as CallOptions,
+  type RequestOptions,
 } from "@/lib/apiCall";
 import { csrfHeaders } from "@/lib/session";
 
@@ -45,7 +45,6 @@ export type ReleaseSearchView = Schemas["ReleaseSearchView"];
 export type IndexerFailureView = Schemas["IndexerFailureView"];
 export type SkippedSourceView = Schemas["SkippedSourceView"];
 export type SourceCauseView = Schemas["SourceCauseView"];
-type GrabAck = Schemas["GrabAck"];
 export type QueueItemView = Schemas["QueueItemView"];
 export type QueueStateView = Schemas["QueueStateView"];
 export type IndexerView = Schemas["IndexerView"];
@@ -71,8 +70,6 @@ export type UpdateMetadataSettingsRequest = Schemas["UpdateMetadataSettingsReque
 export type JellyfinSettingsView = Schemas["JellyfinSettingsView"];
 export type UpdateJellyfinSettingsRequest = Schemas["UpdateJellyfinSettingsRequest"];
 export type PlexSettingsView = Schemas["PlexSettingsView"];
-type ReadyResponse = Schemas["ReadyResponse"];
-type VersionResponse = Schemas["VersionResponse"];
 export type UpdatePlexSettingsRequest = Schemas["UpdatePlexSettingsRequest"];
 export type PlexSectionView = Schemas["PlexSectionView"];
 export type SecurityStatusView = Schemas["SecurityStatusView"];
@@ -112,7 +109,6 @@ export type RootFolderHardlinkView = Schemas["RootFolderHardlinkView"];
 export type CreateRootFolderRequest = Schemas["CreateRootFolderRequest"];
 export type QualityProfileView = Schemas["QualityProfileView"];
 export type QualityProfileRequest = Schemas["QualityProfileRequest"];
-type DirEntryView = Schemas["DirEntryView"];
 
 export type SeriesView = Schemas["SeriesView"];
 export type SeriesAliasView = Schemas["SeriesAliasView"];
@@ -139,7 +135,6 @@ export type AlbumView = Schemas["AlbumView"];
 export type AlbumListItemView = Schemas["AlbumListItemView"];
 export type AlbumDetailView = Schemas["AlbumDetailView"];
 export type AlbumRescanView = Schemas["AlbumRescanView"];
-type StudioAlbumsView = Schemas["StudioAlbumsView"];
 export type ManualImportDownloadView = Schemas["ManualImportDownloadView"];
 export type ManualImportFileView = Schemas["ManualImportFileView"];
 export type ManualImportRequest = Schemas["ManualImportRequest"];
@@ -178,7 +173,6 @@ export type UserView = Schemas["UserView"];
 type CreateUserRequest = Schemas["CreateUserRequest"];
 type UpdateUserRequest = Schemas["UpdateUserRequest"];
 type CreateKeyRequest = Schemas["CreateKeyRequest"];
-type CreatedKey = Schemas["CreatedKey"];
 export type ApiKeyView = Schemas["ApiKeyView"];
 export type BootstrapStatus = Schemas["BootstrapStatus"];
 type LoginRequest = Schemas["LoginRequest"];
@@ -223,15 +217,6 @@ export class ApiError extends Error {
 /** An error's message for the UI: the server's message for an `ApiError`, else `fallback`. */
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
-}
-
-type QueryValue = string | number | boolean | undefined | null;
-
-interface RequestOptions {
-  method?: string | undefined;
-  body?: unknown;
-  query?: Record<string, QueryValue> | undefined;
-  signal?: AbortSignal | undefined;
 }
 
 const NO_CONTENT = 204;
@@ -297,11 +282,11 @@ function isAuthSurface(path: string): boolean {
   return AUTH_SURFACE.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
-function buildUrl(path: string, query?: Record<string, QueryValue>): string {
+function buildUrl(path: string, query?: RequestOptions["query"]): string {
   const url = new URL(path, window.location.origin);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null && value !== "") {
+      if (value !== undefined && value !== "") {
         url.searchParams.set(key, String(value));
       }
     }
@@ -342,15 +327,20 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message, { apiKeyCount, retryAfter });
 }
 
-async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, query, signal } = opts;
+async function call<M extends Method, P extends PathOf<M>>(
+  method: M,
+  template: P,
+  ...[options]: OptionsArgument<M, P>
+): Promise<Answer<M, P>> {
+  const { path: params, body, query, signal }: RequestOptions = options ?? {};
+  const path = fillPath(template, params);
   // Session auth: the `cider_session` cookie rides `credentials: "include"`, and
   // mutations echo the readable `cider_csrf` token in `X-CSRF-Token`.
   const headers: Record<string, string> = { ...csrfHeaders(method) };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  const init: RequestInit = { method, headers, credentials: "include" };
+  const init: RequestInit = { method: method.toUpperCase(), headers, credentials: "include" };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
   }
@@ -365,46 +355,13 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     throw await toApiError(res);
   }
   if (res.status === NO_CONTENT) {
-    return undefined as T;
+    return undefined as Answer<M, P>;
   }
   // The session endpoints (login / logout / bootstrap / password change) answer
   // 200/201 with an empty body; treat any empty payload as `undefined` rather
   // than letting `res.json()` throw on the blank body.
   const text = await res.text();
-  return (text === "" ? undefined : JSON.parse(text)) as T;
-}
-
-function call<M extends Method, P extends PathOf<M>>(
-  method: M,
-  template: P,
-  ...[options]: OptionsArgument<M, P>
-): Promise<Answer<M, P>> {
-  const { path, ...sent }: CallOptions = options ?? {};
-  return request(fillPath(template, path), { method: method.toUpperCase(), ...sent });
-}
-
-function get<T>(
-  path: string,
-  signal?: AbortSignal,
-  query?: Record<string, QueryValue>,
-): Promise<T> {
-  return request<T>(path, { query, signal });
-}
-
-function post<T>(path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T> {
-  return request<T>(path, { method: "POST", body, query });
-}
-
-function put<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>(path, { method: "PUT", body });
-}
-
-function patch<T>(path: string, body: unknown): Promise<T> {
-  return request<T>(path, { method: "PATCH", body });
-}
-
-function del<T>(path: string, query?: Record<string, QueryValue>): Promise<T> {
-  return request<T>(path, { method: "DELETE", query });
+  return (text === "" ? undefined : JSON.parse(text)) as Answer<M, P>;
 }
 
 /**
@@ -700,337 +657,329 @@ export const api = {
     return call("get", "/api/series/lookup", { query: { query }, signal });
   },
 
-  listArtists(signal?: AbortSignal): Promise<ArtistView[]> {
-    return get<ArtistView[]>("/api/artists", signal);
+  listArtists(signal?: AbortSignal) {
+    return call("get", "/api/artists", { signal });
   },
-  addArtist(body: AddArtistRequest): Promise<ArtistView> {
-    return post<ArtistView>("/api/artists", body);
+  addArtist(body: AddArtistRequest) {
+    return call("post", "/api/artists", { body });
   },
-  addArtistAlbum(id: number, body: AddArtistAlbumRequest): Promise<AlbumView> {
-    return post<AlbumView>(`/api/artists/${id}/albums`, body);
+  addArtistAlbum(id: number, body: AddArtistAlbumRequest) {
+    return call("post", "/api/artists/{id}/albums", { path: { id }, body });
   },
-  getStudioAlbums(artistId: number, body: GetStudioAlbumsRequest): Promise<StudioAlbumsView> {
-    return post<StudioAlbumsView>(`/api/artists/${artistId}/studio-albums`, body);
+  getStudioAlbums(artistId: number, body: GetStudioAlbumsRequest) {
+    return call("post", "/api/artists/{id}/studio-albums", { path: { id: artistId }, body });
   },
-  getArtist(id: number, signal?: AbortSignal): Promise<ArtistDetailView> {
-    return get<ArtistDetailView>(`/api/artists/${id}`, signal);
+  getArtist(id: number, signal?: AbortSignal) {
+    return call("get", "/api/artists/{id}", { path: { id }, signal });
   },
-  updateArtist(id: number, body: UpdateArtistRequest): Promise<ArtistView> {
-    return patch<ArtistView>(`/api/artists/${id}`, body);
+  updateArtist(id: number, body: UpdateArtistRequest) {
+    return call("patch", "/api/artists/{id}", { path: { id }, body });
   },
-  deleteArtist(id: number, deleteFiles: boolean): Promise<void> {
-    return del<void>(`/api/artists/${id}`, { delete_files: deleteFiles });
-  },
-  searchMissingArtist(id: number): Promise<SearchMissingView> {
-    return post<SearchMissingView>(`/api/artists/${id}/search-missing`);
-  },
-  searchAlbum(id: number, albumId: number): Promise<ReleaseSearchView> {
-    return post<ReleaseSearchView>(`/api/artists/${id}/albums/${albumId}/search`);
-  },
-  grabAlbum(id: number, albumId: number, body: GrabAlbumRequest): Promise<GrabAck> {
-    return post<GrabAck>(`/api/artists/${id}/albums/${albumId}/grab`, body);
-  },
-  setAlbumMonitored(id: number, albumId: number, monitored: boolean): Promise<AlbumView> {
-    return patch<AlbumView>(`/api/artists/${id}/albums/${albumId}`, {
-      monitored,
-    } satisfies SetAlbumMonitoredRequest);
-  },
-  setTrackMonitored(
-    id: number,
-    albumId: number,
-    trackId: number,
-    monitored: boolean,
-  ): Promise<void> {
-    return patch<void>(`/api/artists/${id}/albums/${albumId}/tracks/${trackId}`, {
-      monitored,
-    } satisfies SetTrackMonitoredRequest);
-  },
-  searchMissingAlbum(id: number): Promise<SearchMissingView> {
-    return post<SearchMissingView>(`/api/albums/${id}/search-missing`);
-  },
-  /** Start the server's search of every missing album; its progress arrives on `/ws`. */
-  searchAllMissingAlbums(): Promise<MissingSearchProgress> {
-    return post<MissingSearchProgress>("/api/albums/search-missing");
-  },
-  getAlbum(id: number, signal?: AbortSignal): Promise<AlbumDetailView> {
-    return get<AlbumDetailView>(`/api/albums/${id}`, signal);
-  },
-  deleteAlbum(id: number, deleteFiles: boolean): Promise<void> {
-    return del<void>(`/api/albums/${id}`, { delete_files: deleteFiles });
-  },
-  refreshAlbum(id: number): Promise<AlbumRescanView> {
-    return post<AlbumRescanView>(`/api/albums/${id}/refresh`);
-  },
-  albumAcquisition(albumId: number, signal?: AbortSignal): Promise<AcquisitionStatusView> {
-    return get<AcquisitionStatusView>(`/api/albums/${albumId}/acquisition`, signal);
-  },
-  manualImportDownloads(
-    albumId: number,
-    signal?: AbortSignal,
-  ): Promise<ManualImportDownloadView[]> {
-    return get<ManualImportDownloadView[]>(`/api/albums/${albumId}/manual-import`, signal);
-  },
-  manualImportFiles(
-    albumId: number,
-    grabId: number,
-    signal?: AbortSignal,
-  ): Promise<ManualImportFileView[]> {
-    return get<ManualImportFileView[]>(`/api/albums/${albumId}/manual-import/${grabId}`, signal);
-  },
-  manualImport(
-    albumId: number,
-    grabId: number,
-    body: ManualImportRequest,
-  ): Promise<ManualImportResultView[]> {
-    return post<ManualImportResultView[]>(`/api/albums/${albumId}/manual-import/${grabId}`, body);
-  },
-  listAlbumFiles(albumId: number, signal?: AbortSignal): Promise<TrackFileView[]> {
-    return get<TrackFileView[]>(`/api/albums/${albumId}/files`, signal);
-  },
-  deleteAlbumFile(
-    albumId: number,
-    file: ListedFile,
-    purpose: FileDeletePurpose,
-  ): Promise<DeleteFileOutcome> {
-    return del<DeleteFileOutcome>(
-      `/api/albums/${albumId}/files/${file.id}`,
-      fileDeleteQuery(file, purpose),
-    );
-  },
-  lookupArtists(query: string, signal?: AbortSignal): Promise<ArtistCandidateView[]> {
-    return get<ArtistCandidateView[]>("/api/artists/lookup", signal, { query });
-  },
-  lookupAlbums(query: string, signal?: AbortSignal): Promise<AlbumCandidateView[]> {
-    return get<AlbumCandidateView[]>("/api/albums/lookup", signal, { query });
-  },
-
-  listMetadataProfiles(signal?: AbortSignal): Promise<MetadataProfileView[]> {
-    return get<MetadataProfileView[]>("/api/metadata-profiles", signal);
-  },
-  createMetadataProfile(body: MetadataProfileRequest): Promise<MetadataProfileView> {
-    return post<MetadataProfileView>("/api/metadata-profiles", body);
-  },
-  updateMetadataProfile(id: number, body: MetadataProfileRequest): Promise<MetadataProfileView> {
-    return patch<MetadataProfileView>(`/api/metadata-profiles/${id}`, body);
-  },
-  deleteMetadataProfile(id: number): Promise<void> {
-    return del<void>(`/api/metadata-profiles/${id}`);
-  },
-
-  calendar(range: CalendarRange, signal?: AbortSignal): Promise<CalendarItemView[]> {
-    return get<CalendarItemView[]>("/api/calendar", signal, { ...range });
-  },
-  listCalendarTokens(signal?: AbortSignal): Promise<CalendarTokenView[]> {
-    return get<CalendarTokenView[]>("/api/calendar/tokens", signal);
-  },
-  createCalendarToken(body: CreateCalendarTokenRequest): Promise<CreatedCalendarToken> {
-    return post<CreatedCalendarToken>("/api/calendar/tokens", body);
-  },
-  revokeCalendarToken(id: number): Promise<void> {
-    return del<void>(`/api/calendar/tokens/${id}`);
-  },
-
-  listRootFolders(signal?: AbortSignal): Promise<RootFolderView[]> {
-    return get<RootFolderView[]>("/api/root-folders", signal);
-  },
-  createRootFolder(body: CreateRootFolderRequest): Promise<RootFolderView> {
-    return post<RootFolderView>("/api/root-folders", body);
-  },
-  deleteRootFolder(id: number): Promise<void> {
-    return del<void>(`/api/root-folders/${id}`);
-  },
-  acceptRootFolderCopies(id: number): Promise<RootFolderView> {
-    return post<RootFolderView>(`/api/root-folders/${id}/accept-copies`);
-  },
-
-  getCleanupSettings(signal?: AbortSignal): Promise<CleanupSettingsView> {
-    return get<CleanupSettingsView>("/api/cleanup", signal);
-  },
-  updateCleanupSettings(body: UpdateCleanupSettingsRequest): Promise<CleanupSettingsView> {
-    return put<CleanupSettingsView>("/api/cleanup", body);
-  },
-  listCleanupRuns(signal?: AbortSignal): Promise<CleanupRunView[]> {
-    return get<CleanupRunView[]>("/api/cleanup/runs", signal);
-  },
-  getManualCleanupRun(signal?: AbortSignal): Promise<ManualCleanupRun> {
-    return get<ManualCleanupRun>("/api/cleanup/run", signal);
-  },
-  startCleanup(mode: CleanupRunMode): Promise<ManualCleanupRun> {
-    return post<ManualCleanupRun>("/api/cleanup/run", undefined, { mode });
-  },
-  listCleanupAccounts(signal?: AbortSignal): Promise<CleanupAccount[]> {
-    return get<CleanupAccount[]>("/api/cleanup/accounts", signal);
-  },
-
-  getDownloadSettings(signal?: AbortSignal): Promise<DownloadSettingsView> {
-    return get<DownloadSettingsView>("/api/download-settings", signal);
-  },
-  updateDownloadSettings(body: UpdateDownloadSettingsRequest): Promise<DownloadSettingsView> {
-    return put<DownloadSettingsView>("/api/download-settings", body);
-  },
-  /** With `dryRun`, counts what applying the cutoff would unmonitor and changes nothing. */
-  applyCutoff({ dryRun }: { dryRun: boolean }): Promise<ApplyCutoffView> {
-    return post<ApplyCutoffView>("/api/download-settings/apply-cutoff", undefined, {
-      dry_run: dryRun,
+  deleteArtist(id: number, deleteFiles: boolean) {
+    return call("delete", "/api/artists/{id}", {
+      path: { id },
+      query: { delete_files: deleteFiles },
     });
   },
+  searchMissingArtist(id: number) {
+    return call("post", "/api/artists/{id}/search-missing", { path: { id } });
+  },
+  searchAlbum(id: number, albumId: number) {
+    return call("post", "/api/artists/{id}/albums/{album_id}/search", {
+      path: { id, album_id: albumId },
+    });
+  },
+  grabAlbum(id: number, albumId: number, body: GrabAlbumRequest) {
+    return call("post", "/api/artists/{id}/albums/{album_id}/grab", {
+      path: { id, album_id: albumId },
+      body,
+    });
+  },
+  setAlbumMonitored(id: number, albumId: number, monitored: boolean) {
+    return call("patch", "/api/artists/{id}/albums/{album_id}", {
+      path: { id, album_id: albumId },
+      body: { monitored },
+    });
+  },
+  setTrackMonitored(id: number, albumId: number, trackId: number, monitored: boolean) {
+    return call("patch", "/api/artists/{id}/albums/{album_id}/tracks/{track_id}", {
+      path: { id, album_id: albumId, track_id: trackId },
+      body: { monitored },
+    });
+  },
+  searchMissingAlbum(id: number) {
+    return call("post", "/api/albums/{id}/search-missing", { path: { id } });
+  },
+  /** Start the server's search of every missing album; its progress arrives on `/ws`. */
+  searchAllMissingAlbums() {
+    return call("post", "/api/albums/search-missing");
+  },
+  getAlbum(id: number, signal?: AbortSignal) {
+    return call("get", "/api/albums/{id}", { path: { id }, signal });
+  },
+  deleteAlbum(id: number, deleteFiles: boolean) {
+    return call("delete", "/api/albums/{id}", {
+      path: { id },
+      query: { delete_files: deleteFiles },
+    });
+  },
+  refreshAlbum(id: number) {
+    return call("post", "/api/albums/{id}/refresh", { path: { id } });
+  },
+  albumAcquisition(albumId: number, signal?: AbortSignal) {
+    return call("get", "/api/albums/{id}/acquisition", { path: { id: albumId }, signal });
+  },
+  manualImportDownloads(albumId: number, signal?: AbortSignal) {
+    return call("get", "/api/albums/{id}/manual-import", { path: { id: albumId }, signal });
+  },
+  manualImportFiles(albumId: number, grabId: number, signal?: AbortSignal) {
+    return call("get", "/api/albums/{id}/manual-import/{grab_id}", {
+      path: { id: albumId, grab_id: grabId },
+      signal,
+    });
+  },
+  manualImport(albumId: number, grabId: number, body: ManualImportRequest) {
+    return call("post", "/api/albums/{id}/manual-import/{grab_id}", {
+      path: { id: albumId, grab_id: grabId },
+      body,
+    });
+  },
+  listAlbumFiles(albumId: number, signal?: AbortSignal) {
+    return call("get", "/api/albums/{album_id}/files", { path: { album_id: albumId }, signal });
+  },
+  deleteAlbumFile(albumId: number, file: ListedFile, purpose: FileDeletePurpose) {
+    return call("delete", "/api/albums/{album_id}/files/{file_id}", {
+      path: { album_id: albumId, file_id: file.id },
+      query: fileDeleteQuery(file, purpose),
+    });
+  },
+  lookupArtists(query: string, signal?: AbortSignal) {
+    return call("get", "/api/artists/lookup", { query: { query }, signal });
+  },
+  lookupAlbums(query: string, signal?: AbortSignal) {
+    return call("get", "/api/albums/lookup", { query: { query }, signal });
+  },
 
-  getVersion(signal?: AbortSignal): Promise<VersionResponse> {
-    return get<VersionResponse>("/api/version", signal);
+  listMetadataProfiles(signal?: AbortSignal) {
+    return call("get", "/api/metadata-profiles", { signal });
+  },
+  createMetadataProfile(body: MetadataProfileRequest) {
+    return call("post", "/api/metadata-profiles", { body });
+  },
+  updateMetadataProfile(id: number, body: MetadataProfileRequest) {
+    return call("patch", "/api/metadata-profiles/{id}", { path: { id }, body });
+  },
+  deleteMetadataProfile(id: number) {
+    return call("delete", "/api/metadata-profiles/{id}", { path: { id } });
+  },
+
+  calendar(range: CalendarRange, signal?: AbortSignal) {
+    return call("get", "/api/calendar", { query: range, signal });
+  },
+  listCalendarTokens(signal?: AbortSignal) {
+    return call("get", "/api/calendar/tokens", { signal });
+  },
+  createCalendarToken(body: CreateCalendarTokenRequest) {
+    return call("post", "/api/calendar/tokens", { body });
+  },
+  revokeCalendarToken(id: number) {
+    return call("delete", "/api/calendar/tokens/{id}", { path: { id } });
+  },
+
+  listRootFolders(signal?: AbortSignal) {
+    return call("get", "/api/root-folders", { signal });
+  },
+  createRootFolder(body: CreateRootFolderRequest) {
+    return call("post", "/api/root-folders", { body });
+  },
+  deleteRootFolder(id: number) {
+    return call("delete", "/api/root-folders/{id}", { path: { id } });
+  },
+  acceptRootFolderCopies(id: number) {
+    return call("post", "/api/root-folders/{id}/accept-copies", { path: { id } });
+  },
+
+  getCleanupSettings(signal?: AbortSignal) {
+    return call("get", "/api/cleanup", { signal });
+  },
+  updateCleanupSettings(body: UpdateCleanupSettingsRequest) {
+    return call("put", "/api/cleanup", { body });
+  },
+  listCleanupRuns(signal?: AbortSignal) {
+    return call("get", "/api/cleanup/runs", { signal });
+  },
+  getManualCleanupRun(signal?: AbortSignal) {
+    return call("get", "/api/cleanup/run", { signal });
+  },
+  startCleanup(mode: CleanupRunMode) {
+    return call("post", "/api/cleanup/run", { query: { mode } });
+  },
+  listCleanupAccounts(signal?: AbortSignal) {
+    return call("get", "/api/cleanup/accounts", { signal });
+  },
+
+  getDownloadSettings(signal?: AbortSignal) {
+    return call("get", "/api/download-settings", { signal });
+  },
+  updateDownloadSettings(body: UpdateDownloadSettingsRequest) {
+    return call("put", "/api/download-settings", { body });
+  },
+  /** With `dryRun`, counts what applying the cutoff would unmonitor and changes nothing. */
+  applyCutoff({ dryRun }: { dryRun: boolean }) {
+    return call("post", "/api/download-settings/apply-cutoff", { query: { dry_run: dryRun } });
+  },
+
+  getVersion(signal?: AbortSignal) {
+    return call("get", "/api/version", { signal });
   },
   /** Whether cider is up, with the id of the running process. */
-  getReady(signal?: AbortSignal): Promise<ReadyResponse> {
-    return get<ReadyResponse>("/ready", signal);
+  getReady(signal?: AbortSignal) {
+    return call("get", "/ready", { signal });
   },
 
-  getMetadataSettings(signal?: AbortSignal): Promise<MetadataSettingsView> {
-    return get<MetadataSettingsView>("/api/metadata-settings", signal);
+  getMetadataSettings(signal?: AbortSignal) {
+    return call("get", "/api/metadata-settings", { signal });
   },
-  updateMetadataSettings(body: UpdateMetadataSettingsRequest): Promise<MetadataSettingsView> {
-    return put<MetadataSettingsView>("/api/metadata-settings", body);
+  updateMetadataSettings(body: UpdateMetadataSettingsRequest) {
+    return call("put", "/api/metadata-settings", { body });
   },
-  testMetadataSettings(body: UpdateMetadataSettingsRequest): Promise<ProbeResult> {
-    return post<ProbeResult>("/api/metadata-settings/test", body);
-  },
-
-  getPlexSettings(signal?: AbortSignal): Promise<PlexSettingsView> {
-    return get<PlexSettingsView>("/api/plex-settings", signal);
-  },
-  updatePlexSettings(body: UpdatePlexSettingsRequest): Promise<PlexSettingsView> {
-    return put<PlexSettingsView>("/api/plex-settings", body);
-  },
-  testPlexSettings(body: UpdatePlexSettingsRequest): Promise<ProbeResult> {
-    return post<ProbeResult>("/api/plex-settings/test", body);
-  },
-  plexSections(body: UpdatePlexSettingsRequest): Promise<PlexSectionView[]> {
-    return post<PlexSectionView[]>("/api/plex-settings/sections", body);
+  testMetadataSettings(body: UpdateMetadataSettingsRequest) {
+    return call("post", "/api/metadata-settings/test", { body });
   },
 
-  getJellyfinSettings(signal?: AbortSignal): Promise<JellyfinSettingsView> {
-    return get<JellyfinSettingsView>("/api/jellyfin-settings", signal);
+  getPlexSettings(signal?: AbortSignal) {
+    return call("get", "/api/plex-settings", { signal });
   },
-  updateJellyfinSettings(body: UpdateJellyfinSettingsRequest): Promise<JellyfinSettingsView> {
-    return put<JellyfinSettingsView>("/api/jellyfin-settings", body);
+  updatePlexSettings(body: UpdatePlexSettingsRequest) {
+    return call("put", "/api/plex-settings", { body });
   },
-  testJellyfinSettings(body: UpdateJellyfinSettingsRequest): Promise<ProbeResult> {
-    return post<ProbeResult>("/api/jellyfin-settings/test", body);
+  testPlexSettings(body: UpdatePlexSettingsRequest) {
+    return call("post", "/api/plex-settings/test", { body });
+  },
+  plexSections(body: UpdatePlexSettingsRequest) {
+    return call("post", "/api/plex-settings/sections", { body });
   },
 
-  getSecurityStatus(signal?: AbortSignal): Promise<SecurityStatusView> {
-    return get<SecurityStatusView>("/api/security-status", signal);
+  getJellyfinSettings(signal?: AbortSignal) {
+    return call("get", "/api/jellyfin-settings", { signal });
+  },
+  updateJellyfinSettings(body: UpdateJellyfinSettingsRequest) {
+    return call("put", "/api/jellyfin-settings", { body });
+  },
+  testJellyfinSettings(body: UpdateJellyfinSettingsRequest) {
+    return call("post", "/api/jellyfin-settings/test", { body });
   },
 
-  getSetupStatus(signal?: AbortSignal): Promise<SetupStatusView> {
-    return get<SetupStatusView>("/api/setup/status", signal);
+  getSecurityStatus(signal?: AbortSignal) {
+    return call("get", "/api/security-status", { signal });
   },
-  completeSetup(): Promise<SetupStatusView> {
-    return put<SetupStatusView>("/api/setup/status");
+
+  getSetupStatus(signal?: AbortSignal) {
+    return call("get", "/api/setup/status", { signal });
+  },
+  completeSetup() {
+    return call("put", "/api/setup/status");
   },
 
   /** Read the current first-run library-scan status + counters. */
-  scanStatus(signal?: AbortSignal): Promise<ScanStatusView> {
-    return get<ScanStatusView>("/api/library/scan", signal);
+  scanStatus(signal?: AbortSignal) {
+    return call("get", "/api/library/scan", { signal });
   },
   /** Start a scan; single-flight, so a re-trigger while one runs throws a 409 ApiError. */
-  startScan(): Promise<ScanStatusView> {
-    return post<ScanStatusView>("/api/library/scan");
+  startScan() {
+    return call("post", "/api/library/scan");
   },
 
-  getReconcileSettings(signal?: AbortSignal): Promise<ReconcileSettingsView> {
-    return get<ReconcileSettingsView>("/api/reconcile-settings", signal);
+  getReconcileSettings(signal?: AbortSignal) {
+    return call("get", "/api/reconcile-settings", { signal });
   },
-  updateReconcileSettings(body: UpdateReconcileSettingsRequest): Promise<ReconcileSettingsView> {
-    return put<ReconcileSettingsView>("/api/reconcile-settings", body);
-  },
-
-  getWebhooksSettings(signal?: AbortSignal): Promise<WebhooksSettingsView> {
-    return get<WebhooksSettingsView>("/api/webhooks-settings", signal);
-  },
-  updateWebhooksSettings(body: UpdateWebhooksSettingsRequest): Promise<WebhooksSettingsView> {
-    return put<WebhooksSettingsView>("/api/webhooks-settings", body);
+  updateReconcileSettings(body: UpdateReconcileSettingsRequest) {
+    return call("put", "/api/reconcile-settings", { body });
   },
 
-  getBrowseSettings(signal?: AbortSignal): Promise<BrowseSettingsView> {
-    return get<BrowseSettingsView>("/api/browse-settings", signal);
+  getWebhooksSettings(signal?: AbortSignal) {
+    return call("get", "/api/webhooks-settings", { signal });
   },
-  updateBrowseSettings(body: UpdateBrowseSettingsRequest): Promise<BrowseSettingsView> {
-    return put<BrowseSettingsView>("/api/browse-settings", body);
-  },
-
-  listQualityProfiles(signal?: AbortSignal): Promise<QualityProfileView[]> {
-    return get<QualityProfileView[]>("/api/quality-profiles", signal);
-  },
-  createQualityProfile(body: QualityProfileRequest): Promise<QualityProfileView> {
-    return post<QualityProfileView>("/api/quality-profiles", body);
-  },
-  updateQualityProfile(id: number, body: QualityProfileRequest): Promise<QualityProfileView> {
-    return put<QualityProfileView>(`/api/quality-profiles/${id}`, body);
-  },
-  deleteQualityProfile(id: number): Promise<void> {
-    return del<void>(`/api/quality-profiles/${id}`);
+  updateWebhooksSettings(body: UpdateWebhooksSettingsRequest) {
+    return call("put", "/api/webhooks-settings", { body });
   },
 
-  browseDir(path: string, signal?: AbortSignal): Promise<DirEntryView[]> {
-    return get<DirEntryView[]>("/api/fs/browse", signal, { path });
+  getBrowseSettings(signal?: AbortSignal) {
+    return call("get", "/api/browse-settings", { signal });
+  },
+  updateBrowseSettings(body: UpdateBrowseSettingsRequest) {
+    return call("put", "/api/browse-settings", { body });
   },
 
-  listRequests(status?: string, signal?: AbortSignal): Promise<AdminRequestView[]> {
-    return get<AdminRequestView[]>("/api/admin/requests", signal, { status });
+  listQualityProfiles(signal?: AbortSignal) {
+    return call("get", "/api/quality-profiles", { signal });
   },
-  approveRequest(id: number): Promise<AdminRequestView> {
-    return post<AdminRequestView>(`/api/admin/requests/${id}/approve`);
+  createQualityProfile(body: QualityProfileRequest) {
+    return call("post", "/api/quality-profiles", { body });
   },
-  declineRequest(id: number, body: DeclineRequestBody): Promise<AdminRequestView> {
-    return post<AdminRequestView>(`/api/admin/requests/${id}/decline`, body);
+  updateQualityProfile(id: number, body: QualityProfileRequest) {
+    return call("put", "/api/quality-profiles/{id}", { path: { id }, body });
   },
-  listUsers(signal?: AbortSignal): Promise<UserView[]> {
-    return get<UserView[]>("/api/users", signal);
+  deleteQualityProfile(id: number) {
+    return call("delete", "/api/quality-profiles/{id}", { path: { id } });
   },
-  createUser(body: CreateUserRequest): Promise<UserView> {
-    return post<UserView>("/api/users", body);
+
+  browseDir(path: string, signal?: AbortSignal) {
+    return call("get", "/api/fs/browse", { query: { path }, signal });
   },
-  updateUser(id: number, body: UpdateUserRequest): Promise<UserView> {
-    return patch<UserView>(`/api/users/${id}`, body);
+
+  listRequests(status?: string, signal?: AbortSignal) {
+    return call("get", "/api/admin/requests", { query: { status }, signal });
   },
-  deleteUser(id: number, revokeKeys = false): Promise<void> {
-    return del<void>(`/api/users/${id}`, { revoke_keys: revokeKeys || undefined });
+  approveRequest(id: number) {
+    return call("post", "/api/admin/requests/{id}/approve", { path: { id } });
   },
-  createUserKey(id: number, body: CreateKeyRequest): Promise<CreatedKey> {
-    return post<CreatedKey>(`/api/users/${id}/keys`, body);
+  declineRequest(id: number, body: DeclineRequestBody) {
+    return call("post", "/api/admin/requests/{id}/decline", { path: { id }, body });
   },
-  listUserKeys(id: number, signal?: AbortSignal): Promise<ApiKeyView[]> {
-    return get<ApiKeyView[]>(`/api/users/${id}/keys`, signal);
+  listUsers(signal?: AbortSignal) {
+    return call("get", "/api/users", { signal });
   },
-  revokeUserKey(id: number, keyId: number): Promise<void> {
-    return del<void>(`/api/users/${id}/keys/${keyId}`);
+  createUser(body: CreateUserRequest) {
+    return call("post", "/api/users", { body });
+  },
+  updateUser(id: number, body: UpdateUserRequest) {
+    return call("patch", "/api/users/{id}", { path: { id }, body });
+  },
+  deleteUser(id: number, revokeKeys = false) {
+    return call("delete", "/api/users/{id}", {
+      path: { id },
+      query: { revoke_keys: revokeKeys || undefined },
+    });
+  },
+  createUserKey(id: number, body: CreateKeyRequest) {
+    return call("post", "/api/users/{id}/keys", { path: { id }, body });
+  },
+  listUserKeys(id: number, signal?: AbortSignal) {
+    return call("get", "/api/users/{id}/keys", { path: { id }, signal });
+  },
+  revokeUserKey(id: number, keyId: number) {
+    return call("delete", "/api/users/{id}/keys/{key_id}", { path: { id, key_id: keyId } });
   },
 
   /** A bounded page of the scan review queue. */
-  listScanReview(
-    params: { limit?: number; offset?: number } = {},
-    signal?: AbortSignal,
-  ): Promise<ReviewPage> {
-    return get<ReviewPage>("/api/library/scan/review", signal, {
-      limit: params.limit,
-      offset: params.offset,
-    });
+  listScanReview(params: { limit?: number; offset?: number } = {}, signal?: AbortSignal) {
+    return call("get", "/api/library/scan/review", { query: params, signal });
   },
   /** Apply one review decision: adopt a picked candidate, or skip the unit. */
-  applyScanReview(body: ReviewDecisionRequest): Promise<ReviewDecisionView> {
-    return post<ReviewDecisionView>("/api/library/scan/review", body);
+  applyScanReview(body: ReviewDecisionRequest) {
+    return call("post", "/api/library/scan/review", { body });
   },
   /** One pending review row, as the queue lists it; a decided row answers `409`. */
-  getScanReviewItem(id: number, signal?: AbortSignal): Promise<ReviewItemView> {
-    return get<ReviewItemView>(`/api/library/scan/review/${id}`, signal);
+  getScanReviewItem(id: number, signal?: AbortSignal) {
+    return call("get", "/api/library/scan/review/{id}", { path: { id }, signal });
   },
   /** The files of one review row's folder, by name, with their tags and causes. */
-  listScanReviewFiles(id: number, signal?: AbortSignal): Promise<ReviewFilesView> {
-    return get<ReviewFilesView>(`/api/library/scan/review/${id}/files`, signal);
+  listScanReviewFiles(id: number, signal?: AbortSignal) {
+    return call("get", "/api/library/scan/review/{id}/files", { path: { id }, signal });
   },
   /** Search another title for one pending review row; answers the row with the new candidates. */
-  searchScanReview(id: number, query: string): Promise<ReviewItemView> {
-    return post<ReviewItemView>(`/api/library/scan/review/${id}/search`, {
-      query,
-    } satisfies Schemas["ReviewSearchRequest"]);
+  searchScanReview(id: number, query: string) {
+    return call("post", "/api/library/scan/review/{id}/search", { path: { id }, body: { query } });
   },
 };
