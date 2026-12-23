@@ -288,9 +288,8 @@ impl<'a> TvImportPipeline<'a> {
         self
     }
 
-    /// Import every video of the finished download `client` lists as
-    /// `external_id`, largest first, with their outcomes in that order; `grab`
-    /// is the series grab it came from, `None` when untargeted.
+    /// Import every video of the finished download `external_id` on `client`,
+    /// largest first, for the series grab `grab`, `None` when untargeted.
     ///
     /// # Errors
     /// [`ImportError::DownloadItemNotFound`] for an unknown id,
@@ -350,10 +349,9 @@ impl<'a> TvImportPipeline<'a> {
         Ok(outcomes)
     }
 
-    /// Import the file at `source` into the episodes its name is that accept it,
-    /// in the series it names or else `grab`'s, recording `grab`; a file with no
-    /// quality of its own takes `download_quality`, one with no title
-    /// `download_name`'s.
+    /// Import the file at `source` into the episodes its name is, in the series
+    /// it names or else `grab`'s. A file with no quality of its own takes
+    /// `download_quality`, one with no title `download_name`'s.
     ///
     /// # Errors
     /// [`ImportError::NoEpisodeMatch`] for a file of no episode,
