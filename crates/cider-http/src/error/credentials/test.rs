@@ -347,6 +347,27 @@ async fn a_credential_cut_at_the_body_cap_leaves_no_prefix() {
 }
 
 #[tokio::test]
+async fn the_longest_of_several_credentials_cut_at_the_body_cap_leaves_no_prefix() {
+    let longest = "z-long-secret-z-long-secret";
+    let server = answering(
+        500,
+        &format!("{}{longest}", "x".repeat(MAX_UPSTREAM_BODY_BYTES - 20)),
+    )
+    .await;
+    let err = echoed_error(
+        reqwest::Client::new()
+            .post(format!("{}/big", server.uri()))
+            .query(&[("apikey", "a-short-key"), ("token", longest)]),
+    )
+    .await;
+    assert_eq!(
+        "x".repeat(64),
+        body_tail(&err),
+        "no part of the longer credential may stand before the cut"
+    );
+}
+
+#[tokio::test]
 async fn a_whole_credential_just_inside_the_body_cap_is_struck_not_cut() {
     let secret = "cut-secret-cut-secret";
     let tail = secret.len() - 2;
