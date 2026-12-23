@@ -1,4 +1,5 @@
 use cider_search::ReleaseView;
+use cider_test_support::fault;
 use cider_test_support::file_grab_link::{FileTable, file_grab_links};
 
 use crate::tv::rss;
@@ -128,10 +129,13 @@ async fn a_failed_span_grab_backs_off_no_episode_it_left_to_another_run() {
         .claim_grab("tv", &episodes[1..])
         .expect("another run claims E8");
 
-    let grabbed = strategy.record_grab(sub, &span, at(10_000)).await;
+    let failure = strategy
+        .record_grab(sub, &span, at(10_000))
+        .await
+        .expect_err("the release's file is gone");
     drop(other_run);
     strategy
-        .record_grab_failure(sub, &span, at(10_000))
+        .record_grab_failure(sub, &span, failure.left_to_others, at(10_000))
         .await
         .expect("the failure is recorded");
 
@@ -140,9 +144,63 @@ async fn a_failed_span_grab_backs_off_no_episode_it_left_to_another_run() {
         failed.push(history_rows(&storage, episode, EpisodeHistoryKind::Failed).await);
     }
     assert_eq!(
-        (true, vec![1, 0]),
-        (grabbed.is_err(), failed),
+        vec![1, 0],
+        failed,
         "E8 was left to the other run, so this run's failed grab holds it back from nothing",
+    );
+}
+
+// The grab before it left E8 to another run; this one failed before it learned
+// whether another run was grabbing any episode, so it answers for both.
+#[tokio::test]
+async fn a_grab_that_fails_before_its_claims_backs_off_every_episode_it_would_have_covered() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+    let indexer = ranked_tv_indexer(&[]).await;
+    seed_indexer(&storage, "primary", &indexer).await;
+    let (bus, _disp) = quiet_bus();
+    let strategy = TvAcquisition::new(series_grabs(
+        &storage,
+        &bus,
+        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+    ))
+    .await
+    .expect("the strategy");
+    let subs = planned_subs(&strategy, Seeking::Missing).await;
+    let sub = subs
+        .iter()
+        .find(|sub| matches!(sub, TvSub::Episode { episode, .. } if episode.id == episodes[0]))
+        .expect("E7's search");
+    let mut span = uhd_release("rid-span", "Breaking.Bad.S03-S04.2160p.WEB-DL.x265-FLUX");
+    span.download_url = format!("{}/gone.torrent", indexer.uri());
+    let other_run = storage
+        .claim_grab("tv", &episodes[1..])
+        .expect("another run claims E8");
+    strategy
+        .record_grab(sub, &span, at(10_000))
+        .await
+        .expect_err("the release's file is gone");
+    drop(other_run);
+
+    fault::rename_column(&storage, "seasons", "number", "unread").await;
+    let failure = strategy
+        .record_grab(sub, &span, at(20_000))
+        .await
+        .expect_err("the series' seasons cannot be read");
+    fault::rename_column(&storage, "seasons", "unread", "number").await;
+    strategy
+        .record_grab_failure(sub, &span, failure.left_to_others, at(20_000))
+        .await
+        .expect("the failure is recorded");
+
+    let mut failed = Vec::new();
+    for &episode in &episodes {
+        failed.push(history_rows(&storage, episode, EpisodeHistoryKind::Failed).await);
+    }
+    assert_eq!(
+        vec![1, 1],
+        failed,
+        "E8 was the earlier grab's to leave out, not this one's",
     );
 }
 

@@ -19,8 +19,8 @@ use cider_search::{
     SearchServiceError, SearchTarget,
 };
 use cider_storage::{
-    ActivitySubject, ConsecutiveFailures, GrabTarget, GrabbedBy, IndexerRecord, NewEpisodeHistory,
-    RetryScope, SearchCycle, SearchEnd, Storage, WebhooksSettings,
+    ActivitySubject, ConsecutiveFailures, GrabClaim, GrabTarget, GrabbedBy, IndexerRecord,
+    NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage, WebhooksSettings,
 };
 use tokio::sync::Notify;
 
@@ -32,7 +32,7 @@ use crate::acquire;
 use crate::acquire::engine;
 use crate::acquire::query::{self, AcquisitionQuery, SearchCategories};
 use crate::acquire::strategy::{
-    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::acquire::{StoredClients, VIDEO_TRANSPORTS};
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
@@ -210,10 +210,6 @@ struct TvAcquisition {
     // together weigh on its empty count, `None` once one neither found nothing
     // nor found no source. The end of the series' visit weighs them.
     season_searches: Mutex<HashMap<i64, Option<SearchCycle>>>,
-    // The episodes the latest grab's release names that another run was
-    // grabbing: a failure of that grab is not theirs. Shared with the grab's
-    // own task, which outlives the call that started it.
-    left_to_other_runs: Arc<Mutex<HashSet<i64>>>,
 }
 
 impl TvAcquisition {
@@ -223,7 +219,6 @@ impl TvAcquisition {
             grabs,
             indexers,
             season_searches: Mutex::new(HashMap::new()),
-            left_to_other_runs: Arc::default(),
         })
     }
 
@@ -610,10 +605,92 @@ impl TvSub {
     }
 }
 
+// Grabs `release` for `sub` with the episodes it covers: `sub`'s own, which the
+// engine claimed, and those of `claims`. A claim on an episode the grab does not
+// cover is given up before the push, the others once it is recorded or failed.
+async fn grab_claimed(
+    grabs: &SeriesGrabs,
+    sub: TvSub,
+    release: &ReleaseView,
+    planned: &[i64],
+    mut claims: HashMap<i64, GrabClaim<'_>>,
+    now: Timestamp,
+) -> Result<(), ImportError> {
+    let storage = grabs.storage();
+    let series_id = sub.series().id;
+    // A span covers every season it names whichever pass takes it, so no later pass grabs it again for one of them.
+    let spanned = grab::span_coverage(storage, series_id, &release.title, now, |episode| {
+        planned.contains(&episode.id) || claims.contains_key(&episode.id)
+    })
+    .await?;
+    let (series, coverage) = match (sub, spanned) {
+        (
+            TvSub::Pack { series, .. } | TvSub::Span { series, .. } | TvSub::Episode { series, .. },
+            Some(coverage),
+        ) => (series, coverage),
+        (
+            TvSub::Pack {
+                series,
+                season,
+                covered,
+                ..
+            },
+            None,
+        ) => (series, SeasonCoverage::one(season, covered)),
+        (
+            TvSub::Episode {
+                series,
+                episode,
+                season,
+                ..
+            },
+            None,
+        )
+        | (
+            TvSub::Upgrade {
+                series,
+                episode,
+                season,
+                ..
+            },
+            _,
+        ) => {
+            let coverage = grab::episode_coverage(
+                storage,
+                &series,
+                episode,
+                season,
+                release,
+                now,
+                |sibling| claims.contains_key(&sibling.id),
+            )
+            .await?;
+            (series, coverage)
+        }
+        (TvSub::Span { .. }, None) => {
+            unreachable!("invariant: the span pass accepts only a release reading a span")
+        }
+    };
+    let covered = coverage.ids();
+    claims.retain(|id, _claim| covered.contains(id));
+    grabs
+        .grab(
+            &series,
+            &GrabRelease::from(release),
+            GrabbedBy::Cider,
+            now,
+            Some(coverage),
+        )
+        .await
+        .map(drop)
+}
+
 #[async_trait]
 impl MediaAcquisition for TvAcquisition {
     type Scope = SeriesVisit;
     type SubScope = TvSub;
+    // The episodes the release names that another run was grabbing.
+    type LeftToOthers = HashSet<i64>;
 
     fn loop_kind(&self) -> &'static str {
         super::LOOP_KIND
@@ -984,90 +1061,31 @@ impl MediaAcquisition for TvAcquisition {
         sub: &TvSub,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), ImportError> {
+    ) -> Result<(), GrabFailure<HashSet<i64>>> {
         let grabs = self.grabs.clone();
         let kind = self.loop_kind();
         let planned = self.covered(sub);
-        let left_to_other_runs = Arc::clone(&self.left_to_other_runs);
         let sub = sub.clone();
         let release = release.clone();
         acquire::run_detached(async move {
-            let storage = grabs.storage();
-            let series_id = sub.series().id;
-            let (mut claims, left) =
-                grab::claim_siblings(storage, kind, series_id, &release.title, &planned).await?;
-            *left_to_other_runs
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = left;
-            // A span covers every season it names whichever pass takes it, so no later pass grabs it again for one of them.
-            let spanned = grab::span_coverage(storage, series_id, &release.title, now, |episode| {
-                planned.contains(&episode.id) || claims.contains_key(&episode.id)
-            })
-            .await?;
-            let (series, coverage) = match (sub, spanned) {
-                (
-                    TvSub::Pack { series, .. }
-                    | TvSub::Span { series, .. }
-                    | TvSub::Episode { series, .. },
-                    Some(coverage),
-                ) => (series, coverage),
-                (
-                    TvSub::Pack {
-                        series,
-                        season,
-                        covered,
-                        ..
-                    },
-                    None,
-                ) => (series, SeasonCoverage::one(season, covered)),
-                (
-                    TvSub::Episode {
-                        series,
-                        episode,
-                        season,
-                        ..
-                    },
-                    None,
-                )
-                | (
-                    TvSub::Upgrade {
-                        series,
-                        episode,
-                        season,
-                        ..
-                    },
-                    _,
-                ) => {
-                    let coverage = grab::episode_coverage(
-                        storage,
-                        &series,
-                        episode,
-                        season,
-                        &release,
-                        now,
-                        |sibling| claims.contains_key(&sibling.id),
-                    )
-                    .await?;
-                    (series, coverage)
-                }
-                (TvSub::Span { .. }, None) => {
-                    unreachable!("invariant: the span pass accepts only a release reading a span")
-                }
-            };
-            let covered = coverage.ids();
-            claims.retain(|id, _claim| covered.contains(id));
-            let grabbed = grabs
-                .grab(
-                    &series,
-                    &GrabRelease::from(&release),
-                    GrabbedBy::Cider,
-                    now,
-                    Some(coverage),
-                )
+            let (claims, left) = grab::claim_siblings(
+                grabs.storage(),
+                kind,
+                sub.series().id,
+                &release.title,
+                &planned,
+            )
+            .await
+            .map_err(|err| GrabFailure {
+                error: err.into(),
+                left_to_others: HashSet::new(),
+            })?;
+            grab_claimed(&grabs, sub, &release, &planned, claims, now)
                 .await
-                .map(drop);
-            drop(claims);
-            grabbed
+                .map_err(|error| GrabFailure {
+                    error,
+                    left_to_others: left,
+                })
         })
         .await
     }
@@ -1076,6 +1094,7 @@ impl MediaAcquisition for TvAcquisition {
         &self,
         sub: &TvSub,
         release: &ReleaseView,
+        left_to_others: HashSet<i64>,
         now: Timestamp,
     ) -> Result<(), ImportError> {
         // Mirror the reconciler's series arm (`record_child_failures`): one
@@ -1088,22 +1107,15 @@ impl MediaAcquisition for TvAcquisition {
         // would have covered a sibling the release names.
         let failed = match sub {
             TvSub::Upgrade { .. } => self.covered(sub),
-            TvSub::Pack { .. } | TvSub::Span { .. } | TvSub::Episode { .. } => {
-                let left = self
-                    .left_to_other_runs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
-                grab::span_coverage(
-                    self.storage(),
-                    sub.series().id,
-                    &release.title,
-                    now,
-                    |episode| !left.contains(&episode.id),
-                )
-                .await?
-                .map_or_else(|| self.covered(sub), |coverage| coverage.ids())
-            }
+            TvSub::Pack { .. } | TvSub::Span { .. } | TvSub::Episode { .. } => grab::span_coverage(
+                self.storage(),
+                sub.series().id,
+                &release.title,
+                now,
+                |episode| !left_to_others.contains(&episode.id),
+            )
+            .await?
+            .map_or_else(|| self.covered(sub), |coverage| coverage.ids()),
         };
         for episode_id in failed {
             self.storage()

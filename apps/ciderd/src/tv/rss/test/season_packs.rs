@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use cider_core::{SearchTurn, SearchedItem, Sought, TitledSeries};
 use cider_download::{FileSelection, WantedFiles};
@@ -421,6 +421,7 @@ async fn a_span_grab_covers_only_the_seasons_its_release_spans() {
         .record_grab_failure(
             span,
             &pack_candidate("rid-two-seasons", TWO_SEASONS, false),
+            HashSet::new(),
             at(10_000),
         )
         .await
@@ -706,7 +707,6 @@ async fn pack_failure_backoff_aggregates_worst_across_covered_episodes() {
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
-        left_to_other_runs: Arc::default(),
     };
     let series = storage
         .series()
@@ -747,7 +747,6 @@ async fn a_pack_outcome_is_recorded_on_the_season_and_an_episode_outcome_on_the_
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
-        left_to_other_runs: Arc::default(),
     };
     let series = Arc::new(
         storage
@@ -830,7 +829,6 @@ async fn a_season_whose_searches_missed_a_source_counts_its_cycle_after_two_such
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
-        left_to_other_runs: Arc::default(),
     };
     let series = storage
         .series()

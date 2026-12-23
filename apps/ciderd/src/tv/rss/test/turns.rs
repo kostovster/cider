@@ -98,7 +98,6 @@ async fn a_season_pack_search_stamps_every_episode_it_covers() {
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
-        left_to_other_runs: Arc::default(),
     };
     let series = storage
         .series()
