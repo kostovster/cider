@@ -500,7 +500,11 @@ function refreshMessage(result: SeriesRefreshView): string {
 function useSeriesActions(series: SeriesView) {
   const queryClient = useQueryClient();
   const search = useSearchMissing({ kind: "series", id: series.id, title: series.title });
-  const plexListing = usePlexLink("series", series.id, series.downloaded_episodes > 0);
+  const plexListing = usePlexLink({
+    kind: "series",
+    id: series.id,
+    onDisk: series.downloaded_episodes > 0,
+  });
   const refresh = useMutation({
     mutationFn: () => api.refreshSeries(series.id),
     onSuccess: (result) => {

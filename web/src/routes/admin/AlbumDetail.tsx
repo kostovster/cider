@@ -326,7 +326,11 @@ function useAlbumActions(detail: AlbumDetailView) {
   const mutations = useAlbumMutations(detail);
   const { handleDelete, dialog } = useDeleteAlbum(detail);
   const manualImport = useManualImport(detail.album.id);
-  const plexListing = usePlexLink("album", detail.album.id, detail.album.have_track_count > 0);
+  const plexListing = usePlexLink({
+    kind: "album",
+    id: detail.album.id,
+    onDisk: detail.album.have_track_count > 0,
+  });
   return {
     ...mutations,
     plexListing,

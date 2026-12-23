@@ -19,7 +19,7 @@ export function leadingGroup(typed: string, { library, actions, settings }: Lead
     ...(actions ? [{ group: "actions" as const, title: actions.label }] : []),
     ...(settings ? [{ group: "settings" as const, title: settings.label }] : []),
   ];
-  const [named] = byMatch(labelled, query, (row) => row);
+  const [named] = byMatch(labelled, { query, nameOf: (row) => row });
   const match = named ? query.match(named) : null;
   if (named === undefined || match === null || match === "words") {
     return library ? "library" : "provider";

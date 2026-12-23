@@ -1,7 +1,6 @@
 /**
  * Leveled semantic h2–h4 on the type scale: section, subsection and body. The
- * consumer's className is merged last, so a caller can override. A page's `h1`
- * is its `PageTitle`.
+ * consumer's className is merged last, so a caller can override.
  */
 import { cn } from "@/lib/utils";
 

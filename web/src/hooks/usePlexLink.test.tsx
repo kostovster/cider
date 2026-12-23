@@ -18,7 +18,7 @@ function open(onDisk = true) {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
   const page = (held: boolean) =>
-    renderHook(({ onDisk }: { onDisk: boolean }) => usePlexLink("movie", 7, onDisk), {
+    renderHook(({ onDisk }: { onDisk: boolean }) => usePlexLink({ kind: "movie", id: 7, onDisk }), {
       wrapper,
       initialProps: { onDisk: held },
     });
@@ -116,7 +116,7 @@ describe("usePlexLink", () => {
     const plex = servePlexLink(MOVIE, PLEX_LISTING);
     const waiting = servePlexLink("/api/movies/8", NOT_YET);
     const { queryClient, wrapper } = open();
-    renderHook(() => usePlexLink("movie", 8, true), { wrapper });
+    renderHook(() => usePlexLink({ kind: "movie", id: 8, onDisk: true }), { wrapper });
     await pass(10);
 
     for (let frame = 0; frame < 50; frame += 1) {
@@ -159,7 +159,10 @@ describe("usePlexLink", () => {
     vi.useFakeTimers();
     const plex = servePlexLink("/api/request/browse/series/81189", PLEX_LISTING);
     const { wrapper } = open(false);
-    const { result } = renderHook(() => usePortalPlexLink("series", 81189, true), { wrapper });
+    const { result } = renderHook(
+      () => usePortalPlexLink({ kind: "series", id: 81189, onDisk: true }),
+      { wrapper },
+    );
 
     await pass(10);
 

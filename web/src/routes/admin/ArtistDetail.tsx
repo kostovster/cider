@@ -134,7 +134,7 @@ function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
   const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
   const onDisk = detail.albums.some((album) => album.have_track_count > 0);
-  const plexListing = usePlexLink("artist", artist.id, onDisk);
+  const plexListing = usePlexLink({ kind: "artist", id: artist.id, onDisk });
   const stopWatching = useStopWatching(artist.id);
   const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);

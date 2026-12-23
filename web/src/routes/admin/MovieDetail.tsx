@@ -285,7 +285,11 @@ function useDeleteMovie(movie: MovieView) {
 
 function useMovieActions(movie: MovieView) {
   const mutations = useMovieMutations(movie);
-  const plexListing = usePlexLink("movie", movie.id, movie.last_imported_at != null);
+  const plexListing = usePlexLink({
+    kind: "movie",
+    id: movie.id,
+    onDisk: movie.last_imported_at != null,
+  });
   const { handleDelete, dialog } = useDeleteMovie(movie);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);

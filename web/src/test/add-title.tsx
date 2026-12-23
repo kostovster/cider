@@ -33,13 +33,13 @@ export const MUSIC_FOLDER: RootFolderView = {
   media_type: "music",
   path: "/mnt/media/music",
 };
-export const TV_PROFILE: QualityProfileView = {
+const TV_PROFILE: QualityProfileView = {
   ...QUALITY_PROFILE,
   id: 2,
   media_type: "tv",
   name: "HD TV",
 };
-export const MUSIC_PROFILE: QualityProfileView = {
+const MUSIC_PROFILE: QualityProfileView = {
   ...QUALITY_PROFILE,
   id: 3,
   language: "any",

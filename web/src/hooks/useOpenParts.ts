@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 const OPEN_PARAM = "open";
 const SEPARATOR = ",";
 
-export interface OpenParts {
+interface OpenParts {
   readonly isOpen: (part: string) => boolean;
   readonly setOpen: (part: string, open: boolean) => void;
 }

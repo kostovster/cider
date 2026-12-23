@@ -16,7 +16,7 @@ export interface EditPane {
  * the start with `startOpen`.
  */
 export function useEditPane(anchor: SettingsAnchor, startOpen = false): EditPane {
-  const [open, setOpen] = useOpenOnAnchor(anchor, startOpen);
+  const [open, setOpen] = useOpenOnAnchor(anchor, { startOpen });
   return { open, openPane: () => setOpen(true), close: () => setOpen(false) };
 }
 

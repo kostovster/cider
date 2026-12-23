@@ -44,7 +44,7 @@ import {
   portalChip,
   portalSeasonChip,
   probeChip,
-  readyText,
+  episodesReadyChip,
   REFUSED,
   releaseDayChip,
   requestLine,
@@ -432,14 +432,14 @@ describe("releaseDayChip", () => {
   });
 });
 
-describe("readyText", () => {
+describe("episodesReadyChip", () => {
   it.each([
     [8, 9, "8 of 9 episodes ready"],
     [128, 1163, "128 of 1,163 episodes ready"],
     [3, 3, "3 episodes ready"],
     [1, 1, "1 episode ready"],
   ])("reads %i of %i as %j", (ready, aired, text) => {
-    expect(readyText({ ready, aired })).toBe(text);
+    expect(episodesReadyChip(makeEpisodesReady(ready, aired))?.word).toBe(text);
   });
 });
 

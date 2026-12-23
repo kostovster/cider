@@ -137,9 +137,10 @@ function Results({
   }
   const movieCards = wantMovies ? (movies.data ?? []).map(movieCard) : [];
   const seriesCards = wantSeries ? (series.data ?? []).map(seriesCard) : [];
-  const cards = byMatch(inTurn(movieCards, seriesCards), nameQuery(term), ({ title }) => ({
-    title: title.title,
-  }));
+  const cards = byMatch(inTurn(movieCards, seriesCards), {
+    query: nameQuery(term),
+    nameOf: ({ title }) => ({ title: title.title }),
+  });
   const movieError = wantMovies && movies.error != null;
   const seriesError = wantSeries && series.error != null;
 
