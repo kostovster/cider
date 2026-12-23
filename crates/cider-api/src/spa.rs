@@ -151,9 +151,22 @@ fn not_found() -> Response<Body> {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use super::{is_reserved, spa_embedded, spa_handler};
-    use axum::http::{StatusCode, Uri, header};
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{HeaderName, Method, Request, Response, StatusCode, Uri, header};
+    use bytes::Bytes;
     use cider_common::error::ErrorBody;
+    use tower::ServiceExt as _;
+
+    use crate::router::test_harness;
+
+    use super::{is_reserved, spa_embedded, spa_handler};
+
+    const GZIP: Option<&str> = Some("gzip");
+    #[cfg(feature = "web-embedded")]
+    const WITHOUT_GZIP: [Option<&str>; 4] = [None, Some("identity"), Some("br"), Some("gzip;q=0")];
+    #[cfg(feature = "web-embedded")]
+    const IMMUTABLE: Option<&str> = Some("public, max-age=31536000, immutable");
 
     #[cfg(not(feature = "web-embedded"))]
     #[test]
@@ -299,6 +312,112 @@ mod test {
         }
     }
 
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_web_file_asked_for_without_gzip_is_its_embedded_bytes() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        for name in <super::embedded::Assets as rust_embed::RustEmbed>::iter() {
+            let cache = if name == super::INDEX_PATH {
+                Some("no-cache")
+            } else {
+                IMMUTABLE
+            };
+            for accepted in WITHOUT_GZIP {
+                let resp = answer(&app, Method::GET, &format!("/{name}"), accepted).await;
+                assert_eq!(StatusCode::OK, resp.status(), "{name} for {accepted:?}");
+                assert_eq!(
+                    [
+                        None,
+                        cache,
+                        Some(embedded(&name).len().to_string().as_str())
+                    ],
+                    [
+                        header_of(&resp, header::CONTENT_ENCODING),
+                        header_of(&resp, header::CACHE_CONTROL),
+                        header_of(&resp, header::CONTENT_LENGTH),
+                    ],
+                    "{name} for {accepted:?} states its cache rule and its whole length",
+                );
+                assert!(
+                    embedded(&name) == *resp.body(),
+                    "{name} for {accepted:?} is the embedded file",
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_font_or_picture_is_never_compressed_again() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        for name in [asset_ending(".woff2"), asset_ending(".png")] {
+            let resp = answer(&app, Method::GET, &format!("/{name}"), GZIP).await;
+            assert_eq!(StatusCode::OK, resp.status(), "{name}");
+            assert_eq!(
+                [None, IMMUTABLE],
+                [
+                    header_of(&resp, header::CONTENT_ENCODING),
+                    header_of(&resp, header::CACHE_CONTROL),
+                ],
+                "{name} is compressed by its own format already",
+            );
+            assert!(
+                embedded(&name) == *resp.body(),
+                "{name} is the embedded file"
+            );
+        }
+    }
+
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_head_request_answers_as_its_get_without_a_body() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        let script = format!("/{}", asset_ending(".js"));
+        for path in [script.as_str(), "/", "/admin/movies/12345"] {
+            for accepted in [None, GZIP] {
+                let get = answer(&app, Method::GET, path, accepted).await;
+                let head = answer(&app, Method::HEAD, path, accepted).await;
+                assert_eq!(
+                    (get.status(), get.headers()),
+                    (head.status(), head.headers()),
+                    "HEAD {path} for {accepted:?} states what its GET states",
+                );
+                assert!(
+                    head.body().is_empty(),
+                    "HEAD {path} for {accepted:?} has no body",
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_api_answer_is_never_compressed() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        for (path, status) in [
+            ("/api/openapi.json", StatusCode::OK),
+            ("/api/movies", StatusCode::UNAUTHORIZED),
+            ("/api/nonexistent", StatusCode::NOT_FOUND),
+            ("/ws/nope", StatusCode::NOT_FOUND),
+            ("/health", StatusCode::OK),
+            ("/ready", StatusCode::OK),
+        ] {
+            let resp = answer(&app, Method::GET, path, GZIP).await;
+            assert_eq!(status, resp.status(), "{path}");
+            assert_eq!(
+                [None, Some("application/json")],
+                [
+                    header_of(&resp, header::CONTENT_ENCODING),
+                    header_of(&resp, header::CONTENT_TYPE),
+                ],
+                "{path} answers plain JSON",
+            );
+            assert!(
+                serde_json::from_slice::<serde_json::Value>(resp.body()).is_ok(),
+                "{path} answers JSON as it is on the wire",
+            );
+        }
+    }
+
     #[test]
     fn reserved_prefix_matching_is_segment_aware() {
         assert!(is_reserved("/api"));
@@ -311,5 +430,47 @@ mod test {
         assert!(!is_reserved("/mcp"));
         assert!(!is_reserved("/admin/movies"));
         assert!(!is_reserved("/"));
+    }
+
+    async fn answer(
+        app: &Router,
+        method: Method,
+        path: &str,
+        accepted: Option<&str>,
+    ) -> Response<Bytes> {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(encoding) = accepted {
+            request = request.header(header::ACCEPT_ENCODING, encoding);
+        }
+        let (parts, body) = app
+            .clone()
+            .oneshot(request.body(Body::empty()).expect("request"))
+            .await
+            .expect("the router answers")
+            .into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.expect("body");
+        Response::from_parts(parts, body)
+    }
+
+    fn header_of(resp: &Response<Bytes>, name: HeaderName) -> Option<&str> {
+        resp.headers()
+            .get(name)
+            .map(|value| value.to_str().expect("a text header"))
+    }
+
+    #[cfg(feature = "web-embedded")]
+    fn asset_ending(extension: &str) -> String {
+        <super::embedded::Assets as rust_embed::RustEmbed>::iter()
+            .find(|name| name.ends_with(extension))
+            .expect("the built bundle holds a file of this type")
+            .into_owned()
+    }
+
+    #[cfg(feature = "web-embedded")]
+    fn embedded(name: &str) -> Vec<u8> {
+        <super::embedded::Assets as rust_embed::RustEmbed>::get(name)
+            .expect("the bundle holds the file")
+            .data
+            .into_owned()
     }
 }
