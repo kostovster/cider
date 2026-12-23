@@ -182,30 +182,6 @@ type BootstrapRequest = Schemas["BootstrapRequest"];
 export type ChangePasswordRequest = Schemas["ChangePasswordRequest"];
 export type SessionView = Schemas["SessionView"];
 
-/** Query filters for `GET /api/movies`. Availability + sort are applied client-side. */
-export interface MovieListFilters {
-  monitored?: boolean | undefined;
-  root_folder_id?: number | undefined;
-  quality_profile_id?: number | undefined;
-  year_min?: number | undefined;
-  year_max?: number | undefined;
-}
-
-/** Query filters for `GET /api/series`. Sort is applied client-side. */
-export interface SeriesListFilters {
-  monitored?: boolean | undefined;
-  root_folder_id?: number | undefined;
-  quality_profile_id?: number | undefined;
-  status?: string | undefined;
-}
-
-/** Query filters for `GET /api/artists`. Sort is applied client-side. */
-export interface ArtistListFilters {
-  monitored?: boolean | undefined;
-  metadata_profile?: number | undefined;
-  root_folder?: number | undefined;
-}
-
 /** Inclusive-start / exclusive-end window for `GET /api/calendar`, plus the monitored gate. */
 export interface CalendarRange {
   start: string;
@@ -572,8 +548,8 @@ export const api = {
     return get<LibraryHitView[]>("/api/library/search", signal, { q: query });
   },
 
-  listMovies(filters: MovieListFilters = {}, signal?: AbortSignal): Promise<MovieView[]> {
-    return get<MovieView[]>("/api/movies", signal, { ...filters });
+  listMovies(signal?: AbortSignal): Promise<MovieView[]> {
+    return get<MovieView[]>("/api/movies", signal);
   },
   addMovie(body: AddMovieRequest): Promise<MovieView> {
     return post<MovieView>("/api/movies", body);
@@ -618,12 +594,12 @@ export const api = {
       fileDeleteQuery(file, purpose),
     );
   },
-  lookupMovies(query: string, year?: number, signal?: AbortSignal): Promise<MovieCandidateView[]> {
-    return get<MovieCandidateView[]>("/api/movies/lookup", signal, { query, year });
+  lookupMovies(query: string, signal?: AbortSignal): Promise<MovieCandidateView[]> {
+    return get<MovieCandidateView[]>("/api/movies/lookup", signal, { query });
   },
 
-  listSeries(filters: SeriesListFilters = {}, signal?: AbortSignal): Promise<SeriesView[]> {
-    return get<SeriesView[]>("/api/series", signal, { ...filters });
+  listSeries(signal?: AbortSignal): Promise<SeriesView[]> {
+    return get<SeriesView[]>("/api/series", signal);
   },
   addSeries(body: AddSeriesRequest): Promise<SeriesView> {
     return post<SeriesView>("/api/series", body);
@@ -697,12 +673,12 @@ export const api = {
       fileDeleteQuery(file, purpose),
     );
   },
-  lookupSeries(query: string, year?: number, signal?: AbortSignal): Promise<SeriesCandidateView[]> {
-    return get<SeriesCandidateView[]>("/api/series/lookup", signal, { query, year });
+  lookupSeries(query: string, signal?: AbortSignal): Promise<SeriesCandidateView[]> {
+    return get<SeriesCandidateView[]>("/api/series/lookup", signal, { query });
   },
 
-  listArtists(filters: ArtistListFilters = {}, signal?: AbortSignal): Promise<ArtistView[]> {
-    return get<ArtistView[]>("/api/artists", signal, { ...filters });
+  listArtists(signal?: AbortSignal): Promise<ArtistView[]> {
+    return get<ArtistView[]>("/api/artists", signal);
   },
   addArtist(body: AddArtistRequest): Promise<ArtistView> {
     return post<ArtistView>("/api/artists", body);

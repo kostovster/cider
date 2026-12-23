@@ -10,6 +10,43 @@ use crate::repo::sit_out::{self, SitOut, SourceCause};
 
 const SEARCH_OUTCOME_RETENTION_SECS: i64 = 30 * 86_400;
 
+// Every read of an outcome here seeks on the index over (indexer_id, id); without it the
+// query is slower than a scan of the whole table.
+const STREAKS: &str = "WITH counted AS (
+         SELECT i.*,
+                MAX(COALESCE((SELECT o.id FROM indexer_search_outcome o
+                               WHERE o.indexer_id = i.id AND o.via = 'search'
+                                 AND o.outcome IN (?1, ?4)
+                               ORDER BY o.id DESC LIMIT 1), 0),
+                    COALESCE(i.failures_counted_after, 0)) AS failures_after,
+                COALESCE((SELECT o.id FROM indexer_search_outcome o
+                           WHERE o.indexer_id = i.id AND o.via = 'search'
+                             AND o.outcome NOT IN (?2, ?5)
+                           ORDER BY o.id DESC LIMIT 1), 0) AS timeouts_after
+           FROM indexers i
+          WHERE CASE WHEN ?3 IS NULL THEN i.enabled = 1 ELSE i.id = ?3 END
+     )
+     SELECT i.id AS indexer_id, i.name,
+            i.sit_out_cause, i.sit_out_since, i.sit_out_until, i.sit_out_strikes,
+            i.sit_out_detail, i.sit_out_judge,
+            (SELECT COUNT(*) FROM indexer_search_outcome o
+              WHERE o.indexer_id = i.id AND i.timeouts_after < o.id
+                AND o.via = 'search' AND o.outcome = ?2) AS timeouts_in_a_row,
+            COUNT(failed.id) AS streak, MIN(failed.searched_at) AS streak_since
+       FROM counted i
+       LEFT JOIN indexer_search_outcome failed
+              ON failed.indexer_id = i.id AND i.failures_after < failed.id
+             AND failed.via = 'search' AND failed.outcome NOT IN (?1, ?4, ?5)
+      GROUP BY i.id
+      ORDER BY i.id";
+
+const LAST_SEARCHES: &str = "SELECT i.id, o.searched_at
+       FROM indexers i
+       JOIN indexer_search_outcome o
+         ON o.id = (SELECT newest.id FROM indexer_search_outcome newest
+                     WHERE newest.indexer_id = i.id AND newest.via = 'search'
+                     ORDER BY newest.searched_at DESC LIMIT 1)";
+
 /// How a dialled indexer answered a search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchOutcomeKind {
@@ -208,12 +245,9 @@ impl<'pool> IndexerSearchOutcomeRepo<'pool> {
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
     pub async fn last_searched_at(&self) -> Result<HashMap<i64, i64>, StorageError> {
-        let rows: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT indexer_id, MAX(searched_at) FROM indexer_search_outcome
-              WHERE via = 'search' GROUP BY indexer_id",
-        )
-        .fetch_all(self.pool.read())
-        .await?;
+        let rows: Vec<(i64, i64)> = sqlx::query_as(LAST_SEARCHES)
+            .fetch_all(self.pool.read())
+            .await?;
         Ok(rows.into_iter().collect())
     }
 
@@ -292,54 +326,14 @@ pub async fn read_streaks<'e, E>(
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let rows: Vec<StreakRow> = sqlx::query_as(
-        "WITH searched AS (
-                 SELECT id, indexer_id, searched_at, outcome FROM indexer_search_outcome
-                  WHERE via = 'search'
-             ),
-             stopped AS (
-                 SELECT indexer_id, MAX(id) AS id FROM searched
-                  WHERE outcome IN (?1, ?4) GROUP BY indexer_id
-             ),
-             streak AS (
-                 SELECT o.indexer_id, COUNT(*) AS n, MIN(o.searched_at) AS since
-                   FROM searched o
-                   JOIN indexers counted ON counted.id = o.indexer_id
-                   LEFT JOIN stopped ON stopped.indexer_id = o.indexer_id
-                  WHERE o.id > COALESCE(stopped.id, 0)
-                    AND o.id > COALESCE(counted.failures_counted_after, 0)
-                    AND o.outcome NOT IN (?1, ?4, ?5)
-                  GROUP BY o.indexer_id
-             ),
-             last_other AS (
-                 SELECT indexer_id, MAX(id) AS id FROM searched
-                  WHERE outcome NOT IN (?2, ?5) GROUP BY indexer_id
-             ),
-             timeouts AS (
-                 SELECT o.indexer_id, COUNT(*) AS n
-                   FROM searched o
-                   LEFT JOIN last_other ON last_other.indexer_id = o.indexer_id
-                  WHERE o.id > COALESCE(last_other.id, 0) AND o.outcome = ?2
-                  GROUP BY o.indexer_id
-             )
-             SELECT i.id AS indexer_id, i.name,
-                    i.sit_out_cause, i.sit_out_since, i.sit_out_until, i.sit_out_strikes,
-                    i.sit_out_detail, i.sit_out_judge,
-                    COALESCE(timeouts.n, 0) AS timeouts_in_a_row,
-                    COALESCE(streak.n, 0) AS streak, streak.since AS streak_since
-               FROM indexers i
-               LEFT JOIN streak ON streak.indexer_id = i.id
-               LEFT JOIN timeouts ON timeouts.indexer_id = i.id
-              WHERE CASE WHEN ?3 IS NULL THEN i.enabled = 1 ELSE i.id = ?3 END
-              ORDER BY i.id",
-    )
-    .bind(SearchOutcomeKind::Answered.as_str())
-    .bind(SearchOutcomeKind::TimedOut.as_str())
-    .bind(only)
-    .bind(SearchOutcomeKind::RateLimited.as_str())
-    .bind(SearchOutcomeKind::Cut.as_str())
-    .fetch_all(executor)
-    .await?;
+    let rows: Vec<StreakRow> = sqlx::query_as(STREAKS)
+        .bind(SearchOutcomeKind::Answered.as_str())
+        .bind(SearchOutcomeKind::TimedOut.as_str())
+        .bind(only)
+        .bind(SearchOutcomeKind::RateLimited.as_str())
+        .bind(SearchOutcomeKind::Cut.as_str())
+        .fetch_all(executor)
+        .await?;
     rows.into_iter().map(StreakRow::decode).collect()
 }
 
@@ -978,6 +972,96 @@ mod test {
             (Some(streak(1, 400)), 4),
             (read.streak, read.timeouts_in_a_row),
             "only the failure after the end makes the streak; the timeouts stay the searches'",
+        );
+    }
+
+    #[tokio::test]
+    async fn the_count_starts_at_the_later_of_the_last_answer_and_the_end_of_a_run() {
+        let (storage, _dir) = storage_with_two_indexers().await;
+        for (at, kind) in [
+            (100, SearchOutcomeKind::Failed),
+            (200, SearchOutcomeKind::Answered),
+            (300, SearchOutcomeKind::TimedOut),
+            (400, SearchOutcomeKind::TimedOut),
+        ] {
+            record(&storage, at, &[outcome(1, kind, 10)]).await;
+        }
+
+        let mut read = Vec::new();
+        for ended_after in [None, Some(100), Some(300), Some(400)] {
+            sqlx::query(
+                "UPDATE indexers SET failures_counted_after =
+                     (SELECT id FROM indexer_search_outcome WHERE searched_at = ?1) WHERE id = 1",
+            )
+            .bind(ended_after)
+            .execute(storage.pool().write())
+            .await
+            .expect("the end of a run is stored");
+            let counted = storage
+                .indexer_search_outcomes()
+                .streak(1)
+                .await
+                .expect("streak")
+                .expect("indexer 1");
+            read.push((ended_after, counted.streak, counted.timeouts_in_a_row));
+        }
+
+        assert_eq!(
+            vec![
+                (None, Some(streak(2, 300)), 2),
+                (Some(100), Some(streak(2, 300)), 2),
+                (Some(300), Some(streak(1, 400)), 2),
+                (Some(400), None, 2),
+            ],
+            read,
+            "an end before the last answer changes nothing, one after it leaves only the later \
+             failures, and the timeouts in a row never restart",
+        );
+    }
+
+    // How many steps of `query`'s plan seek an indexer's outcomes on `index`; panics on one that
+    // scans any table but `indexers i`.
+    async fn seeks(storage: &Storage, query: &str, index: &str) -> usize {
+        let steps: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {query}")))
+                .fetch_all(storage.pool().read())
+                .await
+                .expect("the query plan reads");
+        assert!(
+            steps
+                .iter()
+                .filter_map(|(_, _, _, detail)| detail.strip_prefix("SCAN "))
+                .all(|table| table.split(' ').next() == Some("i")),
+            "only the few indexers are scanned: {steps:?}",
+        );
+        steps
+            .iter()
+            .filter(|(_, _, _, detail)| detail.contains(&format!("{index} (indexer_id=?")))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn the_streaks_and_the_last_searches_seek_and_never_scan_the_outcomes() {
+        let (storage, _dir) = storage_with_two_indexers().await;
+
+        assert_eq!(
+            (4, 1),
+            (
+                seeks(
+                    &storage,
+                    super::STREAKS,
+                    "idx_indexer_search_outcome_newest"
+                )
+                .await,
+                seeks(
+                    &storage,
+                    super::LAST_SEARCHES,
+                    "idx_indexer_search_outcome_indexer"
+                )
+                .await,
+            ),
+            "each of the two counts seeks where it starts and then what came after, and a last \
+             search is one seek",
         );
     }
 

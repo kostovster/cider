@@ -62,7 +62,7 @@ export function ArtistHeader({
   "menu" | "actions" | "phoneActions" | "alerts"
 >) {
   const { artist, albums } = detail;
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const progress = downloadProgressByArtist(items ?? []).get(artist.id);
   const news = [held === 0 ? "Nothing in your library yet" : null, missingClause(albums)].filter(
     (clause) => clause !== null,

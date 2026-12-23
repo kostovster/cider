@@ -4,6 +4,7 @@
 //! (default 24 h); every cache holds a bounded number of records. The API key is never logged.
 
 use std::fmt;
+use std::mem;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -12,11 +13,12 @@ use cider_common::base_url::BaseUrl;
 use cider_common::config::SECRET_DISPLAY;
 use cider_core::{
     EpisodeDetail, ImdbId, MovieCandidate, MovieDetail, SeriesCandidate, SeriesDetail,
-    SeriesExternalId, SeriesStatus, TmdbId, TvdbId,
+    SeriesExternalId, SeriesFull, SeriesStatus, TmdbId, TvdbId,
 };
 use cider_http::client::{Builder, RedirectPolicy};
 use cider_http::rate_limit::{BucketConfig, PerHostBucket};
 use cider_http::retry::RetryPolicy;
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
 use serde::Deserialize;
@@ -53,6 +55,9 @@ const RATE_LIMIT_CAPACITY: NonZeroU32 = match NonZeroU32::new(40) {
     None => unreachable!(),
 };
 const RATE_LIMIT_REFILL: Duration = Duration::from_secs(1);
+
+// A long series can use up a window's tokens. They go out in the order asked, so another reader's request then waits behind at most eight of that series.
+const SEASONS_AT_ONCE: usize = 8;
 
 // `original` is the highest-fidelity TMDB size and keeps the adapter from guessing a width.
 const IMAGE_SIZE_ORIGINAL: &str = "original";
@@ -120,9 +125,9 @@ pub struct TmdbConfig {
     pub image_base_url: Url,
     /// Lifetime of a cached `get_movie` record. Defaults to 24 hours.
     pub cache_ttl: Duration,
-    /// Lifetime of a cached `get_series` (TV) record. Defaults to 6 hours.
+    /// Lifetime of a series' cached TV detail. Defaults to 6 hours.
     pub tv_cache_ttl: Duration,
-    /// Lifetime of a cached `get_series_episodes` (TV) list. Defaults to 1 hour.
+    /// Lifetime of a series' cached episode list. Defaults to 1 hour.
     pub tv_episodes_cache_ttl: Duration,
     /// Lifetime of a cached trending (movie / TV) discovery list. Defaults to
     /// 1 hour.
@@ -179,7 +184,7 @@ impl TmdbConfig {
         self
     }
 
-    /// Override the `get_series` (TV) cache lifetime.
+    /// Override the TV detail cache lifetime.
     #[must_use]
     pub fn with_tv_cache_ttl(mut self, ttl: Duration) -> Self {
         self.tv_cache_ttl = ttl;
@@ -218,7 +223,7 @@ pub struct TmdbProvider {
     config: TmdbConfig,
     http: Requester,
     cache: TtlCache<TmdbId, MovieDetail>,
-    tv_cache: TtlCache<TvdbId, SeriesDetail>,
+    tv_cache: TtlCache<TvdbId, SeriesRecord>,
     tv_episodes_cache: TtlCache<TvdbId, Vec<EpisodeDetail>>,
     trending_movies_cache: TtlCache<(), Vec<MovieCandidate>>,
     trending_tv_cache: TtlCache<(), Vec<SeriesCandidate>>,
@@ -384,6 +389,13 @@ impl TmdbProvider {
     }
 }
 
+#[derive(Clone)]
+struct SeriesRecord {
+    // Known for every TMDB series, where a detail's own is optional.
+    tmdb_id: TmdbId,
+    detail: SeriesDetail,
+}
+
 #[derive(Debug, Default)]
 struct RegionDates {
     in_cinemas: Option<Timestamp>,
@@ -520,16 +532,11 @@ impl TmdbProvider {
         })
     }
 
-    async fn fetch_tv(
-        &self,
-        resolved_tmdb: TmdbId,
-        requested_tvdb: TvdbId,
-    ) -> Result<SeriesDetail, MetadataError> {
-        let tmdb_id = resolved_tmdb.to_string();
+    async fn fetch_tv(&self, tmdb_id: TmdbId) -> Result<TmdbTv, MetadataError> {
+        let tmdb_id = tmdb_id.to_string();
         let url = self.request_url(&[PATH_TV, &tmdb_id], &[(PARAM_APPEND, APPEND_TV_DETAIL)]);
         let value = self.http.get_json(&url).await?;
-        let tv: TmdbTv = provider_http::decode(value, "tv detail")?;
-        self.to_series_detail(tv, resolved_tmdb, requested_tvdb)
+        provider_http::decode(value, "tv detail")
     }
 
     fn to_series_detail(
@@ -592,28 +599,26 @@ impl TmdbProvider {
     async fn fetch_tv_episodes(
         &self,
         tmdb_id: TmdbId,
+        seasons: Vec<TmdbSeasonRef>,
     ) -> Result<Vec<EpisodeDetail>, MetadataError> {
-        let tv = self.fetch_tv_raw(tmdb_id).await?;
-        let tmdb_id = tmdb_id.to_string();
-        let mut episodes: Vec<EpisodeDetail> = Vec::new();
-        for season in tv.seasons {
-            let season_str = season.season_number.to_string();
-            let url = self.request_url(&[PATH_TV, &tmdb_id, SEGMENT_SEASON, &season_str], &[]);
-            let value = self.http.get_json(&url).await?;
-            let body: TmdbSeason =
-                provider_http::decode(value, &format!("tv season {season_str}"))?;
-            for wire in body.episodes {
-                episodes.push(to_tv_episode(wire));
-            }
-        }
-        Ok(episodes)
+        stream::iter(seasons)
+            .map(|season| self.fetch_season(tmdb_id, season.season_number))
+            .buffered(SEASONS_AT_ONCE)
+            .try_concat()
+            .await
     }
 
-    async fn fetch_tv_raw(&self, tmdb_id: TmdbId) -> Result<TmdbTv, MetadataError> {
+    async fn fetch_season(
+        &self,
+        tmdb_id: TmdbId,
+        season: u16,
+    ) -> Result<Vec<EpisodeDetail>, MetadataError> {
         let tmdb_id = tmdb_id.to_string();
-        let url = self.request_url(&[PATH_TV, &tmdb_id], &[(PARAM_APPEND, APPEND_TV_DETAIL)]);
+        let season = season.to_string();
+        let url = self.request_url(&[PATH_TV, &tmdb_id, SEGMENT_SEASON, &season], &[]);
         let value = self.http.get_json(&url).await?;
-        provider_http::decode(value, "tv detail")
+        let body: TmdbSeason = provider_http::decode(value, &format!("tv season {season}"))?;
+        Ok(body.episodes.into_iter().map(to_tv_episode).collect())
     }
 
     fn to_series_candidate(&self, row: TmdbTvSearchRow) -> Result<SeriesCandidate, MetadataError> {
@@ -702,30 +707,35 @@ impl SeriesMetadataProviderCore for TmdbProvider {
             .collect()
     }
 
-    async fn get_series(
+    async fn get_series_full(
         &self,
         id: TvdbId,
         freshness: Freshness,
-    ) -> Result<SeriesDetail, MetadataError> {
-        self.tv_cache
-            .get_or_fetch(id, freshness, || async {
+    ) -> Result<SeriesFull, MetadataError> {
+        let mut listed = None;
+        let seasons = &mut listed;
+        let SeriesRecord { tmdb_id, detail } = self
+            .tv_cache
+            .get_or_fetch(id, freshness, || async move {
                 let tmdb_id = self.resolve_tvdb(id).await?;
-                self.fetch_tv(tmdb_id, id).await
+                let mut tv = self.fetch_tv(tmdb_id).await?;
+                *seasons = Some(mem::take(&mut tv.seasons));
+                self.to_series_detail(tv, tmdb_id, id)
+                    .map(|detail| SeriesRecord { tmdb_id, detail })
             })
-            .await
-    }
-
-    async fn get_series_episodes(
-        &self,
-        id: TvdbId,
-        freshness: Freshness,
-    ) -> Result<Vec<EpisodeDetail>, MetadataError> {
-        self.tv_episodes_cache
-            .get_or_fetch(id, freshness, || async {
-                let tmdb_id = self.resolve_tvdb(id).await?;
-                self.fetch_tv_episodes(tmdb_id).await
+            .await?;
+        let episodes = self
+            .tv_episodes_cache
+            .get_or_fetch(id, freshness, || async move {
+                let seasons = match listed {
+                    Some(seasons) => seasons,
+                    // A cached detail outlives the episodes, so a season listed since is only in a new answer.
+                    None => self.fetch_tv(tmdb_id).await?.seasons,
+                };
+                self.fetch_tv_episodes(tmdb_id, seasons).await
             })
-            .await
+            .await?;
+        Ok(SeriesFull { detail, episodes })
     }
 
     async fn resolve_tvdb_from_tmdb(
@@ -1119,10 +1129,7 @@ mod test {
         MOVIE_CACHE_CAPACITY, TmdbConfig, TmdbProvider, parse_datetime, parse_datetime_date,
         parse_year,
     };
-    use crate::{
-        Freshness, MetadataError, MovieMetadataProviderCore, SeriesMetadataProviderCore,
-        SeriesMetadataProviderExt as _,
-    };
+    use crate::{Freshness, MetadataError, MovieMetadataProviderCore, SeriesMetadataProviderCore};
 
     const IMDB_ID: &str = "tt0137523";
     // Fixed https image CDN base. `image_url` only string-builds the artwork URL
@@ -2326,10 +2333,10 @@ mod test {
     }
 
     #[tokio::test]
-    async fn get_series_resolves_tvdb_then_maps_detail() {
+    async fn get_series_full_resolves_tvdb_then_maps_detail() {
         let server = MockServer::start().await;
-        // get_series(TvdbId) first resolves the tvdb id → tmdb id via /find,
-        // then fetches the tv record.
+        // The tvdb id is first resolved to a tmdb id via /find, then the tv
+        // record is fetched.
         Mock::given(method("GET"))
             .and(path(format!("/3/find/{TV_TVDB_ID}")))
             .and(query_param("external_source", "tvdb_id"))
@@ -2347,12 +2354,14 @@ mod test {
             .expect(1)
             .mount(&server)
             .await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
         let provider = provider_for(&server);
         let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
         let detail = provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
-            .expect("get_series succeeds");
+            .expect("get_series_full succeeds")
+            .detail;
         assert_eq!("Breaking Bad", detail.title);
         assert_eq!(Some("bbtrailer".to_owned()), detail.trailer_key);
         assert_eq!(
@@ -2394,13 +2403,15 @@ mod test {
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(&server)
             .await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
         provider_for(&server)
-            .get_series(
+            .get_series_full(
                 TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"),
                 Freshness::Cached,
             )
             .await
-            .expect("get_series succeeds")
+            .expect("get_series_full succeeds")
+            .detail
     }
 
     #[tokio::test]
@@ -2602,7 +2613,7 @@ mod test {
         let provider = provider_for(&server);
         let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
         let err = provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
             .expect_err("unknown status must error");
         assert!(
@@ -2612,7 +2623,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn get_series_episodes_walks_seasons() {
+    async fn get_series_full_maps_the_episodes_of_its_seasons() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/3/find/{TV_TVDB_ID}")))
@@ -2641,9 +2652,10 @@ mod test {
         let provider = provider_for(&server);
         let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
         let episodes = provider
-            .get_series_episodes(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
-            .expect("episodes succeed");
+            .expect("get_series_full succeeds")
+            .episodes;
         assert_eq!(2, episodes.len());
         assert_eq!(1, episodes[0].season_number);
         assert_eq!(1, episodes[0].episode_number);
@@ -2684,23 +2696,240 @@ mod test {
             .await
             .expect("full series");
         assert_eq!(
+            ("Breaking Bad".to_owned(), vec![Some("Pilot".to_owned())]),
             (
-                provider
-                    .get_series(id, Freshness::Cached)
-                    .await
-                    .expect("detail"),
-                provider
-                    .get_series_episodes(id, Freshness::Cached)
-                    .await
-                    .expect("episodes"),
+                full.detail.title,
+                full.episodes
+                    .into_iter()
+                    .map(|episode| episode.title)
+                    .collect(),
             ),
-            (full.detail, full.episodes),
             "the full series is the detail and the episodes",
         );
     }
 
+    fn season_answer(number: u16, episodes: u16) -> ResponseTemplate {
+        let episodes: Vec<serde_json::Value> = (1..=episodes)
+            .map(
+                |episode| serde_json::json!({ "season_number": number, "episode_number": episode }),
+            )
+            .collect();
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "season_number": number,
+            "episodes": episodes
+        }))
+    }
+
+    async fn serve_season(server: &MockServer, number: u16, answer: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(format!("/3/tv/{TV_TMDB_ID}/season/{number}")))
+            .respond_with(answer)
+            .mount(server)
+            .await;
+    }
+
+    async fn serve_series_of(server: &MockServer, seasons: &[u16]) {
+        Mock::given(method("GET"))
+            .and(path(format!("/3/find/{TV_TVDB_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(find_tv_body()))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/3/tv/{TV_TMDB_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tv_body_of(seasons)))
+            .mount(server)
+            .await;
+    }
+
+    fn tv_body_of(seasons: &[u16]) -> serde_json::Value {
+        let mut body = tv_detail_body();
+        body["seasons"] = seasons
+            .iter()
+            .map(|number| serde_json::json!({ "season_number": number }))
+            .collect();
+        body
+    }
+
     #[tokio::test]
-    async fn get_series_unknown_tvdb_id_maps_to_not_found() {
+    async fn get_series_full_lists_episodes_in_season_order_whichever_season_answers_first() {
+        let server = MockServer::start().await;
+        serve_series_of(&server, &[1, 2]).await;
+        let late = season_answer(1, 2).set_delay(Duration::from_millis(100));
+        serve_season(&server, 1, late).await;
+        serve_season(&server, 2, season_answer(2, 1)).await;
+
+        let full = provider_for(&server)
+            .get_series_full(
+                TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"),
+                Freshness::Cached,
+            )
+            .await
+            .expect("full series");
+
+        assert_eq!(
+            vec![(1, 1), (1, 2), (2, 1)],
+            full.episodes
+                .iter()
+                .map(|episode| (episode.season_number, episode.episode_number))
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    #[tokio::test]
+    async fn get_series_full_fails_with_the_error_of_its_first_failed_season() {
+        let server = MockServer::start().await;
+        serve_series_of(&server, &[1, 2, 3]).await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
+        let late = ResponseTemplate::new(401).set_delay(Duration::from_millis(100));
+        serve_season(&server, 2, late).await;
+        serve_season(&server, 3, ResponseTemplate::new(404)).await;
+
+        let err = provider_for(&server)
+            .get_series_full(
+                TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"),
+                Freshness::Cached,
+            )
+            .await
+            .expect_err("a season that cannot be read fails the series");
+
+        assert!(
+            matches!(err, MetadataError::AuthFailed { .. }),
+            "season 2's refusal is the answer, not season 3's: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_series_full_asks_for_each_record_once() {
+        let server = MockServer::start().await;
+        serve_series_of(&server, &[1, 2]).await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
+        serve_season(&server, 2, season_answer(2, 1)).await;
+
+        provider_for(&server)
+            .get_series_full(
+                TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"),
+                Freshness::Cached,
+            )
+            .await
+            .expect("full series");
+
+        let mut asked = asked_paths(&server).await;
+        asked.sort_unstable();
+        assert_eq!(
+            vec![
+                "/3/find/81189",
+                "/3/tv/1396",
+                "/3/tv/1396/season/1",
+                "/3/tv/1396/season/2",
+            ],
+            asked,
+        );
+    }
+
+    #[tokio::test]
+    async fn get_series_full_sees_a_new_season_once_its_episodes_expired() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/3/tv/{TV_TMDB_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tv_body_of(&[1])))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        serve_series_of(&server, &[1, 2]).await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
+        serve_season(&server, 2, season_answer(2, 1)).await;
+        let base = BaseUrl::parse(&format!("{}/3/", server.uri())).expect("base url");
+        let image = Url::parse(IMAGE_BASE).expect("image url");
+        let config = TmdbConfig {
+            tv_episodes_cache_ttl: Duration::ZERO,
+            ..TmdbConfig::new("test-key".to_owned())
+                .expect("config")
+                .with_base_urls(base, image)
+        };
+        let provider =
+            TmdbProvider::create_with_retry(config, test_util::fast_retry(3)).expect("provider");
+        let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
+
+        let mut seasons = Vec::new();
+        for _read in 0..2 {
+            let full = provider
+                .get_series_full(id, Freshness::Cached)
+                .await
+                .expect("full series");
+            seasons.push(full.season_numbers().into_iter().collect::<Vec<_>>());
+        }
+
+        assert_eq!(
+            vec![vec![1], vec![1, 2]],
+            seasons,
+            "a cached detail hides no season TMDB lists since",
+        );
+        assert_eq!(
+            1,
+            asked_paths(&server)
+                .await
+                .iter()
+                .filter(|asked| asked.starts_with("/3/find/"))
+                .count(),
+            "a cached series is not resolved again",
+        );
+    }
+
+    #[tokio::test]
+    async fn get_series_full_reads_eight_seasons_at_once() {
+        let server = MockServer::start().await;
+        let seasons: Vec<u16> = (1..=10).collect();
+        serve_series_of(&server, &seasons).await;
+        let withheld = season_answer(1, 1).set_delay(Duration::from_mins(1));
+        serve_season(&server, 1, withheld).await;
+        for number in 2..=10 {
+            serve_season(&server, number, season_answer(number, 1)).await;
+        }
+        let provider = provider_for(&server);
+        let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
+
+        let asked = tokio::select! {
+            read = provider.get_series_full(id, Freshness::Cached) => {
+                panic!("the read waits for its first season: {read:?}")
+            }
+            asked = tokio::time::timeout(Duration::from_secs(10), seasons_asked(&server, 8)) => {
+                asked.expect("the seasons after the first are asked for while it is awaited")
+            }
+        };
+
+        assert_eq!((1..=8).collect::<Vec<u16>>(), asked);
+    }
+
+    async fn asked_paths(server: &MockServer) -> Vec<String> {
+        server
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|request| request.url.path().to_owned())
+            .collect()
+    }
+
+    // The seasons asked for, once they are at least `count`.
+    async fn seasons_asked(server: &MockServer, count: usize) -> Vec<u16> {
+        let prefix = format!("/3/tv/{TV_TMDB_ID}/season/");
+        loop {
+            let mut asked: Vec<u16> = asked_paths(server)
+                .await
+                .iter()
+                .filter_map(|path| path.strip_prefix(&prefix))
+                .map(|number| number.parse().expect("a season number"))
+                .collect();
+            if count <= asked.len() {
+                asked.sort_unstable();
+                break asked;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn get_series_full_unknown_tvdb_id_maps_to_not_found() {
         let server = MockServer::start().await;
         // The find lookup returns no tv match → NotFound.
         Mock::given(method("GET"))
@@ -2714,17 +2943,17 @@ mod test {
         let provider = provider_for(&server);
         let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
         let err = provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
             .expect_err("no tv match errors");
         assert!(matches!(err, MetadataError::NotFound), "got {err:?}");
     }
 
     #[tokio::test]
-    async fn get_series_caches_and_hits_upstream_once() {
+    async fn get_series_full_caches_and_hits_upstream_once() {
         let server = MockServer::start().await;
-        // Both find and tv are expected exactly once; the second get_series for
-        // the same tvdb id is served from cache.
+        // Find, tv and the season are each expected exactly once; the second
+        // read of the same tvdb id is served from cache.
         Mock::given(method("GET"))
             .and(path(format!("/3/find/{TV_TVDB_ID}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(find_tv_body()))
@@ -2737,21 +2966,27 @@ mod test {
             .expect(1)
             .mount(&server)
             .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/3/tv/{TV_TMDB_ID}/season/1")))
+            .respond_with(season_answer(1, 1))
+            .expect(1)
+            .mount(&server)
+            .await;
         let provider = provider_for(&server);
         let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
         let first = provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
             .expect("first fetch");
         let second = provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
             .expect("cache hit");
         assert_eq!(first, second);
     }
 
     #[tokio::test]
-    async fn get_series_refetches_after_ttl_expiry() {
+    async fn get_series_full_refetches_after_ttl_expiry() {
         let server = MockServer::start().await;
         // Zero TV TTL: both calls reach upstream (find + tv each twice).
         Mock::given(method("GET"))
@@ -2766,6 +3001,7 @@ mod test {
             .expect(2)
             .mount(&server)
             .await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
         let base = BaseUrl::parse(&format!("{}/3/", server.uri())).expect("base url");
         let image = Url::parse(IMAGE_BASE).expect("image url");
         let config = TmdbConfig::new("test-key".to_owned())
@@ -2776,11 +3012,11 @@ mod test {
             TmdbProvider::create_with_retry(config, test_util::fast_retry(3)).expect("provider");
         let id = TvdbId::try_from(TV_TVDB_ID).expect("tvdb id");
         provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
             .expect("first fetch");
         provider
-            .get_series(id, Freshness::Cached)
+            .get_series_full(id, Freshness::Cached)
             .await
             .expect("second fetch (stale)");
     }

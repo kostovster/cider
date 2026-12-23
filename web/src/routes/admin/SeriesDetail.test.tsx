@@ -710,6 +710,26 @@ describe("Series page", () => {
     await waitFor(() => expect(searched).toBe(true));
   });
 
+  it("ages the releases of an open list as time passes, with nothing sent", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date", "setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    });
+    serveSeries();
+    const release = makeReleaseView({ published_at: Math.floor(Date.now() / 1000) - 3570 });
+    server.use(
+      http.get("/api/indexers", () => HttpResponse.json([])),
+      http.post("/api/series/1/search", () => HttpResponse.json(makeReleaseSearch([release]))),
+    );
+    renderAtRoute();
+    await userEvent.click(await screen.findByRole("button", { name: "Find releases" }));
+    await screen.findByText("under an hour");
+
+    act(() => vi.advanceTimersByTime(60_000));
+
+    expect(screen.getByText("1 hour")).toBeInTheDocument();
+  });
+
   it("opens a filed episode's files and deletes one", async () => {
     stubDesktop();
     serveSeries();

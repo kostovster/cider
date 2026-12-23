@@ -128,7 +128,7 @@ describe("TrackStatusCell", () => {
     capturePatch();
     const queryClient = new QueryClient();
     queryClient.setQueryData(queryKeys.album(2), {});
-    queryClient.setQueryData(queryKeys.artists({}), []);
+    queryClient.setQueryData(queryKeys.artists(), []);
     queryClient.setQueryData(queryKeys.home(), {});
     renderWithProviders(
       <TrackStatusCell
@@ -151,7 +151,7 @@ describe("TrackStatusCell", () => {
 
     await waitFor(() => {
       expect(queryClient.getQueryState(queryKeys.album(2))?.isInvalidated).toBe(true);
-      expect(queryClient.getQueryState(queryKeys.artists({}))?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(queryKeys.artists())?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(queryKeys.home())?.isInvalidated).toBe(true);
     });
   });

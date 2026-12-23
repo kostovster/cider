@@ -26,6 +26,7 @@ import { invalidateLibrary } from "@/lib/ws";
 import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -76,7 +77,8 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
     queryKey: queryKeys.albumAcquisition(album.id),
     queryFn: ({ signal }) => api.albumAcquisition(album.id, signal),
   });
-  const { items } = useQueueContext();
+  useMinuteTick();
+  const items = useQueueContext();
   const progress = downloadProgressByAlbum(items ?? []).get(album.id);
   const [picker, setPicker] = useState<ReleaseTarget | null>(null);
   const handleFindReleases = () =>

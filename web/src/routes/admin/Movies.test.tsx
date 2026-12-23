@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
@@ -207,6 +207,25 @@ describe("Movies list", () => {
     expect(screen.getByRole("link", { name: /Tenet/ })).toHaveTextContent(
       /^TenetSearched daily · next search soon$/,
     );
+  });
+
+  it("turns a next search into soon on an open list as its minute comes, with nothing sent", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date", "setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+      now: new Date(NOW).setHours(14, 11, 30, 0),
+    });
+    serveMovies();
+    renderMovies("/admin/movies?lens=missing");
+    const wildwood = await screen.findByRole("link", { name: /Wildwood/ });
+    const before = wildwood.textContent;
+
+    act(() => vi.advanceTimersByTime(30_000));
+
+    expect([before, wildwood.textContent]).toEqual([
+      "WildwoodNext search 14:12",
+      "WildwoodNext search soon",
+    ]);
   });
 
   it("says when a missing movie was searched while nothing says how that ended", async () => {

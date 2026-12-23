@@ -129,7 +129,20 @@ describe("useQueueSocket", () => {
   it("does not construct a WebSocket while disabled", () => {
     const { result } = renderSocket(false);
     expect(ctor).not.toHaveBeenCalled();
-    expect(result.current.status).toBe("closed");
+    expect(result.current).toBeNull();
+  });
+
+  it("renders its readers again for a queue frame alone, not as the socket opens, drops or comes back", () => {
+    const seen: unknown[] = [];
+    renderHook(() => seen.push(useQueueSocket()), { wrapper });
+
+    act(() => sockets[0]?.onopen?.());
+    act(() => sockets[0]?.onclose?.());
+    act(() => vi.runOnlyPendingTimers());
+    act(() => sockets[1]?.onopen?.());
+    act(() => sockets[1]?.onmessage?.({ data: '{"type":"queue.update","payload":[]}' }));
+
+    expect(seen).toEqual([null, []]);
   });
 
   it("constructs a WebSocket with the marker subprotocol only, no api key", () => {
@@ -155,7 +168,7 @@ describe("useQueueSocket", () => {
   });
 
   it("marks Home and the changed library's open pages stale on a changed frame", () => {
-    for (const queryKey of [["home"], ["movies", 7], ["series", 3], ["queue"]]) {
+    for (const queryKey of [["home"], ["movies", 7], ["series", 3], ["indexers"]]) {
       queryClient.setQueryData(queryKey, {});
     }
     renderSocket();
@@ -168,7 +181,7 @@ describe("useQueueSocket", () => {
     const stale = (queryKey: readonly unknown[]) =>
       queryClient.getQueryState(queryKey)?.isInvalidated ?? false;
     expect(
-      [["home"], ["movies", 7], ["series", 3], ["queue"]].map(stale),
+      [["home"], ["movies", 7], ["series", 3], ["indexers"]].map(stale),
       "an import into movie 7 refreshes Home and the movie pages, nothing else",
     ).toEqual([true, true, false, false]);
   });
@@ -187,7 +200,7 @@ describe("useQueueSocket", () => {
   });
 
   it("offers a title another page deleted for adding again, and keeps a changed one", () => {
-    const key = queryKeys.movieLookup("dune", undefined);
+    const key = queryKeys.movieLookup("dune");
     queryClient.setQueryData(key, [{ ...DUNE, library: { id: 7, held: true } }]);
     renderSocket();
     const frame = (action: string) => ({
@@ -222,7 +235,7 @@ describe("useQueueSocket", () => {
 
     deliver({ type: "queue.update", payload: [] });
 
-    expect(result.current.items).toEqual([]);
+    expect(result.current).toEqual([]);
   });
 
   it("folds a scan.progress frame into the scan-status cache", () => {
@@ -403,7 +416,7 @@ describe("useQueueSocket", () => {
       },
     });
 
-    expect(result.current.items).toBeNull();
+    expect(result.current).toBeNull();
     expect(invalidate).not.toHaveBeenCalled();
   });
   it("writes a missing_search.progress frame to the run's query data, lists untouched", () => {
@@ -489,7 +502,6 @@ describe("invalidateLibrary", () => {
     "album-lookup",
     "my-sessions",
     "plex-settings",
-    "queue",
     "reconcile-settings",
     "release-picker", // searches every indexer
     "scan-review",

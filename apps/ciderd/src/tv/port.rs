@@ -24,7 +24,7 @@ use cider_core::{
 };
 use cider_import::reference;
 use cider_import::{ImportError, TitleLevel};
-use cider_metadata::{Freshness, SeriesMetadataProviderExt as _};
+use cider_metadata::Freshness;
 use cider_search::{
     AdapterCache, GrabRelease, IndexerFailures, ReleaseSearchView, ReleaseView, SearchService,
     SearchTarget, TargetedSearch,

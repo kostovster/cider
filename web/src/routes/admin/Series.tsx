@@ -30,13 +30,13 @@ export function Series() {
   const layout = useLayout();
   const now = useMemo(() => new Date(), []);
   const list = useLibraryList({
-    queryKey: queryKeys.seriesList({}),
-    queryFn: (signal) => api.listSeries({}, signal),
+    queryKey: queryKeys.seriesList(),
+    queryFn: (signal) => api.listSeries(signal),
     lenses: SERIES_LENSES,
     nameOf: seriesNames,
   });
   const [sort, setSort] = useListSort(SERIES_SORTS);
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const progress = useMemo(() => downloadProgressBySeries(items ?? []), [items]);
   const series = useMemo(() => sortSeries(list.visible, sort), [list.visible, sort]);
   if (isLibraryOff(list.query.error)) {

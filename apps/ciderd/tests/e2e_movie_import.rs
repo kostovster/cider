@@ -203,7 +203,7 @@ async fn real_binary_add_search_grab_imports_and_delivers_webhook() {
 }
 
 // The `library.update` payloads the socket received by five seconds from now;
-// queue frames, which the queue poll pushes every two seconds, are skipped.
+// the frames of a changed queue are skipped.
 async fn library_frames(socket: &mut WsSocket) -> Vec<Value> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut frames = Vec::new();

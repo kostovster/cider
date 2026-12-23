@@ -1,9 +1,10 @@
 /* eslint-disable react-refresh/only-export-components -- a context module legitimately co-locates its provider component and the hook that reads it */
 import { createContext, useContext, type ReactNode } from "react";
 
-import { useQueueSocket, type QueueSocket } from "@/lib/ws";
+import type { QueueItemView } from "@/lib/api";
+import { useQueueSocket } from "@/lib/ws";
 
-const QueueSocketContext = createContext<QueueSocket | null>(null);
+const QueueSocketContext = createContext<QueueItemView[] | null | undefined>(undefined);
 
 export function QueueSocketProvider({
   children,
@@ -12,14 +13,15 @@ export function QueueSocketProvider({
   children: ReactNode;
   enabled?: boolean;
 }) {
-  const socket = useQueueSocket(enabled);
-  return <QueueSocketContext.Provider value={socket}>{children}</QueueSocketContext.Provider>;
+  const items = useQueueSocket(enabled);
+  return <QueueSocketContext.Provider value={items}>{children}</QueueSocketContext.Provider>;
 }
 
-export function useQueueContext(): QueueSocket {
-  const ctx = useContext(QueueSocketContext);
-  if (ctx === null) {
+/** The download queue as last sent, `null` until it is known. */
+export function useQueueContext(): QueueItemView[] | null {
+  const items = useContext(QueueSocketContext);
+  if (items === undefined) {
     throw new Error("useQueueContext must be used within a QueueSocketProvider");
   }
-  return ctx;
+  return items;
 }
