@@ -660,13 +660,11 @@ impl<'a> SeriesRepo<'a> {
         tx.commit().await.map_err(StorageError::from)
     }
 
-    /// Take over what the provider says of series `id` at `now`: its metadata from
-    /// `patch`, its seasons and episodes from `children`, whose `monitored` flags
-    /// are ignored. None is deleted, a stored one keeps its id, and a new regular
-    /// season of a series not stored as ended follows the New seasons switch. An
-    /// ended series that goes on with the switch on has each season yet to start
-    /// monitored, stored or new; every other stored row keeps its `monitored`.
-    /// `None` if no row has `id`.
+    /// Take over the provider's `patch` and `children` of series `id`; `None` if no
+    /// row has it. No season or episode is deleted, and `children`'s `monitored` is
+    /// ignored: a new regular season follows the New seasons switch, and with it on
+    /// an ended series that goes on has each season yet to start monitored. Every
+    /// other stored row keeps its `monitored`.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or

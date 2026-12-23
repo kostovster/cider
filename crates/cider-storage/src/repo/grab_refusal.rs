@@ -2,12 +2,8 @@
 //! refused one copy of a release at its grab, so the copy refused a second
 //! time is blocklisted for a while.
 //!
-//! A refusal blocks nothing on its own. Refusals older than 14 days are
-//! forgotten, so a copy whose temporary entry has expired starts again with
-//! none.
-//!
-//! A copy an operator rejected for one track is kept here too; it is barred for
-//! that track at once and for good.
+//! A refusal blocks nothing on its own and is forgotten after 14 days. A copy an
+//! operator rejected for one track is barred for it at once and for good.
 
 use cider_core::{FailureReason, GrabTargetKind};
 use sqlx::SqliteConnection;
