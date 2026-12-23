@@ -1,0 +1,78 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.id AS \"series_id!: i64\", s.title AS \"title!: String\",\n                      s.poster_url AS \"poster_url?: String\",\n                      COUNT(DISTINCT e.id) AS \"episodes!: u32\",\n                      MAX(e.id) AS \"episode_id!: i64\",\n                      MAX(se.number) AS \"season_number!: u16\",\n                      MAX(e.number) AS \"number!: u16\"\n                 FROM episode_history eh\n                 JOIN episodes e ON e.id = eh.episode_id\n                 JOIN seasons se ON se.id = e.season_id\n                 JOIN series s ON s.id = e.series_id\n                WHERE eh.kind = ?1 AND eh.created_at >= ?2\n                  AND EXISTS (SELECT 1 FROM episode_file_episodes held\n                                JOIN episode_files f ON f.id = held.episode_file_id\n                               WHERE held.episode_id = e.id AND f.grab_id IS NOT NULL)\n                  AND (NOT EXISTS (SELECT 1 FROM episode_history better\n                                    WHERE better.episode_id = e.id AND better.kind = ?3\n                                      AND better.id > eh.id)\n                       OR EXISTS (SELECT 1 FROM episode_history grabbed\n                                    JOIN grab_history g ON g.id = grabbed.grab_id\n                                   WHERE grabbed.episode_id = e.id AND grabbed.kind = ?4\n                                     AND g.status = ?5\n                                     AND eh.created_at BETWEEN g.grabbed_at AND g.finished_at\n                                     AND NOT EXISTS (\n                                         SELECT 1 FROM episode_history better\n                                          WHERE better.episode_id = e.id AND better.kind = ?3\n                                            AND better.id > eh.id\n                                            AND better.created_at <= g.finished_at)))\n                GROUP BY s.id\n                ORDER BY MAX(eh.created_at) DESC, s.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "series_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "poster_url?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "poster_url"
+          }
+        }
+      },
+      {
+        "name": "episodes!: u32",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "season_number!: u16",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "number!: u16",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "275b6529e3ae14f080b14a6a7fa60eb642d7fcb395a2802b3d3d3e178482d591"
+}

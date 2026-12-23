@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"movie_id!: i64\", m.title AS \"title!: String\",\n                      m.poster_url AS \"poster_url?: String\",\n                      MAX(mh.created_at) AS \"arrived_at!: i64\"\n                 FROM movie_history mh\n                 JOIN movies m ON m.id = mh.movie_id\n                WHERE mh.event = ?1 AND mh.created_at >= ?2\n                  AND EXISTS (SELECT 1 FROM movie_files f\n                               WHERE f.movie_id = m.id AND f.grab_id IS NOT NULL)\n                  AND (NOT EXISTS (SELECT 1 FROM movie_history better\n                                    WHERE better.movie_id = m.id AND better.event = ?3\n                                      AND better.id > mh.id)\n                       OR EXISTS (SELECT 1 FROM grab_history g\n                                   WHERE g.movie_id = m.id AND g.status = ?4\n                                     AND mh.created_at BETWEEN g.grabbed_at AND g.finished_at\n                                     AND NOT EXISTS (\n                                         SELECT 1 FROM movie_history better\n                                          WHERE better.movie_id = m.id AND better.event = ?3\n                                            AND better.id > mh.id\n                                            AND better.created_at <= g.finished_at)))\n                GROUP BY m.id\n                ORDER BY MAX(mh.created_at) DESC, m.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "movie_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "poster_url?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "poster_url"
+          }
+        }
+      },
+      {
+        "name": "arrived_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f21eda452b050746df42604af1f0ab525fe82252250ac80c050f6e1f36becfca"
+}
