@@ -144,11 +144,15 @@ impl Picked {
     }
 }
 
-enum EmptyPick {
-    NoCapableClient,
-    Judged,
-    Blocklisted,
+// Why a candidate is passed over, furthest from a grab first: of a search that
+// grabs nothing, the greatest reason among its candidates is the one recorded.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PassedOver {
     NotTheTarget,
+    Blocklisted,
+    Judged,
+    // Last, because adding or fixing a client is what lets the target grab.
+    NoCapableClient,
 }
 
 // The record never touches `metrics`.
@@ -241,21 +245,23 @@ where
 
     let candidates = strategy::narrow(releases.len());
     let policy = strategy.match_policy(sub);
-    let accept = |release: &ReleaseView| accepts(strategy, sub, policy, release);
-    let fresh = |release: &ReleaseView| {
-        accept(release) && !release.blocklisted() && !strategy.already_judged(sub, release)
-    };
+    let why_passed_over =
+        |release: &ReleaseView| passed_over(strategy, sub, policy, &unserviceable, release);
     // The blocklist verdict rides in on the search's `blocklisted` flag, so
     // a blocklist read failure is already an errored search above — never a pick
     // failure here.
-    let Some(release) = pick(&releases, |release| {
-        accept(release) && !strategy.already_judged(sub, release) && !unserviceable.refuses(release)
-    }) else {
-        let outcome = match log_empty_pick(strategy, sub, &releases, accept, fresh) {
-            EmptyPick::NoCapableClient => TargetSearchOutcome::NoCapableClient { candidates },
-            EmptyPick::Judged => TargetSearchOutcome::AllJudged { candidates },
-            EmptyPick::Blocklisted => TargetSearchOutcome::AllBlocklisted { candidates },
-            EmptyPick::NotTheTarget => TargetSearchOutcome::AllIdentityRejected {
+    let Some(release) = pick(&releases, |release| why_passed_over(release).is_none()) else {
+        let reason = releases
+            .iter()
+            .filter_map(why_passed_over)
+            .max()
+            .unwrap_or(PassedOver::NotTheTarget);
+        log_empty_pick(strategy, sub, releases.len(), reason);
+        let outcome = match reason {
+            PassedOver::NoCapableClient => TargetSearchOutcome::NoCapableClient { candidates },
+            PassedOver::Judged => TargetSearchOutcome::AllJudged { candidates },
+            PassedOver::Blocklisted => TargetSearchOutcome::AllBlocklisted { candidates },
+            PassedOver::NotTheTarget => TargetSearchOutcome::AllIdentityRejected {
                 candidates,
                 sample_titles: releases
                     .iter()
@@ -426,50 +432,56 @@ fn releases_to_pick(found: PlanOutcome) -> Result<Vec<ReleaseView>, TargetSearch
 fn log_empty_pick<S: MediaAcquisition>(
     strategy: &S,
     sub: &S::SubScope,
-    releases: &[ReleaseView],
-    accept: impl Fn(&ReleaseView) -> bool,
-    fresh: impl Fn(&ReleaseView) -> bool,
-) -> EmptyPick {
-    // A fresh candidate left ungrabbed is one no enabled client that builds
-    // takes; it is named first because adding or fixing a client is what lets
-    // the target grab.
-    if releases.iter().any(fresh) {
-        tracing::info!(
+    candidates: usize,
+    reason: PassedOver,
+) {
+    match reason {
+        PassedOver::NoCapableClient => tracing::info!(
             loop_kind = strategy.loop_kind(),
             library_target = %strategy.target_label(sub),
-            candidates = releases.len(),
+            candidates,
             "acquisition left every acceptable candidate ungrabbed: no enabled download client that builds takes the transport it is sent over",
-        );
-        EmptyPick::NoCapableClient
-    } else if releases
-        .iter()
-        .any(|release| accept(release) && !release.blocklisted())
-    {
-        tracing::info!(
+        ),
+        PassedOver::Judged => tracing::info!(
             loop_kind = strategy.loop_kind(),
             library_target = %strategy.target_label(sub),
-            candidates = releases.len(),
+            candidates,
             "acquisition left every acceptable candidate ungrabbed: each was already judged for this target",
-        );
-        EmptyPick::Judged
-    } else if releases.iter().any(&accept) {
-        tracing::debug!(
+        ),
+        PassedOver::Blocklisted => tracing::debug!(
             loop_kind = strategy.loop_kind(),
-            candidates = releases.len(),
+            candidates,
             "acquisition found every acceptable candidate blocklisted",
-        );
-        EmptyPick::Blocklisted
-    } else {
+        ),
         // A match predicate too strict looks exactly like "the trackers
         // published nothing" without this line, which is how a
         // rejected-everything movie loop reads as a quiet miss.
-        tracing::info!(
+        PassedOver::NotTheTarget => tracing::info!(
             loop_kind = strategy.loop_kind(),
             library_target = %strategy.target_label(sub),
-            candidates = releases.len(),
+            candidates,
             "acquisition rejected every candidate as not the wanted release",
-        );
-        EmptyPick::NotTheTarget
+        ),
+    }
+}
+
+fn passed_over<S: MediaAcquisition>(
+    strategy: &S,
+    sub: &S::SubScope,
+    policy: MatchPolicy,
+    unserviceable: &Unserviceable,
+    release: &ReleaseView,
+) -> Option<PassedOver> {
+    if !accepts(strategy, sub, policy, release) {
+        Some(PassedOver::NotTheTarget)
+    } else if release.blocklisted() {
+        Some(PassedOver::Blocklisted)
+    } else if strategy.already_judged(sub, release) {
+        Some(PassedOver::Judged)
+    } else if unserviceable.refuses(release) {
+        Some(PassedOver::NoCapableClient)
+    } else {
+        None
     }
 }
 
