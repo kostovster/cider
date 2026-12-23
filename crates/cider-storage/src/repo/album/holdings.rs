@@ -219,6 +219,7 @@ impl AlbumRepo<'_> {
     /// known quality counts toward everything but the dominant tier.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on an unrecognised stored quality tier or a
     /// count / size / timestamp that does not fit its domain type, or
     /// [`StorageError::Query`] on a query failure.
@@ -229,31 +230,28 @@ impl AlbumRepo<'_> {
         if album_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT t.album_id, tf.quality, COUNT(*) AS files, \
-                 COALESCE(SUM(tf.size_bytes), 0) AS size, \
-                 MAX(tf.imported_at) AS latest \
-             FROM track_files tf \
-             JOIN tracks t ON tf.track_id = t.id \
-             WHERE t.album_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in album_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY t.album_id, tf.quality");
-        let rows = builder
-            .build_query_as::<(i64, Option<String>, i64, i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
+        let ids = serde_json::to_string(album_ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT t.album_id AS "album_id!: i64", tf.quality AS "quality?: String",
+                      COUNT(*) AS "files!: i64",
+                      COALESCE(SUM(tf.size_bytes), 0) AS "size!: i64",
+                      MAX(tf.imported_at) AS "latest!: i64"
+               FROM track_files tf
+               JOIN tracks t ON tf.track_id = t.id
+               WHERE t.album_id IN (SELECT value FROM json_each(?1))
+               GROUP BY t.album_id, tf.quality"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
 
         let mut builders: HashMap<i64, AggregateBuilder> = HashMap::new();
-        for (album_id, quality, files, size, latest) in rows {
-            let files = i64_to_u32(files, "album file count")?;
-            let size = i64_to_u64(size)?;
-            let latest = unix_to_datetime(latest, "latest imported_at")?;
-            let quality = str_to_quality_opt(quality, "track_files")?;
-            let acc = builders.entry(album_id).or_default();
+        for row in rows {
+            let files = i64_to_u32(row.files, "album file count")?;
+            let size = i64_to_u64(row.size)?;
+            let latest = unix_to_datetime(row.latest, "latest imported_at")?;
+            let quality = str_to_quality_opt(row.quality, "track_files")?;
+            let acc = builders.entry(row.album_id).or_default();
             acc.add(files, size, latest, quality);
         }
         Ok(builders

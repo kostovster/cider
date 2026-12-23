@@ -460,6 +460,23 @@ async fn album_artists_for_maps_each_album_to_its_owning_artist() {
 }
 
 #[tokio::test]
+async fn album_artists_for_takes_a_list_past_the_number_of_values_one_statement_binds() {
+    // SQLite's `SQLITE_MAX_VARIABLE_NUMBER` as sqlx builds it.
+    const BOUND_VALUES: i64 = 32_766;
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
+    let album = seed_album(&storage, artist, ALBUM_MB, "OK Computer").await;
+    let ids: Vec<i64> = (album..=album + BOUND_VALUES).collect();
+
+    let owners = storage.albums().artists_for(&ids).await;
+
+    assert_eq!(
+        HashMap::from([(album, artist)]),
+        owners.expect("a list of any length is read"),
+    );
+}
+
+#[tokio::test]
 async fn album_artists_for_empty_input_returns_empty_map() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let owners = storage
