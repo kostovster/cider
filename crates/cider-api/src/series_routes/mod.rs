@@ -4,6 +4,7 @@
 //! season/episode monitor toggles + scoped manual search + history + the
 //! calendar window all go through the [`SeriesLibrary`] port.
 
+pub(crate) mod detail;
 pub mod files;
 pub mod handlers;
 pub(crate) mod lists;
