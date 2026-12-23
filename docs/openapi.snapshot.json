@@ -1238,7 +1238,6 @@
         "description": "Which of a series' episodes arrived.",
         "oneOf": [
           {
-            "description": "One.",
             "properties": {
               "id": {
                 "format": "int64",
@@ -1270,7 +1269,6 @@
             "type": "object"
           },
           {
-            "description": "Two or more.",
             "properties": {
               "count": {
                 "format": "int32",
@@ -2400,7 +2398,7 @@
               },
               {
                 "$ref": "#/components/schemas/SearchOpeningView",
-                "description": "When cider's search for the movie opens; `null` once cider holds the\nmovie's file, as it searches no further."
+                "description": "When cider's search for the movie opens; `null` once cider holds the\nmovie's file."
               }
             ]
           }
@@ -4639,8 +4637,7 @@
             "type": "boolean"
           },
           "match": {
-            "$ref": "#/components/schemas/NameMatchView",
-            "description": "How well its name matches."
+            "$ref": "#/components/schemas/NameMatchView"
           },
           "title": {
             "$ref": "#/components/schemas/LibraryTitleView"
@@ -8581,7 +8578,7 @@
         "description": "Wire view of a `SearchMissingSummary` — the `POST .../search-missing`\nresponse body across all three media types.",
         "properties": {
           "considered": {
-            "description": "Searches run: one per wanted child, or, for a movie, the movie itself,\nwanted for a file or for a better copy.",
+            "description": "Wanted searches taken up, for a file or for a better copy. One per\nmovie, album, season pack or episode, so a season pack and the episodes\nit covers each count; one of a title not released yet counts without\nasking an indexer.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -9645,7 +9642,7 @@
             "type": "array"
           },
           "announced_season": {
-            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, and on the add, update,\nrelease-name and refresh responses.",
+            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, in the calendar, and on the\nadd, update, release-name and refresh responses.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -9998,16 +9995,14 @@
         "description": "An enabled download client that does not answer.",
         "properties": {
           "client_id": {
-            "description": "The client.",
             "format": "int64",
             "type": "integer"
           },
           "name": {
-            "description": "Its name.",
             "type": "string"
           },
           "since": {
-            "description": "When the first unanswered read of its queue was made, Unix seconds.",
+            "description": "When the first unanswered read of its queue, or Test, was made, Unix\nseconds.",
             "format": "int64",
             "type": "integer"
           }
@@ -10358,8 +10353,7 @@
             "description": "The library of the title."
           },
           "outcome": {
-            "$ref": "#/components/schemas/DayOutcomeView",
-            "description": "How the day ended."
+            "$ref": "#/components/schemas/DayOutcomeView"
           },
           "reasons": {
             "description": "Why they failed, newest first; empty on a day something arrived.",
@@ -10377,7 +10371,6 @@
             ]
           },
           "title": {
-            "description": "Its title.",
             "type": "string"
           },
           "titleId": {
@@ -10432,7 +10425,6 @@
         "description": "Titles that got nothing.",
         "properties": {
           "count": {
-            "description": "How many.",
             "format": "int32",
             "minimum": 1,
             "type": "integer"
@@ -10653,7 +10645,6 @@
         "description": "Copies of a title that failed for one reason.",
         "properties": {
           "copies": {
-            "description": "How many copies.",
             "format": "int32",
             "minimum": 1,
             "type": "integer"
@@ -12367,6 +12358,9 @@
           },
           "503": {
             "description": "Music library disabled"
+          },
+          "504": {
+            "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -12442,6 +12436,9 @@
           },
           "503": {
             "description": "Music library disabled"
+          },
+          "504": {
+            "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -12495,7 +12492,7 @@
         ],
         "summary": "`GET /api/albums/{id}/plex-link` — where an album with a track on disk\nopens in Plex.",
         "tags": [
-          "music"
+          "albums"
         ]
       }
     },
@@ -13346,7 +13343,7 @@
         ],
         "summary": "`GET /api/artists/{id}/plex-link` — where an artist with an album on disk\nopens in Plex.",
         "tags": [
-          "music"
+          "artists"
         ]
       }
     },
@@ -17163,6 +17160,9 @@
           "204": {
             "description": "Removed"
           },
+          "422": {
+            "description": "The download finished and its files still wait for their import"
+          },
           "504": {
             "description": "A download client took no connection or did not answer within a few seconds"
           }
@@ -17465,6 +17465,9 @@
             },
             "description": "Where it opens, or why it does not"
           },
+          "400": {
+            "description": "The id is not a TMDB id"
+          },
           "401": {
             "description": "No active request session"
           },
@@ -17597,6 +17600,9 @@
               }
             },
             "description": "Where it opens, or why it does not"
+          },
+          "400": {
+            "description": "The id is not a TVDB id"
           },
           "401": {
             "description": "No active request session"

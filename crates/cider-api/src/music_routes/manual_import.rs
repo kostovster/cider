@@ -323,7 +323,8 @@ pub async fn list_manual_import_downloads(
         (status = 200, description = "Audio files", body = [ManualImportFileView]),
         (status = 404, description = "No such album, or the download is gone from its client"),
         (status = 422, description = "The download has not finished, or is not inside its client's directory"),
-        (status = 503, description = "Music library disabled")),
+        (status = 503, description = "Music library disabled"),
+        (status = 504, description = "The download client took no connection or did not answer within a few seconds")),
     security(("api_key" = [])))]
 pub async fn list_manual_import_files(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -357,7 +358,8 @@ pub async fn list_manual_import_files(
         (status = 404, description = "No such album, or the download is gone from its client"),
         (status = 409, description = "The download's files changed since they were listed"),
         (status = 422, description = "The download has not finished, or is not inside its client's directory"),
-        (status = 503, description = "Music library disabled")),
+        (status = 503, description = "Music library disabled"),
+        (status = 504, description = "The download client took no connection or did not answer within a few seconds")),
     security(("api_key" = [])))]
 pub async fn manual_import(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,

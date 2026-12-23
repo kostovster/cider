@@ -85,8 +85,8 @@ pub struct SeriesView {
     /// to air, and on the add, update, release-name and refresh responses.
     pub next_airing: Option<NextAiringView>,
     /// The first regular season listed with episodes and a date for none of
-    /// them; `null` with none, for an ended series, and on the add, update,
-    /// release-name and refresh responses.
+    /// them; `null` with none, for an ended series, in the calendar, and on the
+    /// add, update, release-name and refresh responses.
     #[schema(required = true)]
     pub announced_season: Option<u16>,
     /// The extra release names the series is known by, in the order they were
@@ -192,7 +192,7 @@ impl SeriesView {
             season_count: counts.season_count,
             missing_episodes: counts.missing_episodes,
             next_airing: to_come.next_airing.map(NextAiringView::from),
-            announced_season: to_come.announced_season.filter(|_| !ended),
+            announced_season: to_come.announced_season.filter(|_season| !ended),
             aliases: series.aliases.iter().map(SeriesAliasView::from).collect(),
             added_at: rfc3339::print(series.added_at),
             last_search_at: series.last_search_at.map(rfc3339::print),

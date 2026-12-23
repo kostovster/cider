@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use rustix::thread::{CapabilitySet, capabilities, set_capabilities};
+use rustix::thread::{self, CapabilitySet};
 
 /// Run `work` on a thread that file permissions bind even when the tests run as
 /// root, and return what it returns. A folder `work` locks must be unlocked
@@ -21,12 +21,13 @@ where
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let mut held = capabilities(None).expect("a thread may read its capabilities");
+                let mut held =
+                    thread::capabilities(None).expect("a thread may read its capabilities");
                 let past_permissions = CapabilitySet::DAC_OVERRIDE | CapabilitySet::DAC_READ_SEARCH;
                 held.effective.remove(past_permissions);
                 // `access` answers root by what it may still take up.
                 held.permitted.remove(past_permissions);
-                set_capabilities(None, held).expect("a thread may drop its capabilities");
+                thread::set_capabilities(None, held).expect("a thread may drop its capabilities");
                 // The blocking pool's threads start from this one, so they are bound too.
                 tokio::runtime::Builder::new_current_thread()
                     .enable_all()

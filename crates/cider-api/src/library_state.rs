@@ -147,8 +147,9 @@ pub(crate) async fn downloading_now(
     downloading_progress(storage, &in_flight_handles(storage, hub).await?).await
 }
 
-/// [`in_flight_handles`], or `None` while an enabled client does not answer, for
-/// a reader that must not take its downloads for none.
+/// The downloads in flight, by client-side handle, each with its completion
+/// fraction; `None` while an enabled client does not answer, for a reader that
+/// must not take its downloads for none.
 ///
 /// # Errors
 /// [`CiderError`] on an open-grab read failure.

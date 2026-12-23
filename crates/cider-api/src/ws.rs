@@ -71,9 +71,9 @@ pub enum ServerEvent {
     /// dotted event name the SPA expects).
     #[serde(rename = "queue.update")]
     QueueUpdate(Vec<QueueItemView>),
-    /// A library row was added, removed or gained a file. The SPA refreshes
-    /// any open view of the named library so the change appears without a
-    /// manual reload. Serializes as `{"type":"library.update","payload":…}`.
+    /// A library row was added or removed, or what its page shows changed. The
+    /// SPA refreshes any open view of the named library so the change appears
+    /// without a manual reload. Serializes as `{"type":"library.update","payload":…}`.
     #[serde(rename = "library.update")]
     LibraryUpdate(LibraryChange),
     /// Live first-run library-scan progress. Serializes as
@@ -365,7 +365,10 @@ impl EventHub {
     }
 
     // Broadcasts the downloads once `change` says they changed.
-    fn publish_queues(&self, change: impl FnOnce(&mut ClientQueues) -> bool) {
+    fn publish_queues<Change>(&self, change: Change)
+    where
+        Change: FnOnce(&mut ClientQueues) -> bool,
+    {
         let mut queues = self
             .client_queues
             .lock()
@@ -377,7 +380,7 @@ impl EventHub {
         }
     }
 
-    /// Broadcast a library add/remove to every current subscriber.
+    /// Broadcast a change of the library to every current subscriber.
     ///
     /// Not cached: a late joiner loads lists over REST, so only live sockets
     /// need the nudge. A send with no receivers is a no-op, not an error.

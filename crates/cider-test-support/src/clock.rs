@@ -28,14 +28,17 @@ pub fn freeze_clock() -> Sender<()> {
     release
 }
 
-/// Drive `work` on a [frozen](freeze_clock) clock and move it once by `step`,
-/// as soon as `asks` counted `expected` of its requests.
-pub async fn step_once_asked<F: Future>(
+/// Drive `work` on a frozen clock and move it once by `step`, as soon as `asks`
+/// counted `expected` of its requests.
+pub async fn step_once_asked<F>(
     work: F,
     asks: &mut UnboundedReceiver<()>,
     expected: usize,
     step: Duration,
-) -> F::Output {
+) -> F::Output
+where
+    F: Future,
+{
     tokio::pin!(work);
     let mut waiting = expected;
     loop {

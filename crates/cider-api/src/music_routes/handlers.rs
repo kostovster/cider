@@ -65,37 +65,43 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
 
-// The artists and the albums downloading.
+/// The ids of the albums downloading, and of their artists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DownloadingMusic {
+    pub(crate) artists: HashSet<i64>,
+    pub(crate) albums: HashSet<i64>,
+}
+
 pub(crate) async fn downloading_music(
     storage: &Storage,
     hub: &EventHub,
-) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
+) -> Result<DownloadingMusic, CiderError> {
     let handles = in_flight_handles(storage, hub).await?;
-    music_targets(storage, &downloading_targets(storage, &handles).await?).await
+    music_among(storage, &downloading_targets(storage, &handles).await?).await
 }
 
-/// The artists, then the albums, among the in-flight grab `targets`.
+/// The music among the in-flight grab `targets`.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
-pub(crate) async fn music_targets(
+pub(crate) async fn music_among(
     storage: &Storage,
     targets: &HashSet<(GrabTargetKind, i64)>,
-) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
-    let album_ids: HashSet<i64> = targets
+) -> Result<DownloadingMusic, CiderError> {
+    let albums: HashSet<i64> = targets
         .iter()
         .copied()
         .filter(|(kind, _)| *kind == GrabTargetKind::Album)
         .map(|(_, id)| id)
         .collect();
-    let id_slice: Vec<i64> = album_ids.iter().copied().collect();
-    let artist_ids = storage
+    let id_slice: Vec<i64> = albums.iter().copied().collect();
+    let artists = storage
         .albums()
         .artists_for(&id_slice)
         .await?
         .into_values()
         .collect();
-    Ok((artist_ids, album_ids))
+    Ok(DownloadingMusic { artists, albums })
 }
 
 async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, CiderError> {
@@ -153,13 +159,13 @@ pub async fn list_artists(
     let library = require(library)?;
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
-    let (downloading_artists, downloading_albums) = downloading_music(&storage, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     artist_views(
         &storage,
         library.as_ref(),
         artists,
-        &downloading_artists,
-        &downloading_albums,
+        &downloading.artists,
+        &downloading.albums,
         time::now_whole_second(),
     )
     .await
@@ -327,12 +333,12 @@ pub async fn get_artist(
         .await
         .map_err(map_import_error)?;
     detail.artist = with_cover_fallback(detail.artist, &covers);
-    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     let notes = album_notes(&storage, &detail.albums).await?;
     let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
         detail,
-        &downloading_albums,
+        &downloading.albums,
         &notes,
         new_release_types,
         time::now_whole_second(),
@@ -381,8 +387,8 @@ pub async fn get_album(
     else {
         return Err(CiderError::NotFound);
     };
-    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
-    let album_is_downloading = downloading_albums.contains(&id);
+    let downloading = downloading_music(&storage, &hub).await?;
+    let album_is_downloading = downloading.albums.contains(&id);
     let notes = album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
     Ok(Json(AlbumDetailView::assemble(
         detail,
@@ -498,11 +504,11 @@ pub async fn list_albums(
         .into_iter()
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
-    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     album_views(
         &storage,
         filtered,
-        &downloading_albums,
+        &downloading.albums,
         time::now_whole_second(),
     )
     .await

@@ -62,7 +62,7 @@ pub struct CalendarMovieView {
     /// The day it comes out (RFC3339).
     pub date: String,
     /// When cider's search for the movie opens; `null` once cider holds the
-    /// movie's file, as it searches no further.
+    /// movie's file.
     #[schema(required = true)]
     pub search: Option<SearchOpeningView>,
 }

@@ -60,7 +60,6 @@ impl LibraryInPlex {
         }
     }
 
-    // The artist with the albums he has the most files of.
     async fn held_artist(&self, id: i64) -> Result<Option<HeldArtist>, StorageError> {
         let Some(artist) = self.storage.artists().by_id(id).await? else {
             return Ok(None);

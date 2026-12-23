@@ -213,6 +213,7 @@ pub async fn resume_queue_item(
     ),
     responses(
         (status = 204, description = "Removed"),
+        (status = 422, description = "The download finished and its files still wait for their import"),
         (status = 504, description = "A download client took no connection or did not answer within a few seconds")
     ),
     security(("api_key" = []))

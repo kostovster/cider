@@ -21,8 +21,10 @@ use crate::ws::{EventHub, LibraryAction, LibraryChange};
 /// Counts are over the wanted children the run examined.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SearchMissingSummary {
-    /// Searches run: one per wanted child, or, for a movie, the movie itself,
-    /// wanted for a file or for a better copy.
+    /// Wanted searches taken up, for a file or for a better copy. One per
+    /// movie, album, season pack or episode, so a season pack and the episodes
+    /// it covers each count; one of a title not released yet counts without
+    /// asking an indexer.
     pub considered: u32,
     /// Releases sent to the download client.
     pub grabbed: u32,
@@ -55,8 +57,10 @@ impl SearchMissingSummary {
 /// response body across all three media types.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct SearchMissingView {
-    /// Searches run: one per wanted child, or, for a movie, the movie itself,
-    /// wanted for a file or for a better copy.
+    /// Wanted searches taken up, for a file or for a better copy. One per
+    /// movie, album, season pack or episode, so a season pack and the episodes
+    /// it covers each count; one of a title not released yet counts without
+    /// asking an indexer.
     pub considered: u32,
     /// Releases sent to the download client.
     pub grabbed: u32,

@@ -41,7 +41,7 @@ pub struct MovieDay {
 
 impl MovieDay {
     /// When the movie's search opens, as of `now`; `None` once cider holds its
-    /// file and searches for it no more.
+    /// file.
     pub fn search_opening(&self, now: Timestamp) -> Option<SearchOpening> {
         let movie = &self.movie.movie;
         (!self.has_file()).then(|| movie.release_dates().opening(now))

@@ -14,10 +14,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::config_routes::time;
-use crate::library_state::{downloading_targets, in_flight_handles};
-use crate::movie_routes::error::map_import_error;
+use crate::library_state;
 use crate::movie_routes::view::MovieView;
-use crate::movie_routes::{self, MovieLibrary};
+use crate::movie_routes::{self, MovieLibrary, error};
 use crate::music_routes::view::{AlbumListItemView, ArtistView};
 use crate::music_routes::{self, ArtistLibrary};
 use crate::series_routes::view::SeriesView;
@@ -42,7 +41,8 @@ pub enum NameMatchView {
     /// The words are its title, its original title, or an album's title and
     /// artist together.
     Exact,
-    /// Its title starts with the words, a leading "The" aside.
+    /// Its title or its original title starts with the words, a leading "The"
+    /// aside.
     Starts,
     /// Each word stands in its names.
     Words,
@@ -71,7 +71,6 @@ pub enum LibraryTitleView {
 /// One title the library has under the words searched for.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct LibraryHitView {
-    /// How well its name matches.
     pub r#match: NameMatchView,
     /// Whether something of it is on disk, as its list counts it.
     pub held: bool,
@@ -119,9 +118,9 @@ pub async fn search_library(
     if best.is_empty() {
         return Ok(Json(Vec::new()));
     }
-    let handles = in_flight_handles(&storage, &hub).await?;
+    let handles = library_state::in_flight_handles(&storage, &hub).await?;
     let downloading = Downloading {
-        targets: downloading_targets(&storage, &handles).await?,
+        targets: library_state::downloading_targets(&storage, &handles).await?,
         handles,
     };
     let now = time::now_whole_second();
@@ -250,7 +249,10 @@ impl Shelf<'_> {
                     ids: Some(ids),
                     ..SeriesFilter::default()
                 };
-                let series = library.list(&filter).await.map_err(map_import_error)?;
+                let series = library
+                    .list(&filter)
+                    .await
+                    .map_err(error::map_import_error)?;
                 let views = series_routes::handlers::series_views(
                     storage,
                     series,
@@ -263,14 +265,14 @@ impl Shelf<'_> {
             }
             Self::Artists(library) => {
                 let artists = storage.artists().by_ids(&ids).await?;
-                let (downloading_artists, downloading_albums) =
-                    music_routes::handlers::music_targets(storage, &downloading.targets).await?;
+                let music =
+                    music_routes::handlers::music_among(storage, &downloading.targets).await?;
                 let views = music_routes::handlers::artist_views(
                     storage,
                     *library,
                     artists,
-                    &downloading_artists,
-                    &downloading_albums,
+                    &music.artists,
+                    &music.albums,
                     now,
                 )
                 .await?;
@@ -278,10 +280,10 @@ impl Shelf<'_> {
             }
             Self::Albums => {
                 let albums = storage.albums().list_with_artist(&ids).await?;
-                let (_, downloading_albums) =
-                    music_routes::handlers::music_targets(storage, &downloading.targets).await?;
+                let music =
+                    music_routes::handlers::music_among(storage, &downloading.targets).await?;
                 let views =
-                    music_routes::handlers::album_views(storage, albums, &downloading_albums, now)
+                    music_routes::handlers::album_views(storage, albums, &music.albums, now)
                         .await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Album))
             }

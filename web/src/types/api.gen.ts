@@ -5474,7 +5474,6 @@ export interface components {
         LibraryHitView: {
             /** @description Whether something of it is on disk, as its list counts it. */
             held: boolean;
-            /** @description How well its name matches. */
             match: components["schemas"]["NameMatchView"];
             title: components["schemas"]["LibraryTitleView"];
         };
@@ -7237,8 +7236,10 @@ export interface components {
         SearchMissingView: {
             /**
              * Format: int32
-             * @description Searches run: one per wanted child, or, for a movie, the movie itself,
-             *     wanted for a file or for a better copy.
+             * @description Wanted searches taken up, for a file or for a better copy. One per
+             *     movie, album, season pack or episode, so a season pack and the episodes
+             *     it covers each count; one of a title not released yet counts without
+             *     asking an indexer.
              */
             considered: number;
             /**
@@ -7726,8 +7727,8 @@ export interface components {
             /**
              * Format: int32
              * @description The first regular season listed with episodes and a date for none of
-             *     them; `null` with none, for an ended series, and on the add, update,
-             *     release-name and refresh responses.
+             *     them; `null` with none, for an ended series, in the calendar, and on the
+             *     add, update, release-name and refresh responses.
              */
             announced_season: number | null;
             /** @description Backdrop artwork URL, when present. */
@@ -7917,16 +7918,13 @@ export interface components {
         };
         /** @description An enabled download client that does not answer. */
         SilentClientView: {
-            /**
-             * Format: int64
-             * @description The client.
-             */
+            /** Format: int64 */
             client_id: number;
-            /** @description Its name. */
             name: string;
             /**
              * Format: int64
-             * @description When the first unanswered read of its queue was made, Unix seconds.
+             * @description When the first unanswered read of its queue, or Test, was made, Unix
+             *     seconds.
              */
             since: number;
         };
@@ -8115,7 +8113,6 @@ export interface components {
             key: string;
             /** @description The library of the title. */
             mediaType: components["schemas"]["ActivityMediaView"];
-            /** @description How the day ended. */
             outcome: components["schemas"]["DayOutcomeView"];
             /** @description Why they failed, newest first; empty on a day something arrived. */
             reasons: components["schemas"]["TriedReasonView"][];
@@ -8124,7 +8121,6 @@ export interface components {
              * @description The season, for one episode or several of one season.
              */
             seasonNumber: number | null;
-            /** @description Its title. */
             title: string;
             /**
              * Format: int64
@@ -8141,10 +8137,7 @@ export interface components {
         };
         /** @description Titles that got nothing. */
         TitlesGotNothingView: {
-            /**
-             * Format: int32
-             * @description How many.
-             */
+            /** Format: int32 */
             count: number;
         };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
@@ -8277,10 +8270,7 @@ export interface components {
         };
         /** @description Copies of a title that failed for one reason. */
         TriedReasonView: {
-            /**
-             * Format: int32
-             * @description How many copies.
-             */
+            /** Format: int32 */
             copies: number;
             /** @description The reason (download-client text, sanitised on write). */
             reason: string;
@@ -9446,6 +9436,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     manual_import: {
@@ -9505,6 +9502,13 @@ export interface operations {
             };
             /** @description Music library disabled */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The download client took no connection or did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13467,6 +13471,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The download finished and its files still wait for their import */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description A download client took no connection or did not answer within a few seconds */
             504: {
                 headers: {
@@ -13699,6 +13710,13 @@ export interface operations {
                     "application/json": components["schemas"]["PlexLinkView"];
                 };
             };
+            /** @description The id is not a TMDB id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description No active request session */
             401: {
                 headers: {
@@ -13837,6 +13855,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PlexLinkView"];
                 };
+            };
+            /** @description The id is not a TVDB id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No active request session */
             401: {
