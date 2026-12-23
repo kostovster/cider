@@ -840,7 +840,6 @@ pub(crate) mod test_harness;
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;

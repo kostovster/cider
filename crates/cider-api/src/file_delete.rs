@@ -157,8 +157,6 @@ impl DeleteFileParams {
         ])
     }
 
-    // allow-reason: a test-only builder whose query is well-formed by construction
-    #[allow(clippy::expect_used)]
     fn queried(pairs: &[(&str, &str)]) -> AppQuery<Self> {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(pairs)
@@ -450,8 +448,6 @@ impl DeleteFileOutcome {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use axum::extract::Query;
     use axum::http::Uri;
     use cider_common::error::CiderError;

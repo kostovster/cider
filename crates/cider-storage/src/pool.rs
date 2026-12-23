@@ -173,8 +173,6 @@ async fn connect(
 
 #[cfg(test)]
 pub(crate) mod contention {
-    #![allow(clippy::expect_used, clippy::panic)]
-
     use std::future::Future;
     use std::time::Duration;
 
@@ -236,7 +234,6 @@ pub(crate) mod contention {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::future::Future;
     use std::pin::{Pin, pin};
     use std::task::Poll;

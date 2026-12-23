@@ -71,7 +71,6 @@ impl<'a> DownloadHoldRepo<'a> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::GrabStatus;
 
     use super::HeldDownload;

@@ -292,8 +292,6 @@ impl<'a> GrabRefusalRepo<'a> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_core::GrabTargetKind;
 
     use super::{GrabRefusal, NewGrabRefusal, Refusal, TEMPORARY_BLOCKLIST_SECS};

@@ -320,8 +320,6 @@ pub fn melody(seed: u32, rate: u32, seconds: f64) -> Vec<f64> {
 ///
 /// # Panics
 /// When the folder, the stream or the tag cannot be written.
-// allow-reason: test-support fixture writing — a filesystem or tag setup failure is unrecoverable and panics loudly, as `scan_fixture`'s staging does.
-#[allow(clippy::expect_used)]
 pub fn write_tagged(path: &Path, stream: &[u8], tag_type: TagType, tags: &AudioTags<'_>) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("the fixture's folder is created");
@@ -362,8 +360,6 @@ pub fn write_tagged(path: &Path, stream: &[u8], tag_type: TagType, tags: &AudioT
 ///
 /// # Panics
 /// When `length` does not fit the stream, or the file cannot be written.
-// allow-reason: test-support fixture writing — a filesystem or tag setup failure is unrecoverable and panics loudly, as `scan_fixture`'s staging does.
-#[allow(clippy::expect_used)]
 pub fn write_tagged_flac(path: &Path, length: Option<Duration>, tags: &AudioTags<'_>) {
     let stream = length.map_or_else(bare_flac, |length| {
         flac(length, TAGGED_FLAC_BITS, TAGGED_FLAC_RATE).expect("the FLAC stream states its length")

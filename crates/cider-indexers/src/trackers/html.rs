@@ -22,7 +22,6 @@ pub fn attribute(tag: &HTMLTag<'_>, name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use tl::Node;
 
     use super::attribute;

@@ -109,8 +109,6 @@ impl<C> Default for Script<C> {
     }
 }
 
-// allow-reason: test-support fake; a poisoned call-count lock means a thread panicked holding it, which must fail the test, not read as zero calls.
-#[allow(clippy::expect_used)]
 impl<C> Script<C>
 where
     C: Copy + Eq + Hash + Send + Sync,

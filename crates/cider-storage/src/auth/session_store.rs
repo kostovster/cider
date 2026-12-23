@@ -111,7 +111,6 @@ impl SessionStore for SqliteSessionStore {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::SqliteSessionStore;
     use cider_common::auth::LAST_USE_RESOLUTION_SECS;
     use cider_common::auth::session::SessionStore;

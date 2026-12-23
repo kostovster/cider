@@ -98,8 +98,6 @@ async fn protected_paths(storage: &Storage) -> Result<ProtectedPaths, SearchServ
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 

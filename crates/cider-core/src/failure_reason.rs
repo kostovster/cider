@@ -173,7 +173,6 @@ impl From<&str> for FailureReason {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{FailureReason, LengthRefusal};
 
     // Read by `failure-reasons.test.ts` too, which has to find words for each.

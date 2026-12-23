@@ -170,7 +170,6 @@ pub fn build_clear_cookie(name: &str, http_only: bool, scheme: Scheme) -> Header
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         Scheme, build_clear_cookie, build_set_cookie, effective_scheme, read_cookie,
         scheme_from_headers,

@@ -108,8 +108,6 @@ enum Lookup {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_core::{MbId, TrackMetadata};
     use cider_events::NoopLibraryPublisher;
     use cider_storage::test_util::{TestStorage, at, storage};

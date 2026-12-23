@@ -110,7 +110,6 @@ pub trait Grabbable: Indexer {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::IndexerId;
 
     #[test]

@@ -116,7 +116,6 @@ async fn output_of(child: &mut Child, limit: u64) -> Result<Vec<u8>, Failure> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 

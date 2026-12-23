@@ -151,7 +151,6 @@ impl LoginRateLimiter {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{LoginRateLimitConfig, LoginRateLimiter, RetryAfter};
     use std::net::{IpAddr, Ipv4Addr};
 

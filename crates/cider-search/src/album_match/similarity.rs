@@ -216,7 +216,6 @@ fn best_window_score(title: &str, filename: &str) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::matching_files;
 
     fn owned(items: &[&str]) -> Vec<String> {

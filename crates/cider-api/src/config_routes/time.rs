@@ -39,7 +39,6 @@ pub fn parse_rfc3339(field: &str, raw: &str) -> Result<Timestamp, CiderError> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use jiff::{SignedDuration, Timestamp};
 
     use super::{now_whole_second, parse_rfc3339};

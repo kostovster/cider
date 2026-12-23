@@ -38,7 +38,6 @@ pub fn health_handler(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{HealthResponse, health_handler};
 
     #[tokio::test]

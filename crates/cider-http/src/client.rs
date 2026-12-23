@@ -236,7 +236,6 @@ pub fn default_client() -> Result<Client, reqwest::Error> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{Builder, RedirectPolicy, default_client};
     use reqwest::cookie::{CookieStore as _, Jar};
     use std::sync::Arc;

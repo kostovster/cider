@@ -230,7 +230,6 @@ impl<'a> CalendarTokenRepo<'a> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_common::auth::calendar_token::GeneratedCalendarToken;
 
     use crate::pool::contention::hold_write_lock;

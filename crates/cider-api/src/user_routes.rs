@@ -492,7 +492,6 @@ fn demotion_blocked_by_keys(keys: &[ApiKeyRecord]) -> CiderError {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
     use cider_common::auth::session::SessionStore;

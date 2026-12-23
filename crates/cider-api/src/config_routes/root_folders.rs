@@ -492,8 +492,6 @@ fn in_use_message(path: &str, usage: RootFolderUse) -> String {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::os::unix::fs::PermissionsExt as _;
 
     use axum::Json;

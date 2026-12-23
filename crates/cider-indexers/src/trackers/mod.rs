@@ -136,7 +136,6 @@ pub fn endpoint(base: &Url, path: &str) -> Result<Url, IndexerError> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use url::Url;
 
     use super::rate_limit_key;

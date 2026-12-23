@@ -63,7 +63,6 @@ impl Seek for WatchedFile {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom};
 
     use super::WatchedFile;

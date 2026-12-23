@@ -455,7 +455,6 @@ impl DownloadClient for FakeDownloadClient {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::path::PathBuf;
 
     use cider_download::{DownloadClient, EnqueueRequest, FileSelection, QueueState, ReleaseUrl};

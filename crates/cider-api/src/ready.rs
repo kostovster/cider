@@ -95,7 +95,6 @@ pub async fn ready_handler(State(pool): State<Pool>, State(boot_id): State<BootI
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{BootId, ready_handler};
     use axum::body::to_bytes;
     use axum::extract::State;

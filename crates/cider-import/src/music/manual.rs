@@ -516,7 +516,6 @@ fn confined_files_blocking(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::file_token;
 
     #[test]

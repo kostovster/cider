@@ -192,8 +192,6 @@ pub async fn complete_setup(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use super::{SetupFacts, SetupGapView, SetupStatusView, build_setup_status};
     use crate::ws::MissingSetting;
     use cider_core::{DownloadClientKind, Health, MediaType, TrackerKind};

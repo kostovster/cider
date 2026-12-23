@@ -106,7 +106,6 @@ pub(crate) fn hmac_fingerprint(key: &[u8], message: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{GeneratedApiKey, KEY_PREFIX, PREFIX_LEN, lookup_prefix, verify_api_key};
 
     const KEY: &[u8] = b"server-hmac-key-material";

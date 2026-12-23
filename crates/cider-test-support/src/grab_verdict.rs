@@ -1,9 +1,5 @@
 //! Raw read of the matcher verdict a `grab_history` row carries.
 
-// Test-harness code: a read a test cannot perform is a test failure that must
-// panic the calling test (mirrors the sibling activity_events module).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_storage::Storage;
 
 /// The matcher version stamped on grab `grab_id`, `None` when unjudged.

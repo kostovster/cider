@@ -45,7 +45,6 @@ pub fn verify_double_submit(cookie_token: &str, header_token: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{verify_csrf, verify_double_submit};
     use crate::auth::session::Session;
 

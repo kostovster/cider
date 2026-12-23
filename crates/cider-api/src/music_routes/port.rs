@@ -463,7 +463,6 @@ impl ArtistListFilter {
 
 #[cfg(test)]
 mod filter_tests {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{Artist, ArtistListFilter};
     use jiff::Timestamp;
 

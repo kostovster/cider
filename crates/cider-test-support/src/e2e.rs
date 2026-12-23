@@ -408,7 +408,6 @@ fn owned_tcp_rows(pid: u32) -> Option<Vec<TcpRow>> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::io;
     use std::net::TcpListener;
     use std::os::fd::OwnedFd;

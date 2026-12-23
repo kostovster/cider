@@ -170,7 +170,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
     use std::time::Duration;
 
     use cider_core::MediaType;

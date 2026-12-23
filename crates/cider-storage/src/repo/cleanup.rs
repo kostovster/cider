@@ -259,8 +259,6 @@ impl CleanupSettingsRow {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_core::WatchQuorumRule;
 
     use crate::error::StorageError;

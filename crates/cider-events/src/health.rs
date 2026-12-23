@@ -99,7 +99,6 @@ impl SubscriberHealth {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use jiff::{SignedDuration, Timestamp};
 
     use super::{DeliveryOutcome, RECENT_CAPACITY, SubscriberHealth};

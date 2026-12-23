@@ -190,8 +190,6 @@ fn fold_words(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::panic)]
-
     use proptest::prelude::{any, prop_assert_eq, prop_assume, proptest};
     use serde_json::Value;
 

@@ -288,7 +288,6 @@ impl IntoResponse for ThirdPartyFailure {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         CODE_BAD_REQUEST, CODE_INTERNAL, CODE_LOCAL_NETWORK_REFUSED, CODE_METHOD_NOT_ALLOWED,
         CODE_NOT_FOUND, CODE_RATE_LIMITED, CODE_UPSTREAM, CiderError, ErrorBody,

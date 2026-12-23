@@ -217,7 +217,6 @@ pub fn tpb_code_for(category: IndexerCategory) -> Option<u16> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{ImdbId, IndexerCategory, ReleaseProtocol};
 
     use super::{canonical_category, normalize_title, releases, tpb_code_for};
