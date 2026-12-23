@@ -8,13 +8,14 @@ use cider_core::{IndexerCategory, QualityProfile, TrackerKind};
 use jiff::Timestamp;
 
 use crate::album_match::{self, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack};
+use crate::error::SearchServiceError;
 use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 use crate::scoring::MarkerScope;
 
 use super::{
-    Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SearchServiceError,
-    SoulseekFind, UnmatchedRelease, VerifyFor,
+    Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SoulseekFind,
+    UnmatchedRelease, VerifyFor,
 };
 
 /// What one item search asks for.

@@ -20,7 +20,7 @@ use cider_download::{
 };
 use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
 use cider_http::egress::EgressGuard;
-use cider_indexers::{IndexerCategory, IndexerError, IndexerId, Release, Session, TvSearch};
+use cider_indexers::{IndexerCategory, IndexerId, Release, Session, TvSearch};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
     DownloadClientRecord, DownloadClientUpdate, GrabTarget, GrabbedBy, IndexerRecord,
@@ -39,6 +39,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::AdapterCache;
 use crate::album_match::{ExpectedAlbum, WantedTrack};
+use crate::error::SearchServiceError;
 use crate::fixtures::{
     INDEXER_KEY, NZB_BYTES, QBIT_HASH, REDIRECT_MAGNET, SLSKD_BATCHES, SLSKD_WINDOW_SEARCHES,
     TORRENT_BYTES, animals, answer_deletes, client_id_of_kind, create_indexer_in,
@@ -56,8 +57,8 @@ use crate::service::fixtures::{album_candidate, usenet_candidate};
 use super::{
     AlbumRequest, CandidatesFor, ClientRouter as _, GrabRelease, IndexerFailures, JudgedReleases,
     MediaTarget, NZB_NEEDS_USENET_CLIENT, QueueItemView, QueueStateView, ReleaseOrigin,
-    ReleaseSearchView, RoutedClient, SearchService, SearchServiceError, SourceCauseView,
-    StoredClients, TrackRequest, VerifyFor, folder_display_name, resolve_queue_media,
+    ReleaseSearchView, RoutedClient, SearchService, SourceCauseView, StoredClients, TrackRequest,
+    VerifyFor, folder_display_name, resolve_queue_media,
 };
 
 const BASTILLE_ITALIAN: &str =
@@ -142,21 +143,6 @@ fn a_dead_post_reads_errored_on_the_wire_and_names_its_cause_to_the_reconciler()
 }
 
 #[test]
-fn download_rejection_maps_to_unprocessable_with_the_reason() {
-    // The rejection is a caller error; it must surface as a 422 carrying
-    // the reason, not a bare 502 diagnosable only at debug level.
-    let err = SearchServiceError::Download(DownloadError::Rejected {
-        reason: "qBittorrent cannot download an NZB".to_owned(),
-    });
-    let cider: cider_common::error::CiderError = err.into();
-    assert!(matches!(
-        &cider,
-        cider_common::error::CiderError::Unprocessable(msg)
-            if msg.contains("qBittorrent cannot download an NZB")
-    ));
-}
-
-#[test]
 fn a_refused_copy_maps_to_unprocessable_without_naming_a_client() {
     let err = SearchServiceError::Download(DownloadError::CopyRefused {
         reason: super::NO_EPISODE_FILE.to_owned(),
@@ -186,11 +172,11 @@ fn parse_release_url_rejects_a_non_torrent_scheme() {
     // the enqueue path must reject them rather than attempt an outbound fetch.
     assert!(matches!(
         super::parse_release_url("ftp://evil.example/payload"),
-        Err(super::SearchServiceError::Invalid(_))
+        Err(SearchServiceError::Invalid(_))
     ));
     assert!(matches!(
         super::parse_release_url("file:///etc/passwd"),
-        Err(super::SearchServiceError::Invalid(_))
+        Err(SearchServiceError::Invalid(_))
     ));
 }
 
@@ -229,30 +215,6 @@ fn parse_release_url_never_echoes_a_link_it_refuses() {
         let err = super::parse_release_url(&link).expect_err("the link is refused");
         assert_eq!(expected, err.to_string(), "the refusal of {link}");
     }
-}
-
-#[test]
-fn an_indexer_build_error_keeps_its_cause_and_its_texts() {
-    let err = SearchServiceError::IndexerBuild(IndexerError::AuthFailed {
-        reason: "refused".to_owned(),
-    });
-    assert_eq!(
-        "invalid request: indexer auth failed: refused",
-        err.to_string(),
-        "the build error renders behind the invalid-request prefix",
-    );
-    let cause = Error::source(&err).and_then(|source| source.downcast_ref::<IndexerError>());
-    assert!(
-        matches!(cause, Some(IndexerError::AuthFailed { reason }) if reason == "refused"),
-        "the source is the indexer's own error, got {cause:?}",
-    );
-    assert!(
-        matches!(
-            CiderError::from(err),
-            CiderError::BadRequest(body) if body == "indexer auth failed: refused"
-        ),
-        "the 400 body is the build error's own text",
-    );
 }
 
 #[test]
@@ -353,7 +315,7 @@ fn parse_release_url_rejects_a_malformed_slsk_uri() {
         assert!(
             matches!(
                 super::parse_release_url(bad),
-                Err(super::SearchServiceError::Invalid(_))
+                Err(SearchServiceError::Invalid(_))
             ),
             "{bad} must be rejected",
         );
@@ -375,7 +337,7 @@ fn parse_release_url_rejects_control_bytes_in_slsk_segments() {
         assert!(
             matches!(
                 super::parse_release_url(bad),
-                Err(super::SearchServiceError::Invalid(_))
+                Err(SearchServiceError::Invalid(_))
             ),
             "{bad} must be rejected",
         );
@@ -5764,7 +5726,7 @@ async fn a_non_torrent_grab_payload_is_rejected_before_enqueue() {
         .await
         .expect_err("a non-torrent payload must be rejected before enqueue");
     assert!(
-        matches!(err, super::SearchServiceError::Fetch(_)),
+        matches!(err, SearchServiceError::Fetch(_)),
         "expected a Fetch rejection, got {err:?}",
     );
     let msg = err.to_string();
@@ -5884,7 +5846,7 @@ async fn manual_grab_of_a_slsk_release_without_a_soulseek_client_is_rejected() {
         .await
         .expect_err("a slsk:// grab with no soulseek client must be rejected");
     assert!(
-        matches!(err, super::SearchServiceError::NoCapableClient(_)),
+        matches!(err, SearchServiceError::NoCapableClient(_)),
         "expected a typed capability-routing rejection, got {err:?}",
     );
     assert!(
@@ -6278,7 +6240,7 @@ async fn grab_of_a_soulseek_release_without_a_persisted_expectation_fails_closed
     assert!(
         matches!(
             err,
-            super::SearchServiceError::Download(DownloadError::Rejected { .. })
+            SearchServiceError::Download(DownloadError::Rejected { .. })
         ),
         "expected a fail-closed rejection, got {err:?}",
     );
@@ -6335,7 +6297,7 @@ async fn grab_cannot_borrow_another_folders_expectation_via_the_wire_release_id(
     assert!(
         matches!(
             err,
-            super::SearchServiceError::Download(DownloadError::Rejected { .. })
+            SearchServiceError::Download(DownloadError::Rejected { .. })
         ),
         "expected a fail-closed rejection, got {err:?}",
     );
@@ -6419,7 +6381,7 @@ async fn grab_rejects_a_non_torrent_download_url() {
         .await
         .expect_err("a non-torrent scheme must be rejected");
     assert!(
-        matches!(err, super::SearchServiceError::Invalid(_)),
+        matches!(err, SearchServiceError::Invalid(_)),
         "expected Invalid, got {err:?}"
     );
     assert!(
@@ -6572,7 +6534,7 @@ async fn grab_torrent_fetch_does_not_follow_cross_host_redirect() {
         )
         .await
         .expect_err("cross-host redirect must abort the grab");
-    assert!(matches!(err, super::SearchServiceError::Fetch(_)));
+    assert!(matches!(err, SearchServiceError::Fetch(_)));
     assert!(
         captured.lock().expect("lock add body").is_empty(),
         "no add request may be sent when the fetch is blocked",
@@ -6623,7 +6585,7 @@ async fn grab_torrent_fetch_does_not_follow_same_host_port_shift_redirect() {
         )
         .await
         .expect_err("same-host port-shift redirect must abort the grab");
-    assert!(matches!(err, super::SearchServiceError::Fetch(_)));
+    assert!(matches!(err, SearchServiceError::Fetch(_)));
     assert!(
         captured.lock().expect("lock add body").is_empty(),
         "no add request may be sent when the redirect is blocked",
@@ -6741,7 +6703,7 @@ async fn torrent_fetch_error_does_not_leak_the_apikey_in_the_url() {
         )
         .await
         .expect_err("a refused connection must abort the grab");
-    let super::SearchServiceError::Fetch(message) = err else {
+    let SearchServiceError::Fetch(message) = err else {
         panic!("the grab fails on the .torrent fetch's transport error: {err}");
     };
     assert!(
@@ -7211,7 +7173,7 @@ async fn grab_without_client_is_no_download_client() {
         )
         .await
         .expect_err("should fail");
-    assert!(matches!(err, super::SearchServiceError::NoDownloadClient));
+    assert!(matches!(err, SearchServiceError::NoDownloadClient));
     storage.close().await;
 }
 
@@ -7357,7 +7319,7 @@ async fn grab_ambiguous_host_match_without_label_fails_closed() {
         .await
         .expect_err("an ambiguous host match must fail closed");
     match err {
-        super::SearchServiceError::Invalid(reason) => {
+        SearchServiceError::Invalid(reason) => {
             assert!(
                 reason.contains("ambiguous indexer host match"),
                 "got: {reason}"
@@ -8285,10 +8247,7 @@ async fn grab_failure_does_not_persist_a_session() {
         )
         .await
         .expect_err("a logged-out grab must fail");
-    assert!(
-        matches!(err, super::SearchServiceError::Fetch(_)),
-        "got {err:?}"
-    );
+    assert!(matches!(err, SearchServiceError::Fetch(_)), "got {err:?}");
     assert!(
         storage
             .tracker_sessions()
@@ -8492,7 +8451,7 @@ async fn remove_rejects_an_ambiguous_shared_handle_with_no_grab() {
         .await
         .expect_err("an unclaimed duplicate handle must be rejected");
     assert!(
-        matches!(err, super::SearchServiceError::Invalid(_)),
+        matches!(err, SearchServiceError::Invalid(_)),
         "expected an ambiguity rejection, got {err:?}",
     );
     assert!(
@@ -8549,7 +8508,7 @@ async fn remove_on_client_absent_client_is_no_download_client() {
     assert!(
         matches!(
             service.remove_on_client(999, "hash-gone", true).await,
-            Err(super::SearchServiceError::NoDownloadClient)
+            Err(SearchServiceError::NoDownloadClient)
         ),
         "an absent client id surfaces NoDownloadClient rather than a spurious removal",
     );

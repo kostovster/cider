@@ -10,12 +10,13 @@ use jiff::Timestamp;
 use tokio::time::Instant;
 
 use crate::album_match::{Credit, ExpectedAlbum, SoulseekQuery};
+use crate::error::SearchServiceError;
 use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 
 use super::{
-    IndexerFailures, ReleaseView, SearchService, SearchServiceError, SoulseekAlbumSearch,
-    TargetedSearch, UnmatchedRelease, VerifyFor,
+    IndexerFailures, ReleaseView, SearchService, SoulseekAlbumSearch, TargetedSearch,
+    UnmatchedRelease, VerifyFor,
 };
 
 /// What one album's candidate search asks for.

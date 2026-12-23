@@ -12,6 +12,7 @@
 
 pub mod album_match;
 mod client_cache;
+mod error;
 #[cfg(test)]
 mod fixtures;
 mod health;
@@ -31,6 +32,7 @@ pub use album_match::{
 pub use cider_download::CategoryWrites;
 pub use cider_indexers::TvSearch;
 pub use client_cache::AdapterCache;
+pub use error::SearchServiceError;
 pub use health::note_blocked_indexer;
 pub use movie_service::{MovieAvailability, MovieSearch, MovieSearchOutcome};
 pub use orchestrator::{
@@ -52,9 +54,9 @@ pub use service::{
     GrabAck, GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget,
     PeerFolder, PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView,
     ReleaseOrigin, ReleaseSearchView, ReleaseView, RoutedClient, ScoreView, SearchService,
-    SearchServiceError, SkippedSourceView, SourceCauseView, StoredClients, TargetedSearch,
-    TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor, cached_download_client,
-    classify_release_for_indexer, default_profile, joins_torrent_fan_out, parse_release_url,
-    peer_file_folder, peer_folder, rank_releases, resolve_release_content_for_indexer,
-    searched_for, unserviceable_release_message,
+    SkippedSourceView, SourceCauseView, StoredClients, TargetedSearch, TrackRequest, TrackSearch,
+    UnmatchedRelease, VerifyFor, cached_download_client, classify_release_for_indexer,
+    default_profile, joins_torrent_fan_out, parse_release_url, peer_file_folder, peer_folder,
+    rank_releases, resolve_release_content_for_indexer, searched_for,
+    unserviceable_release_message,
 };
