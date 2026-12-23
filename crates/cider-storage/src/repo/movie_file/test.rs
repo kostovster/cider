@@ -1,0 +1,1229 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+use std::collections::BTreeSet;
+
+use super::{
+    MovieCopyChange, MovieRelocation, NewMovieFile, NewMovieImport, OnDelete, SettledMovieCopy,
+};
+use crate::error::StorageError;
+use crate::redact;
+use crate::repo::activity_event::CopySettled;
+use crate::repo::blocklist::NewBlocklistEntry;
+use crate::repo::grab_history::{GrabTarget, NewGrab};
+use crate::repo::movie::NewMovie;
+use crate::repo::movie_history::NewMovieHistory;
+use crate::repo::rejection::Rejection;
+use crate::storage::Storage;
+use crate::test_util::{self, Placement, TestStorage, at, seed_title, storage};
+use cider_core::{GrabStatus, GrabTargetKind, MediaType, MovieFile, MovieHistoryKind, QualityTier};
+
+#[tokio::test]
+async fn insert_round_trips_by_id() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let created = repo
+        .insert(&sample(movie_id, "/data/movies/Fight Club.mkv"))
+        .await
+        .expect("insert");
+    let loaded = repo.by_id(created.id).await.expect("by_id").expect("some");
+    assert_eq!(created, loaded);
+    assert_eq!(8_000_000_000, loaded.size_bytes);
+    assert_eq!(QualityTier::WebDl1080p, loaded.quality);
+}
+
+#[tokio::test]
+async fn the_insert_and_a_settled_move_store_the_bare_quality_word() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let kept = repo
+        .insert(&sample(movie_id, "/data/movies/kept.mkv"))
+        .await
+        .expect("insert");
+    let moved = repo
+        .insert(&sample(movie_id, "/data/movies/moved.mkv"))
+        .await
+        .expect("insert");
+    let recorded = record_move(
+        &storage,
+        MovieRelocation {
+            file: moved.clone(),
+            path: "/data/movies/there.mkv".to_owned(),
+            size_bytes: 1,
+            quality: QualityTier::Unknown,
+        },
+    )
+    .await;
+    assert!(recorded, "the row still is the one the settle read");
+
+    let stored: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, quality FROM movie_files ORDER BY id")
+            .fetch_all(storage.pool().read())
+            .await
+            .expect("raw read");
+
+    assert_eq!(
+        vec![
+            (kept.id, "WebDl1080p".to_owned()),
+            (moved.id, "Unknown".to_owned())
+        ],
+        stored,
+        "a movie file stores its tier as the word every other file table stores",
+    );
+}
+
+#[tokio::test]
+async fn a_stored_word_reads_back_as_its_tier_and_one_naming_no_tier_fails_the_read() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let bare = repo
+        .insert(&sample(movie_id, "/data/movies/bare.mkv"))
+        .await
+        .expect("insert");
+    let unknown = repo
+        .insert(&sample(movie_id, "/data/movies/unknown.mkv"))
+        .await
+        .expect("insert");
+    for (id, word) in [(bare.id, "BluRay1080p"), (unknown.id, "Bluray-1080p")] {
+        sqlx::query("UPDATE movie_files SET quality = ?1 WHERE id = ?2")
+            .bind(word)
+            .bind(id)
+            .execute(storage.pool().write())
+            .await
+            .expect("raw write");
+    }
+
+    let read_bare = repo.by_id(bare.id).await.expect("bare read");
+    let read_unknown = repo.by_id(unknown.id).await;
+
+    assert_eq!(
+        Some(MovieFile {
+            quality: QualityTier::BluRay1080p,
+            ..bare
+        }),
+        read_bare,
+        "a stored bare word reads back as its tier",
+    );
+    assert!(
+        matches!(
+            &read_unknown,
+            Err(StorageError::MalformedData(message))
+                if message == r#"unknown movie_files quality "Bluray-1080p""#
+        ),
+        "a stored word naming no tier is a decode error naming the table and word, \
+             got {read_unknown:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_stored_grab_link_reads_back_through_every_read() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let grab_id = landed_grab(&storage).await;
+    let repo = storage.movie_files();
+    let created = repo
+        .insert(&NewMovieFile {
+            grab_id: Some(grab_id),
+            ..sample(movie_id, "/data/movies/linked.mkv")
+        })
+        .await
+        .expect("insert");
+    let stored: (Option<i64>, i64) =
+        sqlx::query_as("SELECT grab_id, added_at FROM movie_files WHERE id = ?1")
+            .bind(created.id)
+            .fetch_one(storage.pool().read())
+            .await
+            .expect("raw read");
+
+    let reads = vec![
+        repo.by_id(created.id).await.expect("by_id"),
+        repo.by_path(&created.path).await.expect("by_path"),
+        repo.by_movie(movie_id).await.expect("by_movie").pop(),
+    ];
+    assert_eq!(
+        (
+            (Some(grab_id), 100),
+            Some(grab_id),
+            vec![Some(created.clone()); 3]
+        ),
+        (stored, created.grab_id, reads),
+        "the insert stores the grab link beside its landing time, returns it, and \
+             every read decodes it",
+    );
+}
+
+#[tokio::test]
+async fn a_settled_move_changes_the_row_it_was_read_as() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let grab_id = landed_grab(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&NewMovieFile {
+            grab_id: Some(grab_id),
+            ..sample(movie_id, "/data/movies/copy/Fight Club.mkv")
+        })
+        .await
+        .expect("insert");
+    let to = "/data/movies/Fight Club (1999)/Fight Club (1999) Bluray-1080p.mkv";
+
+    let moved = record_move(
+        &storage,
+        MovieRelocation {
+            file: file.clone(),
+            path: to.to_owned(),
+            size_bytes: 9_000_000_000,
+            quality: QualityTier::BluRay1080p,
+        },
+    )
+    .await;
+
+    assert_eq!(
+        (
+            true,
+            Some(MovieFile {
+                path: to.to_owned(),
+                size_bytes: 9_000_000_000,
+                quality: QualityTier::BluRay1080p,
+                ..file.clone()
+            })
+        ),
+        (moved, repo.by_id(file.id).await.expect("by_id")),
+        "the row keeps its id, movie, landing time and grab link at its new path",
+    );
+}
+
+#[tokio::test]
+async fn a_settled_move_changes_nothing_when_the_id_was_reused_or_relinked() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let grab_id = landed_grab(&storage).await;
+    let repo = storage.movie_files();
+    let read = repo
+        .insert(&sample(movie_id, "/data/movies/a.mkv"))
+        .await
+        .expect("insert");
+    sqlx::query("DELETE FROM movie_files WHERE id = ?1")
+        .bind(read.id)
+        .execute(storage.pool().write())
+        .await
+        .expect("the read row goes");
+    let reused = repo
+        .insert(&sample(movie_id, "/data/movies/b.mkv"))
+        .await
+        .expect("insert");
+    let relinked = MovieFile {
+        grab_id: Some(grab_id),
+        ..reused.clone()
+    };
+
+    let mut moved = Vec::new();
+    for stale in [&read, &relinked] {
+        let relocation = MovieRelocation {
+            file: stale.clone(),
+            path: "/data/movies/c.mkv".to_owned(),
+            size_bytes: 1,
+            quality: QualityTier::WebDl1080p,
+        };
+        moved.push(record_move(&storage, relocation).await);
+    }
+
+    assert_eq!(
+        (read.id, vec![false, false], Some(reused.clone())),
+        (
+            reused.id,
+            moved,
+            repo.by_id(reused.id).await.expect("by_id")
+        ),
+        "a row whose id now names another file, or whose grab link changed, stays",
+    );
+}
+
+#[tokio::test]
+async fn a_settled_copy_replaces_a_file_and_records_what_it_did_on_disk() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let replaced = repo
+        .insert(&sample(movie_id, "/data/movies/Heat (1995)/Heat.mkv"))
+        .await
+        .expect("insert");
+    let landed = NewMovieFile {
+        quality: QualityTier::BluRay1080p,
+        ..sample(
+            movie_id,
+            "/data/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv",
+        )
+    };
+    let settled = [
+        CopySettled::Replaced {
+            replaced: replaced.path.clone(),
+            kept: landed.path.clone(),
+        },
+        CopySettled::Moved {
+            from: "/data/movies/copy/Heat.mkv".to_owned(),
+            to: landed.path.clone(),
+        },
+    ];
+
+    let recorded = repo
+        .record_settled(&SettledMovieCopy {
+            movie_id,
+            change: MovieCopyChange::Replaced {
+                landed: &landed,
+                replaced: &replaced,
+            },
+            settled: &settled,
+            at: at(200),
+        })
+        .await
+        .expect("record");
+
+    assert_eq!(
+        (
+            true,
+            vec![landed.path.clone()],
+            vec![MovieHistoryKind::Upgraded],
+            vec!["replaced".to_owned(), "moved".to_owned()],
+        ),
+        (
+            recorded,
+            repo.by_movie(movie_id)
+                .await
+                .expect("files")
+                .into_iter()
+                .map(|file| file.path)
+                .collect::<Vec<_>>(),
+            recorded_history(&storage, movie_id)
+                .await
+                .into_iter()
+                .map(|row| row.event)
+                .collect::<Vec<_>>(),
+            copy_settled_reasons(&storage, "movie", movie_id).await,
+        ),
+        "the better copy takes the movie with an upgrade, and the replace and the move \
+             are each kept as an event of the movie",
+    );
+}
+
+#[tokio::test]
+async fn a_settled_copy_whose_replaced_or_relocated_row_changed_writes_nothing() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let grab_id = landed_grab(&storage).await;
+    let repo = storage.movie_files();
+    let held = repo
+        .insert(&sample(movie_id, "/data/movies/Heat (1995)/Heat.mkv"))
+        .await
+        .expect("insert");
+    let relinked = MovieFile {
+        grab_id: Some(grab_id),
+        ..held.clone()
+    };
+    let landed = sample(movie_id, "/data/movies/Heat (1995)/Heat (1995).mkv");
+    let settled = [CopySettled::RemovedCopy {
+        copy: "/data/movies/copy/Heat.mkv".to_owned(),
+        kept: held.path.clone(),
+    }];
+    let relocation = [MovieRelocation {
+        file: relinked.clone(),
+        path: "/data/movies/Heat (1995)/Heat (1995) WEBDL-1080p.mkv".to_owned(),
+        size_bytes: 1,
+        quality: QualityTier::WebDl1080p,
+    }];
+
+    let mut recorded = Vec::new();
+    for change in [
+        MovieCopyChange::Replaced {
+            landed: &landed,
+            replaced: &relinked,
+        },
+        MovieCopyChange::Relocated(&relocation),
+    ] {
+        recorded.push(
+            repo.record_settled(&SettledMovieCopy {
+                movie_id,
+                change,
+                settled: &settled,
+                at: at(200),
+            })
+            .await
+            .expect("record"),
+        );
+    }
+
+    assert_eq!(
+        (vec![false, false], vec![held], Vec::<String>::new()),
+        (
+            recorded,
+            repo.by_movie(movie_id).await.expect("files"),
+            copy_settled_reasons(&storage, "movie", movie_id).await,
+        ),
+        "a row whose grab link changed since it was read refuses the whole copy",
+    );
+}
+
+#[tokio::test]
+async fn by_path_finds_the_file() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let created = repo
+        .insert(&sample(movie_id, "/data/movies/x.mkv"))
+        .await
+        .expect("insert");
+    let loaded = repo
+        .by_path("/data/movies/x.mkv")
+        .await
+        .expect("by_path")
+        .expect("some");
+    assert_eq!(created.id, loaded.id);
+    assert_eq!(None, repo.by_path("/nope.mkv").await.expect("absent"));
+}
+
+#[tokio::test]
+async fn duplicate_path_is_rejected() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    repo.insert(&sample(movie_id, "/dup.mkv"))
+        .await
+        .expect("first");
+    let err = repo.insert(&sample(movie_id, "/dup.mkv")).await;
+    assert!(err.is_err(), "UNIQUE path must reject a duplicate");
+}
+
+#[tokio::test]
+async fn insert_with_unknown_movie_violates_fk() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let err = storage
+        .movie_files()
+        .insert(&sample(9_999, "/orphan.mkv"))
+        .await;
+    assert!(err.is_err(), "unknown movie_id must violate the FK");
+}
+
+#[tokio::test]
+async fn by_movie_lists_oldest_first() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let mut newer = sample(movie_id, "/b.mkv");
+    newer.added_at = at(200);
+    let newer = repo.insert(&newer).await.expect("newer");
+    let mut older = sample(movie_id, "/a.mkv");
+    older.added_at = at(50);
+    let older = repo.insert(&older).await.expect("older");
+    let listed = repo.by_movie(movie_id).await.expect("by_movie");
+    assert_eq!(vec![older.id, newer.id], vec![listed[0].id, listed[1].id]);
+}
+
+#[tokio::test]
+async fn delete_vanished_removes_the_row_and_records_the_disappearance() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+
+    let matched = repo
+        .delete_vanished(file.id, &file.path, movie_id, at(500))
+        .await
+        .expect("delete_vanished");
+
+    assert!(matched, "the row the caller read matches");
+    assert_eq!(
+        None,
+        repo.by_id(file.id).await.expect("by_id"),
+        "the row is gone"
+    );
+    assert_eq!(
+        vec![NewMovieHistory {
+            movie_id,
+            event: MovieHistoryKind::Deleted,
+            detail: Some("file disappeared outside cider: /x.mkv".to_owned()),
+            created_at: at(500),
+        }],
+        recorded_history(&storage, movie_id).await,
+        "the disappearance is recorded",
+    );
+    assert!(
+        recorded_blocklist(&storage).await.is_empty(),
+        "a disappearance blocklists nothing",
+    );
+}
+
+#[tokio::test]
+async fn delete_vanished_records_nothing_on_a_movie_another_file_still_backs() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let gone = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+    let kept = repo
+        .insert(&sample(movie_id, "/y.mkv"))
+        .await
+        .expect("a second file backs the movie");
+
+    let matched = repo
+        .delete_vanished(gone.id, &gone.path, movie_id, at(500))
+        .await
+        .expect("delete_vanished");
+
+    assert!(matched, "the row the caller read matches");
+    assert_eq!(
+        vec![kept.clone()],
+        repo.by_movie(movie_id).await.expect("by_movie"),
+        "only the vanished row is gone",
+    );
+    assert!(
+        recorded_history(&storage, movie_id).await.is_empty(),
+        "a movie another file still backs records no disappearance",
+    );
+
+    let matched = repo
+        .delete_vanished(kept.id, &kept.path, movie_id, at(600))
+        .await
+        .expect("delete_vanished");
+
+    assert!(matched, "the last row matches");
+    assert_eq!(
+        vec![NewMovieHistory {
+            movie_id,
+            event: MovieHistoryKind::Deleted,
+            detail: Some("file disappeared outside cider: /y.mkv".to_owned()),
+            created_at: at(600),
+        }],
+        recorded_history(&storage, movie_id).await,
+        "the movie's last file vanishing is recorded",
+    );
+}
+
+#[tokio::test]
+async fn delete_vanished_writes_nothing_when_the_read_row_is_stale() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+
+    // Since it was read, the id came to name another file, or another
+    // movie's file.
+    for (path, owner) in [("/replaced.mkv", movie_id), ("/x.mkv", movie_id + 1)] {
+        let matched = repo
+            .delete_vanished(file.id, path, owner, at(500))
+            .await
+            .expect("delete_vanished");
+        assert!(!matched, "{path} owned by movie {owner} matches nothing");
+    }
+
+    assert_eq!(
+        Some(file.clone()),
+        repo.by_id(file.id).await.expect("by_id"),
+        "the row stays",
+    );
+    assert!(
+        recorded_history(&storage, movie_id).await.is_empty(),
+        "no stale disappearance is recorded",
+    );
+}
+
+#[tokio::test]
+async fn delete_recorded_removes_the_row_and_records_history_and_blocklist() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+
+    let matched = repo
+        .delete_recorded(
+            file.id,
+            &file.path,
+            file.grab_id,
+            &deleted(movie_id),
+            Some(OnDelete::Reject(&rejected("rid-x"))),
+        )
+        .await
+        .expect("delete_recorded");
+
+    assert!(matched, "the row the caller resolved matches");
+    assert_eq!(
+        None,
+        repo.by_id(file.id).await.expect("by_id"),
+        "the row is gone"
+    );
+    assert_eq!(
+        vec![deleted(movie_id)],
+        recorded_history(&storage, movie_id).await,
+        "the delete is recorded",
+    );
+    assert_eq!(
+        vec![blocklisted("rid-x")],
+        recorded_blocklist(&storage).await,
+        "the release is blocklisted",
+    );
+}
+
+#[tokio::test]
+async fn delete_recorded_writes_nothing_when_the_rows_grab_link_changed() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let (resolved, relinked) = (landed_grab(&storage).await, landed_grab(&storage).await);
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&NewMovieFile {
+            grab_id: Some(resolved),
+            ..sample(movie_id, "/x.mkv")
+        })
+        .await
+        .expect("insert");
+    // Since the caller resolved the release from it, the row came to name
+    // another grab.
+    sqlx::query("UPDATE movie_files SET grab_id = ?1 WHERE id = ?2")
+        .bind(relinked)
+        .bind(file.id)
+        .execute(storage.pool().write())
+        .await
+        .expect("re-link");
+
+    let matched = repo
+        .delete_recorded(
+            file.id,
+            &file.path,
+            Some(resolved),
+            &deleted(movie_id),
+            Some(OnDelete::Reject(&rejected("rid-x"))),
+        )
+        .await
+        .expect("delete_recorded");
+
+    assert_eq!(
+        (
+            false,
+            Some(Some(relinked)),
+            Vec::<NewMovieHistory>::new(),
+            Vec::<NewBlocklistEntry>::new(),
+        ),
+        (
+            matched,
+            repo.by_id(file.id)
+                .await
+                .expect("by_id")
+                .map(|row| row.grab_id),
+            recorded_history(&storage, movie_id).await,
+            recorded_blocklist(&storage).await,
+        ),
+        "a row whose grab link changed matches nothing: it stays, and no history \
+             or blocklist row is written",
+    );
+}
+
+#[tokio::test]
+async fn delete_recorded_writes_nothing_when_the_resolved_row_is_stale() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+
+    // Since it was read, the id came to name another file, or another
+    // movie's file.
+    for (path, owner) in [("/replaced.mkv", movie_id), ("/x.mkv", movie_id + 1)] {
+        let matched = repo
+            .delete_recorded(
+                file.id,
+                path,
+                file.grab_id,
+                &deleted(owner),
+                Some(OnDelete::Reject(&rejected("rid-x"))),
+            )
+            .await
+            .expect("delete_recorded");
+        assert!(!matched, "{path} owned by movie {owner} matches nothing");
+    }
+    assert_eq!(
+        Some(file.clone()),
+        repo.by_id(file.id).await.expect("by_id"),
+        "the row stays",
+    );
+    // Since it was read, the row was removed.
+    repo.delete_recorded(file.id, &file.path, file.grab_id, &deleted(movie_id), None)
+        .await
+        .expect("the row is removed");
+    let matched = repo
+        .delete_recorded(
+            file.id,
+            &file.path,
+            file.grab_id,
+            &deleted(movie_id),
+            Some(OnDelete::Reject(&rejected("rid-x"))),
+        )
+        .await
+        .expect("delete_recorded");
+    assert!(!matched, "a removed row matches nothing");
+
+    assert_eq!(
+        vec![deleted(movie_id)],
+        recorded_history(&storage, movie_id).await,
+        "only the removal is recorded, never the stale delete",
+    );
+    assert_eq!(
+        Vec::<NewBlocklistEntry>::new(),
+        recorded_blocklist(&storage).await,
+        "no stale delete blocklists",
+    );
+}
+
+#[tokio::test]
+async fn delete_recorded_blocklists_exactly_as_the_blocklist_repo_does() {
+    // A reconciler row the operator's entry lands on, and an entry carrying
+    // none of the attribution and a reason that needs sanitising: the
+    // upsert must keep the attribution and refresh reason and time.
+    let reconciler_row = NewBlocklistEntry {
+        release_id: "rid-x".to_owned(),
+        title: Some("Fight.Club.1999.1080p.WEB-DL".to_owned()),
+        target: Some(GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id: 1,
+        }),
+        reason: "stalled past the TTL".to_owned(),
+        indexer: Some("rutracker".to_owned()),
+        blocklisted_at: 100,
+    };
+    let entry = NewBlocklistEntry {
+        release_id: "rid-x".to_owned(),
+        title: None,
+        target: None,
+        reason: "refused by https://tracker.example/announce/passkey123?uk=secret".to_owned(),
+        indexer: None,
+        blocklisted_at: 900,
+    };
+    let merged = NewBlocklistEntry {
+        reason: redact::sanitize_failure_reason(&entry.reason),
+        blocklisted_at: 900,
+        ..reconciler_row.clone()
+    };
+    let TestStorage {
+        storage: via_repo,
+        dir: _repo_dir,
+    } = storage().await;
+    let reconciler_target = reconciler_row
+        .target
+        .expect("the reconciler row names a movie");
+    seed_title(&via_repo, reconciler_target).await;
+    via_repo
+        .blocklist()
+        .insert(&reconciler_row)
+        .await
+        .expect("reconciler row");
+    via_repo
+        .blocklist()
+        .insert(&entry)
+        .await
+        .expect("repo insert");
+    let TestStorage {
+        storage: via_delete,
+        dir: _delete_dir,
+    } = storage().await;
+    seed_title(&via_delete, reconciler_target).await;
+    via_delete
+        .blocklist()
+        .insert(&reconciler_row)
+        .await
+        .expect("reconciler row");
+    let movie_id = movie(&via_delete).await;
+    let file = via_delete
+        .movie_files()
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+
+    via_delete
+        .movie_files()
+        .delete_recorded(
+            file.id,
+            &file.path,
+            file.grab_id,
+            &deleted(movie_id),
+            Some(OnDelete::Reject(&Rejection::Release(entry))),
+        )
+        .await
+        .expect("delete_recorded");
+
+    assert_eq!(
+        vec![merged.clone()],
+        recorded_blocklist(&via_repo).await,
+        "the repo insert upserts",
+    );
+    assert_eq!(
+        vec![merged],
+        recorded_blocklist(&via_delete).await,
+        "the unit of work stores what the repo insert stores",
+    );
+}
+
+#[tokio::test]
+async fn only_a_delete_asking_for_another_copy_monitors_its_movie() {
+    let rejection = rejected("rid-x");
+    for (asked, monitored, releases) in [
+        (None, false, vec![]),
+        (Some(OnDelete::Reject(&rejection)), false, vec!["rid-x"]),
+        (
+            Some(OnDelete::GetAnother(Some(&rejection))),
+            true,
+            vec!["rid-x"],
+        ),
+        (Some(OnDelete::GetAnother(None)), true, vec![]),
+    ] {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let movie_id = unmonitored_movie(&storage).await;
+        let file = storage
+            .movie_files()
+            .insert(&sample(movie_id, "/x.mkv"))
+            .await
+            .expect("insert");
+
+        let matched = storage
+            .movie_files()
+            .delete_recorded(file.id, &file.path, file.grab_id, &deleted(movie_id), asked)
+            .await
+            .expect("delete_recorded");
+
+        assert_eq!(
+            (true, monitored, releases),
+            (
+                matched,
+                is_monitored(&storage, movie_id).await,
+                recorded_blocklist(&storage)
+                    .await
+                    .iter()
+                    .map(|entry| entry.release_id.as_str())
+                    .collect(),
+            ),
+            "{asked:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn asking_for_another_copy_writes_nothing_when_the_row_changed() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = unmonitored_movie(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+    let rejection = rejected("rid-x");
+
+    let mut matched = Vec::new();
+    for (path, grab_id) in [("/before.mkv", None), ("/x.mkv", Some(77))] {
+        matched.push(
+            repo.delete_recorded(
+                file.id,
+                path,
+                grab_id,
+                &deleted(movie_id),
+                Some(OnDelete::GetAnother(Some(&rejection))),
+            )
+            .await
+            .expect("delete_recorded"),
+        );
+    }
+
+    assert_eq!(
+        (
+            vec![false, false],
+            Some(file.clone()),
+            false,
+            Vec::<NewMovieHistory>::new(),
+            Vec::<NewBlocklistEntry>::new(),
+        ),
+        (
+            matched,
+            repo.by_id(file.id).await.expect("by_id"),
+            is_monitored(&storage, movie_id).await,
+            recorded_history(&storage, movie_id).await,
+            recorded_blocklist(&storage).await,
+        ),
+        "a replaced or re-linked row stays, and nothing is recorded or monitored",
+    );
+}
+
+#[tokio::test]
+async fn asking_for_another_copy_deletes_nothing_when_the_movie_cannot_be_monitored() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = unmonitored_movie(&storage).await;
+    let repo = storage.movie_files();
+    let file = repo
+        .insert(&sample(movie_id, "/x.mkv"))
+        .await
+        .expect("insert");
+    sqlx::query(
+        "CREATE TRIGGER refuse_monitor BEFORE UPDATE OF monitored ON movies
+             BEGIN SELECT RAISE(ABORT, 'monitor refused'); END",
+    )
+    .execute(storage.pool().write())
+    .await
+    .expect("fail the delete's last write");
+    let rejection = rejected("rid-x");
+
+    let deletion = repo
+        .delete_recorded(
+            file.id,
+            &file.path,
+            file.grab_id,
+            &deleted(movie_id),
+            Some(OnDelete::GetAnother(Some(&rejection))),
+        )
+        .await;
+
+    assert!(deletion.is_err(), "the refused monitor fails the delete");
+    assert_eq!(
+        (
+            Some(file.clone()),
+            Vec::<NewMovieHistory>::new(),
+            Vec::<NewBlocklistEntry>::new(),
+        ),
+        (
+            repo.by_id(file.id).await.expect("by_id"),
+            recorded_history(&storage, movie_id).await,
+            recorded_blocklist(&storage).await,
+        ),
+        "the row, the history and the blocklist are as before the delete",
+    );
+}
+
+async fn unmonitored_movie(storage: &Storage) -> i64 {
+    let movie_id = movie(storage).await;
+    storage
+        .movies()
+        .set_monitored(movie_id, false)
+        .await
+        .expect("unmonitor");
+    movie_id
+}
+
+async fn is_monitored(storage: &Storage, movie_id: i64) -> bool {
+    storage
+        .movies()
+        .by_id(movie_id)
+        .await
+        .expect("by_id")
+        .expect("the movie")
+        .movie
+        .monitored
+}
+
+async fn movie(storage: &Storage) -> i64 {
+    let placement = Placement::seed(
+        storage,
+        "/data/movies",
+        test_util::quality_profile(
+            "Test",
+            MediaType::Movies,
+            &[QualityTier::WebDl1080p],
+            QualityTier::WebDl1080p,
+        ),
+    )
+    .await;
+    let created = storage
+        .movies()
+        .create(&NewMovie {
+            year: Some(1999),
+            ..test_util::new_movie(550, "Fight Club", placement)
+        })
+        .await
+        .expect("movie");
+    created.id
+}
+
+#[tokio::test]
+async fn record_import_rolls_back_every_write_when_one_fails() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let replaced = storage
+        .movie_files()
+        .insert(&sample(movie_id, "/data/movies/Fight Club 720p.mkv"))
+        .await
+        .expect("the file the import replaces");
+    storage
+        .movies()
+        .set_monitored(movie_id, false)
+        .await
+        .expect("unmonitor");
+    sqlx::query(
+        "CREATE TRIGGER refuse_monitor BEFORE UPDATE OF monitored ON movies
+             BEGIN SELECT RAISE(ABORT, 'monitor refused'); END",
+    )
+    .execute(storage.pool().write())
+    .await
+    .expect("fail the import's last write");
+
+    let recorded = storage
+        .movie_files()
+        .record_import(NewMovieImport {
+            file: sample(movie_id, "/data/movies/Fight Club.mkv"),
+            replaced: std::slice::from_ref(&replaced),
+            is_upgrade: true,
+            detail: Some("/data/movies/Fight Club.mkv".to_owned()),
+            monitors_movie: true,
+            settled: &[],
+        })
+        .await;
+    let files = storage
+        .movie_files()
+        .by_movie(movie_id)
+        .await
+        .expect("files");
+    let history = storage
+        .movie_history()
+        .by_movie(movie_id)
+        .await
+        .expect("history");
+    let monitored = storage
+        .movies()
+        .by_id(movie_id)
+        .await
+        .expect("by_id")
+        .expect("the movie")
+        .movie
+        .monitored;
+
+    assert!(recorded.is_err(), "the refused monitor fails the import");
+    assert_eq!(
+        (vec![replaced], Vec::new(), false),
+        (files, history, monitored),
+        "the replaced row, the history and the flag are as before the import",
+    );
+}
+
+#[tokio::test]
+async fn record_import_refuses_the_name_of_a_replaced_file_the_movie_no_longer_records() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let name = "/data/movies/Fight Club (1999) WEBDL-1080p.mkv";
+    let other = repo
+        .insert(&sample(movie_id, "/data/movies/Fight Club 720p.mkv"))
+        .await
+        .expect("the other held file");
+    let held = repo.insert(&sample(movie_id, name)).await.expect("held");
+    sqlx::query("DELETE FROM movie_files WHERE id = ?1")
+        .bind(held.id)
+        .execute(storage.pool().write())
+        .await
+        .expect("the operator keeps the file and deletes its row meanwhile");
+
+    let refused = repo
+        .record_import(NewMovieImport {
+            file: sample(movie_id, name),
+            replaced: &[other.clone(), held],
+            is_upgrade: false,
+            detail: None,
+            monitors_movie: false,
+            settled: &[],
+        })
+        .await;
+
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "the name now holds a file that is not the movie's: {refused:?}",
+    );
+    assert_eq!(
+        (vec![other], Vec::new()),
+        (
+            repo.by_movie(movie_id).await.expect("files"),
+            recorded_history(&storage, movie_id).await
+        ),
+        "nothing is recorded and the other held file keeps its row",
+    );
+}
+
+#[tokio::test]
+async fn record_import_deletes_every_replaced_row_still_matching_its_id_path_and_movie() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = movie(&storage).await;
+    let repo = storage.movie_files();
+    let mut held = Vec::new();
+    for path in [
+        "/data/movies/Fight Club 720p.mkv",
+        "/data/movies/Fight Club Extended 720p.mkv",
+        "/data/movies/Fight Club Theatrical 720p.mkv",
+    ] {
+        held.push(repo.insert(&sample(movie_id, path)).await.expect("held"));
+    }
+    sqlx::query("UPDATE movie_files SET path = ?1 WHERE id = ?2")
+        .bind("/data/movies/Fight Club Theatrical 720p moved.mkv")
+        .bind(held[2].id)
+        .execute(storage.pool().write())
+        .await
+        .expect("move the third row after it was read");
+    let landed = sample(movie_id, "/data/movies/Fight Club (1999) WEBDL-1080p.mkv");
+    let settled: Vec<CopySettled> = held
+        .iter()
+        .map(|replaced| CopySettled::Replaced {
+            replaced: replaced.path.clone(),
+            kept: landed.path.clone(),
+        })
+        .collect();
+
+    let recorded = repo
+        .record_import(NewMovieImport {
+            file: landed.clone(),
+            replaced: &held,
+            is_upgrade: true,
+            detail: Some(landed.path.clone()),
+            monitors_movie: false,
+            settled: &settled,
+        })
+        .await
+        .expect("record");
+
+    assert_eq!(
+        (
+            BTreeSet::from([held[0].id, held[1].id]),
+            vec![
+                "/data/movies/Fight Club Theatrical 720p moved.mkv".to_owned(),
+                landed.path.clone(),
+            ],
+            vec![MovieHistoryKind::Upgraded],
+            Vec::<String>::new(),
+        ),
+        (
+            recorded.removed_replaced_ids,
+            repo.by_movie(movie_id)
+                .await
+                .expect("files")
+                .into_iter()
+                .map(|file| file.path)
+                .collect::<Vec<_>>(),
+            recorded_history(&storage, movie_id)
+                .await
+                .into_iter()
+                .map(|row| row.event)
+                .collect::<Vec<_>>(),
+            copy_settled_reasons(&storage, "movie", movie_id).await,
+        ),
+        "each replaced row still holding its id, path and movie goes, a moved one stays, \
+             and no copy_settled event is written while one row did not match",
+    );
+}
+
+async fn landed_grab(storage: &Storage) -> i64 {
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("hash-landed".to_owned()),
+            status: GrabStatus::Imported,
+            ..test_util::new_grab("rid-landed", "Fight.Club.1999.1080p.WEB-DL", 50)
+        })
+        .await
+        .expect("grab")
+        .id
+}
+
+fn sample(movie_id: i64, path: &str) -> NewMovieFile {
+    test_util::movie_file(
+        movie_id,
+        path.to_owned(),
+        8_000_000_000,
+        QualityTier::WebDl1080p,
+        at(100),
+    )
+}
+
+fn deleted(movie_id: i64) -> NewMovieHistory {
+    NewMovieHistory {
+        movie_id,
+        event: MovieHistoryKind::Deleted,
+        detail: Some("operator deleted /x.mkv (row removed, file left on disk)".to_owned()),
+        created_at: at(500),
+    }
+}
+
+fn blocklisted(release_id: &str) -> NewBlocklistEntry {
+    NewBlocklistEntry {
+        release_id: release_id.to_owned(),
+        title: Some("Fight.Club.1999.1080p.WEB-DL".to_owned()),
+        target: None,
+        reason: "deleted by operator".to_owned(),
+        indexer: None,
+        blocklisted_at: 500,
+    }
+}
+
+fn rejected(release_id: &str) -> Rejection {
+    Rejection::Release(blocklisted(release_id))
+}
+
+async fn record_move(storage: &Storage, relocation: MovieRelocation) -> bool {
+    storage
+        .movie_files()
+        .record_settled(&SettledMovieCopy {
+            movie_id: relocation.file.movie_id,
+            change: MovieCopyChange::Relocated(&[relocation]),
+            settled: &[],
+            at: at(200),
+        })
+        .await
+        .expect("record")
+}
+
+async fn copy_settled_reasons(storage: &Storage, kind: &str, id: i64) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT reason FROM activity_event
+              WHERE kind = 'copy_settled' AND subject_kind = ?1 AND subject_id = ?2 ORDER BY id",
+    )
+    .bind(kind)
+    .bind(id)
+    .fetch_all(storage.pool().read())
+    .await
+    .expect("the events read")
+}
+
+async fn recorded_history(storage: &Storage, movie_id: i64) -> Vec<NewMovieHistory> {
+    storage
+        .movie_history()
+        .by_movie(movie_id)
+        .await
+        .expect("history reads back")
+        .into_iter()
+        .map(|row| NewMovieHistory {
+            movie_id: row.movie_id,
+            event: row.event,
+            detail: row.detail,
+            created_at: row.created_at,
+        })
+        .collect()
+}
+
+async fn recorded_blocklist(storage: &Storage) -> Vec<NewBlocklistEntry> {
+    storage
+        .blocklist()
+        .list()
+        .await
+        .expect("blocklist reads back")
+        .into_iter()
+        .map(|entry| NewBlocklistEntry {
+            release_id: entry.release_id,
+            title: entry.title,
+            target: entry.target,
+            reason: entry.reason,
+            indexer: entry.indexer,
+            blocklisted_at: entry.blocklisted_at,
+        })
+        .collect()
+}
