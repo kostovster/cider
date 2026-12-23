@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Search } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useBrowseMovies, useBrowseSeries } from "@/hooks/useRequestPortal";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import type { MovieCardView, SeriesCardView } from "@/lib/requestApi";
+import { byMatch, inTurn, nameQuery } from "@/lib/names";
+import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
+import { portalTitlePath } from "@/lib/titlePath";
 import { Heading } from "@/components/primitives/heading";
+import { PageTitle } from "@/components/primitives/page-title";
 import { Segment } from "@/components/primitives/segment";
 import { ErrorState } from "@/components/primitives/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PortalOff } from "@/components/request/PortalOff";
 import { PosterFrame } from "@/components/request/PosterFrame";
 import type { PortalKind } from "@/lib/portalKind";
 
@@ -30,14 +34,14 @@ function isBrowseKind(value: string | null): value is BrowseKind {
 
 type CardTitle = Pick<
   MovieCardView,
-  "title" | "poster_url" | "state" | "requested_by_me" | "download_progress"
+  "title" | "year" | "poster_url" | "state" | "requested_by_me" | "download_progress" | "episodes"
 >;
 
 interface Card {
   readonly key: string;
   readonly kind: PortalKind;
   readonly title: CardTitle;
-  readonly to: string | undefined;
+  readonly to: string;
 }
 
 function movieCard(card: MovieCardView): Card {
@@ -45,41 +49,22 @@ function movieCard(card: MovieCardView): Card {
     key: `movie-${card.tmdb_id}`,
     kind: "movie",
     title: card,
-    to: `/request/browse/movies/${card.tmdb_id}`,
+    to: portalTitlePath("movie", card.tmdb_id),
   };
 }
 
-function seriesKey(card: SeriesCardView): string {
-  if (card.tvdb_id != null) {
-    return `series-${card.tvdb_id}`;
-  }
-  return card.tmdb_id != null ? `series-tmdb-${card.tmdb_id}` : `series-title-${card.title}`;
-}
-
-// A series opens only with a TVDB id, its request key.
 function seriesCard(card: SeriesCardView): Card {
-  const tvdbId = card.tvdb_id;
   return {
-    key: seriesKey(card),
+    key: `series-${card.tvdb_id}`,
     kind: "series",
     title: card,
-    to: tvdbId == null ? undefined : `/request/browse/series/${tvdbId}`,
+    to: portalTitlePath("series", card.tvdb_id),
   };
 }
 
-// All takes the two lists in turn, each in its own ranking.
-function interleave(movies: readonly Card[], series: readonly Card[]): Card[] {
-  const out: Card[] = [];
-  for (let i = 0; i < Math.max(movies.length, series.length); i += 1) {
-    const movie = movies[i];
-    const show = series[i];
-    if (movie) out.push(movie);
-    if (show) out.push(show);
-  }
-  return out;
-}
-
-const GRID = "grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
+// Two columns where enlarged text leaves three no room for a state's longest word.
+const GRID =
+  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
 
 function GridSkeleton() {
   return (
@@ -105,30 +90,28 @@ function ListError({ what, query }: { what: string; query: UseQueryResult<unknow
 }
 
 // The phone card drops the percent from Downloading; the bar on the poster shows it.
-function CardFrame({ card, from }: { card: Card; from: string }) {
+function CardFrame({ card }: { card: Card }) {
   const downloading = card.title.state === "downloading";
   return (
     <PosterFrame
       title={card.title.title}
       kind={card.kind}
+      year={card.title.year}
       posterUrl={card.title.poster_url}
       status={portalChip(card.title)}
       phoneStatus={downloading ? portalChip({ ...card.title, download_progress: null }) : null}
       downloadProgress={downloading ? card.title.download_progress : null}
       to={card.to}
-      from={from}
     />
   );
 }
 
 function CardGrid({ cards }: { cards: readonly Card[] }) {
-  const location = useLocation();
-  const from = `${location.pathname}${location.search}`;
   return (
     <ul className={GRID}>
       {cards.map((card) => (
         <li key={card.key} className="min-w-0">
-          <CardFrame card={card} from={from} />
+          <CardFrame card={card} />
         </li>
       ))}
     </ul>
@@ -154,7 +137,10 @@ function Results({
   }
   const movieCards = wantMovies ? (movies.data ?? []).map(movieCard) : [];
   const seriesCards = wantSeries ? (series.data ?? []).map(seriesCard) : [];
-  const cards = interleave(movieCards, seriesCards);
+  const cards = byMatch(inTurn(movieCards, seriesCards), {
+    query: nameQuery(term),
+    nameOf: ({ title }) => ({ title: title.title }),
+  });
   const movieError = wantMovies && movies.error != null;
   const seriesError = wantSeries && series.error != null;
 
@@ -229,13 +215,22 @@ export function Browse() {
   const movies = useBrowseMovies(term, kind !== "series");
   const series = useBrowseSeries(term, kind !== "movies");
 
-  return (
-    <div className="mx-auto w-full max-w-3xl lg:max-w-286">
-      <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
-        <Heading level={1} className="lg:sr-only">
-          Browse
-        </Heading>
+  const title = (
+    <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
+      <PageTitle className="lg:sr-only">Browse</PageTitle>
+    </div>
+  );
+  if (isPortalOff(movies.error) || isPortalOff(series.error)) {
+    return (
+      <div className="mx-auto w-full max-w-3xl">
+        {title}
+        <PortalOff />
       </div>
+    );
+  }
+  return (
+    <div className="@container mx-auto w-full max-w-3xl lg:max-w-286">
+      {title}
       <div className="flex flex-col gap-3 lg:mb-8 lg:flex-row lg:items-center lg:gap-4">
         <SearchField value={draft} onChange={setDraft} />
         <div className="max-lg:[&_button]:flex-1 max-lg:[&_button]:justify-center max-lg:[&>*]:flex max-lg:[&>*]:w-full">

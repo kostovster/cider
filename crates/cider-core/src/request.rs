@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::MediaType;
 use crate::identifiers::{TmdbId, TvdbId};
+use crate::{MediaType, SPECIALS_SEASON_NUMBER};
 
 /// Storage discriminator for a [`RequestTarget`].
 ///
@@ -61,7 +61,7 @@ impl fmt::Display for RequestTargetKind {
 /// newtypes, so a target can never carry a zero or negative id. A movie is
 /// keyed by its TMDB id; a series by its TVDB id with an optional TMDB
 /// cross-reference (mirroring [`crate::Series`], where either id may be set).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RequestTarget {
     /// A movie, identified by TMDB id.
@@ -94,6 +94,19 @@ impl RequestTarget {
         match self {
             Self::Movie { .. } => MediaType::Movies,
             Self::Series { .. } => MediaType::Tv,
+        }
+    }
+
+    /// The target by its own id alone, equal for every request of one title: a
+    /// series without its TMDB cross-reference.
+    #[must_use]
+    pub const fn by_own_id(self) -> Self {
+        match self {
+            Self::Movie { .. } => self,
+            Self::Series { tvdb_id, .. } => Self::Series {
+                tvdb_id,
+                tmdb_id: None,
+            },
         }
     }
 }
@@ -164,11 +177,20 @@ impl fmt::Display for RequestStatus {
 /// asks for particular seasons carries this with the requested season numbers.
 /// The set is sorted and deduplicated by construction, so it serializes to a
 /// stable JSON array for the storage `season_partial` column.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SeasonPartial {
     /// The requested season numbers (0 for specials).
     pub season_numbers: BTreeSet<u16>,
+}
+
+/// Whether a request for `partial`'s seasons, or for the whole series when
+/// `None`, asks for season `number`: a whole-series one never for the specials.
+#[must_use]
+pub fn asks_for_season(partial: Option<&SeasonPartial>, number: u16) -> bool {
+    partial.map_or(number != SPECIALS_SEASON_NUMBER, |partial| {
+        partial.season_numbers.contains(&number)
+    })
 }
 
 /// A snapshot of a request target's display metadata, captured once at create
@@ -221,6 +243,9 @@ pub struct Request {
     pub decided_by: Option<i64>,
     /// Reason recorded on a decline, or `None`.
     pub decline_reason: Option<String>,
+    /// Whether the series' New seasons switch is on through this approved request
+    /// or another, and nobody set it by hand since.
+    pub turned_on_new_seasons: bool,
 }
 
 #[cfg(test)]
@@ -228,9 +253,40 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
-    use super::{Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial};
+    use super::{
+        Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, asks_for_season,
+    };
     use crate::MediaType;
     use crate::identifiers::{TmdbId, TvdbId};
+
+    #[test]
+    fn a_whole_series_asks_for_all_but_the_specials_and_chosen_seasons_for_themselves() {
+        let chosen = SeasonPartial {
+            season_numbers: BTreeSet::from([0, 2]),
+        };
+
+        let asked = [None, Some(&chosen)].map(|partial| {
+            (0..4)
+                .filter(|&number| asks_for_season(partial, number))
+                .collect::<Vec<_>>()
+        });
+
+        assert_eq!([vec![1, 2, 3], vec![0, 2]], asked);
+    }
+
+    #[test]
+    fn a_series_own_id_leaves_out_its_cross_reference() {
+        let movie = RequestTarget::Movie { tmdb_id: tmdb() };
+        let series = |tmdb_id| RequestTarget::Series {
+            tvdb_id: tvdb(),
+            tmdb_id,
+        };
+
+        assert_eq!(
+            (movie, series(None)),
+            (movie.by_own_id(), series(Some(tmdb())).by_own_id()),
+        );
+    }
 
     fn tmdb() -> TmdbId {
         TmdbId::try_from(550_u32).expect("valid tmdb id")
@@ -342,6 +398,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         assert_eq!(RequestStatus::Pending, request.status);
         assert_eq!(RequestTargetKind::Movie, request.target.kind());

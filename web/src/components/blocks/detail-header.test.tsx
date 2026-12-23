@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MicVocal } from "lucide-react";
+import { MicVocal, Search } from "lucide-react";
 import { http } from "msw";
 import type { ComponentProps, ComponentType } from "react";
 
@@ -10,7 +10,8 @@ import { tmdbImage } from "@/lib/tmdbImage";
 import {
   DetailHeader,
   DetailRoute,
-  SearchMissingButton,
+  FindReleasesButton,
+  PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { PhoneSearchContext } from "@/components/primitives/phone-search-context";
@@ -55,17 +56,43 @@ describe("DetailHeader", () => {
     ).toBeTruthy();
   });
 
-  it("draws Search missing under another label, off while disabled", () => {
+  it.each([
+    { phone: true, sized: ["h-11", "flex-1"] },
+    { phone: false, sized: ["h-9"] },
+  ])("draws the primary action, off while busy: phone $phone", ({ phone, sized }) => {
     render(
-      <SearchMissingButton
-        className=""
-        busy={false}
-        disabled
-        label="Search now"
-        onSearch={() => undefined}
-      />,
+      <PrimaryAction phone={phone} icon={Search} label="Search now" busy onAct={() => undefined} />,
     );
-    expect(screen.getByRole("button", { name: "Search now" })).toBeDisabled();
+    const button = screen.getByRole("button", { name: "Search now" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveClass(...sized);
+  });
+
+  it.each([
+    { phone: true, leads: true, sized: ["h-11", "flex-1"] },
+    { phone: false, leads: true, sized: ["h-9"] },
+    { phone: false, leads: false, sized: ["h-9"] },
+  ])(
+    "draws Find releases with its word: phone $phone, leading $leads",
+    ({ phone, leads, sized }) => {
+      const onFind = vi.fn();
+      const { container } = render(
+        <FindReleasesButton phone={phone} leads={leads} onFind={onFind} />,
+      );
+      const button = screen.getByRole("button", { name: "Find releases" });
+      fireEvent.click(button);
+      expect(onFind).toHaveBeenCalledOnce();
+      expect(button).toHaveClass(...sized);
+      expect(button).toHaveTextContent("Find releases");
+      expect(container.querySelector("svg.lucide-list-filter")).not.toBeNull();
+    },
+  );
+
+  it("leaves Find releases to the menu on the phone where it does not lead", () => {
+    const { container } = render(
+      <FindReleasesButton phone leads={false} onFind={() => undefined} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("leads with the back link, then the title, its meta line and its state", () => {
@@ -87,7 +114,7 @@ describe("DetailHeader", () => {
 
     const art = container.querySelector("img");
     expect(art).toHaveAttribute("src", tmdbImage(COVER, "w500"));
-    expect(art).toHaveClass("size-22", "lg:size-30", "rounded-md");
+    expect(art).toHaveClass("size-[88px]", "lg:size-[120px]", "rounded-md");
   });
 
   it("draws a poster 120×180 from lg and 88×132 below it, a film glyph with no image", () => {
@@ -95,7 +122,7 @@ describe("DetailHeader", () => {
       art: { shape: "poster", src: null, alt: "", fallback: "film" },
     });
     const tile = container.querySelector("svg.lucide-film")?.parentElement;
-    expect(tile).toHaveClass("h-33", "w-22", "lg:h-45", "lg:w-30");
+    expect(tile).toHaveClass("h-[132px]", "w-[88px]", "lg:h-[180px]", "lg:w-[120px]");
   });
 
   it("falls back to the initials on a round art with no image, and when the image fails", () => {

@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import {
   DOWNLOAD_CLIENT_FORMS,
   DOWNLOAD_CLIENT_KIND_VALUES,
+  leavesStoredAddress,
+  secretAgain,
   toDownloadClientKind,
   type DownloadClientKind,
   type DownloadClientAuthKind,
@@ -15,8 +17,10 @@ import {
   ConnectionEditorDialog,
   ConnectionPaneFoot,
   PaneSecret,
+  SlskdNote,
   StoredKind,
 } from "@/components/blocks/connection-pane";
+import { submitWord } from "@/components/blocks/connection-editor";
 import {
   useDownloadClientEditor,
   type DownloadClientEditorState,
@@ -46,10 +50,6 @@ const AUTH_LABELS: Record<DownloadClientAuthKind, string> = {
   api_key: "API key",
 };
 
-function clientWord(kind: DownloadClientKind): string {
-  return kind === "soulseek" ? "slskd" : DOWNLOAD_CLIENT_FORMS[kind].label;
-}
-
 function PathMappingFields({
   control,
   kind,
@@ -63,7 +63,7 @@ function PathMappingFields({
   const { errors } = useFormState({ control, name: "path_mappings" });
   const [folded, setFolded] = useState(true);
   const open = !folded || errors.path_mappings !== undefined;
-  const client = clientWord(kind);
+  const client = DOWNLOAD_CLIENT_FORMS[kind].product;
 
   return (
     <div className="flex flex-col gap-3 border-t border-border pt-3 lg:col-span-2">
@@ -156,10 +156,15 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
   const authKind = form.watch("auth_kind");
   const storedAuthKind = form.watch("stored_auth_kind");
   const kindForm = DOWNLOAD_CLIENT_FORMS[kind];
-  const hasSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
+  const asksSlskd = kind === "soulseek" && stored === undefined;
+  const storesSecret = stored !== undefined && stored.has_password && authKind === storedAuthKind;
+  const moved = leavesStoredAddress({
+    url: form.watch("url"),
+    stored_url: form.watch("stored_url"),
+  });
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {stored === undefined && kindForm.hint !== null ? (
         <p className="text-small text-muted-foreground lg:col-span-2">{kindForm.hint}</p>
       ) : null}
@@ -179,6 +184,9 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
                   // Sign-in select never leaves a mode the kind cannot use, and
                   // credentials typed for the old kind never ride along.
                   form.setValue("auth_kind", DOWNLOAD_CLIENT_FORMS[nextKind].auth[0]);
+                  if (["", kindForm.product].includes(form.getValues("name").trim())) {
+                    form.setValue("name", DOWNLOAD_CLIENT_FORMS[nextKind].product);
+                  }
                   form.setValue("username", "");
                   form.setValue("password", "");
                 }}
@@ -204,12 +212,18 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
         <StoredKind label={kindForm.label} />
       )}
       <TextField control={form.control} name="name" label="Name" />
+      {asksSlskd || stored?.indexer_id != null ? <SlskdNote isNew={asksSlskd} /> : null}
       <TextField
         control={form.control}
         name="url"
         label="Address"
         placeholder={kindForm.urlPlaceholder}
         className="font-mono"
+        description={
+          storesSecret && moved
+            ? secretAgain(authKind === "api_key" ? "API key" : "password")
+            : undefined
+        }
       />
       {kindForm.auth.length > 1 ? (
         <FormField
@@ -255,7 +269,7 @@ function DownloadClientFields({ editor }: { editor: DownloadClientEditorState })
               fieldRef={field.ref}
               name="password"
               label={authKind === "api_key" ? "API key" : "Password"}
-              hasSecret={hasSecret}
+              hasSecret={storesSecret && !moved}
               value={field.value}
               onChange={field.onChange}
               error={fieldState.error?.message}
@@ -290,14 +304,18 @@ export function DownloadClientPane({ editor }: { editor: DownloadClientEditorSta
       <form onSubmit={(event) => void editor.handleSave(event)} className="flex flex-col gap-4">
         <DownloadClientFields editor={editor} />
         <ConnectionPaneFoot
+          url={editor.form.watch("url")}
           testing={editor.testing}
+          adding={editor.adding}
           saving={editor.saving}
           verdict={editor.verdict}
           error={editor.error}
           passed="Connected"
-          submitLabel={editor.target?.stored === undefined ? "Add client" : "Save"}
+          submitLabel={submitWord(editor, "Add client")}
+          onAddAnyway={editor.handleAddAnyway}
           // handleTest never rejects: a failed probe is the verdict it shows.
           onTest={() => void editor.handleTest()}
+          onAllowed={() => void editor.handleAllowed()}
           onCancel={editor.requestClose}
         />
       </form>
@@ -312,18 +330,15 @@ export function DownloadClientPane({ editor }: { editor: DownloadClientEditorSta
 export function DownloadClientEditor({
   open,
   onOpenChange,
-  onSaved,
   guardId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
   guardId: GuardId;
 }) {
   const editor = useDownloadClientEditor({
     guardId,
     idle: { seed: undefined },
-    onSaved,
     onClosed: () => onOpenChange(false),
   });
   return (

@@ -14,6 +14,7 @@ pub mod manual_import;
 pub mod port;
 pub mod request;
 pub mod search_all;
+pub(crate) mod shelf;
 pub mod view;
 
 #[cfg(any(test, feature = "test-util"))]

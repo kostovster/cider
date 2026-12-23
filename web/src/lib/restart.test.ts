@@ -1,22 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { http, HttpResponse } from "msw";
 
-import { server } from "@/test/server";
+import { readyAnswering } from "@/test/server";
 import { ApiError } from "@/lib/api";
-import { RestartTimedOut, saveThenRestart } from "@/lib/restart";
+import { notePageLoad, reloadIfRestarted, RestartTimedOut, saveThenRestart } from "@/lib/restart";
 
-function readyAnswering(...answers: (string | number)[]): void {
-  let call = 0;
-  server.use(
-    http.get("/ready", () => {
-      const answer = answers[Math.min(call, answers.length - 1)];
-      call += 1;
-      return typeof answer === "number"
-        ? new HttpResponse(null, { status: answer })
-        : HttpResponse.json({ status: "ready", boot_id: answer });
-    }),
-  );
-}
+describe("reloadIfRestarted", () => {
+  it("leaves a page alone that cider did not answer as it loaded", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    readyAnswering(502, "now");
+    notePageLoad();
+
+    await expect(reloadIfRestarted()).resolves.toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
 
 describe("saveThenRestart", () => {
   beforeEach(() => {

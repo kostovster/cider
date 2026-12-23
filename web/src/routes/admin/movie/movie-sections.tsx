@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, FileVideo, Trash2 } from "lucide-react";
+import { Ban, ChevronRight, FileVideo, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -12,7 +12,8 @@ import {
   type MovieView,
   type QualityProfileView,
 } from "@/lib/api";
-import { fileName, formatBytes, formatDayMonth, upperFirst } from "@/lib/format";
+import { failureLabel } from "@/lib/failure-reasons";
+import { dotJoin, fileName, formatBytes, formatCountOf, formatDayMonth } from "@/lib/format";
 import { profileWantsValue, qualityTierLabel } from "@/lib/movieMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
@@ -129,8 +130,8 @@ export function FileBand({ movie }: { movie: MovieView }) {
     deleteFile({
       path: file.path,
       detail: `${qualityTierLabel(file.quality)} · ${formatBytes(file.size_bytes)}`,
-      remove: (fromDisk, blocklist) =>
-        api.deleteMovieFile(movie.id, file.id, file.path, fromDisk, blocklist),
+      anotherCopy: { missingTracks: 0 },
+      remove: (purpose) => api.deleteMovieFile(movie.id, file, purpose),
       refresh,
     });
   return (
@@ -173,11 +174,17 @@ function BlocklistedRow({
       void queryClient.invalidateQueries({ queryKey: queryKeys.blocklist() });
     },
   });
-  const why = [upperFirst(release.reason), release.indexer].filter(Boolean).join(" · ");
+  const why = dotJoin([failureLabel(release.reason), release.indexer]);
   return (
-    <li className={cn("flex items-start gap-3 px-4 py-3", divider && "border-b border-border")}>
+    <li
+      className={cn(
+        "flex flex-wrap items-start gap-3 px-4 py-3",
+        divider && "border-b border-border",
+      )}
+    >
       <Ban className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="min-w-0 flex-1">
+      {/* Enlarged text leaves the name no room beside the button, which then takes a line. */}
+      <div className="min-w-0 flex-1 basis-[min(10rem,60%)]">
         <p className="font-mono text-small wrap-anywhere">
           {release.release_title === null ? title : <ReleaseName name={release.release_title} />}
         </p>
@@ -229,7 +236,7 @@ export function BlocklistedBand({
   const more = status.blocklisted_total - status.blocklisted.length;
   return (
     <>
-      <div className="flex items-baseline justify-between gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading title="Blocklisted" count={status.blocklisted_total} spacing="video" />
         <Link
           to={BLOCKLIST_PATH}
@@ -250,6 +257,27 @@ export function BlocklistedBand({
         <MoreBlocklisted more={more} />
       </ul>
     </>
+  );
+}
+
+/** How many releases are blocked for a movie that has its file: one link to them in the blocklist. */
+export function BlockedReleasesRow({ movie, blocked }: { movie: MovieView; blocked: number }) {
+  if (blocked === 0) {
+    return null;
+  }
+  return (
+    <Link
+      to={{ pathname: BLOCKLIST_PATH, search: `?${new URLSearchParams({ q: movie.title })}` }}
+      className={cn(
+        CARD,
+        "mt-2 flex min-h-11 items-center gap-3 px-4 py-2 text-body-m text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-body",
+      )}
+    >
+      <span className="flex-1">
+        {formatCountOf(blocked, { one: "release", many: "releases" })} blocked
+      </span>
+      <ChevronRight className="size-4 shrink-0" aria-hidden />
+    </Link>
   );
 }
 

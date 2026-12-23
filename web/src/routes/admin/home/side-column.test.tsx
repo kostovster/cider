@@ -87,7 +87,7 @@ describe("Home's Needs you", () => {
       home: makeHomeView({
         attention: {
           ...makeHomeView().attention,
-          movies_missing: { count: 12, waiting_for_release: 8 },
+          movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
         },
       }),
     });
@@ -206,15 +206,15 @@ describe("Home's Library panel", () => {
 
     const panel = await libraryPanel();
     const lines = [
-      [/^12 movies/, "12 movies wanted8 wait for a home release", "/admin/movies?lens=missing"],
+      [/^12 movies/, "12 movies wanted5 in cinemas · 3 not out yet", "/admin/movies?lens=missing"],
       [
         /^194 albums/,
         "194 albums missing trackscider keeps searching",
         "/admin/artists?lens=missing",
       ],
       [
-        /^53 imported/,
-        "53 imported · 74 failedLast 30 days",
+        /^37 titles/,
+        "37 titles got nothingLast 30 days",
         "/admin/downloads?history=failed#history",
       ],
     ] as const;
@@ -238,29 +238,25 @@ describe("Home's Library panel", () => {
   it("opens the failed history from the 30-day line", async () => {
     stubDesktop();
     serveHome();
-    const kinds: string[] = [];
+    const shown: (string | null)[] = [];
     server.use(
-      http.get("/api/downloads", () =>
-        HttpResponse.json({ stuck: [], last_30_days: { imported: 0, failed: 0 } }),
-      ),
-      http.get("/api/activity", ({ request }) => {
-        kinds.push(new URL(request.url).searchParams.get("kind") ?? "");
+      http.get("/api/downloads", () => HttpResponse.json({ stuck: [], titles_got_nothing: 37 })),
+      http.get("/api/activity/days", ({ request }) => {
+        shown.push(new URL(request.url).searchParams.get("show"));
         return HttpResponse.json({ items: [], nextCursor: null });
       }),
     );
     const user = userEvent.setup();
     renderHome();
 
-    await user.click(
-      await within(await libraryPanel()).findByRole("link", { name: /^53 imported/ }),
-    );
+    await user.click(await within(await libraryPanel()).findByRole("link", { name: /^37 titles/ }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "Downloads" })).toBeInTheDocument();
     expect(await screen.findByRole("radio", { name: "Failed" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await waitFor(() => expect(kinds).toEqual(["failed"]));
+    await waitFor(() => expect(shown).toEqual(["failed"]));
   });
 });
 
@@ -291,13 +287,37 @@ describe("Needs you on the phone", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("names a silent download client first, and leads to it from the sheet", async () => {
+    const home = makeHomeMockup();
+    serveHome({
+      home: {
+        ...home,
+        attention: {
+          ...home.attention,
+          clients_not_answering: [
+            { client_id: 1, name: "qBittorrent", since: homeToday.getTime() / 1000 },
+          ],
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderHome();
+
+    const row = await screen.findByRole("button", { name: "5 need you" });
+    expect(row).toHaveAccessibleDescription(/^qBittorrent not answering · MixtapeTorrent benched/);
+    await user.click(row);
+
+    const sheet = await screen.findByRole("dialog", { name: "Needs you" });
+    const [first] = within(sheet).getAllByRole("link");
+    expect(first).toHaveTextContent(/^qBittorrentNot answering · since \d\d:\d\dOpen$/);
+    expect(first).toHaveAttribute("href", "/admin/settings/downloading#download-clients");
+  });
+
   it("shows no Needs you row when nothing needs the operator", async () => {
     serveHome({ home: makeHomeView() });
     renderHome();
 
-    expect(
-      await screen.findByText("30 in the next 4 weeks · 3 arrived this week"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("30 in the next 4 weeks")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /needs? you$/ })).toBeNull();
   });
 });

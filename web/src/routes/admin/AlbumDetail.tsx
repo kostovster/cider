@@ -1,18 +1,33 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Disc3, Download, Ellipsis, Eye, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  Check,
+  Disc3,
+  Download,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  FolderInput,
+  RefreshCw,
+  Search,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { api, type AlbumDetailView, type AlbumRescanView } from "@/lib/api";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { stoppedWatchingText } from "@/lib/status";
+import { albumStateChip, BEST_QUALITY, notMonitored } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
+import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
+import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -21,17 +36,16 @@ import {
   HEADER_ACTION,
   HEADER_ICON,
   HeaderButton,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
+  PrimaryAction,
   ReadFailed,
-  SearchMissingButton,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { ManualImportDialog } from "@/components/blocks/manual-import-dialog";
+import { PlexAndReleases } from "@/components/blocks/plex-button";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
-import { useReturnFocus } from "@/components/primitives/guarded-dialog";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,7 +57,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { AlbumHistory } from "@/routes/admin/album/album-history";
-import { albumStateChip } from "@/routes/admin/album/album-state";
+import { albumMainAction, type AlbumMainAction } from "@/routes/admin/album/main-action";
 import { Tracks } from "@/routes/admin/album/tracks";
 
 /** The album page (`/admin/albums/:id`): its header, tracklist with files, folder and history. */
@@ -76,7 +90,12 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
   const handleFindReleases = () =>
     setPicker({ kind: "album", artistId: detail.artist_id, albumId: album.id });
   const actions = useAlbumActions(detail);
-  const row = { actions, monitored: album.monitored, onFindReleases: handleFindReleases };
+  const row = {
+    actions,
+    main: albumMainAction(detail),
+    monitored: album.monitored,
+    onFindReleases: handleFindReleases,
+  };
   return (
     <ContentContainer>
       <DetailHeader
@@ -84,7 +103,12 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
         title={album.title}
         meta={<AlbumMeta detail={detail} />}
         state={{
-          sentence: <StatusChip status={albumStateChip(album, progress)} variant="line" />,
+          sentence: (
+            <StatusChip
+              status={albumStateChip(album, { progress: progress ?? null })}
+              variant="line"
+            />
+          ),
           detail: <AcquisitionLine detail={detail} error={acquisition.error} />,
         }}
         actions={<AlbumActionRow {...row} phone={false} />}
@@ -96,7 +120,11 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
       <SectionHeading title="Tracks" count={detail.tracks.length} />
       <TracksBand detail={detail} onFindReleases={handleFindReleases} />
       <SectionHeading title="History" />
-      <AlbumHistory lines={detail.history} acquisition={acquisition.data} />
+      <AlbumHistory
+        lines={detail.history}
+        acquisition={acquisition.data}
+        onFindReleases={handleFindReleases}
+      />
       {actions.dialogs}
       <AlbumPicker detail={detail} target={picker} onClose={() => setPicker(null)} />
     </ContentContainer>
@@ -136,6 +164,7 @@ function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
   const album = detail.album;
   const phone = useLayout() === "phone";
   const year = releaseYear(album.released_at);
+  const unwatched = album.best_quality_reached ? null : notMonitored(album);
   return (
     <>
       {releaseTypeSingularLabel(album.release_type)}
@@ -147,15 +176,15 @@ function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
       >
         {detail.artist_name}
       </Link>
-      {phone ? null : ` · ${album.monitored ? "Monitored" : "Unmonitored"}`}
+      {unwatched === null ? null : ` · ${unwatched}`}
     </>
   );
 }
 
 function AcquisitionLine({ detail, error }: { detail: AlbumDetailView; error: unknown }) {
   const album = detail.album;
-  if (!album.monitored && album.auto_unmonitored_at) {
-    return stoppedWatchingText(album.auto_unmonitored_at);
+  if (album.best_quality_reached) {
+    return BEST_QUALITY;
   }
   if (error) {
     return <ReadFailed error={error} fallback="Couldn't read whether cider is searching for it." />;
@@ -201,14 +230,11 @@ function useDeleteAlbum(detail: AlbumDetailView) {
   const handleDelete = async () => {
     await deleteTitle({
       name: album.title,
-      noun: "album",
+      kind: "album",
+      id: album.id,
       leaving: `${album.title}, its ${tracks} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteAlbum(album.id, deleteFiles),
-      leave: {
-        to: titlePath("artist", detail.artist_id),
-        titleKey: queryKeys.album(album.id),
-        media: "music",
-      },
+      leaveFor: titlePath("artist", detail.artist_id),
     });
   };
   return { handleDelete, dialog };
@@ -217,9 +243,9 @@ function useDeleteAlbum(detail: AlbumDetailView) {
 interface MenuProps {
   className: string;
   monitored: boolean;
-  // Below `lg` only, where the row draws no Monitored button.
+  // Below `lg` only, and only for what the row does not draw.
+  onFindReleases?: () => void;
   onMonitor?: () => void;
-  onFindReleases: () => void;
   onRefresh: () => void;
   refreshing: boolean;
   onDelete: () => void;
@@ -228,8 +254,8 @@ interface MenuProps {
 function AlbumMenu({
   className,
   monitored,
-  onMonitor,
   onFindReleases,
+  onMonitor,
   onRefresh,
   refreshing,
   onDelete,
@@ -242,16 +268,18 @@ function AlbumMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {onFindReleases === undefined ? null : (
+          <DropdownMenuItem onSelect={onFindReleases}>
+            <FindReleasesIcon />
+            {FIND_RELEASES}
+          </DropdownMenuItem>
+        )}
         {onMonitor === undefined ? null : (
           <DropdownMenuItem onSelect={onMonitor}>
-            <Eye />
+            {monitored ? <EyeOff /> : <Eye />}
             {monitored ? "Stop monitoring" : "Monitor"}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={onFindReleases}>
-          <Search />
-          Find releases
-        </DropdownMenuItem>
         <DropdownMenuItem disabled={refreshing} onSelect={onRefresh}>
           <RefreshCw />
           Refresh & scan
@@ -268,8 +296,10 @@ function AlbumMenu({
 function useAlbumMutations(detail: AlbumDetailView) {
   const album = detail.album;
   const queryClient = useQueryClient();
+  // Never rejects: a failed re-read shows in that query's own error state.
   const reread = () => void invalidateLibrary(queryClient, "music");
   const search = useSearchMissing({ kind: "album", id: album.id, title: album.title });
+  const getAlbum = useGetAlbum();
   const monitor = useMutation({
     mutationFn: () => api.setAlbumMonitored(detail.artist_id, album.id, !album.monitored),
     onSuccess: reread,
@@ -281,28 +311,29 @@ function useAlbumMutations(detail: AlbumDetailView) {
       reread();
     },
   });
-  return { search, monitor, refresh };
+  return { artistId: detail.artist_id, search, getAlbum, monitor, refresh };
 }
 
 function useManualImport(albumId: number) {
   const [importing, setImporting] = useState(false);
-  const returnFocus = useReturnFocus<HTMLButtonElement>();
   const dialog = importing ? (
-    <ManualImportDialog
-      albumId={albumId}
-      onClose={() => setImporting(false)}
-      onCloseAutoFocus={returnFocus.onCloseAutoFocus}
-    />
+    <ManualImportDialog albumId={albumId} onClose={() => setImporting(false)} />
   ) : null;
-  return { handleOpen: () => setImporting(true), ref: returnFocus.ref, dialog };
+  return { handleOpen: () => setImporting(true), dialog };
 }
 
 function useAlbumActions(detail: AlbumDetailView) {
   const mutations = useAlbumMutations(detail);
   const { handleDelete, dialog } = useDeleteAlbum(detail);
   const manualImport = useManualImport(detail.album.id);
+  const plexListing = usePlexLink({
+    kind: "album",
+    id: detail.album.id,
+    onDisk: detail.album.have_track_count > 0,
+  });
   return {
     ...mutations,
+    plexListing,
     handleDelete,
     manualImport,
     dialogs: (
@@ -318,45 +349,73 @@ type AlbumActions = ReturnType<typeof useAlbumActions>;
 
 interface ActionRowProps {
   actions: AlbumActions;
+  main: AlbumMainAction | null;
   monitored: boolean;
   onFindReleases: () => void;
 }
 
-function menuProps({ actions, monitored, onFindReleases }: ActionRowProps) {
-  return {
-    monitored,
-    onFindReleases,
-    onRefresh: () => actions.refresh.mutate(),
-    refreshing: actions.refresh.isPending,
-    onDelete: () => void actions.handleDelete(),
+const MAIN_BUTTON = {
+  get: { icon: Download, label: "Get album" },
+  get_missing: { icon: Download, label: "Get missing tracks" },
+  search: { icon: Search, label: "Search missing" },
+} as const satisfies Record<AlbumMainAction["kind"], { icon: LucideIcon; label: string }>;
+
+function MainButton({
+  phone,
+  main,
+  actions: { artistId, search, getAlbum },
+}: Pick<ActionRowProps, "actions"> & { phone: boolean; main: AlbumMainAction }) {
+  const handleAct = () => {
+    if (main.kind === "search") {
+      search.mutate();
+    } else {
+      getAlbum.mutate({ artistId, releaseGroup: main.releaseGroup });
+    }
   };
+  return (
+    <PrimaryAction
+      phone={phone}
+      {...MAIN_BUTTON[main.kind]}
+      busy={search.isPending || getAlbum.isPending}
+      onAct={handleAct}
+    />
+  );
 }
 
-// Below `lg` the menu carries Monitored, as drawn.
-function AlbumActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }) {
-  const { search, monitor, manualImport } = props.actions;
-  const { monitored } = props;
+function AlbumActionRow({
+  phone,
+  actions,
+  main,
+  monitored,
+  onFindReleases,
+}: ActionRowProps & { phone: boolean }) {
+  const { plexListing, monitor, refresh, manualImport, handleDelete } = actions;
+  // Get album monitors the album itself, so nothing else offers to beside it.
+  const offersMonitor = main?.kind !== "get";
+  const handleMonitor = () => monitor.mutate();
   return (
     <>
-      <SearchMissingButton
-        className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}
-        busy={search.isPending}
-        onSearch={() => search.mutate()}
+      {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
+      <PlexAndReleases
+        phone={phone}
+        kind="album"
+        listing={plexListing}
+        leads={main === null}
+        onFind={onFindReleases}
       />
       <HeaderButton
-        {...(phone ? {} : { ref: manualImport.ref })}
         phone={phone}
-        icon={Download}
+        icon={FolderInput}
         label="Manual import"
         onClick={manualImport.handleOpen}
       />
-      {phone ? null : (
+      {phone || !offersMonitor ? null : (
         <Button
           variant="outline"
           className={HEADER_ACTION}
           aria-pressed={monitored}
           disabled={monitor.isPending}
-          onClick={() => monitor.mutate()}
+          onClick={handleMonitor}
         >
           {monitored ? <Check /> : <Eye />}
           {monitored ? "Monitored" : "Monitor"}
@@ -364,19 +423,25 @@ function AlbumActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }
       )}
       <AlbumMenu
         className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
-        {...menuProps(props)}
-        {...(phone ? { onMonitor: () => monitor.mutate() } : {})}
+        monitored={monitored}
+        {...(phone && main !== null ? { onFindReleases } : {})}
+        {...(phone && offersMonitor ? { onMonitor: handleMonitor } : {})}
+        onRefresh={() => refresh.mutate()}
+        refreshing={refresh.isPending}
+        // handleDelete settles its own failures in the delete dialog.
+        onDelete={() => void handleDelete()}
       />
     </>
   );
 }
 
 function AlbumAlerts({ actions }: { actions: AlbumActions }) {
-  const { search, monitor, refresh } = actions;
+  const { search, getAlbum, monitor, refresh } = actions;
   return (
     <ActionAlerts
       alerts={[
         { mutation: search, fallback: SEARCH_FAILED },
+        { mutation: getAlbum, fallback: "Couldn't get the album." },
         { mutation: monitor, fallback: "Couldn't change whether it is monitored." },
         { mutation: refresh, fallback: "The rescan failed." },
       ]}

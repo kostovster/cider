@@ -214,9 +214,15 @@
   --status-upcoming-soft: color-mix(in srgb, var(--status-upcoming-dot) 15%, transparent);
 }
 
+/* Notices. sonner adds its stylesheet after this one: the `:root` in front makes these rules
+ * win. An open dialog takes the pointer from the body, and a notice above it keeps its own. */
+:root [data-sonner-toaster] {
+  pointer-events: auto;
+  font-family: var(--font-sans);
+}
+
 /* sonner's own light text is under AA on its tinted notices, so light notices take the
- * status text. sonner adds its stylesheet after this one: the `:root` in front makes
- * this rule win. */
+ * status text. */
 :root [data-sonner-toaster][data-theme="light"] {
   --success-text: var(--status-available);
   --error-text: var(--status-failed);
@@ -268,6 +274,27 @@
   --text-page-title--line-height: 2.125rem;
   --text-page-title--font-weight: 600;
   --text-page-title--letter-spacing: -0.02em;
+
+  /* Every dialog, sheet, menu and select opens and closes with these two, in place
+   * of tw-animate-css's own, which also animate a filter: blur(0): an animated
+   * filter crashes WebKit's page now and then. So the blur-in and blur-out
+   * utilities do nothing here. */
+  @keyframes enter {
+    from {
+      opacity: var(--tw-enter-opacity, 1);
+      transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0)
+        scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), var(--tw-enter-scale, 1))
+        rotate(var(--tw-enter-rotate, 0));
+    }
+  }
+  @keyframes exit {
+    to {
+      opacity: var(--tw-exit-opacity, 1);
+      transform: translate3d(var(--tw-exit-translate-x, 0), var(--tw-exit-translate-y, 0), 0)
+        scale3d(var(--tw-exit-scale, 1), var(--tw-exit-scale, 1), var(--tw-exit-scale, 1))
+        rotate(var(--tw-exit-rotate, 0));
+    }
+  }
 }
 
 @theme inline {
@@ -351,7 +378,7 @@ body {
   --inset-bottom: env(safe-area-inset-bottom, 0px);
   --inset-left: env(safe-area-inset-left, 0px);
   --sidebar-width: calc(232px + var(--inset-left));
-  --tab-bar-height: 3.5rem;
+  --tab-bar-height: min(3.5rem, 68px);
   --action-bar-height: 3.25rem;
   --action-bar-reason-height: 1.75rem;
   --toast-bottom: calc(1rem + var(--inset-bottom));
@@ -379,6 +406,11 @@ body {
         max(0.5rem, var(--inset-bottom)) + 1rem
     );
   }
+}
+
+/* A control the keyboard reaches scrolls clear of whatever stands at the screen's foot. */
+html {
+  scroll-padding-bottom: var(--toast-bottom);
 }
 
 /* Route-content fade. The content column fades

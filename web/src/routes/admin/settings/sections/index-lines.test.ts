@@ -64,6 +64,8 @@ function client(overrides: Partial<DownloadClientView>): DownloadClientView {
     path_mappings: [],
     created_at: 1,
     health: "healthy",
+    unread_since: null,
+    indexer_id: null,
     ...overrides,
   };
 }
@@ -180,6 +182,30 @@ describe("downloadingLines", () => {
     });
   });
 
+  const silent = { health: "unhealthy", unread_since: at(7, 56) } as const;
+  it.each([
+    ["one silent client", [silent, {}], ["failed", "qBittorrent not answering"], ["slskd healthy"]],
+    ["two silent clients", [silent, silent], ["failed", "qBittorrent and slskd not answering"], []],
+    [
+      "a silent client and one with a fault",
+      [silent, { health: "unhealthy" }],
+      ["failed", "qBittorrent and slskd failing"],
+      [],
+    ],
+    [
+      "a silent client that is switched off",
+      [{ ...silent, enabled: false }, {}],
+      undefined,
+      ["slskd healthy"],
+    ],
+    ["a client not read yet", [{ health: null }, {}], undefined, ["slskd healthy"]],
+  ] as const)("reads %s", (_case, [first, second], lead, facts) => {
+    const shown = [client(first), client({ id: 2, name: "slskd", ...second })];
+    expect(plain(downloadingLines({ clients: shown, blocked: 0 }).desktop)).toEqual(
+      lead === undefined ? { facts } : { lead, facts },
+    );
+  });
+
   it("leaves out an empty blocklist", () => {
     expect(plain(downloadingLines({ clients, blocked: 0 }).desktop)).toEqual({
       facts: ["qBittorrent and slskd healthy"],
@@ -228,6 +254,27 @@ describe("libraryLines", () => {
     expect(
       plain(libraryLines({ unavailable: copying(9), roots, freeBytes: 11.3 * TB }).desktop),
     ).toEqual({ facts: ["3 root folders", "11.3 TB free"] });
+  });
+
+  it.each([
+    [["missing", "ready", "ready"], "Movies folder not found"],
+    [["ready", "refused", "ready"], "No access to the Series folder"],
+    [["missing", "missing", "ready"], "2 root folders not found"],
+    [["missing", "refused", "ready"], "2 root folders need you"],
+  ] as const)("leads in red with the root folders cider cannot use (%j)", (states, lead) => {
+    const media = ["movies", "tv", "music"] as const;
+    const read = states.map((state, i) => ({
+      ...ROOT_FOLDER,
+      id: i + 1,
+      media_type: media[i] ?? "movies",
+      state,
+    }));
+    expect(
+      both(libraryLines({ unavailable: copying(3), roots: read, freeBytes: 11.3 * TB })),
+    ).toEqual({
+      desktop: { lead: ["failed", lead], facts: ["3 root folders", "11.3 TB free"] },
+      phone: { lead: ["failed", lead], facts: ["3 root folders"] },
+    });
   });
 
   it("asks for a root folder when there is none", () => {

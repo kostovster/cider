@@ -1,10 +1,40 @@
 /**
- * Live download progress per title from a queue snapshot, for the download
- * percentage in a status line and the progress bar on library cards and detail
- * pages. Each map holds the 0-1 mean progress of a title's actively downloading
- * queue items; a title with none is absent from it.
+ * What a queue snapshot says: its words and its list order, and the live download
+ * progress per title, for the download percentage in a status line and the progress bar
+ * on library cards and detail pages. Each progress map holds the 0-1 mean progress of a
+ * title's actively downloading queue items; a title with none is absent from it.
  */
 import type { QueueItemView } from "@/lib/api";
+import { formatCount } from "@/lib/format";
+
+type QueueKind = QueueItemView["state"]["kind"];
+
+/** What the queue reads while nothing in it counts. */
+export const NOTHING_DOWNLOADING = "Nothing downloading";
+
+const IN_FLIGHT = ["downloading", "queued", "paused"] as const satisfies readonly QueueKind[];
+
+const LISTED: readonly QueueKind[] = ["downloading", "relocating", "queued", "paused", "errored"];
+
+function ofKind(items: readonly QueueItemView[], kind: QueueKind): QueueItemView[] {
+  return items.filter((item) => item.state.kind === kind);
+}
+
+/** The queue in words, a part per state that holds a download: "2 downloading", "3 queued", "1 paused". */
+export function queueParts(items: readonly QueueItemView[]): string[] {
+  return IN_FLIGHT.flatMap((kind) => {
+    const count = ofKind(items, kind).length;
+    return count > 0 ? [`${formatCount(count)} ${kind}`] : [];
+  });
+}
+
+/**
+ * The downloads a list shows, the moving ones first: downloading, finishing, queued,
+ * paused, then failed, each in the served order.
+ */
+export function inListOrder(items: readonly QueueItemView[]): QueueItemView[] {
+  return LISTED.flatMap((kind) => ofKind(items, kind));
+}
 
 function isDownloading(item: QueueItemView): boolean {
   return item.state.kind === "downloading";

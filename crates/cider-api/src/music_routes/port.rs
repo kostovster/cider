@@ -31,12 +31,13 @@ pub struct AddArtist {
     /// Quality profile the grab/upgrade decision uses.
     pub quality_profile_id: i64,
     /// Metadata profile whose `allowed_release_types` drives which albums start
-    /// monitored.
+    /// monitored while no release group is picked.
     pub metadata_profile_id: i64,
     /// Whether the artist itself starts in the search loop.
     pub monitored: bool,
-    /// A release group of the artist the operator picked, monitored whatever
-    /// the metadata profile allows unless the add monitors nothing.
+    /// The release group of the artist the operator picked: the only one
+    /// monitored, whatever the metadata profile allows, unless the add monitors
+    /// nothing.
     pub release_group: Option<MbId>,
 }
 
@@ -69,10 +70,12 @@ pub struct ArtistDetail {
     pub albums: Vec<Album>,
     /// The artist's newest History lines, newest first.
     pub history: Vec<HistoryLine>,
-    /// Per-album track facets (total tracks + tracks with a file), keyed by
-    /// album id, for the whole discography. An album with no tracks has no
-    /// entry; the view defaults it to `0`/`0`.
+    /// Track facets of the whole discography, keyed by album id. An album with
+    /// no tracks has no entry.
     pub album_facets: HashMap<i64, AlbumTrackFacets>,
+    /// How many studio albums (type `Album`) the artist's discography lists that are not monitored
+    /// and lack a tracklist or a wanted track's file.
+    pub studio_albums_lacking: u64,
 }
 
 /// The full detail of one album: the album with its owning artist, its tracks
@@ -82,8 +85,6 @@ pub struct ArtistDetail {
 pub struct AlbumDetail {
     /// The album.
     pub album: Album,
-    /// The album's track facets (total tracks + tracks with a file) for the
-    /// album header's have/total badge.
     pub facets: AlbumTrackFacets,
     /// The owning artist's id.
     pub artist_id: i64,
@@ -164,13 +165,14 @@ pub trait ArtistLibrary: Send + Sync {
         query: &str,
     ) -> Result<Vec<AlbumMetadataSearchResult>, ImportError>;
 
-    /// Add an artist from a MusicBrainz id under the requested placement,
-    /// creating the artist + album rows and applying the metadata-profile-driven
-    /// per-album monitor policy. Fires no backlog search.
+    /// Add an artist from a MusicBrainz id under the requested placement, with
+    /// its discography: the picked release group monitored alone, or, with none
+    /// picked, the types the metadata profile allows. Fires no backlog search.
     ///
     /// # Errors
-    /// Returns [`ImportError`] on a provider, validation, or persistence
-    /// failure.
+    /// [`ImportError::ReleaseGroupHeldByAnotherArtist`] when another artist's album holds the
+    /// picked release group, or [`ImportError`] on a provider, validation, or persistence failure;
+    /// nothing is added then.
     async fn add(&self, request: &AddArtist, now: Timestamp) -> Result<Artist, ImportError>;
 
     /// Add release group `release_group` to artist `artist_id` as a monitored album, or monitor
@@ -186,13 +188,23 @@ pub trait ArtistLibrary: Send + Sync {
         release_group: &MbId,
     ) -> Result<Option<AlbumAddition>, ImportError>;
 
+    /// Monitor every studio album (type `Album`) artist `id`'s discography lists that is not
+    /// monitored and lacks a tracklist or a wanted track's file, whatever its metadata profile
+    /// allows, provided there are exactly `named` of them; the number monitored, or `None` when no
+    /// artist has `id`.
+    ///
+    /// # Errors
+    /// [`ImportError::StudioAlbumsChanged`] when there is another number of them, with nothing
+    /// monitored, or [`ImportError`] on a persistence failure.
+    async fn monitor_studio_albums(&self, id: i64, named: u64) -> Result<Option<u64>, ImportError>;
+
     /// List tracked artists matching `filter`, sort-name then id.
     ///
     /// # Errors
     /// Returns [`ImportError`] on a persistence failure.
     async fn list(&self, filter: &ArtistListFilter) -> Result<Vec<Artist>, ImportError>;
 
-    /// Album counts (total + monitored) for `ids`, keyed by artist id. An artist with no albums
+    /// Album counts for `ids`, keyed by artist id. An artist with no albums
     /// (or one absent from the library) has no entry.
     ///
     /// # Errors
@@ -312,13 +324,13 @@ pub trait ArtistLibrary: Send + Sync {
     async fn search_artist(&self, artist_id: i64) -> Result<ReleaseSearchView, ImportError>;
 
     /// Grab a chosen release for one album, only the album's files of one the
-    /// pack fallback chose, and record it. Returns the client-side handle id
-    /// when the client reports one, or `None` when the artist or the album is
-    /// absent or the album is another artist's.
+    /// pack fallback chose. Returns the client-side handle, or `None` when the
+    /// artist has no such album.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no client is enabled or the client
-    /// rejects the push, or [`ImportError`] on a persistence failure.
+    /// [`ImportError::NoDownloadClient`] when none is enabled,
+    /// [`ImportError::Download`] when the client rejects the push, or
+    /// [`ImportError`] on a persistence failure.
     async fn grab_album(
         &self,
         artist_id: i64,
@@ -394,8 +406,8 @@ pub trait ArtistLibrary: Send + Sync {
     /// not return a ranked picker.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_missing(
         &self,
         id: i64,
@@ -406,8 +418,8 @@ pub trait ArtistLibrary: Send + Sync {
     /// tally, or `None` when no album has `album_id`.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_album_missing(
         &self,
         album_id: i64,

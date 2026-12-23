@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
 
 import type { BlocklistEntryView } from "@/lib/api";
+import { targetName } from "@/lib/blocklist";
 import { formatUnixDayMonth } from "@/lib/format";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
@@ -76,7 +77,7 @@ describe("Blocklist", () => {
 
     await screen.findByRole("list", { name: "Blocked releases" });
     expect(rows()).toHaveLength(50);
-    expect(targets()).toEqual(entries.slice(0, 50).map((entry) => entry.target_title));
+    expect(targets()).toEqual(entries.slice(0, 50).map(targetName));
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
       "Blocklist",
     ]);
@@ -97,6 +98,40 @@ describe("Blocklist", () => {
 
     expect(rows()).toHaveLength(193);
     expect(screen.queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
+  });
+
+  it("keeps how many it shows in the URL, so Back opens the list at the same length", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve(makeBlocklistMockup(NOW));
+    const first = renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Show 50 more · 143 left" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("?shown=100 REPLACE");
+    first.unmount();
+
+    renderPage(`${ROUTE}?shown=100`);
+    await screen.findByRole("list", { name: "Blocked releases" });
+    expect(rows()).toHaveLength(100);
+  });
+
+  it.each(["none", "-50", "1.5"])("shows the first 50 when the URL asks for %s", async (asked) => {
+    stubDesktop();
+    serve(makeBlocklistMockup(NOW));
+    renderPage(`${ROUTE}?shown=${asked}`);
+
+    await screen.findByRole("list", { name: "Blocked releases" });
+    expect(rows()).toHaveLength(50);
+  });
+
+  it("starts again at the first 50 for a new search", async () => {
+    stubDesktop();
+    serve(makeBlocklistMockup(NOW));
+    renderPage(`${ROUTE}?shown=100`);
+
+    await userEvent.type(await screen.findByRole("searchbox"), "e");
+
+    expect(screen.getByTestId("where")).toHaveTextContent("?q=e REPLACE");
   });
 
   it("starts again at the first 50 when the lens changes, keeping it in the URL", async () => {
@@ -128,12 +163,12 @@ describe("Blocklist", () => {
     const [row] = rows();
     const first = entries[0];
     expect(row).toHaveTextContent(
-      "Underground VibesUnderground VibesSoulseek batch failed to transferSoulseekExpires in 13 daysUnblock",
+      "DJ Cam · Underground VibesUnderground VibesThe other person refused the filesSoulseekExpires in 13 daysUnblock",
     );
     if (row === undefined) {
       throw new Error("a row expected");
     }
-    expect(within(row).getByRole("link", { name: "Underground Vibes" })).toHaveAttribute(
+    expect(within(row).getByRole("link", { name: "DJ Cam · Underground Vibes" })).toHaveAttribute(
       "href",
       `/admin/albums/${first?.target_id ?? 0}`,
     );
@@ -183,6 +218,23 @@ describe("Blocklist", () => {
     );
     expect(targets()).toEqual(["The Creator"]);
     expect(screen.getByTestId("where")).toHaveTextContent("q=creator");
+  });
+
+  it("finds an album by its artist, which leads its row", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const [first, second] = makeBlocklistMockup(NOW);
+    if (first === undefined || second === undefined) {
+      throw new Error("two entries expected");
+    }
+    serve([{ ...first, target_title: "MORE", target_artist: "K/DA" }, second]);
+    renderPage();
+
+    await user.type(
+      await screen.findByRole("searchbox", { name: "Search titles and releases" }),
+      "k/da",
+    );
+    await waitFor(() => expect(targets()).toEqual(["K/DA · MORE"]));
   });
 
   it("Unblock all counts only the rows the search and lens leave", async () => {
@@ -311,7 +363,7 @@ describe("Blocklist", () => {
     await screen.findByRole("list", { name: "Blocked releases" });
     const [row] = rows();
     expect(row).toHaveTextContent(
-      /^Underground VibesUnderground VibesSoulseek batch failed to transfer · Expires in 13 days/,
+      /^DJ Cam · Underground VibesUnderground VibesThe other person refused the files · Expires in 13 days/,
     );
     if (row === undefined) {
       throw new Error("a row expected");

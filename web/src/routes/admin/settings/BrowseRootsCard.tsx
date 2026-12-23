@@ -70,7 +70,7 @@ function useBrowseRootsForm(
     fetchFresh: () => api.getBrowseSettings(),
     // The server replaces the whole list and the row holds nothing else, so the fresh row adds nothing.
     save: (values) => api.updateBrowseSettings({ roots: values.roots.map((root) => root.trim()) }),
-    invalidate: [queryKeys.browseSettings()],
+    invalidate: [queryKeys.browseSettings(), queryKeys.browse("")],
     onSaved: afterSave,
   });
 }
@@ -101,7 +101,7 @@ function BrowseRootsForm({
           <div className="flex flex-col gap-3">
             {field.value.length === 0 ? (
               <p className="text-small text-muted-foreground">
-                No browse roots. Add a folder the picker may open.
+                No browse roots. Add one to narrow the folder picker.
               </p>
             ) : (
               field.value.map((root, index) => (
@@ -165,7 +165,7 @@ function summary(roots: readonly string[] | undefined): ReactNode {
     return "Folders the folder picker may open";
   }
   if (roots.length === 0) {
-    return "The folder picker may open no folder yet";
+    return "Folder picker opens the folders cider sees";
   }
   return (
     <>
@@ -180,6 +180,15 @@ function summary(roots: readonly string[] | undefined): ReactNode {
   );
 }
 
+function phoneSummary(roots: readonly string[] | undefined): string {
+  if (roots === undefined) {
+    return "Folders the picker may open";
+  }
+  return roots.length === 0
+    ? "All folders cider sees"
+    : formatCountOf(roots.length, { one: "folder", many: "folders" });
+}
+
 /**
  * Settings › Library's Advanced group, the browse roots' row: from `lg` Edit opens
  * them in place (and a `#browse-roots` link does), below it the row pushes their page.
@@ -187,7 +196,6 @@ function summary(roots: readonly string[] | undefined): ReactNode {
 export function BrowseRootsCard() {
   const layout = useLayout();
   const query = useBrowseSettings();
-  const roots = query.data?.roots;
 
   return (
     <SettingsGroup anchor="browse-roots" title="Advanced" drawn>
@@ -196,11 +204,7 @@ export function BrowseRootsCard() {
           <SettingsRow
             leading={<RowTile icon={Folder} />}
             title="Browse roots"
-            detail={
-              roots === undefined
-                ? "Folders the picker may open"
-                : formatCountOf(roots.length, { one: "folder", many: "folders" })
-            }
+            detail={phoneSummary(query.data?.roots)}
             to={BROWSE_ROOTS_PAGE}
           />
         ) : (

@@ -277,6 +277,10 @@ pub struct IndexerView {
     /// wait has passed.
     #[schema(required = true)]
     pub sit_out: Option<IndexerSitOutView>,
+    /// The download client at the same slskd, which a new address or key of
+    /// this indexer reaches too; `None` for any other indexer.
+    #[schema(required = true)]
+    pub download_client_id: Option<i64>,
 }
 
 impl IndexerView {
@@ -306,11 +310,13 @@ impl IndexerView {
             avg_search_ms: stats.avg_search_ms,
             last_search_at: stats.last_search_at,
             sit_out: stats.sit_out,
+            download_client_id: stats.download_client_id,
         }
     }
 }
 
-/// What cider recorded of an indexer's runs, searches and grabs.
+/// What cider recorded of an indexer's runs, searches and grabs, and the
+/// download client it shares an slskd with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexerStats {
     /// Its health as served: `unhealthy` while it sits out for a failure,
@@ -327,6 +333,8 @@ pub struct IndexerStats {
     pub last_search_at: Option<i64>,
     /// Its run of failures, while it holds.
     pub sit_out: Option<IndexerSitOutView>,
+    /// The download client at the same slskd.
+    pub download_client_id: Option<i64>,
 }
 
 /// An indexer's run of failures while the default searches leave it out.
@@ -388,6 +396,11 @@ pub struct CreateIndexerRequest {
     #[serde(default)]
     #[schema(minimum = 1, maximum = 25)]
     pub timeout_secs: Option<u32>,
+    /// Where an slskd puts finished downloads, for a `soulseek` indexer alone:
+    /// it is added as a download client too. Required unless a download client
+    /// has the same address.
+    #[serde(default)]
+    pub downloads_dir: Option<String>,
 }
 
 /// Body of `POST /api/indexers/test`: indexer settings to probe without saving
@@ -515,16 +528,28 @@ pub struct DownloadClientView {
     pub enabled: bool,
     /// Creation time, Unix seconds.
     pub created_at: i64,
-    /// Last health-probe time, Unix seconds, or `None` if never probed.
+    /// When its health last changed or was last tested, Unix seconds, or `None`
+    /// before the first.
     pub last_health_check_at: Option<i64>,
-    /// Last observed health, or `None` if never probed.
+    /// Its health, or `None` before cider first read it.
     pub health: Option<HealthView>,
-    /// Last error observed during a probe, or `None`.
+    /// Why it is unhealthy, or `None`.
     pub last_error: Option<String>,
+    /// Since when cider cannot read its queue, Unix seconds; `null` while it
+    /// can.
+    #[schema(required = true)]
+    pub unread_since: Option<i64>,
+    /// The indexer at the same slskd, which a new address or key of this
+    /// client reaches too; `null` for any other client.
+    #[schema(required = true)]
+    pub indexer_id: Option<i64>,
 }
 
-impl From<DownloadClientRecord> for DownloadClientView {
-    fn from(record: DownloadClientRecord) -> Self {
+impl DownloadClientView {
+    /// The view of `record`, which shares its slskd with the indexer
+    /// `indexer_id` or with none.
+    #[must_use]
+    pub fn new(record: DownloadClientRecord, indexer_id: Option<i64>) -> Self {
         Self {
             id: record.id,
             name: record.name,
@@ -544,6 +569,8 @@ impl From<DownloadClientRecord> for DownloadClientView {
             last_health_check_at: record.last_health_check_at,
             health: record.health.map(HealthView::from),
             last_error: record.last_error,
+            unread_since: record.unread_since,
+            indexer_id,
         }
     }
 }
@@ -706,26 +733,38 @@ pub enum ProbeStatusView {
     Unhealthy,
     /// The indexer's site answered with a rate limit.
     RateLimited,
-}
-
-impl From<Health> for ProbeStatusView {
-    fn from(health: Health) -> Self {
-        match health {
-            Health::Healthy => Self::Healthy,
-            Health::Unhealthy => Self::Unhealthy,
-        }
-    }
+    /// The address is on this machine or the home network, and only the
+    /// local-network switch keeps cider from it. Nothing was dialled.
+    LocalNetworkRefused,
 }
 
 /// Result of a `/test` health probe, rendered for the operator.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct ProbeResult {
-    /// `"healthy"`, `"unhealthy"`, or for an indexer whose site answered with
-    /// a rate limit, `"rate_limited"`.
     pub status: ProbeStatusView,
     /// Human-readable detail on a non-healthy probe, or `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+}
+
+impl ProbeResult {
+    pub(super) const fn passed() -> Self {
+        Self {
+            status: ProbeStatusView::Healthy,
+            detail: None,
+        }
+    }
+
+    pub(super) fn failed(reason: &str, refused_locally: bool) -> Self {
+        Self {
+            status: if refused_locally {
+                ProbeStatusView::LocalNetworkRefused
+            } else {
+                ProbeStatusView::Unhealthy
+            },
+            detail: Some(reason.to_owned()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1155,7 +1194,7 @@ mod test {
     }
 
     #[test]
-    fn each_verdict_is_served_as_its_stored_word_and_a_rate_limit_as_its_own() {
+    fn each_verdict_is_served_as_its_stored_word_and_a_probe_s_own_as_theirs() {
         let (healthy, unhealthy) = (Health::Healthy, Health::Unhealthy);
         let served = |view: Result<Value, JsonError>| view.expect("serialises");
 
@@ -1166,13 +1205,15 @@ mod test {
                 serde_json::json!(healthy.as_str()),
                 serde_json::json!(unhealthy.as_str()),
                 serde_json::json!("rate_limited"),
+                serde_json::json!("local_network_refused"),
             ],
             vec![
                 served(serde_json::to_value(HealthView::from(healthy))),
                 served(serde_json::to_value(HealthView::from(unhealthy))),
-                served(serde_json::to_value(ProbeStatusView::from(healthy))),
-                served(serde_json::to_value(ProbeStatusView::from(unhealthy))),
+                served(serde_json::to_value(ProbeStatusView::Healthy)),
+                served(serde_json::to_value(ProbeStatusView::Unhealthy)),
                 served(serde_json::to_value(ProbeStatusView::RateLimited)),
+                served(serde_json::to_value(ProbeStatusView::LocalNetworkRefused)),
             ],
             "a served health and a probe's status spell each verdict as storage does"
         );

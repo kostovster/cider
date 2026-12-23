@@ -3,14 +3,13 @@ import { ChevronDown } from "lucide-react";
 
 import type { SeriesView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
-import { episodesLabel } from "@/lib/seriesMeta";
-import { seriesChip } from "@/lib/status";
+import { libraryChip, notMonitored, seriesChip } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { HEAD_CELL, ROW_LINK, TABLE_CELL } from "@/components/blocks/library-list";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
-import { ListRow, RowThumb } from "@/components/blocks/list-row";
+import { ListRow, RowLine, RowThumb, type LinePart } from "@/components/blocks/list-row";
 import { StatusChip } from "@/components/primitives/status-chip";
 import {
   Table,
@@ -21,14 +20,23 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  episodesWithFiles,
-  networkAndSeasons,
+  announcedWord,
   nextAiringCell,
   nextAiringLine,
   noAiringWord,
+  seasonsLabel,
   seriesThumb,
   type SeriesSort,
 } from "@/routes/admin/series/series-list";
+
+function seriesLine(series: SeriesView, lead: readonly LinePart[]): (LinePart | null)[] {
+  const missing = series.missing_episodes;
+  return [
+    ...lead,
+    missing > 0 ? libraryChip("missing", { word: `${formatCount(missing)} missing` }) : null,
+    notMonitored(series),
+  ];
+}
 
 function SeriesRow({
   series,
@@ -48,16 +56,15 @@ function SeriesRow({
             <Link to={titlePath("series", series.id)} className={cn(ROW_LINK, "block")}>
               {series.title}
             </Link>
-            <span className="block truncate text-small text-muted-foreground">
-              {networkAndSeasons(series)}
-            </span>
+            <RowLine
+              parts={seriesLine(series, [{ cut: series.network ?? "" }, seasonsLabel(series)])}
+            />
           </span>
         </span>
       </TableCell>
       <TableCell className={TABLE_CELL}>
         <StatusChip status={seriesChip(series, { progress })} />
       </TableCell>
-      <TableCell className={cn(TABLE_CELL, "tabular-nums")}>{episodesWithFiles(series)}</TableCell>
       <TableCell
         className={cn(
           TABLE_CELL,
@@ -95,8 +102,7 @@ function SeriesTable({
                 {sorted("title")}
               </span>
             </TableHead>
-            <TableHead className={cn(HEAD_CELL, "w-44")}>Status</TableHead>
-            <TableHead className={cn(HEAD_CELL, "w-38")}>Episodes with files</TableHead>
+            <TableHead className={cn(HEAD_CELL, "w-50")}>Status</TableHead>
             <TableHead className={cn(HEAD_CELL, "w-55")}>
               <span className="inline-flex items-center gap-1">
                 Next airing
@@ -120,12 +126,15 @@ function SeriesTable({
   );
 }
 
-function phoneLine(series: SeriesView, now: Date): string {
+function phoneLead(series: SeriesView, now: Date): LinePart {
   if (series.next_airing) {
-    return nextAiringLine(series.next_airing, now);
+    return { cut: nextAiringLine(series.next_airing, now) };
   }
-  const episodes = `${formatCount(series.downloaded_episodes)} of ${episodesLabel(series.total_episodes)}`;
-  return series.network ? `${series.network} · ${episodes}` : episodes;
+  const announced = announcedWord(series);
+  if (announced !== null) {
+    return { cut: announced };
+  }
+  return series.network ? { cut: series.network } : seasonsLabel(series);
 }
 
 /** The series: a table from `lg`, else 73 px rows; next airing leads each row. */
@@ -146,14 +155,14 @@ export function SeriesList({
     return <SeriesTable series={series} sort={sort} progress={progress} now={now} />;
   }
   return (
-    <ul aria-label="Series" className="-mx-4 border-t border-border">
+    <ul aria-label="Series" className="-mx-[16px] border-t border-border">
       {series.map((row) => (
         <ListRow
           key={row.id}
           to={titlePath("series", row.id)}
           thumb={seriesThumb(row)}
           title={row.title}
-          meta={phoneLine(row, now)}
+          line={seriesLine(row, [phoneLead(row, now)])}
           status={seriesChip(row, { progress: progress.get(row.id) ?? null })}
         />
       ))}

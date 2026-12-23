@@ -3,14 +3,11 @@
 //! Grab rows are never deleted: file rows and `episode_history` rows reference
 //! them.
 
-use cider_core::GrabStatus;
+use cider_core::{FailureReason, GrabStatus};
 use sqlx::SqliteConnection;
 
 use super::grab_history::{GrabTarget, TitleColumns};
 use crate::error::StorageError;
-
-/// The `failure_reason` a title delete records on each open grab it retires.
-pub const TITLE_DELETED_REASON: &str = "its library title was deleted";
 
 /// The grab targets one title delete removes.
 #[derive(Debug, Clone, Copy)]
@@ -28,9 +25,28 @@ pub(super) struct RetiredGrab {
     pub(super) external_id: Option<String>,
 }
 
+impl RetiredGrab {
+    /// Its download, `None` for a grab whose client gave no handle.
+    pub(super) fn into_download(self) -> Option<LeftDownload> {
+        self.external_id.map(|external_id| LeftDownload {
+            download_client: self.download_client,
+            external_id,
+        })
+    }
+}
+
+/// A retired grab's download, still on its client.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LeftDownload {
+    /// The row id of the client that holds it.
+    pub download_client: i64,
+    /// The client's own handle for it.
+    pub external_id: String,
+}
+
 /// The open grabs a library delete retired. The delete cannot reach a download
 /// client, so each grab's download stays there.
-#[must_use = "log the downloads the delete left on their clients once it commits"]
+#[must_use = "remove or log the downloads left on their clients once the delete commits"]
 pub struct RetiredOpenGrabs {
     grabs: Vec<RetiredGrab>,
     // The WARN line naming the delete and what the operator does.
@@ -43,6 +59,13 @@ impl RetiredOpenGrabs {
             grabs,
             left_on_client,
         }
+    }
+
+    /// The download of each retired grab that has one.
+    pub fn into_downloads(self) -> impl Iterator<Item = LeftDownload> + use<> {
+        self.grabs
+            .into_iter()
+            .filter_map(RetiredGrab::into_download)
     }
 
     /// Log, at WARN, the download client and handle of each retired grab's
@@ -64,7 +87,7 @@ const TITLE_DELETE_LEFT_ON_CLIENT: &str = "a library title delete retired its op
                                            download stays on its client, remove it there by hand";
 
 /// Retire every open grab of `deleted` as failed with
-/// [`TITLE_DELETED_REASON`]. Runs on the caller's transaction, which must still
+/// [`FailureReason::TitleDeleted`]. Runs on the caller's transaction, which must still
 /// hold the title rows.
 ///
 /// # Errors
@@ -73,6 +96,7 @@ pub async fn retire_open(
     conn: &mut SqliteConnection,
     deleted: DeletedTitle,
 ) -> Result<RetiredOpenGrabs, StorageError> {
+    let reason = FailureReason::TitleDeleted.to_string();
     let retired = match deleted {
         DeletedTitle::One(target) => {
             let title = TitleColumns::of(Some(target));
@@ -85,7 +109,7 @@ pub async fn retire_open(
                 title.series,
                 title.album,
                 GrabStatus::Failed.as_str(),
-                TITLE_DELETED_REASON,
+                reason,
                 GrabStatus::Grabbed.as_str(),
             )
             .fetch_all(&mut *conn)
@@ -100,7 +124,7 @@ pub async fn retire_open(
                    RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
                 artist_id,
                 GrabStatus::Failed.as_str(),
-                TITLE_DELETED_REASON,
+                reason,
                 GrabStatus::Grabbed.as_str(),
             )
             .fetch_all(&mut *conn)
@@ -117,7 +141,7 @@ mod test {
     use cider_core::{GrabStatus, GrabTargetKind};
 
     use crate::repo::blocklist::NewBlocklistEntry;
-    use crate::repo::grab_history::{GrabTarget, NewGrab};
+    use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
     use crate::repo::grab_refusal::{NewGrabRefusal, Refusal};
     use crate::test_util::{TestStorage, seed_title, storage};
 
@@ -140,6 +164,7 @@ mod test {
                 external_id: Some("hash-matrix".to_owned()),
                 target: None,
                 media_target: movie,
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Imported,
                 grabbed_at: 100,
             })

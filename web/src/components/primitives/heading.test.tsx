@@ -5,10 +5,7 @@ import { Heading } from "@/components/primitives/heading";
 
 describe("Heading", () => {
   it("renders the semantic heading element for each level", () => {
-    const { rerender } = render(<Heading level={1}>One</Heading>);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("One");
-
-    rerender(<Heading level={2}>Two</Heading>);
+    const { rerender } = render(<Heading level={2}>Two</Heading>);
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Two");
 
     rerender(<Heading level={3}>Three</Heading>);
@@ -19,13 +16,13 @@ describe("Heading", () => {
   });
 
   it("applies the named type-scale utility per level", () => {
-    const { rerender } = render(<Heading level={1}>Title</Heading>);
-    const h1 = screen.getByRole("heading", { level: 1 });
-    expect(h1.className).toContain("text-page-title");
-    expect(h1.className).toContain("font-semibold");
+    const { rerender } = render(<Heading level={2}>Section</Heading>);
+    const h2 = screen.getByRole("heading", { level: 2 });
+    expect(h2.className).toContain("text-section");
+    expect(h2.className).toContain("font-semibold");
 
-    rerender(<Heading level={2}>Section</Heading>);
-    expect(screen.getByRole("heading", { level: 2 }).className).toContain("text-section");
+    rerender(<Heading level={3}>Subsection</Heading>);
+    expect(screen.getByRole("heading", { level: 3 }).className).toContain("text-subsection");
   });
 
   it("merges a consumer className last so it can override", () => {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use cider_core::{Album, AlbumEdition, Artist, MbId, MediaType, Track, TrackMetadata};
-use cider_events::LibraryPublisher;
+use cider_events::{LibraryChange, LibraryChangeAction, LibraryPublisher};
 use cider_metadata::MetadataError;
 use cider_metadata::MusicMetadataProviderCore;
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
@@ -94,6 +94,10 @@ impl TickMetrics {
         self.recheck_errored += other.recheck_errored;
     }
 
+    const fn changed_an_album(&self) -> bool {
+        0 < self.tracks_created + self.relinked + self.made_optional
+    }
+
     fn failure() -> Self {
         Self {
             errored: 1,
@@ -107,6 +111,14 @@ impl TickMetrics {
             ..Self::default()
         }
     }
+}
+
+fn tell(library: &dyn LibraryPublisher, artist_id: i64) {
+    library.publish_library(LibraryChange::new(
+        MediaType::Music,
+        LibraryChangeAction::Changed,
+        artist_id,
+    ));
 }
 
 struct RefreshRun<'run> {
@@ -146,6 +158,7 @@ pub async fn run_track_refresh_loop(
                 collaborators.storage(),
                 &collaborators.adoptions(),
                 collaborators.notifiers(),
+                library,
                 now,
             )
             .await;
@@ -153,7 +166,14 @@ pub async fn run_track_refresh_loop(
             // wired; it walks the never-checked artists and back-fills their
             // image/bio serially (its own logged metrics).
             if let Some(enrichment) = collaborators.enrichment() {
-                let _ = enrich_once(collaborators.storage(), &*metadata, enrichment, now).await;
+                let _ = enrich_once(
+                    collaborators.storage(),
+                    &*metadata,
+                    enrichment,
+                    library,
+                    now,
+                )
+                .await;
             }
             unknown_lengths
         },
@@ -197,7 +217,11 @@ pub(super) async fn refresh_once(
 
     let mut metrics = discography::recheck_due(storage, provider, library, now).await;
     for artist in &artists {
-        metrics.merge(run.refresh_artist(artist.id).await);
+        let refreshed = run.refresh_artist(artist.id).await;
+        if refreshed.changed_an_album() {
+            tell(library, artist.id);
+        }
+        metrics.merge(refreshed);
     }
 
     tracing::info!(
@@ -706,6 +730,7 @@ pub(super) async fn enrich_once(
     storage: &Storage,
     metadata: &dyn MusicMetadataProviderCore,
     enrichment: &dyn ArtistEnrichmentSource,
+    library: &dyn LibraryPublisher,
     now: Timestamp,
 ) -> TickMetrics {
     let candidates = match storage.artists().list_needing_enrichment().await {
@@ -719,7 +744,11 @@ pub(super) async fn enrich_once(
     let pending = candidates.len();
     let mut metrics = TickMetrics::default();
     for (index, artist) in candidates.iter().enumerate() {
-        metrics.merge(enrich_artist(storage, metadata, enrichment, artist, now).await);
+        let enriched = enrich_artist(storage, metadata, enrichment, artist, now).await;
+        if 0 < enriched.enriched {
+            tell(library, artist.id);
+        }
+        metrics.merge(enriched);
         // Emit running counts during the sweep, not only at the end: a first-run
         // pass over a full library is serial at MusicBrainz's 1 req/sec, so the
         // end-of-pass summary can be 15+ minutes away. A systematic failure (e.g.
@@ -1229,13 +1258,11 @@ mod test {
         refresh_once(&storage, &provider, &library, at(1_794_600_000)).await;
 
         assert_eq!(
-            vec![LibraryChange::new(
-                MediaType::Music,
-                LibraryChangeAction::Added,
-                artist_id
-            )],
+            [LibraryChangeAction::Added, LibraryChangeAction::Changed]
+                .map(|action| LibraryChange::new(MediaType::Music, action, artist_id))
+                .to_vec(),
             library.told(),
-            "open lists are told the artist gained an album",
+            "open pages are told the artist gained an album, and again once its tracks are read",
         );
         let albums = storage
             .albums()
@@ -3818,9 +3845,19 @@ mod test {
         let id = seed_one_artist(&storage).await;
         let provider = provider_with_qid(Some(ENRICH_QID));
         let enrichment = enrichment_fake(EnrichOutcome::Data(full_enrichment()));
+        let library = RecordingLibrary::default();
 
-        let metrics = enrich_once(&storage, &provider, &enrichment, at(9_000)).await;
+        let metrics = enrich_once(&storage, &provider, &enrichment, &library, at(9_000)).await;
 
+        assert_eq!(
+            vec![LibraryChange::new(
+                MediaType::Music,
+                LibraryChangeAction::Changed,
+                id
+            )],
+            library.told(),
+            "the artist's open page is told",
+        );
         assert_eq!(1, metrics.enriched, "the candidate resolved image/bio");
         assert_eq!(0, metrics.absent);
         assert_eq!(0, metrics.enrich_errored);
@@ -3857,7 +3894,14 @@ mod test {
         let provider = provider_with_qid(Some(ENRICH_QID));
         let enrichment = enrichment_fake(EnrichOutcome::Absent);
 
-        let metrics = enrich_once(&storage, &provider, &enrichment, at(9_000)).await;
+        let metrics = enrich_once(
+            &storage,
+            &provider,
+            &enrichment,
+            &NoopLibraryPublisher,
+            at(9_000),
+        )
+        .await;
 
         assert_eq!(1, metrics.absent, "the lookup completed with no data");
         assert_eq!(0, metrics.enriched);
@@ -3890,7 +3934,14 @@ mod test {
         let provider = provider_with_qid(Some(ENRICH_QID));
         let enrichment = enrichment_fake(EnrichOutcome::Transport);
 
-        let metrics = enrich_once(&storage, &provider, &enrichment, at(9_000)).await;
+        let metrics = enrich_once(
+            &storage,
+            &provider,
+            &enrichment,
+            &NoopLibraryPublisher,
+            at(9_000),
+        )
+        .await;
 
         assert_eq!(1, metrics.enrich_errored, "a transport error is counted");
         assert_eq!(0, metrics.enriched);
@@ -3928,7 +3979,14 @@ mod test {
         let provider = provider_with_qid(None);
         let enrichment = enrichment_fake(EnrichOutcome::Transport);
 
-        let metrics = enrich_once(&storage, &provider, &enrichment, at(9_000)).await;
+        let metrics = enrich_once(
+            &storage,
+            &provider,
+            &enrichment,
+            &NoopLibraryPublisher,
+            at(9_000),
+        )
+        .await;
 
         assert_eq!(1, metrics.absent, "no Wikidata relation is an absence");
         assert_eq!(0, metrics.enrich_errored);
@@ -3957,7 +4015,14 @@ mod test {
         let provider = provider_with_qid(Some(ENRICH_QID));
         let enrichment = enrichment_fake(EnrichOutcome::Data(full_enrichment()));
 
-        let metrics = enrich_once(&storage, &provider, &enrichment, at(9_000)).await;
+        let metrics = enrich_once(
+            &storage,
+            &provider,
+            &enrichment,
+            &NoopLibraryPublisher,
+            at(9_000),
+        )
+        .await;
 
         assert_eq!(0, metrics.enriched, "the stamped artist is not reprocessed");
         assert_eq!(0, metrics.absent);
@@ -3987,7 +4052,14 @@ mod test {
         let provider = provider_with_qids(&mbids, ENRICH_QID);
         let enrichment = enrichment_fake(EnrichOutcome::Data(full_enrichment()));
 
-        let metrics = enrich_once(&storage, &provider, &enrichment, at(9_000)).await;
+        let metrics = enrich_once(
+            &storage,
+            &provider,
+            &enrichment,
+            &NoopLibraryPublisher,
+            at(9_000),
+        )
+        .await;
 
         assert_eq!(
             3, metrics.enriched,
@@ -4176,9 +4248,26 @@ mod test {
         let (album_id, _, provider) = seed_legacy_superset(&storage).await;
         let before = tracklist(&storage, album_id).await;
 
-        let first = refresh_once(&storage, &provider, &NoopLibraryPublisher, at(10_000)).await;
-        let second = refresh_once(&storage, &provider, &NoopLibraryPublisher, at(20_000)).await;
+        let library = RecordingLibrary::default();
+        let first = refresh_once(&storage, &provider, &library, at(10_000)).await;
+        let second = refresh_once(&storage, &provider, &library, at(20_000)).await;
 
+        let artist = storage
+            .albums()
+            .by_id(album_id)
+            .await
+            .expect("read the album")
+            .expect("the album exists")
+            .artist_id;
+        assert_eq!(
+            vec![LibraryChange::new(
+                MediaType::Music,
+                LibraryChangeAction::Changed,
+                artist
+            )],
+            library.told(),
+            "the artist's open page is told of the pass that changed an album, and only of it",
+        );
         assert_eq!(
             (
                 before,

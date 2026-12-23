@@ -1,39 +1,23 @@
-import { Fragment, type ReactNode } from "react";
-import { Link } from "react-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Disc3, Ellipsis, Eye, MicVocal, Trash2 } from "lucide-react";
+import { Download, Ellipsis, EyeOff, MicVocal, Search, Trash2 } from "lucide-react";
 
-import { api, type AlbumView, type ArtistDetailView } from "@/lib/api";
-import { formatCountOf, wholePercent } from "@/lib/format";
-import {
-  RELEASE_TYPES,
-  artistInitial,
-  releaseTypeLabel,
-  releaseYear,
-  trackCountLabel,
-} from "@/lib/musicMeta";
-import { downloadProgressByArtist } from "@/lib/queueProgress";
+import { api, type ArtistDetailView } from "@/lib/api";
+import { formatCount } from "@/lib/format";
+import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumChip, libraryChip } from "@/lib/status";
-import { titlePath } from "@/lib/titlePath";
-import { invalidateLibrary } from "@/lib/ws";
+import { isMissing } from "@/lib/status";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
+import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
-  DetailHeader,
   DetailRoute,
-  HEADER_ACTION,
   HEADER_ICON,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
-  SearchMissingButton,
+  PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
-import { Artwork } from "@/components/primitives/artwork";
+import { PlexHeaderButton } from "@/components/blocks/plex-button";
 import { ContentContainer } from "@/components/primitives/content-container";
-import { EmptyState } from "@/components/primitives/empty-state";
-import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -41,15 +25,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useQueueContext } from "@/routes/admin/queueSocket";
+import { ArtistHeader } from "@/routes/admin/artist/header";
+import { Releases } from "@/routes/admin/artist/releases";
+import { shelvesOf } from "@/routes/admin/artist/shelves";
+import { useGetStudioAlbums } from "@/routes/admin/artist/useGetStudioAlbums";
+import { useStopWatching } from "@/routes/admin/artist/useStopWatching";
 import { lineEntry } from "@/routes/admin/music/history";
 import { HistoryLines } from "@/routes/admin/music/history-lines";
-import { isMissing } from "@/routes/admin/music/music-list";
 
-/**
- * The artist page: its header, the discography grouped by release type, the biography and its
- * History.
- */
+/** The artist page: its header, the releases on disk first, the biography and its History. */
 export function ArtistDetail() {
   return (
     <DetailRoute
@@ -67,165 +51,24 @@ export function ArtistDetail() {
   );
 }
 
-function releasesLabel(count: number): string {
-  return formatCountOf(count, { one: "release", many: "releases" });
-}
-
 function ArtistPage({ detail }: { detail: ArtistDetailView }) {
-  const artist = detail.artist;
-  const { items } = useQueueContext();
-  const progress = downloadProgressByArtist(items ?? []).get(artist.id);
+  const { artist } = detail;
+  const shelves = shelvesOf(detail.albums);
   const actions = useArtistActions(detail);
-  const complete = `${detail.complete_album_count} of ${artist.album_count} complete`;
   return (
     <ContentContainer>
-      <DetailHeader
-        art={{
-          shape: "round",
-          src: detail.image_url ?? null,
-          alt: "",
-          fallback: { initials: artistInitial(artist.name) },
-        }}
-        title={artist.name}
-        meta={`${releasesLabel(artist.album_count)} · ${artist.monitored ? "Monitored" : "Unmonitored"}`}
-        state={{
-          sentence: <ArtistSentence detail={detail} complete={complete} progress={progress} />,
-          phone: (
-            <StatusChip
-              status={libraryChip(artist.state, { word: complete, progress: progress ?? null })}
-            />
-          ),
-        }}
-        actions={<ArtistActionRow actions={actions} monitored={artist.monitored} phone={false} />}
-        phoneActions={<ArtistActionRow actions={actions} monitored={artist.monitored} phone />}
-        back={{ label: "Music", to: "/admin/artists" }}
+      <ArtistHeader
+        detail={detail}
+        held={shelves.library.length}
+        actions={<ArtistActionRow detail={detail} actions={actions} phone={false} />}
+        phoneActions={<ArtistActionRow detail={detail} actions={actions} phone />}
       />
       <ArtistAlerts actions={actions} />
-      <Discography albums={detail.albums} />
+      <Releases artistName={artist.name} shelves={shelves} />
       <About detail={detail} />
       <History detail={detail} />
-      {actions.dialog}
+      {actions.dialogs}
     </ContentContainer>
-  );
-}
-
-function missingTracks(album: AlbumView): string {
-  const missing = album.track_count - album.have_track_count;
-  return `missing ${trackCountLabel(missing)}`;
-}
-
-function AlbumLink({ album }: { album: AlbumView }) {
-  return (
-    <Link to={titlePath("album", album.id)} className="font-medium text-link">
-      {album.title}
-    </Link>
-  );
-}
-
-function ArtistSentence({
-  detail,
-  complete,
-  progress,
-}: {
-  detail: ArtistDetailView;
-  complete: string;
-  progress: number | undefined;
-}) {
-  const incomplete = detail.albums.filter(isMissing);
-  const [first, second] = incomplete;
-  let clause: ReactNode = null;
-  if (incomplete.length === 1 && first !== undefined) {
-    clause = (
-      <>
-        <AlbumLink album={first} /> is {missingTracks(first)}
-      </>
-    );
-  } else if (incomplete.length === 2 && first !== undefined && second !== undefined) {
-    clause = (
-      <>
-        <AlbumLink album={first} /> and <AlbumLink album={second} /> are missing tracks
-      </>
-    );
-  } else if (incomplete.length > 2) {
-    clause = `${releasesLabel(incomplete.length)} are missing tracks`;
-  }
-  const downloading = progress === undefined ? null : ` · downloading ${wholePercent(progress)}%`;
-  return (
-    <>
-      {complete}
-      {clause === null ? null : <> · {clause}</>}
-      {downloading}
-    </>
-  );
-}
-
-function byReleaseType(albums: readonly AlbumView[]): { type: string; albums: AlbumView[] }[] {
-  const known: readonly string[] = RELEASE_TYPES;
-  const types = [
-    ...RELEASE_TYPES,
-    ...new Set(albums.map((album) => album.release_type).filter((type) => !known.includes(type))),
-  ];
-  const oldestFirst = [...albums].sort(
-    (a, b) =>
-      (releaseYear(a.released_at) ?? Number.POSITIVE_INFINITY) -
-        (releaseYear(b.released_at) ?? Number.POSITIVE_INFINITY) || a.title.localeCompare(b.title),
-  );
-  return types
-    .map((type) => ({ type, albums: oldestFirst.filter((album) => album.release_type === type) }))
-    .filter((group) => group.albums.length > 0);
-}
-
-function Discography({ albums }: { albums: readonly AlbumView[] }) {
-  const groups = byReleaseType(albums);
-  if (groups.length === 0) {
-    return (
-      <EmptyState
-        icon={Disc3}
-        title="No albums yet"
-        description="This artist has no albums yet."
-        className="mt-8"
-      />
-    );
-  }
-  return (
-    <>
-      {groups.map((group) => (
-        <Fragment key={group.type}>
-          <SectionHeading title={releaseTypeLabel(group.type)} count={group.albums.length} grid />
-          <ul className="grid grid-cols-2 gap-4 lg:grid-cols-[repeat(auto-fill,160px)] lg:gap-6">
-            {group.albums.map((album) => (
-              <ReleaseCard key={album.id} album={album} />
-            ))}
-          </ul>
-        </Fragment>
-      ))}
-    </>
-  );
-}
-
-function ReleaseCard({ album }: { album: AlbumView }) {
-  const year = releaseYear(album.released_at);
-  const meta = trackCountLabel(album.track_count);
-  return (
-    <li className="min-w-0">
-      <Link
-        to={titlePath("album", album.id)}
-        className="block rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <Artwork
-          thumb={{ shape: "cover", src: album.cover_art_url ?? null, alt: "", fallback: "disc" }}
-          size="w342"
-          lazy
-          className="aspect-square w-full rounded-lg bg-secondary"
-          glyphClassName="size-2/5"
-        />
-        <span className="mt-2 line-clamp-2 text-body font-medium">{album.title}</span>
-        <span className="block text-small text-muted-foreground">
-          {year === null ? meta : `${year} · ${meta}`}
-        </span>
-        <StatusChip status={albumChip(album)} className="mt-2" />
-      </Link>
-    </li>
   );
 }
 
@@ -274,13 +117,14 @@ function useDeleteArtist(detail: ArtistDetailView) {
   const artist = detail.artist;
   const { deleteTitle, dialog } = useDeleteTitle();
   const handleDelete = async () => {
-    const albums = detail.albums;
+    const releases = detail.albums.length;
     await deleteTitle({
       name: artist.name,
-      noun: "artist",
-      leaving: `${artist.name}, ${albums.length === 1 ? "its album" : `its ${albums.length} albums`} and their history leave cider.`,
+      kind: "artist",
+      id: artist.id,
+      leaving: `${artist.name}, ${releases === 1 ? "its release" : `its ${formatCount(releases)} releases`} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteArtist(artist.id, deleteFiles),
-      leave: { to: "/admin/artists", titleKey: queryKeys.artist(artist.id), media: "music" },
+      leaveFor: "/admin/artists",
     });
   };
   return { handleDelete, dialog };
@@ -288,81 +132,107 @@ function useDeleteArtist(detail: ArtistDetailView) {
 
 function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
-  const queryClient = useQueryClient();
-  const search = useSearchMissing({ kind: "artist", id: artist.id });
-  const monitor = useMutation({
-    mutationFn: () => api.updateArtist(artist.id, { monitored: !artist.monitored }),
-    onSuccess: () => void invalidateLibrary(queryClient, "music"),
-  });
+  const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
+  const onDisk = detail.albums.some((album) => album.have_track_count > 0);
+  const plexListing = usePlexLink({ kind: "artist", id: artist.id, onDisk });
+  const stopWatching = useStopWatching(artist.id);
+  const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);
-  return { search, monitor, handleDelete, dialog };
+  return {
+    search,
+    plexListing,
+    stopWatching,
+    studioAlbums,
+    handleDelete,
+    dialogs: (
+      <>
+        {dialog}
+        {studioAlbums.dialog}
+      </>
+    ),
+  };
 }
 
 type ArtistActions = ReturnType<typeof useArtistActions>;
 
-function ArtistMenu({ className, onDelete }: { className: string; onDelete: () => void }) {
+interface ActionRowProps {
+  detail: ArtistDetailView;
+  actions: ArtistActions;
+  phone: boolean;
+}
+
+function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
+  const { stopWatching, studioAlbums, handleDelete } = actions;
+  const watched = detail.artist.monitored_album_count;
+  const lacking = detail.studio_albums_lacking;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className={className} aria-label="More actions">
+        <Button
+          variant="outline"
+          size="icon"
+          className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
+          aria-label="More actions"
+        >
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+        {watched > 0 ? (
+          <DropdownMenuItem
+            disabled={stopWatching.isPending}
+            onSelect={() => stopWatching.mutate()}
+          >
+            <EyeOff />
+            Stop watching {albumCountLabel(watched)}
+          </DropdownMenuItem>
+        ) : null}
+        {lacking > 0 ? (
+          <DropdownMenuItem onSelect={() => studioAlbums.getAll.mutate()}>
+            <Download />
+            Get all studio albums ({formatCount(lacking)} more)
+          </DropdownMenuItem>
+        ) : null}
+        {/* handleDelete settles its own failures in the delete dialog. */}
+        <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
           <Trash2 />
-          Delete
+          Delete artist
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function ArtistActionRow({
-  actions,
-  monitored,
-  phone,
-}: {
-  actions: ArtistActions;
-  monitored: boolean;
-  phone: boolean;
-}) {
-  const { search, monitor } = actions;
-  const MonitorIcon = monitored ? Check : Eye;
-  const label = monitored ? "Monitored" : "Monitor";
-  const handleSearch = () => search.mutate();
-  const handleMonitor = () => monitor.mutate();
-  const handleDelete = () => void actions.handleDelete();
+function ArtistActionRow(props: ActionRowProps) {
+  const { detail, actions, phone } = props;
+  const { search, plexListing } = actions;
   return (
     <>
-      <SearchMissingButton
-        className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}
-        busy={search.isPending}
-        onSearch={handleSearch}
-      />
-      <Button
-        variant="outline"
-        {...(phone ? { size: "icon" as const, "aria-label": "Monitored" } : {})}
-        className={phone ? PHONE_HEADER_ICON : HEADER_ACTION}
-        aria-pressed={monitored}
-        disabled={monitor.isPending}
-        onClick={handleMonitor}
-      >
-        <MonitorIcon />
-        {phone ? null : label}
-      </Button>
-      <ArtistMenu className={phone ? PHONE_HEADER_ICON : HEADER_ICON} onDelete={handleDelete} />
+      {detail.albums.some(isMissing) ? (
+        <PrimaryAction
+          phone={phone}
+          icon={Search}
+          label="Search missing"
+          busy={search.isPending}
+          onAct={() => search.mutate()}
+        />
+      ) : null}
+      <PlexHeaderButton phone={phone} kind="artist" listing={plexListing} />
+      <ArtistMenu {...props} />
     </>
   );
 }
 
 function ArtistAlerts({ actions }: { actions: ArtistActions }) {
-  const { search, monitor } = actions;
   return (
     <ActionAlerts
       alerts={[
-        { mutation: search, fallback: SEARCH_FAILED },
-        { mutation: monitor, fallback: "Couldn't change whether it is monitored." },
+        { mutation: actions.search, fallback: SEARCH_FAILED },
+        { mutation: actions.stopWatching, fallback: "Couldn't stop watching the albums." },
+        {
+          mutation: actions.studioAlbums.getAll,
+          fallback: "Couldn't read which studio albums are left to get.",
+        },
       ]}
     />
   );

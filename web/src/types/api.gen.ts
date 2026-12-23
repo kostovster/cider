@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/activity/days` — what arrived or failed, one row per title and day. */
+        get: operations["listActivityDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/requests": {
         parameters: {
             query?: never;
@@ -172,8 +189,8 @@ export interface paths {
         post?: never;
         /**
          * `DELETE /api/albums/{album_id}/files/{file_id}` — remove one imported file.
-         * @description 404 when the file does not exist, when it holds a path other than the echoed
-         *     `path` (the id now names another file), when its track does not belong
+         * @description 404 when the file does not exist, when it is not the echoed one (the id now
+         *     names another file), when its track does not belong
          *     to the addressed album (an unknown album likewise cannot match any track),
          *     or when it is removed or replaced while the delete runs. With
          *     `delete_from_disk=true` the on-disk file is removed first, only when it lies
@@ -183,6 +200,11 @@ export interface paths {
          *     track / album / artist and their monitored state stay. A storage failure
          *     therefore leaves the database unchanged, though with `delete_from_disk=true`
          *     the file may already be gone from disk; retrying completes the delete.
+         *
+         *     `get_another_copy=true` monitors the album in that same commit and then
+         *     searches its missing tracks on a task of its own, which the answer does not
+         *     wait for. An optional track, which is never searched for, answers 409 with
+         *     nothing deleted.
          */
         delete: operations["delete_album_file"];
         options?: never;
@@ -281,6 +303,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/albums/{id}/plex-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/albums/{id}/plex-link` — where an album with a track on disk
+         *     opens in Plex.
+         */
+        get: operations["album_plex_link"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/albums/{id}/refresh": {
         parameters: {
             query?: never;
@@ -335,8 +377,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-         *     albums' tracklists and search it for missing on a task of its own, which the
-         *     answer does not wait for.
+         *     monitored albums' tracklists and search it for missing on a task of its own,
+         *     which the answer does not wait for.
          */
         post: operations["add_artist"];
         delete?: never;
@@ -507,6 +549,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artists/{id}/plex-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/artists/{id}/plex-link` — where an artist with an album on disk
+         *     opens in Plex.
+         */
+        get: operations["artist_plex_link"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artists/{id}/search": {
         parameters: {
             query?: never;
@@ -542,6 +604,33 @@ export interface paths {
          *     a ranked picker), returning the run tally.
          */
         post: operations["search_artist_missing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artists/{id}/studio-albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/artists/{id}/studio-albums` — get every studio album (type
+         *     `Album`) the artist's discography lists that is not monitored and lacks a
+         *     track list or a wanted track's file.
+         * @description The request names how many it expects to get; with any other number to get
+         *     nothing is monitored or started. Otherwise they are monitored in one write,
+         *     whatever the artist's metadata profile allows, and counted in the answer;
+         *     then their tracklists are filled and the artist searched for missing on a
+         *     task of its own, which the answer does not wait for. With none to get nothing
+         *     is started.
+         */
+        post: operations["get_studio_albums"];
         delete?: never;
         options?: never;
         head?: never;
@@ -803,7 +892,11 @@ export interface paths {
         /** `GET /api/download-clients` — list every configured client. */
         get: operations["list_download_clients"];
         put?: never;
-        /** `POST /api/download-clients` — create a client; returns the stored view. */
+        /**
+         * `POST /api/download-clients` — create a client; returns the stored view.
+         * @description A `soulseek` one is created with the indexer of the same slskd, unless one
+         *     has its address already.
+         */
         post: operations["create_download_client"];
         delete?: never;
         options?: never;
@@ -823,9 +916,10 @@ export interface paths {
         /**
          * `POST /api/download-clients/test` — probe download-client settings before
          *     they are saved.
-         * @description Probes a whole new client, or unsaved changes applied over a stored one.
-         *     The settings pass the same checks a save runs, and nothing is persisted:
-         *     not the settings, not the probe's health, and nothing on the client.
+         * @description Probes a whole new client, or unsaved changes applied over a stored one; a
+         *     new slskd as the source it is added as too. The settings pass the same
+         *     checks a save runs, and nothing is persisted: not the settings, not the
+         *     probe's health, and nothing on the client.
          */
         post: operations["test_unsaved_download_client"];
         delete?: never;
@@ -848,7 +942,11 @@ export interface paths {
         delete: operations["delete_download_client"];
         options?: never;
         head?: never;
-        /** `PATCH /api/download-clients/{id}` — partial update; returns the view. */
+        /**
+         * `PATCH /api/download-clients/{id}` — partial update; returns the view.
+         * @description A `soulseek` one's new address and key reach the indexer of the same slskd
+         *     too.
+         */
         patch: operations["update_download_client"];
         trace?: never;
     };
@@ -928,7 +1026,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/downloads`: the stuck grabs and the last 30 days' grab totals. */
+        /** `GET /api/downloads`: the stuck grabs and how many titles got nothing. */
         get: operations["getDownloads"];
         put?: never;
         post?: never;
@@ -1037,7 +1135,11 @@ export interface paths {
         /** `GET /api/indexers` — list every configured indexer. */
         get: operations["list_indexers"];
         put?: never;
-        /** `POST /api/indexers` — create an indexer; returns the stored view. */
+        /**
+         * `POST /api/indexers` — create an indexer; returns the stored view.
+         * @description A `soulseek` one is created with the download client of the same slskd,
+         *     unless one has its address already.
+         */
         post: operations["create_indexer"];
         delete?: never;
         options?: never;
@@ -1056,9 +1158,10 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/indexers/test` — probe indexer settings before they are saved.
-         * @description Probes a whole new indexer, or unsaved changes applied over a stored one.
-         *     The settings pass the same checks a save runs, and nothing is persisted:
-         *     not the settings, and not the probe's health.
+         * @description Probes a whole new indexer, or unsaved changes applied over a stored one; a
+         *     new slskd as the download client it is added as too. The settings pass the
+         *     same checks a save runs, and nothing is persisted: not the settings, and not
+         *     the probe's health.
          */
         post: operations["test_unsaved_indexer"];
         delete?: never;
@@ -1081,7 +1184,11 @@ export interface paths {
         delete: operations["delete_indexer"];
         options?: never;
         head?: never;
-        /** `PATCH /api/indexers/{id}` — partial update; returns the stored view. */
+        /**
+         * `PATCH /api/indexers/{id}` — partial update; returns the stored view.
+         * @description A `soulseek` one's new address and key reach the download client of the
+         *     same slskd too.
+         */
         patch: operations["update_indexer"];
         trace?: never;
     };
@@ -1255,6 +1362,29 @@ export interface paths {
          *     search's, and the row is answered as listed.
          */
         post: operations["search_scan_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/library/search` — the library's titles whose name matches `q`.
+         * @description At most six movies, six series, six artists and six albums, the best match
+         *     first; among equal ones movies, series, artists, then albums, those with
+         *     something on disk first, then by name. Blank words match nothing, and a
+         *     library that is switched off adds nothing.
+         */
+        get: operations["search_library"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1633,15 +1763,18 @@ export interface paths {
         /**
          * `DELETE /api/movies/{id}/files/{file_id}` — remove one imported file.
          * @description 404 when the movie does not exist, when the file does not exist, when the
-         *     file exists but belongs to a different movie or holds a path other than the
-         *     echoed `path` (the id now names another file), or when it is removed
-         *     or replaced while the delete runs. With `delete_from_disk=true` the on-disk
-         *     file is removed first, only when it lies in a movies root folder (409 with
-         *     nothing removed otherwise; a file already gone counts as removed); the row
-         *     delete, its `deleted` history row and any blocklist entry then commit
-         *     together or not at all. A storage failure therefore leaves the database
-         *     unchanged, though with `delete_from_disk=true` the file may already be gone
-         *     from disk; retrying completes the delete.
+         *     file exists but belongs to a different movie or is not the echoed one (the
+         *     id now names another file), or when it is removed or replaced while the
+         *     delete runs. With `delete_from_disk=true` the on-disk file is removed first,
+         *     only when it lies in a movies root folder (409 with nothing removed
+         *     otherwise; a file already gone counts as removed); the row delete, its
+         *     `deleted` history row and any blocklist entry then commit together or not at
+         *     all. A storage failure therefore leaves the database unchanged, though with
+         *     `delete_from_disk=true` the file may already be gone from disk; retrying
+         *     completes the delete.
+         *
+         *     `get_another_copy=true` monitors the movie in that same commit and then
+         *     searches it on a task of its own, which the answer does not wait for.
          */
         delete: operations["delete_movie_file"];
         options?: never;
@@ -1675,6 +1808,23 @@ export interface paths {
         };
         /** `GET /api/movies/{id}/history` — a movie's audit trail, newest first. */
         get: operations["movie_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/movies/{id}/plex-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/movies/{id}/plex-link` — where a movie on disk opens in Plex. */
+        get: operations["movie_plex_link"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1734,7 +1884,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.
-         * @description Searches and grabs as the background movie search does (not the interactive
+         * @description Searches and grabs as the background movie search does, a better copy of a
+         *     movie holding a file below its profile's cutoff included (not the interactive
          *     search, which returns a ranked picker), returning the run tally.
          */
         post: operations["search_movie_missing"];
@@ -1866,7 +2017,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/queue` — the enabled download clients' current queue. */
+        /** `GET /api/queue` — the enabled download clients' queues, as last read. */
         get: operations["list_queue"];
         put?: never;
         post?: never;
@@ -1883,7 +2034,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `GET /api/queue/{id}` — one queue item by its client-side handle id. */
+        /**
+         * `GET /api/queue/{id}` — one queue item by its client-side handle id, read
+         *     from every enabled client.
+         */
         get: operations["get_queue_item"];
         put?: never;
         post?: never;
@@ -1983,6 +2137,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/request/browse/movies/{tmdb_id}/plex-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/request/browse/movies/{tmdb_id}/plex-link` — where a movie on
+         *     disk opens in Plex.
+         */
+        get: operations["browse_movie_plex_link"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/request/browse/series": {
         parameters: {
             query?: never;
@@ -2015,6 +2189,26 @@ export interface paths {
          *     season list.
          */
         get: operations["browse_series_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/request/browse/series/{tvdb_id}/plex-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/request/browse/series/{tvdb_id}/plex-link` — where a series with
+         *     an episode on disk opens in Plex.
+         */
+        get: operations["browse_series_plex_link"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2074,7 +2268,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/request/me/requests` — the caller's own requests, newest first.
+         * `GET /api/request/me/requests` — the caller's own requests, newest first,
+         *     of several for the same title and seasons only the newest.
          * @description Scoped to the session user via `RequestRepo::history`, so another user's
          *     requests are never visible.
          */
@@ -2098,13 +2293,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * `DELETE /api/request/me/requests/{id}` — cancel a pending own request.
-         * @description `403` when the request belongs to another user (so a cross-user cancel is
-         *     impossible and a probe cannot mutate another user's row), `404` when absent,
-         *     `409` naming the current status when the request is not `Pending` (an
-         *     approved / declined / completed request cannot be cancelled this way). The
-         *     delete itself is guarded on status and owner, so an approval that lands
-         *     after the ownership check still wins.
+         * `DELETE /api/request/me/requests/{id}` — take an own request back.
+         * @description Until something it asks for has arrived: a title only this request added
+         *     leaves the library, of any other title what the approval switched on goes
+         *     off, and the downloads started for it leave their clients after the answer.
          */
         delete: operations["cancel_my_request"];
         options?: never;
@@ -2162,7 +2354,10 @@ export interface paths {
         /** `GET /api/root-folders` — list every root folder. */
         get: operations["list_root_folders"];
         put?: never;
-        /** `POST /api/root-folders` — register a root folder. */
+        /**
+         * `POST /api/root-folders` — register a root folder cider can list and write
+         *     to.
+         */
         post: operations["create_root_folder"];
         delete?: never;
         options?: never;
@@ -2303,7 +2498,10 @@ export interface paths {
         delete: operations["delete_series"];
         options?: never;
         head?: never;
-        /** `PATCH /api/series/{id}` — partial update of a series' editable placement. */
+        /**
+         * `PATCH /api/series/{id}` — partial update of a series' monitoring and
+         *     editable placement.
+         */
         patch: operations["update_series"];
         trace?: never;
     };
@@ -2404,8 +2602,8 @@ export interface paths {
          * `DELETE /api/series/{id}/episodes/{episode_id}/files/{file_id}` — remove
          *     one imported file.
          * @description 404 when the series, episode, or file does not exist, when the episode
-         *     belongs to a different series, when the file holds a path other than the
-         *     echoed `path` (the id now names another file), when it does not back
+         *     belongs to a different series, when the file is not the echoed one (the id
+         *     now names another file), when it does not back
          *     the addressed episode, or when it is removed or replaced while the delete
          *     runs. With `delete_from_disk=true` the on-disk file is removed first, only
          *     when it lies in a TV root folder (409 with nothing removed otherwise; a file
@@ -2416,6 +2614,10 @@ export interface paths {
          *     storage failure therefore leaves the database unchanged, though with
          *     `delete_from_disk=true` the file may already be gone from disk; retrying
          *     completes the delete.
+         *
+         *     `get_another_copy=true` monitors every episode the file backed, never its
+         *     season, in that same commit and then searches the series' missing episodes on
+         *     a task of its own, which the answer does not wait for.
          */
         delete: operations["delete_episode_file"];
         options?: never;
@@ -2434,8 +2636,8 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.
-         * @description The grab targets the series (the import loop claims TV downloads by series);
-         *     the episode segment only selects which search the chosen release came from.
+         * @description The grab targets the series and names the episode as the one picked, so its
+         *     import always replaces the files that episode held before.
          */
         post: operations["grab_episode"];
         delete?: never;
@@ -2513,6 +2715,26 @@ export interface paths {
          *     delete of the series with `delete_files` would remove.
          */
         get: operations["series_owned_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{id}/plex-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/series/{id}/plex-link` — where a series with an episode on disk
+         *     opens in Plex.
+         */
+        get: operations["series_plex_link"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3105,14 +3327,15 @@ export interface components {
             /**
              * Format: int64
              * @description Metadata profile whose allowed release types drive which albums start
-             *     monitored.
+             *     monitored while no release group is picked.
              */
             metadata_profile_id: number;
             /**
              * @description Whether the artist starts monitored. Defaults to `true`. Top-level
              *     monitored is DERIVED from the albums (an artist is monitored iff any album
              *     is), so `false` here means monitor no album (children-all-unmonitored);
-             *     `true` lets the metadata profile's `allowed_release_types` decide per album.
+             *     `true` monitors the picked release group alone or, with none picked, lets
+             *     the metadata profile's `allowed_release_types` decide per album.
              */
             monitored?: boolean;
             /**
@@ -3122,9 +3345,10 @@ export interface components {
             quality_profile_id: number;
             /**
              * @description MusicBrainz release group (release-group MBID) the operator picked
-             *     among the artist's releases: it is monitored whatever the metadata
-             *     profile allows, unless `monitored` is `false`. MusicBrainz must credit
-             *     the artist with it (else `422`, nothing added).
+             *     among the artist's releases: the only one monitored, whatever the
+             *     metadata profile allows, unless `monitored` is `false`. MusicBrainz must
+             *     credit the artist with it (else `422`), and another artist's album must
+             *     not hold it (else `409`); either way nothing is added.
              */
             release_group_mb_id?: string | null;
             /**
@@ -3156,10 +3380,8 @@ export interface components {
         /** @description Body for `POST /api/series` — add a series by its TMDB id. */
         AddSeriesRequest: {
             /**
-             * @description Whether the series starts monitored. Top-level monitored is DERIVED from
-             *     the children (a series is monitored iff any season or episode is), so this
-             *     maps onto the season-monitor policy: `false` means monitor no season (the
-             *     series reads unmonitored); `true` applies `season_monitor`.
+             * @description Whether the series starts monitored: `false` monitors no season, now or
+             *     later (the series reads unmonitored); `true` applies `season_monitor`.
              */
             monitored: boolean;
             /**
@@ -3296,12 +3518,20 @@ export interface components {
          *     is shown but cannot be added.
          */
         AlbumCandidateView: {
+            /**
+             * Format: int64
+             * @description The library's artist to add the album to: the one that has the album
+             *     already, else the first credited artist the library has; `null` when it
+             *     has none.
+             */
+            artist_id: number | null;
             /** @description MusicBrainz id of the first credited artist (the add key), when present. */
             artist_mb_id?: string | null;
             /** @description Display name of the first credited artist, when present. */
             artist_name?: string | null;
             /** @description Cover Art Archive front-cover URL, derived from `mb_id`. */
             cover_art_url: string;
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description MusicBrainz release-group id. */
             mb_id: string;
             /**
@@ -3387,7 +3617,7 @@ export interface components {
             /**
              * Format: int32
              * @description Tracks on the album, an optional one (not on the standard edition) not
-             *     counted.
+             *     counted unless every track is one.
              */
             track_count: number;
         };
@@ -3426,14 +3656,12 @@ export interface components {
              */
             artist_id: number;
             /**
-             * @description When cider stopped watching the album on its own because a grab's import
-             *     brought every wanted track to its quality profile's cutoff (RFC3339),
-             *     while that is why it is unmonitored; `null` for a monitored album, one
-             *     cider never unmonitored, one monitored again since, and one unmonitored
-             *     before this was recorded. `null` on the monitor-toggle
+             * @description Whether the album is unmonitored because cider stopped watching it on its
+             *     own, and every wanted track has a file meeting its artist's quality
+             *     profile's cutoff as it stands now; `false` on the monitor-toggle
              *     response, which reads neither this nor `edition_judged_at`.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * @description Cover Art Archive front-cover URL, derived from `mb_id`; `None` until
              *     derived at album create or a rescan refresh.
@@ -3447,8 +3675,7 @@ export interface components {
             edition_judged_at: string | null;
             /**
              * Format: int32
-             * @description Counted tracks with at least one imported file — the numerator behind
-             *     the row's have/total badge.
+             * @description Counted tracks with at least one imported file.
              */
             have_track_count: number;
             /**
@@ -3473,8 +3700,8 @@ export interface components {
             title: string;
             /**
              * Format: int32
-             * @description Tracks on the album — the discography row's track-count. A track made
-             *     optional because it is not on the standard edition is not counted.
+             * @description Tracks on the album. A track made optional because it is not on the
+             *     standard edition is not counted, unless every track is one.
              */
             track_count: number;
         };
@@ -3534,12 +3761,65 @@ export interface components {
              */
             sweep_id?: string | null;
         };
+        /** @description Which of a series' episodes arrived. */
+        ArrivedEpisodesView: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "one";
+            /** Format: int32 */
+            number: number;
+            /** Format: int32 */
+            season_number: number;
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "several";
+        };
+        /** @description A movie that arrived. */
+        ArrivedMovieView: {
+            /**
+             * Format: int64
+             * @description When it last arrived, Unix seconds.
+             */
+            arrived_at: number;
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /** @description A series with an episode that arrived. */
+        ArrivedSeriesView: {
+            episodes: components["schemas"]["ArrivedEpisodesView"];
+            /** Format: int64 */
+            id: number;
+            poster_url: string | null;
+            title: string;
+        };
+        /**
+         * @description The movies, episodes and albums that arrived in the last 7 days, each once.
+         *     A file the library scan adopted, a better copy of a held title and a file
+         *     deleted since are no arrivals.
+         */
+        ArrivedView: {
+            /**
+             * Format: int32
+             * @description How many albums got a track.
+             */
+            albums: number;
+            /** @description Newest arrival first. */
+            movies: components["schemas"]["ArrivedMovieView"][];
+            /** @description The series with an episode that arrived, newest arrival first. */
+            series: components["schemas"]["ArrivedSeriesView"][];
+        };
         /** @description Read view of an artist metadata search candidate (MusicBrainz). */
         ArtistCandidateView: {
             /** @description ISO 3166-1 alpha-2 country code, when known. */
             country?: string | null;
             /** @description Disambiguation comment, when present. */
             disambiguation?: string | null;
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description MusicBrainz id (the add key). */
             mb_id: string;
             /** @description Display name. */
@@ -3588,9 +3868,20 @@ export interface components {
              */
             image_url?: string | null;
             /**
+             * @description The release types cider monitors when the artist puts out something new;
+             *     empty when it brings nothing new.
+             */
+            new_release_types: string[];
+            /**
+             * Format: int64
+             * @description Studio albums (type `Album`) the artist's discography lists that are not
+             *     monitored and lack a track list or a wanted track's file: what
+             *     `POST /api/artists/{id}/studio-albums` would monitor.
+             */
+            studio_albums_lacking: number;
+            /**
              * Format: int32
-             * @description Tracks across the discography, an optional one (not on the standard
-             *     edition) not counted.
+             * @description Every album's `track_count`, summed.
              */
             track_total: number;
         };
@@ -3603,6 +3894,16 @@ export interface components {
              * @description Total albums for the artist.
              */
             album_count: number;
+            /**
+             * Format: int32
+             * @description Held albums with every counted track on disk.
+             */
+            complete_album_count: number;
+            /**
+             * Format: int32
+             * @description Albums with a counted track on disk, monitored or not.
+             */
+            held_album_count: number;
             /**
              * Format: int64
              * @description Surrogate primary key.
@@ -3623,12 +3924,13 @@ export interface components {
              * @description Metadata profile driving which release types are monitored.
              */
             metadata_profile_id: number;
+            /** @description The monitored albums whose state is missing, title order. */
+            missing_albums: components["schemas"]["MissingAlbumView"][];
             /** @description Whether the search loop includes this artist. */
             monitored: boolean;
             /**
              * Format: int32
-             * @description Monitored albums for the artist — the numerator behind the Music header's
-             *     monitored-albums subtotal.
+             * @description Monitored albums for the artist.
              */
             monitored_album_count: number;
             /** @description Display name. */
@@ -3656,22 +3958,38 @@ export interface components {
         /** @description One field per attention condition; `null` or empty when it does not hold. */
         AttentionView: {
             albums_missing: null | components["schemas"]["AlbumsMissingView"];
-            grabs_failed: null | components["schemas"]["GrabsFailedView"];
+            /**
+             * @description Enabled download clients that do not answer, by client id: cider could
+             *     not read their queue for a minute, or a Test got no answer.
+             */
+            clients_not_answering: components["schemas"]["SilentClientView"][];
             grabs_stuck: null | components["schemas"]["GrabsStuckView"];
             /**
              * @description Root folders imports copy into from at least one download client, but
-             *     those whose copies the operator accepted.
+             *     those whose copies the operator accepted and those in
+             *     `root_folders_unusable`.
              */
             hardlinks_unavailable: components["schemas"]["HardlinkUnavailableView"][];
             movies_missing: null | components["schemas"]["MoviesMissingView"];
             review_pending: null | components["schemas"]["ReviewPendingView"];
+            /**
+             * @description Root folders that are not there, or that cider may not list, enter or
+             *     write to, in root-folder order.
+             */
+            root_folders_unusable: components["schemas"]["UnusableRootFolderView"][];
             scan_waiting: null | components["schemas"]["ScanWaitingView"];
+            /**
+             * @description What the installation lacks and cannot work without, but a setting
+             *     `scan_waiting` already names.
+             */
+            setup_gaps: components["schemas"]["SetupGapView"][];
             /**
              * @description Enabled indexers whose run of failures began six hours ago or more, while
              *     it holds, by indexer id; a source a rate limit slows down or a bot
              *     challenge parks is never listed.
              */
             source_sitting_out: components["schemas"]["SittingOutSourceView"][];
+            titles_got_nothing: null | components["schemas"]["TitlesGotNothingView"];
         };
         /**
          * @description Write-only discriminated auth input on the indexer create / update path.
@@ -3742,15 +4060,9 @@ export interface components {
             /** @enum {string} */
             kind: "captcha_gated_cookie";
         };
-        /** @description The request is complete. */
+        /** @description A completed movie that holds a file. */
         AvailableLine: {
-            /**
-             * Format: int32
-             * @description Requested seasons holding every aired episode, for a series still in
-             *     the library; `null` otherwise.
-             */
-            seasons: number | null;
-            /** @description When it completed (RFC3339). */
+            /** @description When the request completed (RFC3339). */
             since: string;
         };
         /**
@@ -3787,6 +4099,8 @@ export interface components {
             reason: string;
             /** @description Stable content-derived release identifier — the blocklist key. */
             release_id: string;
+            /** @description The artist of the album the target names; `null` for any other target. */
+            target_artist: string | null;
             /**
              * Format: int64
              * @description Library row id of that target, or `None` when there is no target.
@@ -3853,7 +4167,10 @@ export interface components {
         };
         /** @description The browse settings as the UI reads them. */
         BrowseSettingsView: {
-            /** @description The absolute base directories the picker may traverse. */
+            /**
+             * @description The absolute base directories the picker may traverse; with none, the
+             *     top folders cider can see, without the system's and its own data folder.
+             */
             roots: string[];
             /**
              * Format: int64
@@ -3886,13 +4203,14 @@ export interface components {
              *     `Soundtrack`, `Other`).
              */
             release_type: string;
-            /** @description Its library state, ignoring downloads in flight. */
+            /** @description Its library state. */
             state: components["schemas"]["LibraryState"];
             /** @description Its title. */
             title: string;
             /**
              * Format: int32
-             * @description Its tracks, not counting those off its standard edition.
+             * @description Its tracks, an optional one (not on the standard edition) not counted
+             *     unless every track is one.
              */
             track_count: number;
         };
@@ -3934,8 +4252,8 @@ export interface components {
             /** @description The day it comes out (RFC3339). */
             date: string;
             /**
-             * @description The movie. Its `state` ignores downloads in flight, and its
-             *     `auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`.
+             * @description The movie. Its `best_quality_reached` is `false`, and its
+             *     `next_search_at` and `search_tier` are `null`.
              */
             movie: components["schemas"]["MovieView"];
             /** @description The release that comes out. */
@@ -4183,6 +4501,12 @@ export interface components {
             auth: components["schemas"]["AuthInput"];
             /** @description Category strings this indexer is queried for. */
             categories?: string[];
+            /**
+             * @description Where an slskd puts finished downloads, for a `soulseek` indexer alone:
+             *     it is added as a download client too. Required unless a download client
+             *     has the same address.
+             */
+            downloads_dir?: string | null;
             /** @description Whether the search loop includes this indexer. */
             enabled: boolean;
             /** @description Backend discriminant. */
@@ -4313,6 +4637,11 @@ export interface components {
             /** @description The non-secret lookup prefix. */
             prefix: string;
         };
+        /**
+         * @description How a day ended for a title.
+         * @enum {string}
+         */
+        DayOutcomeView: "imported" | "upgraded" | "looking" | "got_nothing" | "arrived_later";
         /** @description Body of `POST /api/admin/requests/{id}/decline`. */
         DeclineRequestBody: {
             /**
@@ -4325,13 +4654,15 @@ export interface components {
          * @description What a file delete did, so an explicit operator opt-in cannot silently do
          *     nothing.
          *
-         *     The opt-in can fail to find anything to act on — a manually imported file, or
-         *     a grab predating the typed link, has no originating release. That outcome is
-         *     reported rather than swallowed behind a 204: the operator ticked a box, and
-         *     "the release is now blocked" and "there was no release to block" are
-         *     different answers.
+         *     The opt-in can fail to find anything to act on: a file no followed download
+         *     brought records no grab, so its release is unknown.
          */
         DeleteFileOutcome: {
+            /**
+             * @description Whether the originating release was barred for the deleted file's track
+             *     alone, with no blocklist entry: it was downloaded for that one track.
+             */
+            barred_for_track: boolean;
             /**
              * @description Whether the caller asked to blocklist but no originating release could be
              *     resolved — the request succeeded, the opt-in did not apply.
@@ -4390,19 +4721,32 @@ export interface components {
              * @description Surrogate primary key.
              */
             id: number;
+            /**
+             * Format: int64
+             * @description The indexer at the same slskd, which a new address or key of this
+             *     client reaches too; `null` for any other client.
+             */
+            indexer_id: number | null;
             /** @description Backend discriminant (`qbittorrent`, `soulseek`, `sabnzbd` or `nzbget`). */
             kind: string;
-            /** @description Last error observed during a probe, or `None`. */
+            /** @description Why it is unhealthy, or `None`. */
             last_error?: string | null;
             /**
              * Format: int64
-             * @description Last health-probe time, Unix seconds, or `None` if never probed.
+             * @description When its health last changed or was last tested, Unix seconds, or `None`
+             *     before the first.
              */
             last_health_check_at?: number | null;
             /** @description Operator-chosen label. */
             name: string;
             /** @description Remote (container) → local (host) download-path mappings. */
             path_mappings: components["schemas"]["PathMappingView"][];
+            /**
+             * Format: int64
+             * @description Since when cider cannot read its queue, Unix seconds; `null` while it
+             *     can.
+             */
+            unread_since: number | null;
             /** @description Base URL of the client's Web API. */
             url: string;
             /** @description Username, or `None` when the authentication mode takes none. */
@@ -4423,7 +4767,10 @@ export interface components {
              */
             updated_at?: number | null;
         };
-        /** @description A download of the title is in flight. */
+        /**
+         * @description A download of the movie, or of an episode of the requested seasons, is in
+         *     flight.
+         */
         DownloadingLine: {
             /**
              * Format: float
@@ -4433,16 +4780,40 @@ export interface components {
         };
         /** @description The Downloads screen's server half. */
         DownloadsView: {
-            /** @description Grabs made for a library title that ended in the last 30 days. */
-            last_30_days: components["schemas"]["GrabTotalsView"];
             /** @description Open grabs whose bytes have not moved for over three days, oldest first. */
             stuck: components["schemas"]["StuckGrabView"][];
+            /**
+             * Format: int32
+             * @description How many titles got nothing: their downloads failed in the last 30 days and
+             *     nothing of them arrived on that day or since.
+             */
+            titles_got_nothing: number;
         };
         /**
          * @description The standing of a track that is not on its album's standard edition.
          * @enum {string}
          */
         EditionExtra: "optional" | "wanted";
+        /**
+         * @description What became of an episode's copy: gone, as good as cider will make it, or
+         *     sought better. `null` and `false` on the monitor-toggle response and in
+         *     calendar entries, which do not read it.
+         */
+        EpisodeCopyView: {
+            /**
+             * @description Whether the episode is unmonitored because cider stopped watching it on
+             *     its own, and its best file meets its series' quality profile's cutoff as
+             *     it stands now.
+             */
+            best_quality_reached: boolean;
+            removal: null | components["schemas"]["EpisodeRemovalView"];
+            /**
+             * @description Whether cider searches for a copy better than the episode's files: it is
+             *     monitored and aired, its best file is below its profile's cutoff under a
+             *     profile with upgrades on, and no open grab or failure backoff holds it.
+             */
+            seeks_better_copy: boolean;
+        };
         /** @description Read view of one imported episode file. */
         EpisodeFileView: {
             /**
@@ -4491,6 +4862,15 @@ export interface components {
             /** @description The release title involved, when relevant. */
             release_title?: string | null;
         };
+        /** @description The removal of an episode's file. */
+        EpisodeRemovalView: {
+            /** @description Whether cleanup removed it after the episode was watched. */
+            after_watching: boolean;
+            /** @description When the file was removed (RFC3339). */
+            at: string;
+            /** @description The removed file's quality tier, when it was known. */
+            quality: string | null;
+        };
         /** @description The season an episode belongs to. */
         EpisodeSeasonView: {
             /**
@@ -4507,7 +4887,7 @@ export interface components {
             number: number;
         };
         /** @description Read view of one episode. */
-        EpisodeView: {
+        EpisodeView: components["schemas"]["EpisodeCopyView"] & {
             /**
              * Format: int32
              * @description Series-absolute episode number, when the provider tracks one.
@@ -4515,15 +4895,6 @@ export interface components {
             absolute_number?: number | null;
             /** @description First-aired timestamp (RFC3339), when known. */
             aired_at?: string | null;
-            /**
-             * @description When cider stopped watching the episode on its own because a grab's
-             *     import brought it to its quality profile's cutoff (RFC3339), while that
-             *     is why it is unmonitored; `null` for a monitored episode, one cider
-             *     never unmonitored, one monitored again since, and one unmonitored before
-             *     this was recorded. `null` on the monitor-toggle response and
-             *     in calendar entries, which do not read it.
-             */
-            auto_unmonitored_at: string | null;
             /**
              * @description Whether at least one file is attached to the episode (the "downloaded"
              *     marker the series-detail UI shows per episode).
@@ -4547,19 +4918,11 @@ export interface components {
              *     calendar entries, which do not read it.
              */
             quality: string | null;
-            removed_after_watching: null | components["schemas"]["RemovedAfterWatchingView"];
             /**
              * Format: int64
              * @description Owning season.
              */
             season_id: number;
-            /**
-             * @description Whether cider searches for a copy better than the episode's files: it is
-             *     monitored and aired, its best file is below its profile's cutoff under a
-             *     profile with upgrades on, and no open grab or failure backoff holds it.
-             *     `false` on the monitor-toggle response and in calendar entries.
-             */
-            seeks_better_copy: boolean;
             /**
              * Format: int64
              * @description Owning series.
@@ -4579,6 +4942,34 @@ export interface components {
             state: components["schemas"]["LibraryState"];
             /** @description Episode title, when present. */
             title?: string | null;
+        };
+        /** @description A series an episode of whose requested seasons has aired. */
+        EpisodesLine: components["schemas"]["EpisodesReadyView"] & {
+            /**
+             * Format: float
+             * @description The highest completion fraction, in `0.0..=1.0`, of the downloads in
+             *     flight that cover an episode of the requested seasons; `null` when none
+             *     does, or the downloads cannot be read.
+             */
+            download_progress: number | null;
+        };
+        /** @description How many episodes can be watched, of those that have aired. */
+        EpisodesReadyView: {
+            /**
+             * Format: int32
+             * @description Episodes that have aired.
+             */
+            aired: number;
+            /**
+             * @description When the next episode airs (RFC3339); `null` when none is dated to air
+             *     later.
+             */
+            next_airs_at: string | null;
+            /**
+             * Format: int32
+             * @description Aired episodes holding a file.
+             */
+            ready: number;
         };
         /** @description One grab of the item that was retired as failed. */
         FailedGrabView: {
@@ -4643,6 +5034,19 @@ export interface components {
              * @description Their total size in bytes.
              */
             size_bytes: number;
+        };
+        /**
+         * @description Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the
+         *     artist lacks.
+         */
+        GetStudioAlbumsRequest: {
+            /**
+             * Format: int64
+             * @description How many albums the caller expects to get, as the artist's
+             *     `studio_albums_lacking` names them. With any other number to get, nothing
+             *     is monitored (`409`).
+             */
+            albums: number;
         };
         /** @description Acknowledgement returned by `SearchService::grab`. */
         GrabAck: {
@@ -4751,32 +5155,6 @@ export interface components {
             /** @description Its library. */
             kind: components["schemas"]["ActivityMediaView"];
         };
-        /** @description Imported and failed grab totals. */
-        GrabTotalsView: {
-            /**
-             * Format: int64
-             * @description Failed.
-             */
-            failed: number;
-            /**
-             * Format: int64
-             * @description Imported.
-             */
-            imported: number;
-        };
-        /** @description Album grabs that ended in the last 30 days. */
-        GrabsFailedView: {
-            /**
-             * Format: int32
-             * @description Failed.
-             */
-            albums_failed: number;
-            /**
-             * Format: int32
-             * @description Imported.
-             */
-            albums_imported: number;
-        };
         /** @description Stuck grabs. */
         GrabsStuckView: {
             /** @description The download clients holding them, in grab order. */
@@ -4815,7 +5193,7 @@ export interface components {
         Health: "healthy" | "unhealthy";
         /**
          * @description One line of an artist's or album's History: an album's events of one kind and
-         *     release, or one file note, on one UTC day.
+         *     release, or one file note, on one of the server's local days.
          */
         HistoryLineView: {
             /** Format: int64 */
@@ -4827,7 +5205,7 @@ export interface components {
             note: null | components["schemas"]["FileNote"];
             /**
              * @description The release the line's events name; null when they name a file instead
-             *     (an import, or a `note`) or nothing.
+             *     (an import, an upgrade, or a `note`) or nothing.
              */
             release_title: string | null;
             /**
@@ -4838,9 +5216,11 @@ export interface components {
         };
         /** @description Everything Home shows. */
         HomeView: {
+            /** @description What cider's downloads brought in during the last 7 days. */
+            arrived: components["schemas"]["ArrivedView"];
             /** @description The conditions that need the operator. */
             attention: components["schemas"]["AttentionView"];
-            /** @description The library's size. */
+            /** @description What the library holds on disk. */
             library: components["schemas"]["LibraryTotalsView"];
             /** @description What the Settings item's health dot shows. */
             settings_health: components["schemas"]["SettingsHealthView"];
@@ -4858,6 +5238,11 @@ export interface components {
             kind: "operator";
             /** @description The operator's account details. */
             user: components["schemas"]["OperatorIdentity"];
+        };
+        /** @description A movie out in cinemas alone. */
+        InCinemasLine: {
+            /** @description Its cinema date (RFC3339). */
+            since: string;
         };
         /**
          * @description One indexer a release search got no answer from: it failed or timed out,
@@ -4937,6 +5322,12 @@ export interface components {
              * @description Creation time, Unix seconds.
              */
             created_at: number;
+            /**
+             * Format: int64
+             * @description The download client at the same slskd, which a new address or key of
+             *     this indexer reaches too; `None` for any other indexer.
+             */
+            download_client_id: number | null;
             /** @description Whether the search loop includes this indexer. */
             enabled: boolean;
             /** @description Whether the stored auth carries a secret. The value is never returned. */
@@ -5047,8 +5438,8 @@ export interface components {
             since: string;
         };
         /**
-         * @description The library-state a browse card / detail carries: the canonical `MediaState`
-         *     plus the two per-caller booleans the UI needs for wording and affordances.
+         * @description Where a title of a browse card or title page stands. All of it reads the
+         *     same for every caller but `requested_by_me`.
          */
         LibraryFlags: {
             /**
@@ -5059,6 +5450,7 @@ export interface components {
              *     none is in flight.
              */
             download_progress?: number | null;
+            episodes: null | components["schemas"]["EpisodesReadyView"];
             /**
              * @description Whether the library row is monitored (`false` when the title has no
              *     library row).
@@ -5078,11 +5470,28 @@ export interface components {
             /** @description The canonical title-scoped state (global — identical for every user). */
             state: components["schemas"]["MediaState"];
         };
+        /** @description One title the library has under the words searched for. */
+        LibraryHitView: {
+            /** @description Whether something of it is on disk, as its list counts it. */
+            held: boolean;
+            match: components["schemas"]["NameMatchView"];
+            title: components["schemas"]["LibraryTitleView"];
+        };
         /**
          * @description The library a root folder or a quality profile holds.
          * @enum {string}
          */
         LibraryMediaView: "movies" | "tv" | "music";
+        /** @description The title of the library a provider's candidate stands for. */
+        LibraryRefView: {
+            /** @description Whether something of it is on disk, as its list counts it. */
+            held: boolean;
+            /**
+             * Format: int64
+             * @description Its id in the library.
+             */
+            id: number;
+        };
         /**
          * @description The unified per-title library state on the wire.
          *
@@ -5094,28 +5503,45 @@ export interface components {
          * @enum {string}
          */
         LibraryState: "downloading" | "missing" | "upcoming" | "available";
-        /** @description The library's size. */
+        /** @description A library title, served as its own list serves it. */
+        LibraryTitleView: (components["schemas"]["MovieView"] & {
+            /** @enum {string} */
+            kind: "movie";
+        }) | (components["schemas"]["SeriesView"] & {
+            /** @enum {string} */
+            kind: "series";
+        }) | (components["schemas"]["ArtistView"] & {
+            /** @enum {string} */
+            kind: "artist";
+        }) | (components["schemas"]["AlbumListItemView"] & {
+            /** @enum {string} */
+            kind: "album";
+        });
+        /** @description What the library holds on disk. */
         LibraryTotalsView: {
             /**
              * Format: int64
-             * @description Albums.
+             * @description Albums with a track on disk; an optional one counts only on an album
+             *     that has no other.
              */
             albums: number;
             /**
              * Format: int64
-             * @description Artists.
+             * @description Artists with an album counted below.
              */
             artists: number;
             /**
              * Format: int64
              * @description Free bytes, counted once per store: root folders on one device, or whose
-             *     filesystems report the same free bytes, share one; a root that cannot be
-             *     read adds nothing.
+             *     filesystems report the same free bytes, share one; a root folder whose
+             *     `state` is not `ready` adds nothing.
              */
             free_bytes: number;
-            /** @description Movies. */
+            /** @description Whether cider knows a movie, series or artist, on disk or not. */
+            has_titles: boolean;
+            /** @description Movies with a file. */
             movies: number;
-            /** @description Series. */
+            /** @description Series with a file on an episode of a regular season. */
             series: number;
         };
         /** @description `429` body of a refused sign-in: the error envelope plus the wait. */
@@ -5370,6 +5796,21 @@ export interface components {
              */
             updated_at?: number | null;
         };
+        /** @description A monitored album whose state is `missing`. */
+        MissingAlbumView: {
+            /**
+             * Format: int64
+             * @description Surrogate primary key.
+             */
+            id: number;
+            /**
+             * Format: int32
+             * @description How many of its wanted tracks have no file.
+             */
+            missing_tracks: number;
+            /** @description Album title. */
+            title: string;
+        };
         /**
          * @description How far a search of every missing album has got: the artists it has
          *     searched of those it walks, and their search-missing counts added up. The
@@ -5395,6 +5836,12 @@ export interface components {
             certification?: string | null;
             /** @description Genre names. */
             genres: string[];
+            next_release: null | components["schemas"]["WaitingForReleaseLine"];
+            /**
+             * @description Since when the movie is out in cinemas alone, its cinema date
+             *     (RFC3339); `null` otherwise, and in the states `have` and `downloading`.
+             */
+            only_in_cinemas_since: string | null;
             /** @description Original-language title, when it differs. */
             original_title?: string | null;
             /** @description Synopsis, when present. */
@@ -5423,6 +5870,7 @@ export interface components {
         };
         /** @description Read view of a metadata search candidate. */
         MovieCandidateView: {
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description Short synopsis, when present. */
             overview?: string | null;
             /** @description Poster artwork URL, when present. */
@@ -5556,16 +6004,14 @@ export interface components {
         MovieView: {
             /** @description When the movie was added (RFC3339). */
             added_at: string;
-            /**
-             * @description When cider stopped watching the movie on its own because a grab's import
-             *     brought it to its quality profile's cutoff (RFC3339), while that is why
-             *     it is unmonitored; `null` for a monitored movie, one cider never
-             *     unmonitored, one monitored again since, and one unmonitored before this
-             *     was recorded. `null` on the add response.
-             */
-            auto_unmonitored_at: string | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
+            /**
+             * @description Whether the movie is unmonitored because cider stopped watching it on its
+             *     own, and its best file meets its quality profile's cutoff as it stands
+             *     now; `false` on the add response and in the calendar.
+             */
+            best_quality_reached: boolean;
             /** @description Digital release date (RFC3339), when known. */
             digital_release_at?: string | null;
             /** @description TMDB genre names. */
@@ -5595,6 +6041,11 @@ export interface components {
              *     or sought for a better copy with no grab open.
              */
             next_search_at: string | null;
+            /**
+             * @description Since when the movie, while its state is missing, is out in cinemas
+             *     alone (RFC3339); `null` otherwise.
+             */
+            only_in_cinemas_since: string | null;
             /** @description Original-language title, when it differs. */
             original_title?: string | null;
             /** @description Synopsis, when present. */
@@ -5661,8 +6112,26 @@ export interface components {
         MoviesMissingView: {
             /** @description Monitored movies whose state is missing or upcoming. */
             count: number;
+            /** @description Of them, the missing ones out in cinemas alone. */
+            in_cinemas: number;
             /** @description Of them, the upcoming ones: their release gate is still shut. */
             waiting_for_release: number;
+        };
+        /**
+         * @description How well a title's name matches the words searched for, the best first.
+         * @enum {string}
+         */
+        NameMatchView: "exact" | "starts" | "words";
+        /** @description What happens to a series' seasons that have not started. */
+        NewSeasonsView: {
+            /** @description Whether they download when they air. */
+            monitored: boolean;
+            /**
+             * Format: int32
+             * @description The first of them this holds for: a listed season, else the one after the
+             *     last listed.
+             */
+            season_number: number;
         };
         /** @description The episode of a series that airs next. */
         NextAiringView: {
@@ -5678,6 +6147,17 @@ export interface components {
              * @description Its season's number.
              */
             season_number: number;
+        };
+        /**
+         * @description A series an episode of whose requested seasons has aired, as the operator
+         *     reads it.
+         */
+        OperatorEpisodesLine: components["schemas"]["EpisodesLine"] & {
+            /**
+             * Format: int32
+             * @description Requested seasons holding every aired episode.
+             */
+            complete_seasons: number;
         };
         /**
          * @description The operator account behind the presented api key. Carries only the
@@ -5746,6 +6226,24 @@ export interface components {
             /** @description Why. */
             reason: components["schemas"]["RefusalReasonView"];
         };
+        /** @description Where a title opens in Plex. */
+        PlexLinkView: {
+            /** @description The title in the Plex app of an iPhone or iPad. */
+            app_url: string;
+            /** @enum {string} */
+            kind: "listed";
+            /** @description The title in Plex's web app. */
+            web_url: string;
+        } | {
+            /** @enum {string} */
+            kind: "not_listed_yet";
+        } | {
+            /** @enum {string} */
+            kind: "not_listed";
+        } | {
+            /** @enum {string} */
+            kind: "not_connected";
+        };
         /**
          * @description The cider library a Plex section's media belongs to — which section field
          *     it can fill.
@@ -5792,6 +6290,9 @@ export interface components {
         }) | (components["schemas"]["WaitingForReleaseLine"] & {
             /** @enum {string} */
             kind: "waiting_for_release";
+        }) | (components["schemas"]["InCinemasLine"] & {
+            /** @enum {string} */
+            kind: "in_cinemas";
         }) | (components["schemas"]["WaitingToAirLine"] & {
             /** @enum {string} */
             kind: "waiting_to_air";
@@ -5801,13 +6302,16 @@ export interface components {
             /** @description When it was last searched (RFC3339); `null` when it never was. */
             last_search_at: string | null;
             outcome: null | components["schemas"]["SearchEndView"];
-        } | (components["schemas"]["SeasonsLine"] & {
+        } | (components["schemas"]["EpisodesLine"] & {
             /** @enum {string} */
-            kind: "seasons";
+            kind: "episodes";
         }) | (components["schemas"]["AvailableLine"] & {
             /** @enum {string} */
             kind: "available";
-        });
+        }) | {
+            /** @enum {string} */
+            kind: "gone";
+        };
         /**
          * @description Body of `POST /api/download-clients/test`: download-client settings to probe
          *     without saving them, either a whole new client or unsaved changes to a
@@ -5859,17 +6363,13 @@ export interface components {
         ProbeResult: {
             /** @description Human-readable detail on a non-healthy probe, or `None`. */
             detail?: string | null;
-            /**
-             * @description `"healthy"`, `"unhealthy"`, or for an indexer whose site answered with
-             *     a rate limit, `"rate_limited"`.
-             */
             status: components["schemas"]["ProbeStatus"];
         };
         /**
          * @description A `/test` probe's verdict.
          * @enum {string}
          */
-        ProbeStatus: "healthy" | "unhealthy" | "rate_limited";
+        ProbeStatus: "healthy" | "unhealthy" | "rate_limited" | "local_network_refused";
         /**
          * @description What placed a file on the track proposed for it.
          * @enum {string}
@@ -6229,13 +6729,11 @@ export interface components {
             /** @description Raw release title. */
             title: string;
         };
-        /** @description A file cleanup removed after its episode was watched. */
-        RemovedAfterWatchingView: {
-            /** @description When cleanup removed the file (RFC3339). */
-            at: string;
-            /** @description The removed file's quality tier, when it was known. */
-            quality: string | null;
-        };
+        /**
+         * @description What a requester can do with a request of their own.
+         * @enum {string}
+         */
+        RequestActionView: "cancel" | "ask_again";
         /**
          * @description What a request asks for on the wire.
          * @enum {string}
@@ -6251,6 +6749,9 @@ export interface components {
         }) | (components["schemas"]["WaitingForReleaseLine"] & {
             /** @enum {string} */
             kind: "waiting_for_release";
+        }) | (components["schemas"]["InCinemasLine"] & {
+            /** @enum {string} */
+            kind: "in_cinemas";
         }) | (components["schemas"]["WaitingToAirLine"] & {
             /** @enum {string} */
             kind: "waiting_to_air";
@@ -6260,13 +6761,16 @@ export interface components {
             /** @description When it was last searched (RFC3339); `null` when it never was. */
             last_search_at: string | null;
             outcome: null | components["schemas"]["SearchResultView"];
-        } | (components["schemas"]["SeasonsLine"] & {
+        } | (components["schemas"]["OperatorEpisodesLine"] & {
             /** @enum {string} */
-            kind: "seasons";
+            kind: "episodes";
         }) | (components["schemas"]["AvailableLine"] & {
             /** @enum {string} */
             kind: "available";
-        });
+        }) | {
+            /** @enum {string} */
+            kind: "gone";
+        };
         /**
          * @description A request's lifecycle status on the wire, spelled as the storage contract
          *     spells it.
@@ -6278,6 +6782,7 @@ export interface components {
          *     portal UI.
          */
         RequestView: {
+            action: null | components["schemas"]["RequestActionView"];
             /**
              * Format: int64
              * @description Creation time, Unix seconds.
@@ -6525,6 +7030,11 @@ export interface components {
             /** @description Whether its imports hard-link. */
             state: components["schemas"]["HardlinkStateView"];
         };
+        /**
+         * @description What cider can do with a library folder.
+         * @enum {string}
+         */
+        RootFolderStateView: "ready" | "missing" | "refused";
         /** @description Read view of a configured root folder. */
         RootFolderView: {
             /**
@@ -6540,7 +7050,8 @@ export interface components {
             created_at: number;
             /**
              * Format: int64
-             * @description Bytes free on its filesystem, or `None` when cider cannot read it.
+             * @description Bytes free on its filesystem, or `None` when cider cannot read it or
+             *     `state` is not `ready`.
              */
             free_bytes: number | null;
             /**
@@ -6568,6 +7079,8 @@ export interface components {
              * @description The bytes of the files recorded for those titles.
              */
             size_bytes: number;
+            /** @description What cider can do with it, read from the disk now. */
+            state: components["schemas"]["RootFolderStateView"];
             /**
              * Format: int64
              * @description The movies, series or artists stored in it.
@@ -6588,16 +7101,28 @@ export interface components {
         } | {
             /** @enum {string} */
             phase: "finished";
+        } | {
+            /** @enum {string} */
+            phase: "not_found";
+        } | {
+            /** @enum {string} */
+            phase: "no_access";
         };
         /** @description One root folder's scan progress. */
         ScanRootView: {
-            /** @description Match units the walk is past. */
+            /**
+             * @description Match units the walk is past, those it saw before the folder went away
+             *     included.
+             */
             done: number;
             /** @description Its library. */
             media_type: components["schemas"]["LibraryMediaView"];
             /** @description The root folder's path. */
             path: string;
-            /** @description Match units under it, or `None` before the walk first reached it. */
+            /**
+             * @description Match units under it when the walk last read it, or `None` when it never
+             *     could.
+             */
             total: number | null;
             /** @description Where its walk stands. */
             walk: components["schemas"]["RootWalk"];
@@ -6643,8 +7168,8 @@ export interface components {
              */
             no_match: number;
             /**
-             * @description Each root folder's progress this run, in root-folder order; empty until
-             *     a scan runs in this process.
+             * @description Each root folder's progress this run, in root-folder order, without those
+             *     removed since; empty until the run's first tick.
              */
             roots: components["schemas"]["ScanRootView"][];
             /**
@@ -6670,8 +7195,8 @@ export interface components {
             /**
              * @description What the run is waiting on: the provider that went silent, or every
              *     missing setting plus whether the other root folders are still being
-             *     scanned, have finished, or are waiting too. `None` when it is not
-             *     waiting.
+             *     scanned, have nothing left to scan, or are waiting too. `None` when it is
+             *     not waiting.
              */
             waiting_on?: string | null;
         };
@@ -6711,7 +7236,10 @@ export interface components {
         SearchMissingView: {
             /**
              * Format: int32
-             * @description Monitored, file-less children examined.
+             * @description Wanted searches taken up, for a file or for a better copy. One per
+             *     movie, album, season pack or episode, so a season pack and the episodes
+             *     it covers each count; one of a title not released yet counts without
+             *     asking an indexer.
              */
             considered: number;
             /**
@@ -6881,31 +7409,14 @@ export interface components {
          * @enum {string}
          */
         SearchTierView: "regular" | "daily";
-        /**
-         * @description What already covers one season of a series; any of it makes the season
-         *     not `requestable`.
-         */
-        SeasonCoverageView: {
-            /** @description Whether every episode of this season is already imported. */
-            downloaded: boolean;
-            /** @description Whether an active request (any user) already covers this season. */
-            requested: boolean;
-            /**
-             * @description Whether the library still wants an episode of this season: one
-             *     monitored with no file, aired or not.
-             */
-            wanted: boolean;
-        };
         /** @description Read view of one season paired with its episode counts (series detail). */
         SeasonDetailView: {
             /**
-             * @description When cider stopped watching the season on its own because every episode
-             *     of the ended series' season reached its quality profile's cutoff
-             *     (RFC3339), while that is why it is unmonitored; `null` for a monitored
-             *     season, one cider never unmonitored, one monitored again since, and one
-             *     unmonitored before this was recorded.
+             * @description Whether the season is unmonitored because cider stopped watching it on
+             *     its own, and every episode of it has a file meeting its series' quality
+             *     profile's cutoff as it stands now.
              */
-            auto_unmonitored_at: string | null;
+            best_quality_reached: boolean;
             /**
              * Format: int32
              * @description Episodes with at least one attached file.
@@ -6956,19 +7467,27 @@ export interface components {
          *     A season is selectable in the per-season request selector only when it is
          *     `requestable`.
          */
-        SeasonRequestState: components["schemas"]["SeasonCoverageView"] & {
+        SeasonRequestState: {
             /** @description The season's episodes the metadata provider lists. */
             episode_count: number;
+            episodes: null | components["schemas"]["EpisodesReadyView"];
             /**
              * Format: int32
              * @description The season number (`0` is the specials season).
              */
             number: number;
             /**
-             * @description Whether a request may ask for this season: the series takes requests
-             *     and nothing covers the season.
+             * @description Whether a request may ask for this season: the series takes requests,
+             *     and the season is neither `requested`, `wanted` nor ready whole.
              */
             requestable: boolean;
+            /** @description Whether an active request (any user) already covers this season. */
+            requested: boolean;
+            /**
+             * @description Whether the library still wants an episode of this season: one
+             *     monitored with no file, aired or not.
+             */
+            wanted: boolean;
         };
         /** @description Read view of one season. */
         SeasonView: {
@@ -6989,19 +7508,6 @@ export interface components {
              * @description Owning series.
              */
             series_id: number;
-        };
-        /** @description A series with an aired requested season. */
-        SeasonsLine: {
-            /**
-             * Format: int32
-             * @description Requested seasons holding every aired episode.
-             */
-            complete: number;
-            /**
-             * Format: int32
-             * @description Seasons the request asks for.
-             */
-            requested: number;
         };
         /** @description The security-status response body. */
         SecurityStatusView: {
@@ -7087,6 +7593,12 @@ export interface components {
              */
             tvdb_id: number;
             /**
+             * @description Whether a request may ask for the whole series: the series takes
+             *     requests and nothing covers one of its regular seasons, listed here or
+             *     not.
+             */
+            whole_series_requestable: boolean;
+            /**
              * Format: int32
              * @description First-air year, when known.
              */
@@ -7096,6 +7608,7 @@ export interface components {
         SeriesCandidateView: {
             /** @description IMDb identifier, when linked. */
             imdb_id?: string | null;
+            library: null | components["schemas"]["LibraryRefView"];
             /** @description Original-language title, when it differs. */
             original_title?: string | null;
             /** @description Short synopsis, when present. */
@@ -7117,7 +7630,7 @@ export interface components {
         };
         /**
          * @description A series browse card: the search / discovery row plus the caller's library
-         *     state. Carries the TVDB id (the request / add key) when known.
+         *     state.
          */
         SeriesCardView: components["schemas"]["LibraryFlags"] & {
             /** @description Short synopsis, when present. */
@@ -7133,9 +7646,9 @@ export interface components {
             tmdb_id?: number | null;
             /**
              * Format: int32
-             * @description TVDB identifier (the request / add key), when cross-referable.
+             * @description TVDB identifier (the request / add key).
              */
-            tvdb_id?: number | null;
+            tvdb_id: number;
             /**
              * Format: int32
              * @description First-air year, when known.
@@ -7147,6 +7660,7 @@ export interface components {
          *     history.
          */
         SeriesDetailView: {
+            new_seasons: null | components["schemas"]["NewSeasonsView"];
             /** @description Recent episode history across the series, newest first. */
             recent_history: components["schemas"]["EpisodeHistoryView"][];
             /** @description The series' seasons, each with its episode counts. */
@@ -7194,15 +7708,9 @@ export interface components {
          *     episode is not counted.
          */
         SeriesRefreshView: {
-            /**
-             * Format: int32
-             * @description Episodes newly inserted by this refresh.
-             */
+            /** @description Episodes newly inserted by this refresh. */
             new_episodes: number;
-            /**
-             * Format: int32
-             * @description Seasons newly inserted by this refresh.
-             */
+            /** @description Seasons newly inserted by this refresh. */
             new_seasons: number;
             /** @description The series after its metadata columns were refreshed from the provider. */
             series: components["schemas"]["SeriesView"];
@@ -7216,6 +7724,13 @@ export interface components {
              *     set.
              */
             aliases: components["schemas"]["SeriesAliasView"][];
+            /**
+             * Format: int32
+             * @description The first regular season listed with episodes and a date for none of
+             *     them; `null` with none, for an ended series, in the calendar, and on the
+             *     add, update, release-name and refresh responses.
+             */
+            announced_season: number | null;
             /** @description Backdrop artwork URL, when present. */
             backdrop_url?: string | null;
             /**
@@ -7239,7 +7754,10 @@ export interface components {
              *     not downloading now.
              */
             missing_episodes: number;
-            /** @description Whether the search loop includes this series. */
+            /**
+             * @description Whether cider follows this series: a season or an episode of it is
+             *     monitored, or it has not ended and its new seasons are.
+             */
             monitored: boolean;
             /** @description Originating network / broadcaster, when known. */
             network?: string | null;
@@ -7368,7 +7886,12 @@ export interface components {
             failing_sources: number;
         };
         /**
-         * @description Onboarding progress as the first-run wizard reads it.
+         * @description Something an installation lacks and cannot work without.
+         * @enum {string}
+         */
+        SetupGapView: "root_folder" | "tmdb_api_key" | "musicbrainz_user_agent" | "download_client" | "indexer";
+        /**
+         * @description Onboarding progress as the first-run wizard and Home's welcome read it.
          *
          *     The flags are computed live from the current tables; `completed_at` is the
          *     persisted latch. Wizard visibility derives from `completed_at` (done when
@@ -7382,16 +7905,28 @@ export interface components {
              *     cleared, so an emptied library does not resurrect the wizard.
              */
             completed_at?: number | null;
-            /** @description At least one download client is enabled and last probed healthy. */
+            /** @description At least one download client is enabled and healthy. */
             has_download_client: boolean;
             /** @description At least one enabled indexer exists. */
             has_indexer: boolean;
-            /** @description At least one metadata-provider key is configured. */
-            has_metadata_provider: boolean;
+            /** @description A MusicBrainz contact is set, which music needs. */
+            has_musicbrainz_contact: boolean;
             /** @description At least one root folder exists. */
             has_root_folder: boolean;
-            /** @description The library holds at least one title (a movie or a series). */
-            has_titles: boolean;
+            /** @description A TMDB API key is set, which movies and series need. */
+            has_tmdb_key: boolean;
+        };
+        /** @description An enabled download client that does not answer. */
+        SilentClientView: {
+            /** Format: int64 */
+            client_id: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description When the first unanswered read of its queue, or Test, was made, Unix
+             *     seconds.
+             */
+            since: number;
         };
         /**
          * @description An enabled indexer that has sat out the default searches for six hours or
@@ -7497,6 +8032,14 @@ export interface components {
             /** @description The release title at grab time. */
             title: string;
         };
+        /** @description Result of getting an artist's studio albums. */
+        StudioAlbumsView: {
+            /**
+             * Format: int64
+             * @description Albums the request monitored.
+             */
+            albums: number;
+        };
         /** @description The recent delivery health of a subscriber. */
         SubscriberHealthView: {
             /** @description Most recent failed delivery (RFC3339), when any. */
@@ -7537,6 +8080,66 @@ export interface components {
             /** @description `"delivered"`, `"rejected"`, or `"exhausted"`. */
             outcome: string;
         };
+        /** @description One library title on one of the server's local days. */
+        TitleDayView: {
+            /** @description The album's artist. */
+            artist: string | null;
+            /**
+             * Format: int32
+             * @description The copies that failed: all of the day's when nothing arrived, else those
+             *     before the last arrival.
+             */
+            copies: number;
+            /**
+             * Format: int32
+             * @description How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.
+             */
+            count: number;
+            /** @description The day, `YYYY-MM-DD`. */
+            day: string;
+            /**
+             * Format: int64
+             * @description The episode, when the day was about exactly one.
+             */
+            episodeId: number | null;
+            /**
+             * Format: int64
+             * @description The episode number, for one episode.
+             */
+            episodeNumber: number | null;
+            /** @description The episode's title, for one episode that has a non-empty one. */
+            episodeTitle: string | null;
+            /** @description The row's unique position; also the cursor that pages past it. */
+            key: string;
+            /** @description The library of the title. */
+            mediaType: components["schemas"]["ActivityMediaView"];
+            outcome: components["schemas"]["DayOutcomeView"];
+            /** @description Why they failed, newest first; empty on a day something arrived. */
+            reasons: components["schemas"]["TriedReasonView"][];
+            /**
+             * Format: int64
+             * @description The season, for one episode or several of one season.
+             */
+            seasonNumber: number | null;
+            title: string;
+            /**
+             * Format: int64
+             * @description The movie, series or album id.
+             */
+            titleId: number;
+        };
+        /** @description One newest-first page of the activity timeline by title and day. */
+        TitleDaysPage: {
+            /** @description Up to `limit` rows, newest first. */
+            items: components["schemas"]["TitleDayView"][];
+            /** @description Pass back as `cursor` for the next, older page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description Titles that got nothing. */
+        TitlesGotNothingView: {
+            /** Format: int32 */
+            count: number;
+        };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
         TrackFileAggregateView: {
             /** @description The most recent import time (RFC3339), when any file exists. */
@@ -7564,6 +8167,12 @@ export interface components {
          *     title so a file lists under the right track without a second lookup.
          */
         TrackFileView: {
+            /**
+             * @description Whether cider downloaded the file for this one track, out of another
+             *     title's release: a delete that blocklists its release then bars it for
+             *     this track alone.
+             */
+            grabbed_alone: boolean;
             /**
              * Format: int64
              * @description Surrogate primary key.
@@ -7659,6 +8268,13 @@ export interface components {
             /** @description Track title. */
             title: string;
         };
+        /** @description Copies of a title that failed for one reason. */
+        TriedReasonView: {
+            /** Format: int32 */
+            copies: number;
+            /** @description The reason (download-client text, sanitised on write). */
+            reason: string;
+        };
         /**
          * @description Why an album adoption left a file of its unit unrecorded.
          * @enum {string}
@@ -7672,6 +8288,15 @@ export interface components {
             file: string;
             /** @description Why the file stays unrecorded, as an operator sentence. */
             reason: string;
+        };
+        /** @description A root folder cider cannot use. */
+        UnusableRootFolderView: {
+            media_type: components["schemas"]["LibraryMediaView"];
+            path: string;
+            /** Format: int64 */
+            root_folder_id: number;
+            /** @description What is wrong with it; never `ready`. */
+            state: components["schemas"]["RootFolderStateView"];
         };
         /**
          * @description Body for `PATCH /api/artists/{id}` — partial update of editable placement.
@@ -7941,7 +8566,8 @@ export interface components {
             stall_ttl_secs: number;
         };
         /**
-         * @description Body for `PATCH /api/series/{id}` — partial update of editable placement.
+         * @description Body for `PATCH /api/series/{id}` — partial update of monitoring and
+         *     editable placement.
          *
          *     An absent field leaves the column unchanged; a present field replaces it.
          *     Identity (`tvdb_id`), metadata, and file-derived state are not editable here.
@@ -7949,12 +8575,17 @@ export interface components {
         UpdateSeriesRequest: {
             /**
              * @description Set the series monitored (`true`) or unmonitored (`false`), or absent to
-             *     leave unchanged. Top-level monitored is DERIVED from the seasons, so this
-             *     is a BULK fan-out: it sets EVERY season and episode of the series to the
-             *     given value in one transaction (the field name is kept for compatibility;
-             *     its meaning is the fan-out).
+             *     leave unchanged. It sets every season and episode of the series, and
+             *     whether the seasons it gains later are monitored, to the given value.
              */
             monitored?: boolean | null;
+            /**
+             * @description Whether the seasons that have not started download when they air, those
+             *     the series gains later included; absent to leave unchanged. A season that
+             *     has started is never changed. Turning it on first reads the series'
+             *     metadata again, and changes nothing when that fails.
+             */
+            new_seasons?: boolean | null;
             /**
              * Format: int64
              * @description New quality profile, or absent to leave unchanged. Must reference an
@@ -8094,7 +8725,7 @@ export interface components {
             /** @description The running cider's version. */
             version: string;
         };
-        /** @description A movie whose search waits for its release. */
+        /** @description The release a movie waits for. */
         WaitingForReleaseLine: {
             /** @description When that release comes out (RFC3339); `null` with `release`. */
             on: string | null;
@@ -8203,6 +8834,47 @@ export interface operations {
             };
         };
     };
+    listActivityDays: {
+        parameters: {
+            query?: {
+                /** @description A previous page's nextCursor; returns older rows */
+                cursor?: string;
+                /** @description Page size, clamped to 1..=50 (default 25) */
+                limit?: number;
+                /** @description Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed) */
+                show?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One newest-first page of titles by day. A failure of a title the library no longer holds is not listed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDaysPage"];
+                };
+            };
+            /** @description A malformed cursor, or a show the read does not serve */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_requests: {
         parameters: {
             query?: {
@@ -8271,6 +8943,13 @@ export interface operations {
             };
             /** @description Request is not pending */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The metadata provider does not list a season asked for; the request stays pending */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8478,17 +9157,31 @@ export interface operations {
                  */
                 path: string;
                 /**
+                 * @description The `size_bytes` of the file the caller listed. Required: a copy that
+                 *     replaced the file can take both its id and its path. A row of another
+                 *     size answers 404 and nothing is deleted.
+                 */
+                size_bytes: number;
+                /**
                  * @description When `true`, also remove the file from disk; when absent or `false`,
                  *     only the database row is removed. Defaults to `false`.
                  */
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
+                /**
+                 * @description When `true`, get another copy: the file leaves the disk and its release
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
+                 *     episode the file backed or the track's album is monitored, and its
+                 *     search for missing starts on a task of its own. Defaults to `false`.
+                 */
+                get_another_copy?: boolean;
             };
             header?: never;
             path: {
@@ -8510,7 +9203,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteFileOutcome"];
                 };
             };
-            /** @description Missing or malformed query (path is required) */
+            /** @description Missing or malformed query (path and size_bytes are required) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8524,8 +9217,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The file lies outside every reachable music root folder; nothing deleted */
+            /** @description The file lies outside every reachable music root folder, or another copy of an optional track was asked for; nothing deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another copy was asked for and the music library is not configured; nothing deleted */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8736,6 +9436,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     manual_import: {
@@ -8795,6 +9502,50 @@ export interface operations {
             };
             /** @description Music library disabled */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    album_plex_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Album id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where it opens, or why it does not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlexLinkView"];
+                };
+            };
+            /** @description No such album, or no track of it on disk */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plex failure */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8958,7 +9709,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Artist already tracked; add one of its albums with POST /api/artists/{id}/albums */
+            /** @description Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9497,6 +10248,43 @@ export interface operations {
             };
         };
     };
+    artist_plex_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artist id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where it opens, or why it does not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlexLinkView"];
+                };
+            };
+            /** @description No such artist, or nothing by them on disk */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plex failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     search_artist: {
         parameters: {
             query?: never;
@@ -9571,6 +10359,61 @@ export interface operations {
             };
             /** @description No download client / grab failure */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Music library disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_studio_albums: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artist id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetStudioAlbumsRequest"];
+            };
+        };
+        responses: {
+            /** @description How many albums were monitored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioAlbumsView"];
+                };
+            };
+            /** @description No number of albums or an unknown field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such artist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The artist has another number of studio albums to get than the request names; nothing changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9716,6 +10559,13 @@ export interface operations {
         responses: {
             /** @description First admin created; session + CSRF cookies set */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The username or the password is empty */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10128,6 +10978,13 @@ export interface operations {
                     "application/json": components["schemas"]["DownloadClientView"];
                 };
             };
+            /** @description A soulseek download client has that address already; nothing was created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     test_unsaved_download_client: {
@@ -10161,6 +11018,13 @@ export interface operations {
             };
             /** @description No such download client (`existing` mode) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another slskd has that address already; nothing was dialled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10235,6 +11099,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Another slskd has that address already; nothing was changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     test_download_client: {
@@ -10249,7 +11120,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10413,7 +11284,10 @@ export interface operations {
             query?: {
                 /**
                  * @description Absolute directory to list. Absent, empty, or exactly `/` returns the
-                 *     configured browse roots themselves as the top-level entries.
+                 *     folders the picker is confined to as the top-level entries: the saved
+                 *     browse roots, or with none saved the top folders cider can see but the
+                 *     system's. cider's own data folder and all below it is left out, however
+                 *     it is reached, but not a folder inside it mounted elsewhere by itself.
                  */
                 path?: string;
             };
@@ -10432,14 +11306,14 @@ export interface operations {
                     "application/json": components["schemas"]["DirEntryView"][];
                 };
             };
-            /** @description Path is a file, not a directory */
+            /** @description Path is a file, or a folder cider may not open */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Path is outside every configured browse root */
+            /** @description Path is outside every folder the picker lists, or in cider's own data folder */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10606,6 +11480,13 @@ export interface operations {
                     "application/json": components["schemas"]["IndexerView"];
                 };
             };
+            /** @description A soulseek indexer has that address already; nothing was created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     test_unsaved_indexer: {
@@ -10639,6 +11520,13 @@ export interface operations {
             };
             /** @description No such indexer (`existing` mode) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another slskd has that address already; nothing was dialled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10706,6 +11594,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Another slskd has that address already; nothing was changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     test_indexer: {
@@ -10720,7 +11615,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled */
+            /** @description Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11101,6 +11996,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    search_library: {
+        parameters: {
+            query: {
+                /**
+                 * @description The name, or part of it, to look for. Accents, case, punctuation and
+                 *     apostrophes never count.
+                 */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matching titles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryHitView"][];
+                };
             };
         };
     };
@@ -11913,17 +12834,31 @@ export interface operations {
                  */
                 path: string;
                 /**
+                 * @description The `size_bytes` of the file the caller listed. Required: a copy that
+                 *     replaced the file can take both its id and its path. A row of another
+                 *     size answers 404 and nothing is deleted.
+                 */
+                size_bytes: number;
+                /**
                  * @description When `true`, also remove the file from disk; when absent or `false`,
                  *     only the database row is removed. Defaults to `false`.
                  */
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
+                /**
+                 * @description When `true`, get another copy: the file leaves the disk and its release
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
+                 *     episode the file backed or the track's album is monitored, and its
+                 *     search for missing starts on a task of its own. Defaults to `false`.
+                 */
+                get_another_copy?: boolean;
             };
             header?: never;
             path: {
@@ -11945,7 +12880,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteFileOutcome"];
                 };
             };
-            /** @description Missing or malformed query (path is required) */
+            /** @description Missing or malformed query (path and size_bytes are required) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11961,6 +12896,13 @@ export interface operations {
             };
             /** @description The file lies outside every reachable movies root folder; nothing deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another copy was asked for and the movie library is not configured; nothing deleted */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12039,6 +12981,43 @@ export interface operations {
             };
             /** @description No such movie */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    movie_plex_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Movie id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where it opens, or why it does not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlexLinkView"];
+                };
+            };
+            /** @description No such movie, or no file of it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plex failure */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12422,7 +13401,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Current queue of every download client that answered (empty when no download client is configured) */
+            /** @description The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12461,6 +13440,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     remove_queue_item: {
@@ -12480,6 +13466,20 @@ export interface operations {
         responses: {
             /** @description Removed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The download finished and its files still wait for their import */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12506,6 +13506,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     resume_queue_item: {
@@ -12522,6 +13529,13 @@ export interface operations {
         responses: {
             /** @description Resumed */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A download client took no connection or did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12675,6 +13689,57 @@ export interface operations {
             };
         };
     };
+    browse_movie_plex_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description TMDB movie id */
+                tmdb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where it opens, or why it does not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlexLinkView"];
+                };
+            };
+            /** @description The id is not a TMDB id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No active request session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nothing of it on disk */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plex failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     browse_series: {
         parameters: {
             query?: {
@@ -12763,6 +13828,57 @@ export interface operations {
             };
             /** @description Browse disabled: no metadata provider configured */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    browse_series_plex_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description TVDB series id */
+                tvdb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where it opens, or why it does not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlexLinkView"];
+                };
+            };
+            /** @description The id is not a TVDB id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No active request session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No regular episode of it on disk */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plex failure */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12868,7 +13984,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Request cancelled */
+            /** @description Request taken back */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -12882,21 +13998,21 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not the caller's request, or CSRF check failed */
+            /** @description CSRF check failed */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description No such request */
+            /** @description The caller has no such request */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Request is not pending */
+            /** @description Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13028,7 +14144,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such series */
+            /** @description No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13093,8 +14209,15 @@ export interface operations {
                     "application/json": components["schemas"]["RootFolderView"];
                 };
             };
-            /** @description Non-absolute path or unknown media_type */
+            /** @description Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The folder is already added, by this path or another that leads to it; the message names the stored one and its library */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13516,6 +14639,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Metadata provider failure while turning new seasons on; nothing changed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description TV library disabled */
             503: {
                 headers: {
@@ -13704,17 +14834,31 @@ export interface operations {
                  */
                 path: string;
                 /**
+                 * @description The `size_bytes` of the file the caller listed. Required: a copy that
+                 *     replaced the file can take both its id and its path. A row of another
+                 *     size answers 404 and nothing is deleted.
+                 */
+                size_bytes: number;
+                /**
                  * @description When `true`, also remove the file from disk; when absent or `false`,
                  *     only the database row is removed. Defaults to `false`.
                  */
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
+                /**
+                 * @description When `true`, get another copy: the file leaves the disk and its release
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
+                 *     episode the file backed or the track's album is monitored, and its
+                 *     search for missing starts on a task of its own. Defaults to `false`.
+                 */
+                get_another_copy?: boolean;
             };
             header?: never;
             path: {
@@ -13738,7 +14882,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteFileOutcome"];
                 };
             };
-            /** @description Missing or malformed query (path is required) */
+            /** @description Missing or malformed query (path and size_bytes are required) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13754,6 +14898,13 @@ export interface operations {
             };
             /** @description The file lies outside every reachable TV root folder; nothing deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another copy was asked for and the TV library is not configured; nothing deleted */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13787,6 +14938,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SeriesGrabAck"];
                 };
+            };
+            /** @description The episode is not of this series */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No such series */
             404: {
@@ -13979,6 +15137,43 @@ export interface operations {
             };
             /** @description No such series */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    series_plex_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Series id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where it opens, or why it does not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlexLinkView"];
+                };
+            };
+            /** @description No such series, or no regular episode of it on disk */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plex failure */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14346,7 +15541,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14420,7 +15615,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserView"];
                 };
             };
-            /** @description The role was not `admin` or `user` */
+            /** @description The role was not `admin` or `user`, or the username or the password is empty */
             400: {
                 headers: {
                     [name: string]: unknown;

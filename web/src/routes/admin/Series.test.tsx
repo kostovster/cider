@@ -48,10 +48,11 @@ describe("Series list", () => {
     await screen.findByText("MobLand");
     expect(chipNames()).toEqual([
       "All 43",
+      "On disk 41",
       "Missing 4",
       "Downloading 0",
       "Monitored 16",
-      "Unmonitored 27",
+      "Not monitored 27",
     ]);
   });
 
@@ -67,42 +68,95 @@ describe("Series list", () => {
     expect(screen.getByRole("button", { name: "Add series" })).toBeInTheDocument();
   });
 
-  it("draws the desktop table next airing first, with the episodes with files and a missing chip", async () => {
+  it("draws the desktop table next airing first, what is missing under the title", async () => {
     stubDesktop();
     serveSeries();
     renderSeries();
     await screen.findByText("MobLand");
 
+    expect(
+      within(screen.getByRole("table"))
+        .getAllByRole("columnheader")
+        .map((head) => head.textContent),
+    ).toEqual(["Series", "Status", "Next airing"]);
     const rows = bodyRows();
     expect(rows.slice(0, 2)).toEqual([
-      ["MobLandParamount+ · 2 seasons", "3 missing", "4 of 20", expect.stringMatching(/ · S2E9$/)],
       [
-        "Tulsa KingParamount+ · 4 seasons",
-        "2 missing",
-        "31 of 38",
+        "MobLandParamount+ · 2 seasons · 3 missing",
+        "4 of 20 episodes",
+        expect.stringMatching(/ · S2E9$/),
+      ],
+      [
+        "Tulsa KingParamount+ · 4 seasons · 2 missing",
+        "31 of 38 episodes",
         expect.stringMatching(/ · S4E5$/),
       ],
     ]);
     const andor = rows.find((row) => row[0]?.startsWith("Andor"));
-    expect(andor).toEqual(["AndorDisney+ · 2 seasons", "Available", "24 of 24", "Ended"]);
+    expect(andor).toEqual(["AndorDisney+ · 2 seasons", "Complete", "Ended"]);
     const ahsoka = rows.find((row) => row[0]?.startsWith("Ahsoka"));
-    expect(ahsoka?.[3]).toBe("None announced");
+    expect(ahsoka?.[2]).toBe("None announced");
     expect(
-      within(screen.getByRole("table")).getByRole("columnheader", { name: /Next airing/ }),
-    ).toBeInTheDocument();
+      within(screen.getByRole("row", { name: /^MobLand/ })).getByText("3 missing"),
+    ).toHaveClass("text-status-missing");
   });
 
-  it("puts the next airing first on a phone row, else the episodes with files", async () => {
-    serveSeries();
+  it.each([
+    ["Cartoon Network", 10],
+    ["Paramount+ with Showtime", 3],
+  ])("cuts the network %s in a narrow table, never the season count", async (network, seasons) => {
+    stubDesktop();
+    serveSeries([makeSeriesView({ title: "Long", network, season_count: seasons })]);
+    renderSeries();
+
+    expect(await screen.findByText(network)).toHaveClass("truncate");
+    expect(screen.getByText(`${seasons} seasons`)).toHaveClass("shrink-0");
+  });
+
+  it("puts the next airing first on a phone row, else the network, else the seasons", async () => {
+    serveSeries([...MOCKUP, makeSeriesView({ id: 900, title: "Nameless", network: null })]);
     renderSeries();
 
     const mobland = await screen.findByRole("link", { name: /MobLand/ });
-    expect(within(mobland).getByText(/^S2E9 · \w{3} \d{1,2} \w{3}/)).toBeInTheDocument();
+    expect(mobland).toHaveTextContent(/S2E9 · \w{3} \d{1,2} \w{3} · 3 missing$/);
+    expect(mobland).toHaveTextContent(/^MobLand4 of 20 episodes/);
     expect(within(mobland).getByText("3 missing")).toHaveClass("text-status-missing");
-    const ahsoka = screen.getByRole("link", { name: /Ahsoka/ });
-    expect(within(ahsoka).getByText("Disney+ · 8 of 16 episodes")).toBeInTheDocument();
-    const severance = screen.getByRole("link", { name: /Breaking Bad/ });
-    expect(within(severance).getByText("Unmonitored")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Ahsoka/ })).toHaveTextContent(
+      /^Ahsoka8 of 16 episodesDisney\+ · 3 missing$/,
+    );
+    expect(screen.getByRole("link", { name: /Nameless/ })).toHaveTextContent(
+      /^NamelessNo episodes yet1 season$/,
+    );
+  });
+
+  it.each([
+    ["phone", () => {}, /Netflix · Not monitored$/],
+    ["desktop", stubDesktop, /Netflix · 1 season · Not monitored$/],
+  ] as const)(
+    "says what is on disk in the chip and Not monitored under the title on the %s",
+    async (layout, stubLayout, line) => {
+      stubLayout();
+      serveSeries();
+      renderSeries();
+
+      const title = await screen.findByText("Breaking Bad");
+      const row = title.closest(layout === "phone" ? "a" : "tr") ?? document.body;
+      const titled = layout === "phone" ? "link" : "cell";
+      expect(screen.getByRole(titled, { name: /^Breaking Bad/ })).toHaveTextContent(line);
+      expect(within(row).getByText("Complete")).toHaveClass("text-status-available");
+    },
+  );
+
+  it("keeps the series on disk under On disk", async () => {
+    serveSeries();
+    renderSeries();
+    await screen.findByText("MobLand");
+
+    await userEvent.click(screen.getByRole("radio", { name: /^On disk/ }));
+
+    expect(screen.getByTestId("where")).toHaveTextContent("?lens=on-disk REPLACE");
+    expect(screen.getByText("Breaking Bad")).toBeInTheDocument();
+    expect(screen.queryByText("Neuromancer")).toBeNull();
   });
 
   it("orders by next airing, the series with nothing announced after, by title", async () => {
@@ -118,6 +172,38 @@ describe("Series list", () => {
       "Andor",
     ]);
   });
+
+  it.each([
+    ["phone", () => {}],
+    ["desktop", stubDesktop],
+  ] as const)(
+    "says an announced season has no date and sorts it after the dated ones on the %s",
+    async (_layout, stubLayout) => {
+      stubLayout();
+      serveSeries([
+        makeSeriesView({ id: 1, title: "Another Show" }),
+        makeSeriesView({ id: 2, title: "Strange New Worlds", announced_season: 5 }),
+        makeSeriesView({ id: 3, title: "MobLand", announced_season: 3 }),
+        makeSeriesView({
+          id: 4,
+          title: "The Rookie",
+          next_airing: { at: NOW.toISOString(), season_number: 8, episode_number: 1 },
+          announced_season: 9,
+        }),
+      ]);
+      renderSeries();
+
+      expect(await screen.findByText("Season 5, no date")).toBeInTheDocument();
+      expect(screen.getByText("Season 3, no date")).toBeInTheDocument();
+      expect(screen.queryByText("Season 9, no date")).toBeNull();
+      expect(inPageOrder(["Another Show", "Strange New Worlds", "MobLand", "The Rookie"])).toEqual([
+        "The Rookie",
+        "MobLand",
+        "Strange New Worlds",
+        "Another Show",
+      ]);
+    },
+  );
 
   it("sorts by title from the sort menu, replacing the URL", async () => {
     serveSeries();

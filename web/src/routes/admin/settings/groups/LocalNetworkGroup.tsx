@@ -9,6 +9,7 @@ import { isSoulseek } from "@/lib/connections";
 import { counted, formatList } from "@/lib/format";
 import { localNetworkConnections, type LocalConnection } from "@/lib/private-address";
 import { cn, unreachable } from "@/lib/utils";
+import { writeAllowPrivate } from "@/hooks/useAllowHomeNetwork";
 import { useAutosaveSwitch, type AutosaveSwitchState } from "@/hooks/useAutosaveSwitch";
 import { useLayout } from "@/hooks/useLayout";
 import { QueryBand, type BandQuery } from "@/components/blocks/query-band";
@@ -56,6 +57,7 @@ function blockConfirm(connections: readonly LocalConnection[] | undefined) {
   const parts = [
     count("indexer") > 0 ? counted(count("indexer"), "indexer") : null,
     count("download-client") > 0 ? counted(count("download-client"), "download client") : null,
+    ...connections.flatMap((connection) => (connection.kind === "slskd" ? [connection.name] : [])),
     count("plex") > 0 ? "Plex" : null,
     count("jellyfin") > 0 ? "Jellyfin" : null,
     count("webhook") > 0 ? counted(count("webhook"), "webhook") : null,
@@ -116,6 +118,8 @@ function connectionIcon(connection: LocalConnection): LucideIcon {
   switch (connection.kind) {
     case "indexer":
       return isSoulseek({ kind: connection.backend }) ? RadioTower : Rss;
+    case "slskd":
+      return RadioTower;
     case "download-client":
       return Download;
     case "plex":
@@ -137,6 +141,7 @@ function connectionName(connection: LocalConnection): string {
     case "webhook":
       return `Webhook ${connection.name}`;
     case "indexer":
+    case "slskd":
     case "download-client":
       return connection.name;
     default:
@@ -148,6 +153,8 @@ function connectionRole(connection: LocalConnection): string | null {
   switch (connection.kind) {
     case "indexer":
       return "Source";
+    case "slskd":
+      return "Source and download client";
     case "download-client":
       return "Download client";
     case "plex":
@@ -295,8 +302,7 @@ function useLocalNetworkSwitch(connections: readonly LocalConnection[] | undefin
     persist: {
       kind: "whole-row",
       fetchFresh: () => api.getWebhooksSettings(),
-      write: ({ updated_at: _updatedAt, ...fresh }, next) =>
-        api.updateWebhooksSettings({ ...fresh, allow_private: next }),
+      write: writeAllowPrivate,
     },
     confirm: {
       enable: ALLOW_CONFIRM,

@@ -2,27 +2,32 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use cider_api::movie_routes::test_fake::{BAD_REFERENCE_ID, FakeMovieLibrary};
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, build_router};
+use cider_api::{
+    ClientQueue, EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, ServerEvent,
+    build_router,
+};
 use cider_core::{
-    ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory, MovieHistoryKind,
-    QualityTier, TmdbId, TrackerKind,
+    GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
+    MovieHistoryKind, QualityTier, TmdbId, TrackerKind,
 };
 use cider_events::{BearerToken, BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-use cider_search::{IndexerFailureView, ReleaseSearchView};
+use cider_search::{IndexerFailureView, QueueItemView, QueueStateView, ReleaseSearchView};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    ActivitySubject, IndexerSearchOutcome, NewMovie, NewMovieFile, SearchDial, SearchOutcomeKind,
-    SourceCause, Storage, TargetSearchOutcome,
+    ActivitySubject, GrabTarget, IndexerSearchOutcome, NewGrab, NewMovie, NewMovieFile, SearchDial,
+    SearchOutcomeKind, SourceCause, Storage, TargetSearchOutcome,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tempfile::TempDir;
+use tokio::sync::broadcast::Receiver;
 use wiremock::matchers::{method as wm_method, path as wm_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -271,6 +276,14 @@ async fn a_failed_search_after_a_movie_add_does_not_fail_the_add() {
     );
 }
 
+async fn next_frame(frames: &mut Receiver<ServerEvent>) -> Value {
+    let event = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+        .await
+        .expect("a frame is sent")
+        .expect("the hub is open");
+    serde_json::to_value(event).expect("frame json")
+}
+
 #[tokio::test]
 async fn a_movie_add_tells_open_lists_of_the_movie() {
     let library = Arc::new(FakeMovieLibrary::default().seed_detail(detail()));
@@ -290,19 +303,19 @@ async fn a_movie_add_tells_open_lists_of_the_movie() {
         )
         .await;
 
-    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
-        .map(|event| serde_json::to_value(event).expect("frame json"))
-        .collect();
+    let sent = [next_frame(&mut frames).await, next_frame(&mut frames).await];
     assert_eq!(
         (
             StatusCode::CREATED,
-            vec![json!({
-                "type": "library.update",
-                "payload": {"media_type": "movies", "action": "added", "id": 1},
-            })],
+            ["added", "changed"].map(|action| {
+                json!({
+                    "type": "library.update",
+                    "payload": {"media_type": "movies", "action": action, "id": 1},
+                })
+            }),
         ),
         (status, sent),
-        "an added movie is named in one added frame",
+        "an added movie is told once added and once its search ended",
     );
 }
 
@@ -402,6 +415,99 @@ async fn movie_detail_carries_a_library_state() {
         body["state"]
             .as_str()
             .expect("the movie detail view carries a state"),
+    );
+}
+
+#[tokio::test]
+async fn a_missing_movie_says_since_when_it_is_only_in_cinemas_and_a_held_or_downloading_one_does_not()
+ {
+    let since =
+        Timestamp::from_second(Timestamp::now().as_second() - 4 * 86_400).expect("timestamp");
+    let in_cinemas = |id: i64, tmdb: u32| Movie {
+        tmdb_id: TmdbId::try_from(tmdb).expect("tmdb"),
+        in_cinemas_at: Some(since),
+        digital_release_at: None,
+        ..movie(id)
+    };
+    let movies = [
+        in_cinemas(1, 550),
+        in_cinemas(2, 551),
+        in_cinemas(3, 552),
+        Movie {
+            tmdb_id: TmdbId::try_from(553_u32).expect("tmdb"),
+            ..movie(4)
+        },
+    ];
+    let library = Arc::new(
+        movies
+            .iter()
+            .cloned()
+            .fold(FakeMovieLibrary::default(), FakeMovieLibrary::seed_movie)
+            .seed_last_imported(2, at(3_000)),
+    );
+    let h = harness(library, Vec::new()).await;
+    store_movies_like(&h.storage, &movies).await;
+    h.storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("abc".to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: 3,
+            }),
+            ..test_util::new_grab("rid", "Fight.Club.1080p", 1_000)
+        })
+        .await
+        .expect("grab");
+    h.hub.publish_client_queue(
+        1,
+        ClientQueue::answering(vec![QueueItemView {
+            id: "abc".to_owned(),
+            client_id: 1,
+            name: "Fight.Club.1080p".to_owned(),
+            client: "qbittorrent".to_owned(),
+            category: String::new(),
+            progress: 0.5,
+            state: QueueStateView::Downloading,
+            size_bytes: 1_000,
+            downloaded_bytes: 500,
+            speed_bytes_per_sec: 250,
+            eta_secs: None,
+            save_path: "/dl".to_owned(),
+            movie_id: None,
+            series_id: None,
+            poster_url: None,
+            album_id: None,
+            artist_id: None,
+            title: None,
+            artist: None,
+        }]),
+    );
+
+    let (_, list) = h.send("GET", "/api/movies", None).await;
+    let (_, detail) = h.send("GET", "/api/movies/1", None).await;
+
+    let fact = |view: &Value| json!([view["state"], view["only_in_cinemas_since"]]);
+    let since = rfc3339::print(since);
+    assert_eq!(
+        (
+            vec![
+                json!(["missing", since]),
+                json!(["available", null]),
+                json!(["downloading", null]),
+                json!(["missing", null]),
+            ],
+            json!(["missing", since]),
+        ),
+        (
+            list.as_array()
+                .expect("a movie list")
+                .iter()
+                .map(fact)
+                .collect(),
+            fact(&detail),
+        ),
+        "the last movie is out at home: {list}",
     );
 }
 
@@ -635,9 +741,10 @@ async fn an_unmonitored_or_upcoming_movie_has_no_next_search() {
 }
 
 #[tokio::test]
-async fn get_and_list_carry_the_stopped_watching_note_only_for_a_movie_cider_unmonitored() {
-    // Movie 1 is unmonitored because an import reached its cutoff; movie 2 was
-    // unmonitored by hand; movie 3 has the same event but is monitored now.
+async fn get_and_list_say_best_quality_only_of_a_movie_cider_stopped_watching() {
+    // Each holds a copy at its cutoff. Movie 1 is unmonitored because an import
+    // reached it; movie 2 was unmonitored by hand; movie 3 has the same event but
+    // is monitored now.
     use cider_storage::{ActivitySubject, AutoUnmonitorReason};
 
     let mut by_cider = movie(1);
@@ -656,6 +763,19 @@ async fn get_and_list_carry_the_stopped_watching_note_only_for_a_movie_cider_unm
     let h = harness(library, Vec::new()).await;
     let stored = store_movies(&h.storage, &[550, 603, 604]).await;
     assert_eq!(vec![1, 2, 3], stored, "the stored ids match the fake's");
+    for id in &stored {
+        h.storage
+            .movie_files()
+            .insert(&test_util::movie_file(
+                *id,
+                format!("/data/movies/{id}.mkv"),
+                1,
+                QualityTier::WebDl1080p,
+                at(6_000),
+            ))
+            .await
+            .expect("movie file");
+    }
     for id in [1, 3] {
         h.storage
             .activity_events()
@@ -683,27 +803,26 @@ async fn get_and_list_carry_the_stopped_watching_note_only_for_a_movie_cider_unm
         .map(|m| {
             (
                 m["id"].as_i64().expect("id"),
-                m.get("auto_unmonitored_at").cloned(),
+                m.get("best_quality_reached").cloned(),
             )
         })
         .collect();
     assert_eq!(
         (
-            (StatusCode::OK, json!(rfc3339::print(at(7_000)))),
+            (StatusCode::OK, json!(true)),
             StatusCode::OK,
             HashMap::from([
-                (1, Some(json!(rfc3339::print(at(7_000))))),
-                (2, Some(Value::Null)),
-                (3, Some(Value::Null)),
+                (1, Some(json!(true))),
+                (2, Some(json!(false))),
+                (3, Some(json!(false))),
             ]),
         ),
         (
-            (detail_status, detail["auto_unmonitored_at"].clone()),
+            (detail_status, detail["best_quality_reached"].clone()),
             list_status,
             notes,
         ),
-        "only the unmonitored movie cider unmonitored carries the note; the key is \
-         present and null on the others",
+        "neither a movie unmonitored by hand nor one watched again says it",
     );
 }
 
@@ -1069,6 +1188,37 @@ async fn lookup_returns_candidates() {
 }
 
 #[tokio::test]
+async fn a_lookup_names_the_movie_the_library_has() {
+    let candidates = [(550_u32, "Fight Club"), (551, "Fight Club 2")]
+        .map(|(id, title)| MovieCandidate {
+            tmdb_id: TmdbId::try_from(id).expect("tmdb"),
+            title: title.to_owned(),
+            year: None,
+            overview: None,
+            poster_url: None,
+        })
+        .to_vec();
+    let library = Arc::new(FakeMovieLibrary::default().seed_candidates(candidates));
+    let h = harness(library, Vec::new()).await;
+    let movie_id = seed_movie(&h.storage).await;
+    let lookup = async || {
+        let (_, body) = h.send("GET", "/api/movies/lookup?query=fight", None).await;
+        [body[0]["library"].clone(), body[1]["library"].clone()]
+    };
+
+    let without_a_file = lookup().await;
+    seed_file(&h.storage, movie_id, "/data/movies/Fight Club/a.mkv").await;
+
+    assert_eq!(
+        (
+            [json!({ "id": movie_id, "held": false }), Value::Null],
+            [json!({ "id": movie_id, "held": true }), Value::Null],
+        ),
+        (without_a_file, lookup().await),
+    );
+}
+
+#[tokio::test]
 async fn lookup_detail_by_tmdb_id() {
     let library = Arc::new(FakeMovieLibrary::default().seed_detail(detail()));
     let h = harness(library, Vec::new()).await;
@@ -1324,16 +1474,18 @@ async fn the_removed_path_import_route_is_not_served() {
 #[tokio::test]
 async fn root_folder_crud_round_trips() {
     let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let library = TempDir::new().expect("library dir");
+    let path = library.path().to_string_lossy();
     let (status, body) = h
         .send(
             "POST",
             "/api/root-folders",
-            Some(json!({"path": "/data/movies", "media_type": "movies"})),
+            Some(json!({"path": path, "media_type": "movies"})),
         )
         .await;
     assert_eq!(StatusCode::CREATED, status);
     let id = body["id"].as_i64().expect("id");
-    assert_eq!("/data/movies", body["path"].as_str().expect("path"));
+    assert_eq!(path, body["path"].as_str().expect("path"));
 
     let (status, body) = h.send("GET", "/api/root-folders", None).await;
     assert_eq!(StatusCode::OK, status);
@@ -1343,6 +1495,74 @@ async fn root_folder_crud_round_trips() {
         .send("DELETE", &format!("/api/root-folders/{id}"), None)
         .await;
     assert_eq!(StatusCode::NO_CONTENT, status);
+}
+
+#[tokio::test]
+async fn a_root_folder_that_is_no_folder_is_refused_and_not_stored() {
+    let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let library = TempDir::new().expect("library dir");
+    let missing = library.path().join("movies");
+    let file = library.path().join("Heat.mkv");
+    std::fs::write(&file, b"bytes").expect("write a file");
+
+    let mut refused = Vec::new();
+    for path in [&missing, &file] {
+        let typed = format!("{}/", path.display());
+        refused.push(
+            h.send(
+                "POST",
+                "/api/root-folders",
+                Some(json!({"path": typed, "media_type": "movies"})),
+            )
+            .await,
+        );
+    }
+    let (_, listed) = h.send("GET", "/api/root-folders", None).await;
+
+    let sentence = |path: &Path| {
+        (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "code": "bad_request",
+                "message": format!("cider can't find the folder {}.", path.display()),
+            }),
+        )
+    };
+    assert_eq!(
+        (vec![sentence(&missing), sentence(&file)], json!([])),
+        (refused, listed),
+        "a path where no folder is, or a file's, is refused naming the path, storing nothing",
+    );
+}
+
+#[tokio::test]
+async fn a_root_folder_already_stored_is_refused_naming_its_library() {
+    let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let library = TempDir::new().expect("library dir");
+    let path = library.path().to_string_lossy();
+    test_util::seed_root_folder(&h.storage, &path, MediaType::Tv).await;
+
+    let (status, body) = h
+        .send(
+            "POST",
+            "/api/root-folders",
+            Some(json!({"path": format!("{path}/"), "media_type": "movies"})),
+        )
+        .await;
+    let (_, listed) = h.send("GET", "/api/root-folders", None).await;
+
+    assert_eq!(
+        (
+            StatusCode::CONFLICT,
+            json!({
+                "code": "conflict",
+                "message": format!("{path} is already added for Series."),
+            }),
+            Some(1),
+        ),
+        (status, body, listed.as_array().map(Vec::len)),
+        "a folder another library already has is refused naming that library",
+    );
 }
 
 #[tokio::test]
@@ -1379,6 +1599,7 @@ async fn each_root_folder_counts_its_titles_their_files_and_its_free_space() {
     test_util::seed_root_folder(&h.storage, missing, MediaType::Tv).await;
     movie_with_files(&h.storage, movies, 949, &[1_000, 500]).await;
     movie_with_files(&h.storage, movies, 680, &[]).await;
+    std::fs::create_dir(library.path().join("Heat (1995)")).expect("a title's folder");
 
     let (status, body) = h.send("GET", "/api/root-folders", None).await;
     let (one, single) = h
@@ -1389,8 +1610,8 @@ async fn each_root_folder_counts_its_titles_their_files_and_its_free_space() {
         (
             StatusCode::OK,
             vec![
-                (json!(path), json!(2), json!(1_500), true),
-                (json!(missing), json!(0), json!(0), false),
+                (json!(path), json!(2), json!(1_500), true, json!("ready")),
+                (json!(missing), json!(0), json!(0), false, json!("missing")),
             ],
             StatusCode::OK,
             (json!(2), json!(1_500)),
@@ -1403,8 +1624,51 @@ async fn each_root_folder_counts_its_titles_their_files_and_its_free_space() {
             (single["title_count"].clone(), single["size_bytes"].clone()),
             body[1]["free_bytes"].clone(),
         ),
-        "a root folder counts the titles stored in it and the bytes of their files, and \
-         says how much space is free where it can read it",
+        "a root folder counts the titles stored in it and the bytes of their files, says \
+         whether it is there, and how much space is free where it can read it",
+    );
+}
+
+#[tokio::test]
+async fn an_empty_root_folder_the_library_records_files_in_reads_missing() {
+    let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
+    let (unmounted, fresh) = (
+        TempDir::new().expect("a mount point"),
+        TempDir::new().expect("a new library"),
+    );
+    let held = test_util::seed_root_folder(
+        &h.storage,
+        &unmounted.path().to_string_lossy(),
+        MediaType::Movies,
+    )
+    .await;
+    movie_with_files(&h.storage, held, 949, &[1_000]).await;
+    test_util::seed_root_folder(
+        &h.storage,
+        &fresh.path().to_string_lossy(),
+        MediaType::Movies,
+    )
+    .await;
+
+    let (_, body) = h.send("GET", "/api/root-folders", None).await;
+    let (_, one) = h
+        .send("GET", &format!("/api/root-folders/{held}"), None)
+        .await;
+
+    assert_eq!(
+        (
+            json!("missing"),
+            Value::Null,
+            json!("missing"),
+            json!("ready")
+        ),
+        (
+            body[0]["state"].clone(),
+            body[0]["free_bytes"].clone(),
+            one["state"].clone(),
+            body[1]["state"].clone(),
+        ),
+        "an unmounted disk leaves its empty mount point behind; a new library is empty too",
     );
 }
 
@@ -1644,7 +1908,7 @@ async fn movie_with_files(storage: &Storage, root: i64, tmdb: u32, sizes: &[u64]
     }
 }
 
-fn root_folder_counts(body: &Value) -> Vec<(Value, Value, Value, bool)> {
+fn root_folder_counts(body: &Value) -> Vec<(Value, Value, Value, bool, Value)> {
     body.as_array()
         .expect("root folders")
         .iter()
@@ -1654,6 +1918,7 @@ fn root_folder_counts(body: &Value) -> Vec<(Value, Value, Value, bool)> {
                 root["title_count"].clone(),
                 root["size_bytes"].clone(),
                 root["free_bytes"].as_u64().is_some_and(|free| 0 < free),
+                root["state"].clone(),
             )
         })
         .collect()
@@ -1899,7 +2164,7 @@ async fn seed_file(storage: &Storage, movie_id: i64, path: &str) -> i64 {
         .insert(&cider_storage::test_util::movie_file(
             movie_id,
             path.to_owned(),
-            8_000_000_000,
+            SEEDED_FILE_SIZE,
             QualityTier::WebDl1080p,
             at(100),
         ))
@@ -1966,8 +2231,8 @@ async fn delete_movie_file_removes_only_the_row_by_default() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/{file_id}?path={}",
-                path_echo(&path)
+                "/api/movies/{movie_id}/files/{file_id}?{}",
+                file_echo(&path)
             ),
             None,
         )
@@ -1997,8 +2262,8 @@ async fn delete_movie_file_with_delete_from_disk_removes_the_file() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&path={}",
-                path_echo(&path)
+                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&{}",
+                file_echo(&path)
             ),
             None,
         )
@@ -2034,8 +2299,8 @@ async fn delete_movie_file_is_idempotent_when_file_already_gone_on_disk() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&path={}",
-                path_echo(&path)
+                "/api/movies/{movie_id}/files/{file_id}?delete_from_disk=true&{}",
+                file_echo(&path)
             ),
             None,
         )
@@ -2056,8 +2321,8 @@ async fn delete_unknown_movie_file_is_404() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{movie_id}/files/9999?path={}",
-                path_echo(NEVER_LISTED)
+                "/api/movies/{movie_id}/files/9999?{}",
+                file_echo(NEVER_LISTED)
             ),
             None,
         )
@@ -2077,8 +2342,8 @@ async fn delete_file_belonging_to_a_different_movie_is_404() {
         .send(
             "DELETE",
             &format!(
-                "/api/movies/{wrong_owner}/files/{file_of_a}?path={}",
-                path_echo("/data/movies/a.mkv")
+                "/api/movies/{wrong_owner}/files/{file_of_a}?{}",
+                file_echo("/data/movies/a.mkv")
             ),
             None,
         )
@@ -2096,9 +2361,9 @@ async fn delete_file_belonging_to_a_different_movie_is_404() {
 }
 
 #[tokio::test]
-async fn delete_movie_file_without_a_path_echo_is_400() {
-    // File ids are reused, so the listed file's path is a required part
-    // of the delete; a request that omits it is refused before any row is read.
+async fn delete_movie_file_without_the_listed_files_echo_is_400() {
+    // File ids are reused, so the listed file's path and size are a required part
+    // of the delete; a request that omits them is refused before any row is read.
     let dir = TempDir::new().expect("file tempdir");
     let on_disk = dir.path().join("movie.mkv");
     std::fs::write(&on_disk, b"bytes").expect("write file");
@@ -2137,7 +2402,7 @@ async fn delete_movie_file_without_a_path_echo_is_400() {
                 .expect("by_id")
                 .is_some(),
         ),
-        "a delete without the listed file's path is a 400 in the standard error \
+        "a delete that echoes no listed file is a 400 in the standard error \
          envelope that leaves the file and its row",
     );
 }
@@ -2148,7 +2413,7 @@ async fn delete_movie_file_under_unknown_movie_is_404() {
     let (status, _) = h
         .send(
             "DELETE",
-            &format!("/api/movies/9999/files/1?path={}", path_echo(NEVER_LISTED)),
+            &format!("/api/movies/9999/files/1?{}", file_echo(NEVER_LISTED)),
             None,
         )
         .await;
@@ -2157,8 +2422,13 @@ async fn delete_movie_file_under_unknown_movie_is_404() {
 
 const NEVER_LISTED: &str = "/data/movies/never-listed.mkv";
 
-fn path_echo(path: &str) -> String {
-    url::form_urlencoded::byte_serialize(path.as_bytes()).collect()
+const SEEDED_FILE_SIZE: u64 = 8_000_000_000;
+
+fn file_echo(path: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("path", path)
+        .append_pair("size_bytes", &SEEDED_FILE_SIZE.to_string())
+        .finish()
 }
 
 #[tokio::test]
@@ -2563,15 +2833,7 @@ async fn patch_rejects_unknown_field_with_400() {
 #[tokio::test]
 async fn deleting_a_root_folder_titles_use_answers_409_naming_the_count() {
     let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
-    let (status, root) = h
-        .send(
-            "POST",
-            "/api/root-folders",
-            Some(json!({"path": "/data/movies", "media_type": "movies"})),
-        )
-        .await;
-    assert_eq!(StatusCode::CREATED, status, "{root}");
-    let root_id = root["id"].as_i64().expect("root id");
+    let root_id = test_util::seed_root_folder(&h.storage, "/data/movies", MediaType::Movies).await;
     let profile_id = h
         .storage
         .quality_profiles()

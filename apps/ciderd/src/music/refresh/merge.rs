@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use cider_core::{Artist, MediaType};
+use cider_events::{LibraryChange, LibraryChangeAction, LibraryPublisher};
 use cider_import::music::{self, WorkMerge};
 use cider_import::{AdoptionLock, ImportError};
 use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, LibraryNotifier};
@@ -13,17 +14,18 @@ use jiff::Timestamp;
 const REFRESH_SITE: &str = "album_merge";
 
 /// Merge the albums of every artist with a monitored album that are one work,
-/// from the stored tracks alone, then refresh the music libraries once when a
-/// merge settled a file; a failure is logged and leaves the pair for the next
+/// from the stored tracks alone, telling `library` of the artist, then refresh
+/// the music libraries once when a merge settled a file; a failure is logged and leaves the pair for the next
 /// tick.
 pub async fn merge_monitored(
     storage: &Storage,
     adoptions: &AdoptionLock,
     notifiers: &[Arc<dyn LibraryNotifier>],
+    library: &dyn LibraryPublisher,
     now: Timestamp,
 ) {
     let settled = match storage.artists().list_monitored().await {
-        Ok(artists) => merge_artists(storage, adoptions, &artists, now).await,
+        Ok(artists) => merge_artists(storage, adoptions, &artists, library, now).await,
         Err(err) => {
             tracing::warn!(error = %err, "the album merge could not list the artists with a monitored album");
             false
@@ -45,6 +47,7 @@ async fn merge_artists(
     storage: &Storage,
     adoptions: &AdoptionLock,
     artists: &[Artist],
+    library: &dyn LibraryPublisher,
     now: Timestamp,
 ) -> bool {
     let mut settled = false;
@@ -53,7 +56,15 @@ async fn merge_artists(
             Ok(pairs) => {
                 for pair in pairs {
                     let _turn = adoptions.turn().await;
-                    settled |= report(artist.id, music::merge_one_work(storage, pair, now).await);
+                    let merge = music::merge_one_work(storage, pair, now).await;
+                    if matches!(merge, Ok(WorkMerge::Merged { .. })) {
+                        library.publish_library(LibraryChange::new(
+                            MediaType::Music,
+                            LibraryChangeAction::Changed,
+                            artist.id,
+                        ));
+                    }
+                    settled |= report(artist.id, merge);
                 }
             }
             Err(err) => {
@@ -134,7 +145,8 @@ mod test {
     use lofty::tag::{Tag, TagType};
     use tempfile::TempDir;
 
-    use super::merge_monitored;
+    use super::{LibraryChange, LibraryChangeAction, merge_monitored};
+    use crate::library_publisher::test::RecordingLibrary;
 
     const ARTIST_MB: &str = "4f0a5ad8-7b1c-4c9e-9d1a-6b0f3c2e1a01";
     const KEPT_RG: &str = "7af1d45b-0000-4000-8000-000000000001";
@@ -154,6 +166,7 @@ mod test {
         root: TempDir,
         storage: Storage,
         artist: i64,
+        open_pages: RecordingLibrary,
     }
 
     struct Listed {
@@ -243,6 +256,7 @@ mod test {
                 root,
                 storage,
                 artist,
+                open_pages: RecordingLibrary::default(),
             }
         }
 
@@ -330,6 +344,7 @@ mod test {
                 &self.storage,
                 &AdoptionLock::default(),
                 &notifiers,
+                &self.open_pages,
                 at(5_000),
             )
             .await;
@@ -418,10 +433,11 @@ mod test {
                     },
                 ],
                 0,
+                Vec::new(),
             ),
-            (library.albums().await, refreshes),
+            (library.albums().await, refreshes, library.open_pages.told(),),
             "an EP whose recordings are a part of the album's is another work: both stay, \
-             and a tick that merged nothing refreshes no library",
+             and a tick that merged nothing refreshes no library and tells no open page",
         );
     }
 
@@ -471,10 +487,15 @@ mod test {
                     monitored: true,
                 }],
                 0,
+                vec![LibraryChange::new(
+                    MediaType::Music,
+                    LibraryChangeAction::Changed,
+                    library.artist,
+                )],
             ),
-            (library.albums().await, refreshes),
+            (library.albums().await, refreshes, library.open_pages.told(),),
             "a merge of two albums holding no file removes one and touches no file, so no \
-             library is refreshed",
+             library is refreshed, and the artist's open page is told",
         );
     }
 }

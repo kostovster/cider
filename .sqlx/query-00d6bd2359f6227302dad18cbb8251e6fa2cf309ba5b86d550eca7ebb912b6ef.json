@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n                       SELECT 1 FROM movies\n                        WHERE tmdb_id = ?1\n                          AND (EXISTS (SELECT 1 FROM movie_files\n                                        WHERE movie_files.movie_id = movies.id)\n                               OR EXISTS (SELECT 1 FROM movie_history history\n                                           WHERE history.movie_id = movies.id\n                                             AND history.event = ?2\n                                             AND history.created_at >= ?3))\n                   ) AS \"arrived!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "arrived!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "00d6bd2359f6227302dad18cbb8251e6fa2cf309ba5b86d550eca7ebb912b6ef"
+}

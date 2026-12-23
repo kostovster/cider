@@ -7,7 +7,13 @@ import { http, HttpResponse } from "msw";
 import { renderedEdgeStripes } from "@/test/edge-stripes";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { apiError, makeMeResponse, makePortalRequests, makeRequestView } from "@/test/fixtures";
+import {
+  apiError,
+  makeEpisodesReady,
+  makeMeResponse,
+  makePortalRequests,
+  makeRequestView,
+} from "@/test/fixtures";
 import { RequestShell } from "@/routes/request/Shell";
 import { useDirtyRegistration } from "@/components/primitives/unsaved-changes";
 
@@ -83,13 +89,20 @@ describe("RequestShell", () => {
       ...makePortalRequests(),
       makeRequestView({ id: 20, status: "pending" }),
       makeRequestView({ id: 21, status: "declined" }),
+      makeRequestView({
+        id: 22,
+        status: "completed",
+        progress: { kind: "episodes", ...makeEpisodesReady(0, 7), download_progress: null },
+      }),
+      makeRequestView({ id: 23, status: "completed", progress: { kind: "gone" } }),
     ]);
     renderShell();
 
-    // Three approved and one pending; the completed and declined ones are not counted.
+    // Three approved, one pending and a completed one with nothing ready yet; those that
+    // arrived, are gone or were declined are not counted.
     await screen.findByRole("navigation", { name: "Tabs" });
-    expect(await tabs().findByText("4")).toBeInTheDocument();
-    expect(header().getByRole("link", { name: /My requests/ })).toHaveTextContent("My requests4");
+    expect(await tabs().findByText("5")).toBeInTheDocument();
+    expect(header().getByRole("link", { name: /My requests/ })).toHaveTextContent("My requests5");
   });
 
   it("shows no count when nothing is on its way", async () => {

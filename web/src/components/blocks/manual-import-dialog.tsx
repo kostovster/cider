@@ -10,7 +10,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import type { UseMutationResult, UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { api, ApiError, errorMessage, isNotFound } from "@/lib/api";
+import { api, errorMessage, isConflict, isNotFound } from "@/lib/api";
 import type {
   AlbumDetailView,
   ManualImportDownloadView,
@@ -53,18 +53,12 @@ import {
   StepHeader,
 } from "@/components/blocks/manual-import-steps";
 
-const CONFLICT = 409;
-
 const NO_DOWNLOAD = -1;
 
 const GONE_TEXT = "This download is no longer on its download client.";
 
 const CHANGED_TEXT =
   "The files in this download changed since they were listed. The list below has been refreshed; check the mapping and import again.";
-
-function isConflict(error: unknown): boolean {
-  return error instanceof ApiError && error.status === CONFLICT;
-}
 
 function saveErrorText(error: Error | null): string | null {
   if (error === null) {
@@ -79,14 +73,9 @@ function saveErrorText(error: Error | null): string | null {
 export interface ManualImportDialogProps {
   albumId: number;
   onClose: () => void;
-  onCloseAutoFocus?: (e: Event) => void;
 }
 
-export function ManualImportDialog({
-  albumId,
-  onClose,
-  onCloseAutoFocus,
-}: ManualImportDialogProps) {
+export function ManualImportDialog({ albumId, onClose }: ManualImportDialogProps) {
   const layout = useLayout();
   const content = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<number | null>(null);
@@ -113,7 +102,6 @@ export function ManualImportDialog({
             e.preventDefault();
             content.current?.focus();
           }}
-          onCloseAutoFocus={onCloseAutoFocus}
         >
           {picked === null ? (
             <DownloadStep

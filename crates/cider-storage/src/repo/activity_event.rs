@@ -143,8 +143,8 @@ const ELLIPSIS: char = '…';
 pub enum CopySettled {
     /// A copy at `copy` was deleted; the file at `kept` holds its content.
     RemovedCopy { copy: String, kept: String },
-    /// The recorded file at `replaced` was deleted; the better copy at `kept`
-    /// took its place.
+    /// The recorded file at `replaced` was deleted; the copy at `kept` took its
+    /// place, a better one or one the operator picked.
     Replaced { replaced: String, kept: String },
     /// A file moved from `from` into its title's folder at `to`.
     Moved { from: String, to: String },
@@ -310,31 +310,26 @@ impl<'pool> ActivityEventRepo<'pool> {
         })
     }
 
-    /// When cider last unmonitored each of `ids`, subjects of `kind`, on its
-    /// own: an entry for every one whose newest `auto_unmonitored` or
-    /// `remonitored` event is the `auto_unmonitored` one, so a subject monitored
-    /// again since has none, also when it was unmonitored by hand after that.
-    /// An id with no such event, or of no row, has no entry.
-    ///
-    /// The note this backs explains why an item is not watched, so callers pass
-    /// only the subjects that are unmonitored now.
+    /// Those of `ids`, subjects of `kind`, cider unmonitored on its own: the
+    /// ones whose newest `auto_unmonitored` or `remonitored` event is the
+    /// `auto_unmonitored` one, so a subject monitored again since is left out,
+    /// also when it was unmonitored by hand after that.
     ///
     /// # Errors
-    /// [`StorageError::Json`] if the ids cannot be encoded,
-    /// [`StorageError::MalformedData`] on a stored time out of range, or
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
-    pub async fn auto_unmonitored_at(
+    pub async fn auto_unmonitored(
         &self,
         kind: ActivitySubjectKind,
         ids: &[i64],
-    ) -> Result<HashMap<i64, Timestamp>, StorageError> {
+    ) -> Result<Vec<i64>, StorageError> {
         if ids.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(Vec::new());
         }
         let subject_kind = kind.as_str();
         let ids = serde_json::to_string(ids)?;
-        sqlx::query!(
-            r#"SELECT event.subject_id AS "subject_id!: i64", event.at AS "at!: i64"
+        sqlx::query_scalar!(
+            r#"SELECT event.subject_id AS "subject_id!: i64"
                FROM activity_event event
                WHERE event.subject_kind = ?1
                  AND event.subject_id IN (SELECT value FROM json_each(?2))
@@ -349,10 +344,8 @@ impl<'pool> ActivityEventRepo<'pool> {
             ids,
         )
         .fetch_all(self.pool.read())
-        .await?
-        .into_iter()
-        .map(|row| unix_to_datetime(row.at, "activity_event.at").map(|at| (row.subject_id, at)))
-        .collect()
+        .await
+        .map_err(StorageError::from)
     }
 
     /// The albums whose newest `moved` copy-settled event falls between
@@ -464,8 +457,8 @@ impl<'pool> ActivityEventRepo<'pool> {
         Ok(written)
     }
 
-    /// The stored search outcome of every subject of `kind` that has one, by
-    /// its row id.
+    /// The stored search outcome of each subject of `kind` among `ids` that has
+    /// one, by its row id.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a stored time out of range, an unknown
@@ -475,12 +468,15 @@ impl<'pool> ActivityEventRepo<'pool> {
     pub async fn search_outcomes(
         &self,
         kind: ActivitySubjectKind,
+        ids: &[i64],
     ) -> Result<HashMap<i64, StoredSearchOutcome>, StorageError> {
         let rows: Vec<(i64, i64, String, Option<String>)> = sqlx::query_as(
             "SELECT subject_id, at, reason, detail FROM activity_event
-              WHERE kind = 'search_outcome' AND subject_kind = ?1",
+              WHERE kind = 'search_outcome' AND subject_kind = ?1
+                AND subject_id IN (SELECT value FROM json_each(?2))",
         )
         .bind(kind.as_str())
+        .bind(serde_json::to_string(ids)?)
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter()
@@ -731,6 +727,54 @@ async fn unmonitor(
     Ok(done.rows_affected() == 1)
 }
 
+/// What a deleted file backed, by id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostFile {
+    Movie(i64),
+    Episode(i64),
+    Track(i64),
+}
+
+/// Forget on `conn` how the last search ended of what a file just deleted
+/// there was held for: the movie, the episode and its season, or the track's
+/// album. One another file still backs keeps it.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure.
+pub(crate) async fn forget_search_while_held(
+    conn: &mut SqliteConnection,
+    lost: LostFile,
+) -> Result<(), StorageError> {
+    match lost {
+        LostFile::Movie(id) => sqlx::query!(
+            "DELETE FROM activity_event
+             WHERE kind = 'search_outcome' AND subject_kind = 'movie' AND subject_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM movie_files WHERE movie_id = ?1)",
+            id,
+        ),
+        // The season's outcome is a pack search's, which left the held episode out.
+        LostFile::Episode(id) => sqlx::query!(
+            "DELETE FROM activity_event
+             WHERE kind = 'search_outcome'
+               AND ((subject_kind = 'episode' AND subject_id = ?1)
+                 OR (subject_kind = 'season'
+                     AND subject_id = (SELECT season_id FROM episodes WHERE id = ?1)))
+               AND NOT EXISTS (SELECT 1 FROM episode_file_episodes WHERE episode_id = ?1)",
+            id,
+        ),
+        LostFile::Track(id) => sqlx::query!(
+            "DELETE FROM activity_event
+             WHERE kind = 'search_outcome' AND subject_kind = 'album'
+               AND subject_id = (SELECT album_id FROM tracks WHERE id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM track_files WHERE track_id = ?1)",
+            id,
+        ),
+    }
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Monitor `subject` again on `conn` when cider itself unmonitored it: it is
 /// unmonitored and its newest `auto_unmonitored` or `remonitored` event is the
 /// `auto_unmonitored` one, of either reason. An album its artist's discography
@@ -803,7 +847,6 @@ mod test {
     use std::collections::HashMap;
 
     use cider_core::{MediaType, ReleaseType, SeriesStatus};
-    use jiff::Timestamp;
 
     use super::{
         ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled, CutoffSweep,
@@ -994,78 +1037,74 @@ mod test {
     }
 
     #[tokio::test]
-    async fn the_note_holds_only_while_the_auto_unmonitor_is_the_newest_monitor_event() {
+    async fn a_movie_is_unmonitored_by_cider_only_while_that_is_its_newest_monitor_event() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let library = library(&storage).await;
         let movie = ActivitySubject::Movie(library.movie);
-        let mut notes = Vec::new();
+        let mut stopped = Vec::new();
 
         auto_unmonitor(&storage, movie, 500).await;
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
         storage
             .movies()
             .set_monitored(library.movie, true)
             .await
             .expect("monitor again");
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
         storage
             .movies()
             .set_monitored(library.movie, false)
             .await
             .expect("unmonitor by hand");
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
         storage
             .movies()
             .set_monitored(library.movie, true)
             .await
             .expect("monitor again");
         auto_unmonitor(&storage, movie, 900).await;
-        notes.push(movie_note(&storage, library.movie).await);
+        stopped.push(stopped_by_cider(&storage, library.movie).await);
 
         assert_eq!(
-            vec![Some(at(500)), None, None, Some(at(900))],
-            notes,
-            "auto-unmonitored shows the note, a remonitor hides it, a later manual \
-             unmonitor keeps it hidden, and a new auto-unmonitor shows its own time",
+            vec![true, false, false, true],
+            stopped,
+            "a remonitor ends it, a later unmonitor by hand does not bring it back, and a \
+             new auto-unmonitor does",
         );
         storage.close().await;
     }
 
     #[tokio::test]
-    async fn the_note_read_answers_only_for_the_ids_asked_about() {
+    async fn the_auto_unmonitored_read_answers_only_for_the_ids_asked_about() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let library = library(&storage).await;
         auto_unmonitor(&storage, ActivitySubject::Episode(library.episode), 500).await;
         set_season_flag(&storage, library.season, false).await;
 
-        let notes = (
+        let stopped = (
             storage
                 .activity_events()
-                .auto_unmonitored_at(ActivitySubjectKind::Episode, &[library.episode, 9_999])
+                .auto_unmonitored(ActivitySubjectKind::Episode, &[library.episode, 9_999])
                 .await
-                .expect("episode notes"),
+                .expect("episodes"),
             storage
                 .activity_events()
-                .auto_unmonitored_at(ActivitySubjectKind::Season, &[])
+                .auto_unmonitored(ActivitySubjectKind::Season, &[])
                 .await
                 .expect("no ids"),
             storage
                 .activity_events()
-                .auto_unmonitored_at(
+                .auto_unmonitored(
                     ActivitySubjectKind::Season,
                     &[library.season, library.episode],
                 )
                 .await
-                .expect("season notes"),
+                .expect("seasons"),
         );
 
         assert_eq!(
-            (
-                HashMap::from([(library.episode, at(500))]),
-                HashMap::new(),
-                HashMap::new(),
-            ),
-            notes,
+            (vec![library.episode], Vec::new(), Vec::new()),
+            stopped,
             "the read answers for the asked ids of the asked kind only: an episode's event \
              never answers for a season, whatever its id",
         );
@@ -1277,14 +1316,19 @@ mod test {
         let events = storage.activity_events();
 
         let albums = events
-            .search_outcomes(ActivitySubjectKind::Album)
+            .search_outcomes(ActivitySubjectKind::Album, &[library.album, 9_999])
             .await
             .expect("the album outcomes read back");
         let movies = events
-            .search_outcomes(ActivitySubjectKind::Movie)
+            .search_outcomes(ActivitySubjectKind::Movie, &[library.movie])
             .await
             .expect("the movie outcomes read back");
+        let others = events
+            .search_outcomes(ActivitySubjectKind::Album, &[9_999])
+            .await
+            .expect("no outcome reads back");
 
+        assert!(others.is_empty(), "only the asked ids are answered for");
         assert_eq!(
             (
                 HashMap::from([(
@@ -1549,7 +1593,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_search_outcome_leaves_the_stopped_watching_note_alone() {
+    async fn a_search_outcome_leaves_a_movie_unmonitored_by_cider() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let library = library(&storage).await;
         let movie = ActivitySubject::Movie(library.movie);
@@ -1557,10 +1601,9 @@ mod test {
 
         record_outcome(&storage, movie, &TargetSearchOutcome::NoResults, 700).await;
 
-        assert_eq!(
-            Some(at(600)),
-            movie_note(&storage, library.movie).await,
-            "the note reads only auto_unmonitored and remonitored events",
+        assert!(
+            stopped_by_cider(&storage, library.movie).await,
+            "only auto_unmonitored and remonitored events count",
         );
         storage.close().await;
     }
@@ -1622,13 +1665,20 @@ mod test {
     }
 
     mod lost_file {
-        use cider_core::QualityTier;
+        use cider_core::{
+            EpisodeFile, MovieFile, MovieHistoryKind, QualityTier, TrackFile, TrackHistoryKind,
+        };
 
-        use crate::repo::{NewEpisodeFile, NewMovieFile, NewTrack, NewTrackFile};
+        use crate::error::StorageError;
+        use crate::repo::{
+            NewEpisodeFile, NewMovieFile, NewMovieHistory, NewTrack, NewTrackFile, NewTrackHistory,
+            OnDelete,
+        };
         use crate::test_util::{TestStorage, at, storage};
 
         use super::{
-            ActivitySubject, Library, Storage, auto_unmonitor, cutoff_sweep, library, monitored,
+            ActivitySubject, Library, Storage, TargetSearchOutcome, auto_unmonitor, cutoff_sweep,
+            latest_outcome, library, monitored, record_outcome, stored,
         };
 
         #[tokio::test]
@@ -1752,7 +1802,84 @@ mod test {
             storage.close().await;
         }
 
+        #[tokio::test]
+        async fn a_lost_file_forgets_the_search_made_while_it_was_held() {
+            for loss in [
+                Loss::Vanished,
+                Loss::Deleted(None),
+                Loss::Deleted(Some(OnDelete::GetAnother(None))),
+            ] {
+                let TestStorage { storage, dir: _dir } = storage().await;
+                let library = library(&storage).await;
+                let nothing = TargetSearchOutcome::NoResults;
+                for subject in library.subjects() {
+                    record_outcome(&storage, subject, &nothing, 500).await;
+                }
+
+                lose_every_file_by(&storage, &library, loss).await;
+
+                let mut forgotten = Vec::new();
+                let mut since = Vec::new();
+                for subject in library.subjects() {
+                    forgotten.push(latest_outcome(&storage, &[subject]).await);
+                    record_outcome(&storage, subject, &nothing, 900).await;
+                    since.push(latest_outcome(&storage, &[subject]).await);
+                }
+                assert_eq!(
+                    (
+                        vec![None; 4],
+                        library
+                            .subjects()
+                            .map(|subject| Some(stored(subject, 900, nothing.clone())))
+                            .to_vec(),
+                    ),
+                    (forgotten, since),
+                    "{loss:?}: how a search ended while the file was held says nothing of the \
+                     file that is missing now, and the next search is kept though it ends the \
+                     same way",
+                );
+                storage.close().await;
+            }
+        }
+
+        #[tokio::test]
+        async fn a_file_lost_beside_another_keeps_how_its_movie_was_searched() {
+            for loss in [
+                Loss::Vanished,
+                Loss::Deleted(Some(OnDelete::GetAnother(None))),
+            ] {
+                let TestStorage { storage, dir: _dir } = storage().await;
+                let library = library(&storage).await;
+                let movie = ActivitySubject::Movie(library.movie);
+                record_outcome(&storage, movie, &TargetSearchOutcome::NoResults, 500).await;
+                storage
+                    .movie_files()
+                    .insert(&movie_file(library.movie, "/library/movies/kept.mkv"))
+                    .await
+                    .expect("the kept file");
+
+                lose_every_file_by(&storage, &library, loss).await;
+
+                assert_eq!(
+                    Some(stored(movie, 500, TargetSearchOutcome::NoResults)),
+                    latest_outcome(&storage, &[movie]).await,
+                    "{loss:?}: the movie still holds a file, so its last search still speaks of it"
+                );
+                storage.close().await;
+            }
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        enum Loss {
+            Vanished,
+            Deleted(Option<OnDelete<'static>>),
+        }
+
         async fn lose_every_file(storage: &Storage, library: &Library) {
+            lose_every_file_by(storage, library, Loss::Vanished).await;
+        }
+
+        async fn lose_every_file_by(storage: &Storage, library: &Library, loss: Loss) {
             let movie_file = storage
                 .movie_files()
                 .insert(&movie_file(library.movie, "/library/movies/movie.mkv"))
@@ -1801,24 +1928,60 @@ mod test {
                 .await
                 .expect("track file");
 
-            assert!(
-                storage
-                    .movie_files()
-                    .delete_vanished(movie_file.id, &movie_file.path, library.movie, at(600))
-                    .await
-                    .expect("retire the movie file")
-                    && storage
+            let retired = match loss {
+                Loss::Vanished => [
+                    storage
+                        .movie_files()
+                        .delete_vanished(movie_file.id, &movie_file.path, library.movie, at(600))
+                        .await,
+                    storage
                         .episode_files()
                         .delete_vanished(episode_file.id, &episode_file.path, at(600))
-                        .await
-                        .expect("retire the episode file")
-                    && storage
+                        .await,
+                    storage
                         .track_files()
                         .delete_vanished(track_file.id, &track_file.path, track.id, at(600))
-                        .await
-                        .expect("retire the track file"),
-                "each file row is retired"
-            );
+                        .await,
+                ],
+                Loss::Deleted(asked) => {
+                    delete_each(storage, (&movie_file, &episode_file, &track_file), asked).await
+                }
+            }
+            .map(|matched| matched.expect("the file's row goes"));
+            assert_eq!([true; 3], retired, "each file row is retired");
+        }
+
+        async fn delete_each(
+            storage: &Storage,
+            (movie, episode, track): (&MovieFile, &EpisodeFile, &TrackFile),
+            asked: Option<OnDelete<'_>>,
+        ) -> [Result<bool, StorageError>; 3] {
+            let movie_row = NewMovieHistory {
+                movie_id: movie.movie_id,
+                event: MovieHistoryKind::Deleted,
+                detail: None,
+                created_at: at(600),
+            };
+            let track_row = NewTrackHistory {
+                track_id: track.track_id,
+                kind: TrackHistoryKind::Deleted,
+                release_title: None,
+                created_at: at(600),
+            };
+            [
+                storage
+                    .movie_files()
+                    .delete_recorded(movie.id, &movie.path, None, &movie_row, asked)
+                    .await,
+                storage
+                    .episode_files()
+                    .delete_recorded(episode.id, &episode.path, None, &[], asked)
+                    .await,
+                storage
+                    .track_files()
+                    .delete_recorded(track.id, &track.path, None, &track_row, asked)
+                    .await,
+            ]
         }
 
         fn movie_file(movie_id: i64, path: &str) -> NewMovieFile {
@@ -2009,14 +2172,13 @@ mod test {
         events
     }
 
-    async fn movie_note(storage: &Storage, movie_id: i64) -> Option<Timestamp> {
+    async fn stopped_by_cider(storage: &Storage, movie_id: i64) -> bool {
         storage
             .activity_events()
-            .auto_unmonitored_at(ActivitySubjectKind::Movie, &[movie_id])
+            .auto_unmonitored(ActivitySubjectKind::Movie, &[movie_id])
             .await
-            .expect("movie note")
-            .get(&movie_id)
-            .copied()
+            .expect("auto-unmonitored read")
+            == [movie_id]
     }
 
     async fn monitored(storage: &Storage, library: &Library) -> [bool; 4] {

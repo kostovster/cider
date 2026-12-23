@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Film } from "lucide-react";
 
-import { api, type MovieView } from "@/lib/api";
+import { api, isLibraryOff, type MovieView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { downloadProgressByMovie } from "@/lib/queueProgress";
 import { useLayout, type Layout } from "@/hooks/useLayout";
@@ -13,12 +13,13 @@ import {
   LibraryListState,
   ZeroResults,
 } from "@/components/blocks/library-controls";
+import { LibraryOffPage } from "@/components/blocks/library-off";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
   MOVIE_LENSES,
   MOVIE_SORTS,
-  movieMatches,
+  movieNames,
   moviesSubtitle,
   sortMovies,
   type MovieSort,
@@ -30,19 +31,19 @@ function MoviesBody({
   sort,
   layout,
   grouped,
-  onClear,
+  zero,
 }: {
   visible: readonly MovieView[];
   sort: MovieSort;
   layout: Layout;
   grouped: boolean;
-  onClear: () => void;
+  zero: ReactNode;
 }) {
   const { items: queue } = useQueueContext();
   const progress = useMemo(() => downloadProgressByMovie(queue ?? []), [queue]);
   const movies = useMemo(() => sortMovies(visible, sort), [visible, sort]);
   if (movies.length === 0) {
-    return <ZeroResults icon={Film} noun="movies" onClear={onClear} />;
+    return zero;
   }
   return (
     <MovieList movies={movies} sort={sort} layout={layout} grouped={grouped} progress={progress} />
@@ -56,11 +57,14 @@ export function Movies() {
     queryKey: queryKeys.movies({}),
     queryFn: (signal) => api.listMovies({}, signal),
     lenses: MOVIE_LENSES,
-    matches: movieMatches,
+    nameOf: movieNames,
   });
   const [sort, setSort] = useListSort(MOVIE_SORTS);
   const all = list.query.data;
 
+  if (isLibraryOff(list.query.error)) {
+    return <LibraryOffPage media="movies" />;
+  }
   return (
     <ContentContainer>
       <LibraryHeader
@@ -94,7 +98,7 @@ export function Movies() {
           sort={sort}
           layout={layout}
           grouped={list.lens === "missing"}
-          onClear={list.clear}
+          zero={<ZeroResults icon={Film} kind="movie" list={list} />}
         />
       </LibraryListState>
     </ContentContainer>

@@ -1,19 +1,24 @@
 import { useState } from "react";
 import { Link } from "react-router";
+import { ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 
-import { isOpenRequest, useCancelRequest, useMyRequests } from "@/hooks/useRequestPortal";
-import { RequestApiError, type RequestView } from "@/lib/requestApi";
+import { useAskAgain, useCancelRequest, useMyRequests } from "@/hooks/useRequestPortal";
+import { useRequestedNotice } from "@/hooks/useRequestedNotice";
+import { cancelFailure, isConflict, requestFailure, type RequestView } from "@/lib/requestApi";
+import { requestPlace, type RequestPlace } from "@/lib/requestPlace";
 import { requestLine } from "@/lib/status";
+import { portalTitlePath } from "@/lib/titlePath";
 import { seasonsName } from "@/lib/seasons";
 import { Heading } from "@/components/primitives/heading";
 import { ErrorState } from "@/components/primitives/error-state";
+import { PageTitle } from "@/components/primitives/page-title";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DownloadBar, Poster } from "@/components/request/PosterFrame";
 import { KIND_LABEL, type PortalKind } from "@/lib/portalKind";
-import { cn } from "@/lib/utils";
+import { cn, unreachable } from "@/lib/utils";
 
 function kindOf(request: RequestView): PortalKind {
   return request.kind === "series" ? "series" : "movie";
@@ -27,44 +32,106 @@ function metaOf(request: RequestView): string {
   ].join(" · ");
 }
 
-function completedAt(request: RequestView): number {
-  return request.progress?.kind === "available" ? Date.parse(request.progress.since) : 0;
+function titlePage(request: RequestView): string {
+  const kind = kindOf(request);
+  return portalTitlePath(kind, Number(kind === "series" ? request.tvdb_id : request.tmdb_id));
 }
 
-function RequestStatus({ request, nowMs }: { request: RequestView; nowMs: number }) {
+const ROW_BUTTON = "relative z-10 h-11 lg:h-8";
+
+interface RowActionProps {
+  request: RequestView;
+  onFailure: (message: string | null) => void;
+}
+
+function CancelButton({ request, onFailure }: RowActionProps) {
   const cancel = useCancelRequest();
-  const [failure, setFailure] = useState<string | null>(null);
-  const line = requestLine({ audience: "requester", request }, nowMs);
-  const progress = request.progress?.kind === "downloading" ? request.progress.progress : null;
-
-  const handleCancel = () => {
-    setFailure(null);
-    cancel.mutate(request.id, {
-      onSuccess: () => toast.success(`Cancelled “${request.title}”`),
-      onError: (err: unknown) =>
-        setFailure(err instanceof RequestApiError ? err.message : "The cancel did not go through."),
-    });
+  // The re-read takes the row away before the cancel ends, and its toast must still show.
+  const handleCancel = async () => {
+    onFailure(null);
+    try {
+      await cancel.mutateAsync(request.id);
+      toast.success(`Cancelled “${request.title}”`);
+    } catch (err) {
+      onFailure(cancelFailure(err));
+    }
   };
-
   return (
-    <div className="col-start-2 mt-1.25 flex min-w-0 flex-col gap-2 lg:col-start-3 lg:row-start-1 lg:mt-0">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        {line ? <StatusChip variant="line" status={line.status} className="text-small" /> : null}
-        {request.status === "pending" ? (
-          <Button
-            variant="outline"
-            className="h-11 lg:h-8"
-            onClick={handleCancel}
-            disabled={cancel.isPending}
-          >
-            {cancel.isPending ? "Cancelling…" : "Cancel"}
-          </Button>
-        ) : null}
-      </div>
-      {progress !== null ? <DownloadBar progress={progress} className="lg:w-60" /> : null}
-      {request.status === "declined" && request.decline_reason ? (
-        <p className="text-small text-muted-foreground">{request.decline_reason}</p>
-      ) : null}
+    <Button
+      variant="outline"
+      className={ROW_BUTTON}
+      // Fire-and-forget is safe: handleCancel reports every failure.
+      onClick={() => void handleCancel()}
+      disabled={cancel.isPending}
+    >
+      {cancel.isPending ? "Cancelling…" : "Cancel"}
+    </Button>
+  );
+}
+
+function AskAgainButton({ request, onFailure }: RowActionProps) {
+  const ask = useAskAgain();
+  const notify = useRequestedNotice();
+  // The new request takes this row's place in the list before the ask ends.
+  const handleAskAgain = async () => {
+    onFailure(null);
+    try {
+      notify(await ask.mutateAsync(request));
+    } catch (err) {
+      // A refusal says the title is not open to a request any more, which the row then shows.
+      if (!isConflict(err)) {
+        onFailure(requestFailure(err));
+      }
+    }
+  };
+  return (
+    <Button
+      variant="outline"
+      className={ROW_BUTTON}
+      // Fire-and-forget is safe: handleAskAgain reports every failure but a refusal, which the row shows.
+      onClick={() => void handleAskAgain()}
+      disabled={ask.isPending}
+    >
+      {ask.isPending ? "Asking…" : "Ask again"}
+    </Button>
+  );
+}
+
+function RowAction({ request, onFailure }: RowActionProps) {
+  switch (request.action) {
+    case "cancel":
+      return <CancelButton request={request} onFailure={onFailure} />;
+    case "ask_again":
+      return <AskAgainButton request={request} onFailure={onFailure} />;
+    case null:
+      return <ChevronRight className="size-5 text-muted-foreground" aria-hidden />;
+    default:
+      return unreachable(request.action, `Unhandled request action: ${String(request.action)}`);
+  }
+}
+
+function RequestStatus({
+  request,
+  failure,
+  nowMs,
+}: {
+  request: RequestView;
+  failure: string | null;
+  nowMs: number;
+}) {
+  const line = requestLine({ audience: "requester", request }, nowMs);
+  const detail = request.status === "declined" ? request.decline_reason : line?.detail;
+  return (
+    <div className="mt-1.25 flex min-w-0 flex-col items-start gap-0.5 lg:mt-0">
+      {line === null ? null : line.condition === "gone" ? (
+        <StatusChip variant="word" status={line.status} className="text-small font-normal" />
+      ) : (
+        <StatusChip variant="line" status={line.status} className="text-body-m lg:text-body" />
+      )}
+      {detail ? <p className="text-small text-muted-foreground">{detail}</p> : null}
+      {line?.download == null ? null : (
+        <DownloadBar progress={line.download} className="mt-1.5 w-full lg:w-60" />
+      )}
       {failure ? (
         <p role="alert" className="text-small text-status-failed">
           {failure}
@@ -75,18 +142,29 @@ function RequestStatus({ request, nowMs }: { request: RequestView; nowMs: number
 }
 
 function RequestRow({ request, nowMs }: { request: RequestView; nowMs: number }) {
+  const [failure, setFailure] = useState<string | null>(null);
   return (
-    <li className="grid grid-cols-[48px_minmax(0,1fr)] grid-rows-[auto_1fr] items-start gap-x-3 px-4 py-3 lg:min-h-21 lg:grid-cols-[40px_minmax(0,1fr)_360px] lg:grid-rows-1 lg:items-center lg:gap-x-3">
+    <li className="relative grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 first:rounded-t-lg last:rounded-b-lg has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset lg:min-h-21 lg:grid-cols-[40px_minmax(0,1fr)_auto]">
       <Poster
         posterUrl={request.poster_url}
         kind={kindOf(request)}
-        className="row-span-2 w-12 lg:row-span-1 lg:w-10"
+        className="w-[48px] self-start lg:w-[40px] lg:self-center"
       />
-      <div className="min-w-0">
-        <div className="truncate text-body-m font-medium lg:text-body">{request.title}</div>
-        <div className="text-small text-muted-foreground">{metaOf(request)}</div>
+      <div className="grid min-w-0 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-center lg:gap-x-3">
+        <div className="min-w-0">
+          <Link
+            to={titlePage(request)}
+            className="block truncate text-body-m font-medium outline-none after:absolute after:inset-0 lg:text-body"
+          >
+            {request.title}
+          </Link>
+          <div className="text-small text-muted-foreground">{metaOf(request)}</div>
+        </div>
+        <RequestStatus request={request} failure={failure} nowMs={nowMs} />
       </div>
-      <RequestStatus request={request} nowMs={nowMs} />
+      <div className="flex justify-end lg:w-24">
+        <RowAction request={request} onFailure={setFailure} />
+      </div>
     </li>
   );
 }
@@ -100,11 +178,8 @@ function Group({
   title: string;
   requests: readonly RequestView[];
   nowMs: number;
-  first?: boolean;
+  first: boolean;
 }) {
-  if (requests.length === 0) {
-    return null;
-  }
   return (
     <section aria-label={title} className={cn("mt-6", !first && "lg:mt-8")}>
       <div className="mb-2 flex min-h-6 items-center lg:mb-3 lg:min-h-9">
@@ -124,26 +199,28 @@ function Group({
   );
 }
 
+const GROUPS = [
+  { place: "on_the_way", title: "On the way" },
+  { place: "in_library", title: "In library" },
+  { place: "earlier", title: "Earlier" },
+  { place: "declined", title: "Declined" },
+] as const satisfies readonly { place: RequestPlace; title: string }[];
+
 function RequestGroups({ all }: { all: readonly RequestView[] }) {
   const nowMs = Date.now();
-  const open = all.filter(isOpenRequest).sort((a, b) => b.created_at - a.created_at);
-  const done = all
-    .filter((r) => r.status === "completed")
-    .sort((a, b) => completedAt(b) - completedAt(a));
-  const declined = all.filter((r) => r.status === "declined");
+  const groups = GROUPS.map(({ place, title }) => ({
+    title,
+    requests: all.filter((request) => requestPlace(request) === place),
+  })).filter((group) => group.requests.length > 0);
+  const onTheWay = all.filter((request) => requestPlace(request) === "on_the_way").length;
   return (
     <>
       <p className="text-body-m text-muted-foreground lg:mt-1">
-        {open.length > 0 ? `${open.length} on the way` : "Nothing on the way"}
+        {onTheWay > 0 ? `${onTheWay} on the way` : "Nothing on the way"}
       </p>
-      <Group title="On the way" requests={open} nowMs={nowMs} first />
-      <Group title="In library" requests={done} nowMs={nowMs} first={open.length === 0} />
-      <Group
-        title="Declined"
-        requests={declined}
-        nowMs={nowMs}
-        first={open.length === 0 && done.length === 0}
-      />
+      {groups.map((group, i) => (
+        <Group key={group.title} {...group} nowMs={nowMs} first={i === 0} />
+      ))}
     </>
   );
 }
@@ -185,12 +262,12 @@ function RequestsBody() {
   return <RequestGroups all={all} />;
 }
 
-/** The requester's own requests: those on the way, those in the library, those declined. */
+/** The requester's own requests: on the way, in the library, there earlier, declined. */
 export function MyRequests() {
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-220">
       <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
-        <Heading level={1}>My requests</Heading>
+        <PageTitle>My requests</PageTitle>
       </div>
       <RequestsBody />
     </div>

@@ -5,14 +5,14 @@ use cider_core::{
     ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, IndexerAuth, TrackerKind,
 };
 use cider_core::{
-    GrabStatus, MediaType, ProfileLanguage, QualityProfile, QualityTier, SeriesStatus, TmdbId,
-    TvdbId,
+    GrabStatus, MediaType, ProfileLanguage, QualityProfile, QualityTier, Series, SeriesStatus,
+    TmdbId, TvdbId,
 };
 use jiff::Timestamp;
 
 use crate::repo::{
-    NewArtist, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewQualityProfile, NewRootFolder,
-    NewSeries, NewTrackFile,
+    GrabbedBy, NewArtist, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewQualityProfile,
+    NewRootFolder, NewSeries, NewTrackFile, SeriesMetadataPatch,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{NewDownloadClient, NewIndexer};
@@ -155,6 +155,23 @@ pub fn new_series(tvdb: u32, title: &str, placement: Placement) -> NewSeries {
     }
 }
 
+/// What the provider says of `series` when it says what is stored.
+#[must_use]
+pub fn metadata_of(series: &Series) -> SeriesMetadataPatch {
+    SeriesMetadataPatch {
+        imdb_id: series.imdb_id.clone(),
+        title: series.title.clone(),
+        original_title: series.original_title.clone(),
+        original_language: series.original_language.clone(),
+        year: series.year,
+        status: series.status,
+        overview: series.overview.clone(),
+        network: series.network.clone(),
+        poster_url: series.poster_url.clone(),
+        backdrop_url: series.backdrop_url.clone(),
+    }
+}
+
 /// An artist named and sorted `name` under `placement` and metadata profile
 /// `metadata_profile_id`, added at second 1, carrying no optional field.
 pub fn new_artist(name: &str, placement: Placement, metadata_profile_id: i64) -> NewArtist {
@@ -183,6 +200,7 @@ pub fn new_grab(release_id: &str, title: &str, grabbed_at: i64) -> NewGrab {
         external_id: None,
         target: None,
         media_target: None,
+        by: GrabbedBy::Cider,
         status: GrabStatus::Grabbed,
         grabbed_at,
     }

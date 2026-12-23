@@ -11,6 +11,56 @@
     "0c60f497-ff81-3818-befd-abfc84a4858b"
   ],
   "id": "43091de5-04b6-46e6-b181-b457694f4ce0",
+  "releases": [
+    {
+      "id": "ba87fddf-d096-4b06-bdbe-446e88e7eddb",
+      "country": "XW",
+      "status-id": "1156806e-d06a-38bd-83f0-cf2284a808b9",
+      "release-events": [
+        {
+          "area": {
+            "iso-3166-1-codes": [
+              "XW"
+            ],
+            "disambiguation": "",
+            "type": null,
+            "sort-name": "[Worldwide]",
+            "name": "[Worldwide]",
+            "type-id": null,
+            "id": "525d4e18-3d00-31b9-a58b-a146a916de8f"
+          },
+          "date": "2023-07-21"
+        }
+      ],
+      "title": "Hybrid Theory",
+      "status": "Bootleg",
+      "text-representation": {
+        "script": "Latn",
+        "language": "eng"
+      },
+      "date": "2023-07-21",
+      "packaging": null,
+      "disambiguation": "\"Redone and Fanmade\" remix/reedit",
+      "packaging-id": null,
+      "artist-credit": [
+        {
+          "joinphrase": "",
+          "name": "Linkin Park",
+          "artist": {
+            "disambiguation": "American rock band",
+            "sort-name": "Linkin Park",
+            "type": "Group",
+            "country": "US",
+            "id": "f59c5520-5f46-4d2c-b2c4-822eabf53419",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "name": "Linkin Park"
+          }
+        }
+      ],
+      "quality": "normal",
+      "barcode": null
+    }
+  ],
   "artist-credit": [
     {
       "artist": {

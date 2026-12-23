@@ -1,5 +1,6 @@
 import type { BlocklistEntryView } from "@/lib/api";
-import { MS_PER_SECOND, SECS_PER_DAY, upperFirst } from "@/lib/format";
+import { dotJoin, MS_PER_SECOND, SECS_PER_DAY } from "@/lib/format";
+import type { SearchedName } from "@/lib/names";
 
 const MS_PER_DAY = SECS_PER_DAY * MS_PER_SECOND;
 
@@ -8,34 +9,19 @@ export function expires(entry: BlocklistEntryView): boolean {
   return entry.kind === "temporary";
 }
 
-/** Whether the entry's target or release holds `needle`, a trimmed lower-case search. */
-export function matchesQuery(entry: BlocklistEntryView, needle: string): boolean {
-  return [entry.target_title, entry.title].some((text) => text?.toLowerCase().includes(needle));
+/** The blocked release's title, or its id when none was recorded. */
+export function releaseName(entry: BlocklistEntryView): string {
+  return entry.title ?? entry.release_id;
 }
 
-// The plain words for the reasons cider writes; any other reason shows as written.
-const CAUSES: readonly { readonly test: RegExp; readonly label: string }[] = [
-  { test: /^stalled/i, label: "Stalled, no progress" },
-  { test: /a file in the album batch failed to transfer/i, label: "A file failed to transfer" },
-  {
-    test: /^(\d+ of \d+ files did not transfer|no file transferred)/i,
-    label: "Soulseek batch failed to transfer",
-  },
-  { test: /^grab refused twice/i, label: "Refused twice when grabbed" },
-  { test: /^download client reported an error/i, label: "The download client reported an error" },
-  { test: /^download vanished/i, label: "Vanished from the download client" },
-  { test: /matched no wanted episode/i, label: "Matched no wanted episode" },
-  { test: /matched no track of its album/i, label: "Matched no track of its album" },
-  { test: /holds no audio file/i, label: "Held no audio file cider imports" },
-  { test: /holds no video file/i, label: "Held no video file cider imports" },
-  { test: /movie file is too small/i, label: "Movie file too small for its runtime" },
-  { test: /^deleted by operator$/i, label: "Deleted by you" },
-];
+/** The title the release was grabbed for, an album's led by its artist; `null` when none is named. */
+export function targetName(entry: BlocklistEntryView): string | null {
+  return entry.target_title == null ? null : dotJoin([entry.target_artist, entry.target_title]);
+}
 
-/** The reason in plain words, or as written when cider does not know it. */
-export function reasonLabel(reason: string): string {
-  const cause = CAUSES.find(({ test }) => test.test(reason));
-  return cause?.label ?? upperFirst(reason);
+/** The names a blocked release is searched by: its own, and the title it was grabbed for. */
+export function blockedNames(entry: BlocklistEntryView): SearchedName {
+  return { title: releaseName(entry), also: targetName(entry) };
 }
 
 /** How many days an expiring entry lasts, read off the entries; `null` when none expires. */

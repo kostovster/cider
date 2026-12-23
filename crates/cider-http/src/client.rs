@@ -24,7 +24,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, ClientBuilder};
 use url::Url;
 
-use crate::egress::{EgressGuard, EgressRefused};
+use crate::egress::EgressGuard;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 10;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 3;
@@ -70,12 +70,10 @@ impl RedirectPolicy {
         match (self, egress) {
             (Self::None, _) | (_, None) => policy,
             (Self::Limited | Self::SameOriginOnly, Some(guard)) => {
-                Policy::custom(
-                    move |attempt| match guard.literal_block_reason(attempt.url()) {
-                        Some(reason) => attempt.error(EgressRefused::new(reason)),
-                        None => policy.redirect(attempt),
-                    },
-                )
+                Policy::custom(move |attempt| match guard.literal_refusal(attempt.url()) {
+                    Some(refused) => attempt.error(refused),
+                    None => policy.redirect(attempt),
+                })
             }
         }
     }

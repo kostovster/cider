@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api";
-import { normalizeProbe, runProbe } from "@/lib/normalizeProbe";
+import { asksForHome, normalizeProbe, runProbe } from "@/lib/normalizeProbe";
 
 describe("normalizeProbe", () => {
   it("maps a healthy ProbeResult to ok with its detail", () => {
@@ -32,10 +32,22 @@ describe("normalizeProbe", () => {
     expect(result.message).not.toBe("rate_limited");
     expect(result).toEqual({
       ok: false,
-      tone: "slowed",
+      cause: "slowed",
       message: "Slowed down by the site.",
       detail: "indexer rate limited",
     });
+  });
+
+  it("an address only the local-network switch refuses asks for the home network", () => {
+    const result = normalizeProbe({ status: "local_network_refused", detail: "private" });
+    expect(result).toEqual({
+      ok: false,
+      cause: "home-network",
+      message: "Connection failed.",
+      detail: "private",
+    });
+    expect(asksForHome(result)).toBe(true);
+    expect(asksForHome(normalizeProbe({ status: "unhealthy", detail: "private" }))).toBe(false);
   });
 });
 
@@ -45,6 +57,13 @@ describe("runProbe", () => {
       ok: true,
       message: "Connection healthy.",
     });
+  });
+
+  it("a request refused for the home network asks for it, any other 400 does not", async () => {
+    const refusal = (code: string) =>
+      runProbe(() => Promise.reject(new ApiError(400, code, "a guard's sentence")));
+    expect(asksForHome(await refusal("local_network_refused"))).toBe(true);
+    expect(asksForHome(await refusal("bad_request"))).toBe(false);
   });
 
   it("a request that got no verdict is a failed probe carrying its reason", async () => {

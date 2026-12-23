@@ -4,10 +4,10 @@ import type {
   MovieView,
   SearchResultView,
 } from "@/lib/api";
-import { dotJoin, formatDayMonth, formatNearTime, wholePercent } from "@/lib/format";
-import { outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
+import { dotJoin, formatDayMonth, formatNearTime, upperFirst, wholePercent } from "@/lib/format";
+import { nextSearchWords, outcomeAt, qualityTierLabel, waitingSentence } from "@/lib/movieMeta";
 import { searchResultSentence } from "@/lib/musicMeta";
-import { stoppedWatchingText } from "@/lib/status";
+import { BEST_QUALITY, inCinemasSince, notMonitored } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
 
 interface MovieSentence {
@@ -34,6 +34,20 @@ function outcomeSentence(result: SearchResultView): string {
     : searchResultSentence(result);
 }
 
+function lastSearched(movie: MovieView): string | null {
+  return movie.last_outcome
+    ? outcomeAt(movie.last_outcome, movie.last_search_at)
+    : (movie.last_search_at ?? null);
+}
+
+// The server forgets how the last search ended when the movie's file goes.
+function missingSentence(movie: MovieView, lostFile: boolean): string {
+  if (movie.last_outcome) {
+    return outcomeSentence(movie.last_outcome.result);
+  }
+  return lostFile ? "Looking for another copy" : "Not searched yet";
+}
+
 function searchedAt(rfc3339: string, nowMs: number): string {
   return new Date(rfc3339).toDateString() === new Date(nowMs).toDateString()
     ? `today at ${formatNearTime(rfc3339, nowMs)}`
@@ -41,16 +55,12 @@ function searchedAt(rfc3339: string, nowMs: number): string {
 }
 
 function searchLine(movie: MovieView, nowMs: number): string | null {
-  const searched = movie.last_outcome
-    ? outcomeAt(movie.last_outcome, movie.last_search_at)
-    : movie.last_search_at;
+  const searched = lastSearched(movie);
   const line = dotJoin([
     searched ? `Searched ${searchedAt(searched, nowMs)}` : null,
-    movie.next_search_at
-      ? `${searched ? "next" : "Next"} search ${formatNearTime(movie.next_search_at, nowMs)}`
-      : null,
+    movie.next_search_at ? nextSearchWords(movie.next_search_at, { nowMs }) : null,
   ]);
-  return line || null;
+  return line ? upperFirst(line) : null;
 }
 
 function heldBy(gates: readonly AcquisitionGate[], nowMs: number): MovieSentence | null {
@@ -74,33 +84,30 @@ function betterCopyLine(movie: MovieView, progress: number | undefined, nowMs: n
   }
   return dotJoin([
     "Looking for a better copy",
-    movie.next_search_at ? `next search ${formatNearTime(movie.next_search_at, nowMs)}` : null,
+    movie.next_search_at ? nextSearchWords(movie.next_search_at, { nowMs }) : null,
   ]);
-}
-
-function unmonitoredNote(movie: MovieView, nowMs: number): string {
-  return movie.auto_unmonitored_at
-    ? stoppedWatchingText(movie.auto_unmonitored_at, nowMs)
-    : "Not monitored";
 }
 
 /**
  * The movie's sentence from what is served: its state, the release it waits for, how its
  * last search ended and when the next runs, the better copy it is sought for, or what its
- * acquisition read says holds it; `progress` (0–1) is its running download's.
+ * acquisition read says holds it; `progress` (0–1) is its running download's, `lostFile`
+ * whether it held a file before.
  */
 export function movieSentence({
   movie,
   acquisition,
   progress,
+  lostFile = false,
   nowMs = Date.now(),
 }: {
   movie: MovieView;
   acquisition: AcquisitionStatusView | undefined;
   progress: number | undefined;
+  lostFile?: boolean;
   nowMs?: number;
 }): MovieSentence {
-  const unwatched = movie.monitored ? null : unmonitoredNote(movie, nowMs);
+  const unwatched = movie.best_quality_reached ? BEST_QUALITY : notMonitored(movie);
   switch (movie.state) {
     case "available":
       return {
@@ -121,17 +128,19 @@ export function movieSentence({
         detail: unwatched,
       };
     case "missing": {
+      const inCinemas =
+        movie.only_in_cinemas_since === null
+          ? null
+          : inCinemasSince(movie.only_in_cinemas_since, nowMs);
       if (unwatched !== null) {
-        return { sentence: "No file", detail: unwatched };
+        return { sentence: inCinemas ?? "No file", detail: unwatched };
       }
       const held = heldBy(acquisition?.gates ?? [], nowMs);
       if (held !== null) {
         return held;
       }
       return {
-        sentence: movie.last_outcome
-          ? outcomeSentence(movie.last_outcome.result)
-          : "Not searched yet",
+        sentence: inCinemas ?? missingSentence(movie, lostFile),
         detail: searchLine(movie, nowMs),
       };
     }

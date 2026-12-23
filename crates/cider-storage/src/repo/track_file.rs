@@ -10,13 +10,13 @@ use std::collections::{BTreeSet, HashSet};
 use cider_core::{MbId, QualityTier, Track, TrackFile, TrackHistoryKind};
 use sqlx::{Executor, QueryBuilder, Sqlite, SqliteConnection};
 
-use super::activity_event::{self, ActivitySubject, CopySettled};
+use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::album;
-use super::blocklist::{self, BlocklistKind, NewBlocklistEntry};
 use super::convert::{
     datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb_opt, str_to_quality_opt, u64_to_i64,
     unix_to_datetime, write_error,
 };
+use super::on_delete::OnDelete;
 use super::track_history::{self, NewTrackHistory};
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -575,27 +575,24 @@ impl<'a> TrackFileRepo<'a> {
     }
 
     /// Delete the file `file_id` at `path` owned by `history.track_id` and
-    /// linked to `grab_id` (`None` for an unlinked row), record `history`, and
-    /// upsert `blocklist_entry` when given — one transaction, so all of it lands
-    /// or none of it does.
+    /// linked to `grab_id` (`None` for an unlinked row), record `history`,
+    /// forget how the last search of the album of a track left without a file
+    /// ended, and write what `asked` names, all of it or nothing. Another copy
+    /// monitors the track's album.
     ///
-    /// Returns `false`, having written nothing, when no row matches all four —
-    /// the row was removed since the caller read it, its id now names a
-    /// different file (ids are reused once freed), or its grab link changed, so
-    /// the release the caller resolved from it may no longer be the file's.
+    /// Returns `false`, having written nothing, when no row matches all four.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure, or
     /// [`StorageError::MalformedData`] if the history row reads back
-    /// inconsistent. Either way the transaction rolls back, so nothing is
-    /// written.
+    /// inconsistent.
     pub async fn delete_recorded(
         &self,
         file_id: i64,
         path: &str,
         grab_id: Option<i64>,
         history: &NewTrackHistory,
-        blocklist_entry: Option<&NewBlocklistEntry>,
+        asked: Option<OnDelete<'_>>,
     ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
         let deleted = sqlx::query!(
@@ -611,8 +608,20 @@ impl<'a> TrackFileRepo<'a> {
         let matched = deleted.rows_affected() != 0;
         if matched {
             track_history::insert_with(&mut *tx, history).await?;
-            if let Some(entry) = blocklist_entry {
-                blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
+            activity_event::forget_search_while_held(&mut tx, LostFile::Track(history.track_id))
+                .await?;
+            if let Some(rejection) = asked.and_then(OnDelete::rejected) {
+                rejection.write(&mut tx).await?;
+            }
+            if asked.is_some_and(OnDelete::monitors) {
+                sqlx::query!(
+                    "UPDATE albums SET monitored = 1
+                     WHERE monitored = 0
+                       AND id = (SELECT album_id FROM tracks WHERE id = ?1)",
+                    history.track_id,
+                )
+                .execute(&mut *tx)
+                .await?;
             }
             tx.commit().await?;
         } else {
@@ -665,6 +674,8 @@ impl<'a> TrackFileRepo<'a> {
                     created_at: deleted_at,
                 };
                 track_history::insert_with(&mut *tx, &history).await?;
+                activity_event::forget_search_while_held(&mut tx, LostFile::Track(track_id))
+                    .await?;
                 let album_id =
                     sqlx::query_scalar!("SELECT album_id FROM tracks WHERE id = ?1", track_id)
                         .fetch_one(&mut *tx)

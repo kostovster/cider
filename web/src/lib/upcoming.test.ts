@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import type { LibraryState, MovieView } from "@/lib/api";
 import { dayKey } from "@/lib/calendarDates";
 import {
-  arrivedCount,
   keeps,
-  pastSummary,
   phoneLines,
+  rowChip,
   rowLine,
   rowReason,
-  rowState,
   rowTitle,
   splitAtDay,
+  stillMissing,
   upcomingDays,
   type UpcomingRow,
 } from "@/lib/upcoming";
@@ -30,6 +30,27 @@ const NOW = new Date(2026, 10, 11, 10, 0);
 function rowsOn(days: ReturnType<typeof upcomingDays>, offset: number): readonly UpcomingRow[] {
   const key = dayKey(new Date(2026, 10, 11 + offset));
   return days.find(({ day }) => dayKey(day) === key)?.rows ?? [];
+}
+
+function missingMovie(view: Partial<MovieView>): UpcomingRow {
+  return {
+    kind: "movie",
+    item: makeCalendarMovie({
+      movie: makeMovie({ state: "missing", last_search_at: NOW.toISOString(), ...view }),
+      search: { kind: "open" },
+    }),
+  };
+}
+
+function dropOf(first: LibraryState, second: LibraryState): UpcomingRow {
+  const episode = (id: number, state: LibraryState) =>
+    makeCalendarEntry({
+      season_number: 1,
+      season_episode_count: 2,
+      series: makeSeriesView({ network: "HBO" }),
+      episode: makeEpisodeView({ id, number: id, state }),
+    });
+  return { kind: "drop", episodes: [episode(1, first), episode(2, second)] };
 }
 
 describe("upcomingDays", () => {
@@ -70,8 +91,26 @@ describe("rowLine", () => {
   it("says when cider starts searching for a movie", () => {
     expect(line(9)).toBe("In cinemas · searching starts that day");
     expect(line(27)).toBe("Digital release · searching starts that day");
-    expect(line(27, 1)).toBe("Digital release");
     expect(line(6)).toBe("Digital and physical release · you already have it");
+  });
+
+  it("says since when a movie is out in cinemas alone, on its cinema day and on a later release's", () => {
+    const cinemaDay = makeCalendarMovie({
+      movie: makeMovie({
+        state: "missing",
+        only_in_cinemas_since: NOW.toISOString(),
+        last_search_at: null,
+      }),
+      release: "cinema",
+      date: NOW.toISOString(),
+      search: { kind: "open" },
+    });
+    expect(rowLine({ kind: "movie", item: cinemaDay }, { now: NOW })).toBe(
+      "In cinemas since 11 Nov · cider already searches for it",
+    );
+    expect(line(27, 1)).toBe(
+      "Digital release · in cinemas since 30 Oct · cider already searches for it, last searched today",
+    );
   });
 
   it("names an album's kind, its tracks and that cider watches it", () => {
@@ -156,10 +195,24 @@ describe("rowReason", () => {
   });
 
   it("gives a missing movie's search as its reason, out of its line", () => {
+    const row = missingMovie({ only_in_cinemas_since: null });
+    expect([rowLine(row, { now: NOW }), rowReason(row, { now: NOW })]).toEqual([
+      "Digital release",
+      "cider already searches for it, last searched today",
+    ]);
+  });
+
+  it("says nothing of the search for a movie that is downloading", () => {
+    const row = missingMovie({ state: "downloading", only_in_cinemas_since: null });
+    expect([rowLine(row, { now: NOW }), rowReason(row, { now: NOW })]).toEqual([
+      "Digital release",
+      null,
+    ]);
+  });
+
+  it("gives no reason for a movie out in cinemas alone, whose line says its search", () => {
     const [, wildwood] = rowsOn(upcomingDays(makeUpcomingMockup(NOW).next), 27);
-    expect(
-      wildwood && [rowLine(wildwood, { now: NOW }), rowReason(wildwood, { now: NOW })],
-    ).toEqual(["Digital release", "cider already searches for it, last searched today"]);
+    expect(wildwood && rowReason(wildwood, { now: NOW })).toBeNull();
   });
 
   it("names the day of an older search, or none", () => {
@@ -198,66 +251,87 @@ describe("rowReason", () => {
 describe("phoneLines", () => {
   const days = upcomingDays(makeUpcomingMockup(NOW).next);
 
-  it("moves a drop's network after its state, and leaves a missing episode's out", () => {
+  it("keeps the network in the line of a row that shows no state", () => {
     const [drop] = rowsOn(days, 8);
-    const [missing] = rowsOn(days, 0);
     const [upcoming] = rowsOn(days, 2);
-    expect([drop, missing, upcoming].map((row) => row && phoneLines(row, NOW))).toEqual([
-      { line: "Season 1 · all 8 episodes", afterState: "Netflix" },
-      { line: "S29E5 · We Be Clubbin’", afterState: "aired today" },
+    expect([drop, upcoming].map((row) => row && phoneLines(row, NOW))).toEqual([
+      { line: "Season 1 · all 8 episodes · Netflix", afterState: null },
       { line: "S4E5 · Dinosaurs · Paramount+", afterState: null },
+    ]);
+  });
+
+  it("moves an arrived drop's network after its state, and leaves a missing episode's out", () => {
+    const [missing] = rowsOn(days, 0);
+    const arrived = dropOf("available", "available");
+    expect([arrived, missing].map((row) => row && phoneLines(row, NOW))).toEqual([
+      { line: "Season 1 · all 2 episodes", afterState: "HBO" },
+      { line: "S29E5 · We Be Clubbin’", afterState: "aired today" },
     ]);
   });
 });
 
-describe("rowState", () => {
+describe("rowChip", () => {
+  it("shows a state only when it says something other than that the release is coming", () => {
+    const episode = (state: LibraryState): UpcomingRow => ({
+      kind: "episode",
+      item: makeCalendarEntry({ episode: makeEpisodeView({ state }) }),
+    });
+    const album = (state: LibraryState): UpcomingRow => ({
+      kind: "album",
+      item: makeCalendarAlbum({ state }),
+    });
+    const word = (row: UpcomingRow) => rowChip(row, { progress: null })?.word ?? null;
+
+    expect([episode("upcoming"), episode("missing"), episode("available")].map(word)).toEqual([
+      null,
+      "Missing",
+      "Available",
+    ]);
+    expect([album("upcoming"), album("available")].map(word)).toEqual([null, "Available"]);
+    expect(word(missingMovie({ only_in_cinemas_since: null }))).toBe("Missing");
+  });
+
+  it("shows none for a movie out in cinemas alone", () => {
+    expect(
+      rowChip(missingMovie({ only_in_cinemas_since: NOW.toISOString() }), { progress: null }),
+    ).toBeNull();
+  });
+
+  it("shows how far a download is, and the state alone where that is not known", () => {
+    const row = missingMovie({ state: "downloading" });
+    expect([0.45, null].map((progress) => rowChip(row, { progress })?.word)).toEqual([
+      "Downloading 45%",
+      "Downloading",
+    ]);
+  });
+
   it("shows a drop's state that comes first in the library order", () => {
-    const first = makeCalendarEntry({ episode: makeEpisodeView({ id: 1, state: "available" }) });
-    const second = makeCalendarEntry({ episode: makeEpisodeView({ id: 2, state: "missing" }) });
-    expect(rowState({ kind: "drop", episodes: [first, second] })).toBe("missing");
-  });
-
-  it("reads an album's served state", () => {
-    expect(rowState({ kind: "album", item: makeCalendarAlbum({ state: "available" }) })).toBe(
-      "available",
-    );
+    const progress = { progress: null };
+    expect(rowChip(dropOf("available", "missing"), progress)?.word).toBe("Missing");
+    expect(rowChip(dropOf("missing", "downloading"), progress)?.word).toBe("Downloading");
+    expect(rowChip(dropOf("available", "upcoming"), progress)).toBeNull();
   });
 });
 
-describe("pastSummary", () => {
-  it("counts what arrived and what reached cinemas", () => {
-    expect(pastSummary(makeUpcomingMockup(NOW).past)).toBe(
-      "3 episodes arrived · 1 movie reached cinemas",
-    );
-  });
-
-  it("counts movies and albums without their verb in the phone's short form", () => {
-    expect(pastSummary(makeUpcomingMockup(NOW).past, { short: true })).toBe(
-      "3 episodes arrived · 1 movie",
-    );
-  });
-
-  it("counts what is still missing, home releases and albums", () => {
+describe("stillMissing", () => {
+  it("keeps what never came, in the served order", () => {
+    const episode = makeCalendarEntry({ episode: makeEpisodeView({ state: "missing" }) });
+    const movie = makeCalendarMovie({ release: "digital", movie: makeMovie({ state: "missing" }) });
+    const album = makeCalendarAlbum({ state: "missing" });
     expect(
-      pastSummary([
-        makeCalendarEntry({ episode: makeEpisodeView({ has_file: false }) }),
-        makeCalendarMovie({ release: "digital", movie: makeMovie() }),
-        makeCalendarAlbum(),
-        makeCalendarAlbum({ id: 32 }),
+      stillMissing([
+        makeCalendarEntry({ episode: makeEpisodeView({ state: "available" }) }),
+        movie,
+        makeCalendarMovie({ movie: makeMovie({ state: "available" }) }),
+        episode,
+        makeCalendarAlbum({ state: "upcoming" }),
+        album,
       ]),
-    ).toBe("1 episode still missing · 1 movie released · 2 albums released");
+    ).toEqual([movie, episode, album]);
   });
-});
 
-describe("arrivedCount", () => {
-  it("counts the episodes that hold their file, nothing else", () => {
-    expect(arrivedCount(makeUpcomingMockup(NOW).past)).toBe(3);
-    expect(
-      arrivedCount([
-        makeCalendarEntry({ episode: makeEpisodeView({ has_file: false }) }),
-        makeCalendarMovie({ release: "digital", movie: makeMovie() }),
-      ]),
-    ).toBe(0);
+  it("leaves out a movie that only reached cinemas", () => {
+    expect(stillMissing(makeUpcomingMockup(NOW).past)).toEqual([]);
   });
 });
 

@@ -11,7 +11,7 @@ use cider_core::{
 };
 use cider_storage::test_util;
 use cider_storage::{
-    IndexerSearchOutcome, IndexerUpdate, Judge, NewDownloadClient, NewGrab, NewIndexer,
+    GrabbedBy, IndexerSearchOutcome, IndexerUpdate, Judge, NewDownloadClient, NewGrab, NewIndexer,
     ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause,
 };
 use serde_json::{Value, json};
@@ -109,6 +109,69 @@ async fn create_download_client(h: &AdminApi, url: &str) -> i64 {
         .await;
     assert_eq!(StatusCode::CREATED, status, "seed client create: {body:?}");
     body["id"].as_i64().expect("client id")
+}
+
+fn requests_naming(url: &str) -> Vec<(&'static str, &'static str, Value)> {
+    vec![
+        ("POST", "/api/indexers", indexer_body(url)),
+        (
+            "POST",
+            "/api/indexers/test",
+            json!({ "mode": "new", "indexer": indexer_body(url) }),
+        ),
+        ("POST", "/api/download-clients", download_client_body(url)),
+        (
+            "POST",
+            "/api/download-clients/test",
+            json!({ "mode": "new", "download_client": download_client_body(url) }),
+        ),
+        (
+            "PUT",
+            "/api/plex-settings",
+            json!({ "url": url, "token": "t" }),
+        ),
+        (
+            "POST",
+            "/api/plex-settings/test",
+            json!({ "url": url, "token": "t" }),
+        ),
+        (
+            "PUT",
+            "/api/jellyfin-settings",
+            json!({ "url": url, "api_key": "k" }),
+        ),
+        (
+            "POST",
+            "/api/jellyfin-settings/test",
+            json!({ "url": url, "api_key": "k" }),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn only_an_address_the_switch_admits_answers_with_the_local_network_s_code() {
+    let h = serve(false).await;
+    for (url, expected) in [
+        ("http://192.168.1.20:8080/", "local_network_refused"),
+        ("http://127.0.0.1:8080/", "local_network_refused"),
+        ("http://localhost:8080/", "local_network_refused"),
+        ("http://[::1]:8080/", "local_network_refused"),
+        ("http://[::ffff:10.0.0.5]:8080/", "local_network_refused"),
+        ("http://169.254.169.254/latest/meta-data/", "bad_request"),
+        ("http://[::ffff:169.254.169.254]/", "bad_request"),
+        ("http://[fe80::1]:8080/", "bad_request"),
+        ("http://0.0.0.0:8080/", "bad_request"),
+    ] {
+        for (method, path, body) in requests_naming(url) {
+            let (status, answer) = h.request(method, path, Some(body)).await;
+            assert_eq!(
+                (StatusCode::BAD_REQUEST, Some(expected)),
+                (status, answer["code"].as_str()),
+                "{method} {path} naming {url}: {answer:?}",
+            );
+        }
+    }
+    h.storage.close().await;
 }
 
 #[tokio::test]
@@ -381,18 +444,18 @@ async fn test_indexer_rejects_a_legacy_private_stored_url() {
     let (status, body) = h
         .request("POST", &format!("/api/indexers/{}/test", record.id), None)
         .await;
-    // The guard moved inside `probe_indexer`, so the probe reports an
-    // unhealthy verdict carrying the guard's own wording rather than rejecting
-    // the request. Nothing is dialled either way.
+    // The guard sits inside `probe_indexer`, so the probe reports a verdict
+    // carrying the guard's own wording rather than rejecting the request.
+    // Nothing is dialled either way.
     assert_eq!(
         StatusCode::OK,
         status,
         "the probe runs and reports a verdict: {body:?}"
     );
     assert_eq!(
-        Some("unhealthy"),
+        Some("local_network_refused"),
         body.get("status").and_then(Value::as_str),
-        "a blocked stored url probes unhealthy: {body:?}"
+        "a stored url the switch refuses says so: {body:?}"
     );
     assert!(
         body.get("detail")
@@ -430,18 +493,18 @@ async fn test_download_client_rejects_a_legacy_private_stored_url() {
             None,
         )
         .await;
-    // As the indexer probe above: the guard lives inside `probe_download_client`
-    // now, so a blocked stored url reports unhealthy without being dialled and
-    // the verdict lands on the row.
+    // As the indexer probe above: the guard lives inside
+    // `probe_download_client`, so a blocked stored url is not dialled and the
+    // verdict lands on the row.
     assert_eq!(
         StatusCode::OK,
         status,
         "the probe runs and reports a verdict: {body:?}"
     );
     assert_eq!(
-        Some("unhealthy"),
+        Some("local_network_refused"),
         body.get("status").and_then(Value::as_str),
-        "a blocked stored url probes unhealthy: {body:?}"
+        "a stored url the switch refuses says so: {body:?}"
     );
     assert!(
         body.get("detail")
@@ -486,15 +549,15 @@ async fn seed_download_client(h: &AdminApi, url: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn queue_read_rejects_a_legacy_private_stored_download_client() {
+async fn queue_item_read_rejects_a_legacy_private_stored_download_client() {
     // The background dial: a row written before the write guard existed —
     // or while the opt-in was on — is dialled by the reconcile / queue-poll /
-    // RSS / import loops forever. `GET /api/queue` runs the same translator, so
-    // it is the observable proxy for that dial.
+    // RSS / import loops forever. `GET /api/queue/{id}` asks the clients through
+    // the same translator, so it is the observable proxy for that dial.
     let h = serve(false).await;
     seed_download_client(&h, "http://127.0.0.1:9/").await;
 
-    let (status, body) = h.request("GET", "/api/queue", None).await;
+    let (status, body) = h.request("GET", "/api/queue/abcdef", None).await;
 
     assert_eq!(
         StatusCode::BAD_REQUEST,
@@ -637,7 +700,7 @@ async fn a_loopback_download_client_still_dials_when_allow_private_is_set() {
     let h = serve(true).await;
     seed_download_client(&h, &qbit.uri()).await;
 
-    let (status, body) = h.request("GET", "/api/queue", None).await;
+    let (status, body) = h.request("GET", "/api/queue/abcdef", None).await;
 
     assert_eq!(
         StatusCode::OK,
@@ -645,9 +708,9 @@ async fn a_loopback_download_client_still_dials_when_allow_private_is_set() {
         "an opted-in loopback client must still be dialled: {body:?}"
     );
     assert_eq!(
-        1,
-        body.as_array().map_or(0, Vec::len),
-        "the live queue is served, not an empty degraded list: {body:?}"
+        Some("abcdef"),
+        body.get("id").and_then(Value::as_str),
+        "the client's own item is served: {body:?}"
     );
     h.storage.close().await;
 }
@@ -750,7 +813,7 @@ async fn flipping_the_opt_in_reaches_the_write_boundary_and_the_runtime_dial_wit
         "booted without the opt-in, the write boundary must refuse the LAN url",
     );
     let (status, detail) = probe_client(&h, stored.id).await;
-    assert_eq!("unhealthy", status);
+    assert_eq!("local_network_refused", status);
     assert!(
         detail
             .as_deref()
@@ -794,7 +857,7 @@ async fn flipping_the_opt_in_reaches_the_write_boundary_and_the_runtime_dial_wit
         "turning the opt-in back off must re-close the write boundary",
     );
     let (status, detail) = probe_client(&h, stored.id).await;
-    assert_eq!("unhealthy", status);
+    assert_eq!("local_network_refused", status);
     assert!(
         detail
             .as_deref()
@@ -1035,6 +1098,7 @@ async fn each_indexer_serves_its_imported_grabs_and_how_long_it_takes_to_answer(
                 name: Some("TPB".to_owned()),
                 ..IndexerUpdate::default()
             },
+            base,
         )
         .await
         .expect("the indexer is renamed");
@@ -1179,6 +1243,7 @@ async fn record_grab(h: &AdminApi, indexer: Option<&str>, status: GrabStatus) {
             external_id: None,
             target: None,
             media_target: None,
+            by: GrabbedBy::Cider,
             status,
             grabbed_at: now(),
         })

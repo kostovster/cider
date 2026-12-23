@@ -1,13 +1,26 @@
+import { useId, type Ref } from "react";
 import { Controller } from "react-hook-form";
 import { Rss } from "lucide-react";
 
-import { INDEXER_AUTH_KINDS, INDEXER_KINDS } from "@/components/blocks/connection-editor-schema";
+import {
+  DOWNLOAD_CLIENT_FORMS,
+  INDEXER_AUTH_KINDS,
+  INDEXER_KINDS,
+  indexerKind,
+  indexerKindValues,
+  leavesStoredAddress,
+  MEDIA_CATEGORIES,
+  secretAgain,
+  type IndexerFormValues,
+} from "@/components/blocks/connection-editor-schema";
 import {
   ConnectionEditorDialog,
   ConnectionPaneFoot,
   PaneSecret,
+  SlskdNote,
   StoredKind,
 } from "@/components/blocks/connection-pane";
+import { submitWord } from "@/components/blocks/connection-editor";
 import {
   useIndexerEditor,
   type IndexerEditorState,
@@ -31,20 +44,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+const SLSKD_FORM = DOWNLOAD_CLIENT_FORMS.soulseek;
+
+const SECRET_WORDS: Readonly<Record<Exclude<IndexerFormValues["authKind"], "none">, string>> = {
+  api_key: "API key",
+  session_cookie: "cookie",
+  captcha_gated_cookie: "cookie",
+  form_login: "password",
+};
+
 // Newznab groups a thousand-block under its `N000` parent (2000 Movies, …).
 const NEWZNAB_GROUP_SIZE = 1000;
-
-// The Newznab codes each media type writes: the children `IndexerCategory` models for that block, and deliberately NOT the `N000` group parent.
-// Children rather than the parent, because the tracker adapters translate by enum variant and a parent is `IndexerCategory::Other`, where apibay matches nothing and the indexer returns empty with no error.
-const MEDIA_CATEGORIES: ReadonlyArray<{
-  readonly block: number;
-  readonly codes: readonly string[];
-  readonly label: string;
-}> = [
-  { block: 2, codes: ["2010", "2040", "2045", "2050"], label: "Movies" },
-  { block: 5, codes: ["5040", "5045", "5070"], label: "TV" },
-  { block: 3, codes: ["3010", "3040"], label: "Music" },
-];
 
 // Every code the picker itself writes; anything else is operator-set.
 const PICKER_CODES = new Set(MEDIA_CATEGORIES.flatMap((media) => media.codes));
@@ -60,10 +70,15 @@ function blockOf(code: string): number | null {
 function CategoryPicker({
   value,
   onChange,
+  error,
+  fieldRef,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
+  error: string | undefined;
+  fieldRef: Ref<HTMLButtonElement>;
 }) {
+  const errorId = useId();
   const operatorSet = value.filter((code) => !PICKER_CODES.has(code));
 
   const handleToggle = (media: (typeof MEDIA_CATEGORIES)[number], checked: boolean) => {
@@ -77,15 +92,19 @@ function CategoryPicker({
   };
 
   return (
-    <fieldset className="flex flex-col gap-1.5 lg:col-span-2">
+    <fieldset
+      className="flex flex-col gap-1.5 lg:col-span-2"
+      aria-describedby={error === undefined ? undefined : errorId}
+    >
       <legend className="mb-1.5 text-body font-medium">Searched for</legend>
       <div className="flex flex-wrap items-center gap-x-6">
-        {MEDIA_CATEGORIES.map((media) => (
+        {MEDIA_CATEGORIES.map((media, index) => (
           <label
             key={media.label}
             className="inline-flex min-h-11 items-center gap-2 pr-2 lg:min-h-9"
           >
             <Checkbox
+              {...(index === 0 ? { ref: fieldRef } : {})}
               checked={value.some((code) => blockOf(code) === media.block)}
               onCheckedChange={(checked) => handleToggle(media, checked === true)}
               aria-label={media.label}
@@ -94,6 +113,11 @@ function CategoryPicker({
           </label>
         ))}
       </div>
+      {error === undefined ? null : (
+        <p id={errorId} className="text-small text-destructive">
+          {error}
+        </p>
+      )}
       {operatorSet.length > 0 ? (
         <p className="text-small text-muted-foreground">
           Also set via the API: <span className="font-mono">{operatorSet.join(", ")}</span>
@@ -104,10 +128,6 @@ function CategoryPicker({
   );
 }
 
-function kindLabel(kind: string): string {
-  return INDEXER_KINDS.find((k) => k.value === kind)?.label ?? kind;
-}
-
 function IndexerFields({ editor }: { editor: IndexerEditorState }) {
   const { form } = editor;
   const stored = editor.target?.stored;
@@ -115,18 +135,29 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
   const kind = form.watch("kind");
   const currentAuthKind = form.watch("currentAuthKind");
   const isSoulseek = kind === "soulseek";
-  const hasSecret = stored !== undefined && stored.has_secret && authKind === currentAuthKind;
+  const asksSlskd = isSoulseek && stored === undefined;
+  const isPublicSite = indexerKind(kind)?.isPublicSite ?? false;
+  const asksWhere = stored !== undefined || !isPublicSite;
+  const storesSecret = stored !== undefined && stored.has_secret && authKind === currentAuthKind;
+  const moved = leavesStoredAddress({
+    url: form.watch("url"),
+    stored_url: form.watch("stored_url"),
+  });
+  const hasSecret = storesSecret && !moved;
 
   const handleKindChange = (next: string) => {
-    // Soulseek authenticates only by API key; lock it so the hidden auth
-    // selector cannot leave a stale kind behind.
-    if (next === "soulseek") {
-      form.setValue("authKind", "api_key");
-    }
+    const values = indexerKindValues(form.getValues(), next);
+    form.setValue("name", values.name);
+    form.setValue("url", values.url);
+    form.setValue("authKind", values.authKind);
+    form.setValue("key", values.key);
+    form.setValue("cookie", values.cookie);
+    form.setValue("username", values.username);
+    form.setValue("password", values.password);
   };
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {stored === undefined ? (
         <FormField
           control={form.control}
@@ -137,8 +168,9 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
               <Select
                 value={field.value}
                 onValueChange={(next) => {
-                  field.onChange(next);
+                  // First, while the form still holds the kind it replaces.
                   handleKindChange(next);
+                  field.onChange(next);
                 }}
               >
                 <FormControl>
@@ -159,17 +191,27 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
           )}
         />
       ) : (
-        <StoredKind label={kindLabel(stored.kind)} />
+        <StoredKind label={indexerKind(stored.kind)?.label ?? stored.kind} />
       )}
-      <TextField control={form.control} name="name" label="Name" placeholder="zamunda" />
-      <TextField
-        control={form.control}
-        name="url"
-        label="Address"
-        placeholder="https://"
-        className="font-mono"
-      />
-      {!isSoulseek ? (
+      {asksWhere ? (
+        <>
+          <TextField control={form.control} name="name" label="Name" />
+          {asksSlskd || stored?.download_client_id != null ? <SlskdNote isNew={asksSlskd} /> : null}
+          <TextField
+            control={form.control}
+            name="url"
+            label="Address"
+            placeholder={isSoulseek ? SLSKD_FORM.urlPlaceholder : "https://"}
+            className="font-mono"
+            description={
+              storesSecret && moved && authKind !== "none"
+                ? secretAgain(SECRET_WORDS[authKind])
+                : undefined
+            }
+          />
+        </>
+      ) : null}
+      {!isSoulseek && !isPublicSite ? (
         <FormField
           control={form.control}
           name="authKind"
@@ -255,11 +297,32 @@ function IndexerFields({ editor }: { editor: IndexerEditorState }) {
           />
         </>
       ) : null}
+      {asksSlskd ? (
+        <TextField
+          control={form.control}
+          name="downloads_dir"
+          label="Downloads directory"
+          placeholder="/downloads"
+          className="font-mono"
+          description={
+            editor.slskdLacksSource
+              ? "Leave it empty for the slskd that is already a download client."
+              : SLSKD_FORM.downloadsDir
+          }
+        />
+      ) : null}
       {!isSoulseek ? (
         <Controller
           control={form.control}
           name="categories"
-          render={({ field }) => <CategoryPicker value={field.value} onChange={field.onChange} />}
+          render={({ field, fieldState }) => (
+            <CategoryPicker
+              value={field.value}
+              onChange={field.onChange}
+              error={fieldState.error?.message}
+              fieldRef={field.ref}
+            />
+          )}
         />
       ) : null}
     </div>
@@ -279,22 +342,25 @@ export function IndexerPane({
   /** Whether the stored indexer sits out, so a passing Test also says it is back. */
   satOut?: boolean;
 }) {
-  const stored = editor.target?.stored;
   return (
     <Form {...editor.form}>
       {/* handleSave never rejects: a refused save shows in the foot. */}
       <form onSubmit={(event) => void editor.handleSave(event)} className="flex flex-col gap-4">
         <IndexerFields editor={editor} />
         <ConnectionPaneFoot
+          url={editor.form.watch("url")}
           testing={editor.testing}
+          adding={editor.adding}
           saving={editor.saving}
           verdict={editor.verdict}
           error={editor.error}
           passed="Answered"
           passedNote={satOut ? "back in searches" : undefined}
-          submitLabel={stored === undefined ? "Add indexer" : "Save"}
+          submitLabel={submitWord(editor, "Add indexer")}
+          onAddAnyway={editor.handleAddAnyway}
           // handleTest never rejects: a failed probe is the verdict it shows.
           onTest={() => void editor.handleTest()}
+          onAllowed={() => void editor.handleAllowed()}
           onCancel={editor.requestClose}
         />
       </form>
@@ -309,18 +375,15 @@ export function IndexerPane({
 export function IndexerEditor({
   open,
   onOpenChange,
-  onSaved,
   guardId,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
   guardId: GuardId;
 }) {
   const editor = useIndexerEditor({
     guardId: () => guardId,
     idle: { seed: "new" },
-    onSaved,
     onClosed: () => onOpenChange(false),
   });
   return (

@@ -58,7 +58,6 @@ where
 #[cfg(test)]
 pub mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use std::future::Future;
     use std::time::Duration;
 
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -66,21 +65,7 @@ pub mod test {
 
     use super::{BUDGET_GRACE, SEARCH_MONITORED_BUDGET, gather_until_deadline};
 
-    // Freeze the test clock so only `tokio::time::advance` moves it, until the returned sender drops or for ten real seconds at most; after that the paused clock auto-advances again.
-    pub fn freeze_clock() -> std::sync::mpsc::Sender<()> {
-        // A paused clock auto-advances to the next timer whenever the runtime
-        // idles, and it idles on every SQLite round-trip and indexer request
-        // (served off the runtime), which would fire a search's budget before
-        // the search asked its indexers. A blocking task in flight inhibits
-        // auto-advance; the ten-second cap lets a search that never asks its
-        // indexer still end at its budget instead of hanging the test.
-        tokio::time::pause();
-        let (release, held) = std::sync::mpsc::channel::<()>();
-        tokio::task::spawn_blocking(move || {
-            let _ = held.recv_timeout(Duration::from_secs(10));
-        });
-        release
-    }
+    pub use cider_test_support::{freeze_clock, step_once_asked};
 
     pub struct StalledFeed(UnboundedSender<()>);
 
@@ -96,27 +81,6 @@ pub mod test {
     pub fn stalled_feed() -> (StalledFeed, UnboundedReceiver<()>) {
         let (asked, asks) = unbounded_channel();
         (StalledFeed(asked), asks)
-    }
-
-    pub async fn step_once_asked<F: Future>(
-        search: F,
-        asks: &mut UnboundedReceiver<()>,
-        expected: usize,
-        step: Duration,
-    ) -> F::Output {
-        tokio::pin!(search);
-        let mut waiting = expected;
-        loop {
-            tokio::select! {
-                answer = &mut search => return answer,
-                Some(()) = asks.recv(), if 0 < waiting => {
-                    waiting -= 1;
-                    if waiting == 0 {
-                        tokio::time::advance(step).await;
-                    }
-                }
-            }
-        }
     }
 
     async fn after(secs: u64, value: u8) -> u8 {

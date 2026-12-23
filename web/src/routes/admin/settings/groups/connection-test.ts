@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import type { ProbeResult } from "@/lib/api";
@@ -73,7 +73,7 @@ export function useConnectionTests<T extends Connection>({
     const result = await runProbe(() => run(target));
     if (result.ok) {
       toast.success(passed(target));
-    } else if (result.tone === "slowed") {
+    } else if (result.cause === "slowed") {
       setNote(target.id, { kind: "slowed", text: `${target.name} is slowed down by the site` });
     } else {
       setNote(target.id, {
@@ -111,23 +111,5 @@ export function useConnectionTests<T extends Connection>({
     isTesting: (id) => testing.has(id),
     note: (id) => notes.get(id),
     write,
-  };
-}
-
-/** The rows' menu triggers by id, so a closing confirm can hand focus back to its row's menu. */
-export function useMenuTriggers(): {
-  ref: (id: number) => (trigger: HTMLButtonElement | null) => void;
-  get: (id: number) => HTMLButtonElement | undefined;
-} {
-  const triggers = useRef(new Map<number, HTMLButtonElement>());
-  return {
-    ref: (id) => (trigger) => {
-      if (trigger) {
-        triggers.current.set(id, trigger);
-      } else {
-        triggers.current.delete(id);
-      }
-    },
-    get: (id) => triggers.current.get(id),
   };
 }

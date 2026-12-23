@@ -8,8 +8,15 @@ import { Toaster } from "sonner";
 
 import type { AcquisitionStatusView, MovieHistoryView, MovieView } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
+import { invalidateLibrary } from "@/lib/ws";
+import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
-import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
+import {
+  clientHoldingHome,
+  renderWithProviders,
+  staleHomeReads,
+  testQueryClient,
+} from "@/test/render";
 import {
   HD_ENGLISH,
   MOVIES_ROOT_FOLDER,
@@ -17,6 +24,7 @@ import {
   makeAcquisitionStatus,
   makeMovie,
   makeReleaseSearch,
+  makeReleaseView,
   makeSearchMissingView as tally,
   makeWildHorseNineMockup,
   makeWildwoodMockup,
@@ -87,8 +95,22 @@ async function loaded(title = WILDWOOD.movie.title) {
   return screen.findByRole("heading", { level: 1, name: title });
 }
 
+function rowButtons(): string[] {
+  return within(screen.getByRole("banner"))
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
+}
+
+const HELD = {
+  state: "available",
+  quality: "BluRay1080p",
+  last_imported_at: "2026-11-01T12:00:00Z",
+} as const;
+
 describe("MovieDetail header", () => {
   it("names the movie, its year, genre and profile, and says both releases found are blocklisted", async () => {
+    // Between the movie's search at 10:12 and its next at 14:12.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW).setHours(11, 0) });
     stubDesktop();
     serveMovie();
     renderMovie();
@@ -106,7 +128,7 @@ describe("MovieDetail header", () => {
     );
   });
 
-  it("says on the phone what the movie waits for, and why Search now is off", async () => {
+  it("says on the phone what the movie waits for and when its search starts", async () => {
     serveMovie(HORSE);
     renderMovie(HORSE.movie.id);
 
@@ -116,10 +138,68 @@ describe("MovieDetail header", () => {
     expect(
       await within(screen.getByRole("banner")).findByText("2026 · 1 h 57 min · HD English"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search now" })).toBeDisabled();
     expect(
       await screen.findByText(`Searching starts on ${opens}, then every 4 hours.`),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Search now" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["at its best quality", HELD],
+    ["downloading", { state: "downloading" as const }],
+    ["not monitored", { state: "missing" as const, monitored: false }],
+  ])("draws no search button on a movie %s", async (_, fields) => {
+    stubDesktop();
+    serveMovie({ movie: { ...WILDWOOD.movie, ...fields, next_search_at: null } });
+    renderMovie();
+
+    await loaded();
+    expect(rowButtons()).toEqual(["Find releases", "More movie actions"]);
+  });
+
+  it("offers Search now on a held movie sought for a better copy", async () => {
+    stubDesktop();
+    serveMovie({ movie: { ...WILDWOOD.movie, ...HELD } });
+    renderMovie();
+
+    await loaded();
+    expect(rowButtons()).toEqual(["Search now", "Find releases", "More movie actions"]);
+  });
+
+  it("holds Find releases in the phone menu while Search now is drawn", async () => {
+    serveMovie();
+    server.use(
+      http.post(`/api/movies/${WILDWOOD.movie.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([])),
+      ),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderMovie();
+
+    await loaded();
+    expect(rowButtons()).toEqual(["Search now", "More movie actions"]);
+    await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Find releases",
+      "Edit",
+      "Stop monitoring",
+      "Refresh metadata",
+      "Delete movie",
+    ]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Find releases" }));
+
+    expect(await screen.findByRole("dialog", { name: "Releases" })).toBeInTheDocument();
+  });
+
+  it("leads the phone row with Find releases without Search now, and leaves it out of the menu", async () => {
+    serveMovie(HORSE);
+    renderMovie(HORSE.movie.id);
+
+    await loaded(HORSE.movie.title);
+    expect(rowButtons()).toEqual(["Find releases", "More movie actions"]);
+    expect(screen.getByRole("button", { name: "Find releases" })).toHaveClass("h-11", "flex-1");
+    await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
+    expect((await screen.findAllByRole("menuitem"))[0]).toHaveTextContent("Edit");
   });
 
   it("sets the phone title at the section size and its sentence at 16 px medium", async () => {
@@ -160,14 +240,7 @@ describe("MovieDetail header", () => {
   });
 
   it.each([
-    [
-      {
-        state: "available" as const,
-        quality: "BluRay1080p",
-        last_imported_at: "2026-11-01T12:00:00Z",
-      },
-      "Available in Blu-ray 1080p",
-    ],
+    [HELD, "Available in Blu-ray 1080p"],
     [
       { state: "missing" as const, last_outcome: null, last_search_at: null, next_search_at: null },
       "Not searched yet",
@@ -233,7 +306,23 @@ describe("MovieDetail header", () => {
     await loaded();
     await userEvent.click(screen.getByRole("button", { name: "Search now" }));
 
-    expect(await screen.findByText("Grabbed a release")).toBeInTheDocument();
+    expect(await screen.findByText("Downloading “Wildwood”")).toBeInTheDocument();
+  });
+
+  it("names the better copy a held movie's Search now looks for", async () => {
+    stubDesktop();
+    serveMovie({ movie: { ...WILDWOOD.movie, ...HELD }, acquisition: makeAcquisitionStatus() });
+    server.use(
+      http.post(`/api/movies/${WILDWOOD.movie.id}/search-missing`, () =>
+        HttpResponse.json(tally()),
+      ),
+    );
+    renderMovie();
+
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Search now" }));
+
+    expect(await screen.findByText("No better copy of “Wildwood” found")).toBeInTheDocument();
   });
 
   it("shows a failed Search now under the header, not in a toast", async () => {
@@ -270,6 +359,35 @@ describe("MovieDetail header", () => {
 
     expect(await screen.findByRole("dialog")).toHaveTextContent("Wildwood · 2026");
     await waitFor(() => expect(searched).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    ["WebDl2160p", "A copy you pick replaces your WEB-DL 2160p."],
+    ["Unknown", "A copy you pick replaces your file."],
+    [null, null],
+  ])("says what a pick replaces: a held file of quality %s", async (quality, line) => {
+    stubDesktop();
+    serveMovie({
+      movie: {
+        ...WILDWOOD.movie,
+        quality,
+        last_imported_at: quality === null ? null : NOW.toISOString(),
+      },
+    });
+    server.use(
+      http.post(`/api/movies/${WILDWOOD.movie.id}/search`, () =>
+        HttpResponse.json(makeReleaseSearch([makeReleaseView()])),
+      ),
+      http.get("/api/indexers", () => HttpResponse.json([])),
+    );
+    renderMovie();
+
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Find releases" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("1 release");
+    expect(within(dialog).queryByText(/replaces/)?.textContent ?? null).toBe(line);
   });
 
   it("switches monitoring off from the menu", async () => {
@@ -395,7 +513,7 @@ describe("MovieDetail sections", () => {
     const flux = WILDWOOD.acquisition.blocklisted[0]?.release_title ?? "";
     const unblock = await screen.findByRole("button", { name: `Unblock ${flux}` });
     const row = htmlElement(unblock.closest("li"));
-    expect(row).toHaveTextContent("Failed twice, stalled both times · The Pirate Bay");
+    expect(row).toHaveTextContent("Stopped moving · The Pirate Bay");
     expect(screen.getByRole("link", { name: "Open blocklist" })).toHaveAttribute(
       "href",
       "/admin/settings/blocklist",
@@ -435,6 +553,38 @@ describe("MovieDetail sections", () => {
     expect(await within(row).findByRole("alert")).toHaveTextContent("Not on the blocklist.");
   });
 
+  it("counts what is blocked in one row for a movie that has its file, and lists none", async () => {
+    stubDesktop();
+    serveMovie({
+      movie: { ...WILDWOOD.movie, title: "Dune: Part Two", last_imported_at: NOW.toISOString() },
+      acquisition: { ...WILDWOOD.acquisition, blocklisted_total: 6 },
+    });
+    renderMovie();
+
+    await loaded("Dune: Part Two");
+    const row = await screen.findByRole("link", { name: "6 releases blocked" });
+    expect(row).toHaveAttribute("href", "/admin/settings/blocklist?q=Dune%3A+Part+Two");
+    expect(screen.queryByRole("heading", { name: /^Blocklisted/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Unblock/ })).toBeNull();
+  });
+
+  it.each([
+    [1, "1 release blocked"],
+    [0, null],
+  ])("reads %i blocked releases of a held movie as %s", async (total, words) => {
+    const reads = serveMovie({
+      movie: { ...WILDWOOD.movie, last_imported_at: NOW.toISOString() },
+      acquisition: { ...WILDWOOD.acquisition, blocklisted: [], blocklisted_total: total },
+    });
+    renderMovie();
+
+    await screen.findByRole("button", { name: "4 earlier events" });
+    await waitFor(() => expect(reads.acquisition).toBe(1));
+    await waitFor(() =>
+      expect(screen.queryByText(/releases? blocked$/)?.textContent ?? null).toBe(words),
+    );
+  });
+
   it("lists the newest four history events, then opens the earlier ones", async () => {
     stubDesktop();
     serveMovie();
@@ -445,9 +595,9 @@ describe("MovieDetail sections", () => {
     const list = htmlElement(button.parentElement);
     const rows = within(list).getAllByRole("listitem");
     expect(rows.map((row) => row.firstElementChild?.nextElementSibling?.textContent)).toEqual([
-      "FailedStalled: no progress for 6 hours",
+      "FailedStopped moving",
       "GrabbedWildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX",
-      "FailedStalled: no progress for 6 hours",
+      "FailedStopped moving",
       "GrabbedWildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX",
     ]);
     await userEvent.click(button);
@@ -599,6 +749,69 @@ describe("MovieDetail sections", () => {
     );
   });
 
+  it("gets another copy of its file, then reads that cider looks for one", async () => {
+    stubDesktop();
+    const held = makeMovie({
+      id: 5,
+      title: "Dune",
+      monitored: false,
+      best_quality_reached: true,
+      state: "available",
+      quality: "WebDl2160p",
+      last_imported_at: "2026-10-09T12:00:00Z",
+    });
+    const path = "/library/movies/Dune (2021)/Dune (2021) WEBDL-2160p.mkv";
+    let sent: unknown = null;
+    serveMovie({ movie: held, acquisition: makeAcquisitionStatus(), history: [] });
+    server.use(
+      http.get("/api/movies/5/files", () =>
+        HttpResponse.json([
+          {
+            id: 9,
+            movie_id: 5,
+            path,
+            quality: "WebDl2160p",
+            size_bytes: 18_400_000_000,
+            added_at: "2026-10-09T12:00:00Z",
+          },
+        ]),
+      ),
+      http.delete("/api/movies/5/files/9", ({ request }) => {
+        sent = Object.fromEntries(new URL(request.url).searchParams);
+        const gone = new Date(NOW.getTime() - 1000).toISOString();
+        serveMovie({
+          movie: {
+            ...held,
+            monitored: true,
+            best_quality_reached: false,
+            state: "missing",
+            quality: null,
+            last_imported_at: null,
+            last_outcome: null,
+          },
+          acquisition: makeAcquisitionStatus(),
+          history: [
+            { id: 2, movie_id: 5, event: "deleted", detail: null, created_at: gone },
+            { id: 1, movie_id: 5, event: "imported", detail: path, created_at: gone },
+          ],
+        });
+        return HttpResponse.json({ blocklisted: true, blocklist_unresolved: false });
+      }),
+    );
+    renderMovie(5);
+
+    await loaded("Dune");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Delete Dune (2021) WEBDL-2160p.mkv" }),
+    );
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Get another copy" }));
+    await userEvent.click(screen.getByRole("button", { name: "Get another copy" }));
+
+    expect(await screen.findByText("Looking for another copy")).toBeInTheDocument();
+    expect(sent).toEqual({ path, size_bytes: "18400000000", get_another_copy: "true" });
+    expect(screen.getByText("File deleted, searching for another copy")).toBeInTheDocument();
+  });
+
   it("shows a failed read of the acquisition status where the blocklist goes", async () => {
     stubDesktop();
     serveMovie({
@@ -636,5 +849,73 @@ describe("MovieDetail in the shell", () => {
     );
     await waitFor(() => expect(reads).toEqual({ movie: 2, acquisition: 2, history: 2 }));
     vi.useRealTimers();
+  });
+});
+
+describe("MovieDetail Watch in Plex", () => {
+  const PATH = `/api/movies/${WILDWOOD.movie.id}`;
+  const held = (fields: Partial<MovieView> = {}) => ({
+    movie: { ...WILDWOOD.movie, ...HELD, ...fields },
+  });
+
+  it.each([
+    {
+      layout: "desktop" as const,
+      searches: true,
+      row: ["Search now", "Watch in Plex", "Find releases", "More movie actions"],
+    },
+    {
+      layout: "desktop" as const,
+      searches: false,
+      row: ["Watch in Plex", "Find releases", "More movie actions"],
+    },
+    {
+      layout: "phone" as const,
+      searches: true,
+      row: ["Search now", "Watch in Plex", "More movie actions"],
+    },
+    {
+      layout: "phone" as const,
+      searches: false,
+      row: ["Find releases", "Watch in Plex", "More movie actions"],
+    },
+  ])(
+    "stands before Find releases from lg and beside the menu below it, $layout, searching: $searches",
+    async (page) => {
+      if (page.layout === "desktop") {
+        stubDesktop();
+      }
+      serveMovie(held(page.searches ? {} : { next_search_at: null }));
+      servePlexLink(PATH, PLEX_LISTING);
+      renderMovie();
+
+      const link = await screen.findByRole("link", { name: "Watch in Plex" });
+      expect(link).toHaveAttribute("href", PLEX_LISTING.web_url);
+      expect(link).toHaveAttribute("data-variant", "outline");
+      expect(headerActions()).toEqual(page.row);
+    },
+  );
+
+  it("comes when the first file lands and goes with the last one, with no reload", async () => {
+    stubDesktop();
+    const plex = servePlexLink(PATH, PLEX_LISTING);
+    const page = held({ last_imported_at: null });
+    serveMovie(page);
+    server.use(http.get(PATH, () => HttpResponse.json(page.movie)));
+    const queryClient = testQueryClient();
+    renderMovie(WILDWOOD.movie.id, queryClient);
+    await loaded();
+    expect(plex.asked).toBe(0);
+
+    page.movie = held().movie;
+    await act(() => invalidateLibrary(queryClient, "movies"));
+    expect(await screen.findByRole("link", { name: "Watch in Plex" })).toBeInTheDocument();
+
+    page.movie = held({ last_imported_at: null }).movie;
+    await act(() => invalidateLibrary(queryClient, "movies"));
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Watch in Plex" })).not.toBeInTheDocument(),
+    );
+    expect(plex.asked).toBe(1);
   });
 });

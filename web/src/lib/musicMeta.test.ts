@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { SearchResultView } from "@/lib/api";
 import {
+  albumAddedNotice,
   albumCountLabel,
   isMultiDisc,
   releaseYear,
+  refusedSearchSentence,
   searchResultSentence,
   searchResultWord,
   trackCountLabel,
@@ -63,6 +65,39 @@ describe("searchResultSentence", () => {
   });
 });
 
+describe("refusedSearchSentence", () => {
+  it.each([
+    [{ reason: "all_refused", candidates: 429 }, "429 releases, none accepted"],
+    [
+      { reason: "all_identity_rejected", candidates: 12, sample_titles: [] },
+      "12 releases, none was this album",
+    ],
+    [{ reason: "unconfirmed", candidates: 3 }, "3 releases, none could be confirmed"],
+    [{ reason: "all_blocklisted", candidates: 13 }, "13 releases, all blocklisted"],
+    [{ reason: "all_judged", candidates: 5 }, "5 releases, all tried"],
+    [{ reason: "all_refused", candidates: 1 }, "1 release, not accepted"],
+    [
+      { reason: "all_identity_rejected", candidates: 1, sample_titles: [] },
+      "1 release, not this album",
+    ],
+    [{ reason: "unconfirmed", candidates: 1 }, "1 release, not confirmed"],
+    [{ reason: "all_blocklisted", candidates: 1 }, "1 release, blocklisted"],
+    [{ reason: "all_judged", candidates: 1 }, "1 release, tried"],
+    [
+      { reason: "all_refused", candidates: 1_234, missed_sources: ["The Pirate Bay"] },
+      "1,234 releases, none accepted; The Pirate Bay sat out this search",
+    ],
+    [{ reason: "no_results" }, null],
+    [{ reason: "grabbed", candidates: 3, release_title: "R" }, null],
+    [{ reason: "no_capable_client", candidates: 2 }, null],
+  ] as const satisfies readonly (readonly [SearchResultView, string | null])[])(
+    "says how %j ended",
+    (result, sentence) => {
+      expect(refusedSearchSentence(result)).toBe(sentence);
+    },
+  );
+});
+
 describe("releaseYear", () => {
   it("reads the year of a served date, in UTC", () => {
     expect(releaseYear("1973-01-01T00:00:00Z")).toBe(1973);
@@ -72,6 +107,25 @@ describe("releaseYear", () => {
     expect(releaseYear(null)).toBeNull();
     expect(releaseYear(undefined)).toBeNull();
     expect(releaseYear("someday")).toBeNull();
+  });
+});
+
+describe("albumAddedNotice", () => {
+  const nowMs = Date.parse("2026-12-22T18:00:00Z");
+  const notice = (released_at: string | null) =>
+    albumAddedNotice({ title: "Arecibo", released_at }, nowMs);
+
+  it("names the day an album dated ahead is searched from, in UTC", () => {
+    expect(notice("2027-01-01T00:00:00Z")).toBe("Added “Arecibo”, searching from 1 Jan 2027");
+  });
+
+  it("says an album out by now, or of no known date, is searched now", () => {
+    const now = "Added “Arecibo”, searching now";
+    expect([notice("2026-01-01T00:00:00Z"), notice("2026-12-22T18:00:00Z"), notice(null)]).toEqual([
+      now,
+      now,
+      now,
+    ]);
   });
 });
 

@@ -10,7 +10,7 @@ use jiff::Timestamp;
 
 use cider_core::{LanguageCode, MediaType, Movie, MovieHistory, TmdbId};
 use cider_metadata::{Freshness, MovieMetadataProviderCore};
-use cider_storage::{MovieMetadataPatch, MovieUpdate, NewMovie, Storage};
+use cider_storage::{GrabbedBy, MovieMetadataPatch, MovieUpdate, NewMovie, Storage};
 
 use crate::error::ImportError;
 use crate::place::{self, TitleLevel};
@@ -190,9 +190,8 @@ impl<'a> MovieService<'a> {
         Ok(())
     }
 
-    /// Grab a chosen release for movie `id`: push it to the download client
-    /// that takes it, which records the grab, then record a `Grabbed` movie
-    /// history row, and return the client handle id when reported.
+    /// Grab the release `by` chose for movie `id`, recorded in the movie's
+    /// history, and return the client handle id when reported.
     ///
     /// # Errors
     /// - [`ImportError::MovieNotFound`] when no movie has `id`.
@@ -201,6 +200,7 @@ impl<'a> MovieService<'a> {
         &self,
         id: i64,
         release: &SearchResult,
+        by: GrabbedBy,
         now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
         let movie = self
@@ -219,6 +219,7 @@ impl<'a> MovieService<'a> {
                     title: release.title.clone(),
                     download_url: release.download_url.clone(),
                     indexer: release.tracker.clone(),
+                    by,
                 },
                 now.as_second(),
             )

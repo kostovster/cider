@@ -13,6 +13,7 @@ mod cleanup;
 mod disc_folder;
 mod download_client_kind;
 mod episode_title;
+mod failure_reason;
 mod grab;
 mod health;
 mod identifiers;
@@ -27,6 +28,7 @@ mod metadata_profile;
 mod movie;
 mod music;
 mod music_metadata;
+mod name_search;
 mod naming;
 mod protocol;
 mod quality;
@@ -54,6 +56,7 @@ pub use cleanup::WatchQuorumRule;
 pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 pub use episode_title::{EpisodeIndex, NamedEpisode};
+pub use failure_reason::FailureReason;
 pub use grab::{GrabStatus, GrabTargetKind};
 pub use health::Health;
 pub use identifiers::{IdError, ImdbId, MbId, TmdbId, TvdbId};
@@ -65,15 +68,15 @@ pub use indexer_category::IndexerCategory;
 pub use indexer_timeout::{IndexerTimeout, IndexerTimeoutError};
 pub use language::{Language, LanguageCode, LanguageError, ProfileLanguage, ReleaseLanguages};
 pub use library_state::{
-    EpisodeAiring, LeafWant, LibraryState, MonitoredChild, SEASON_PACK_MIN_EPISODES,
-    SPAN_FALLBACK_EMPTY_CYCLES, SeasonAirDates, SeasonDelivery, TrackState, album_state,
-    episode_accepts_import, episode_is_wanted, episode_state, leaf_want, movie_state, rollup,
-    takes_item_fill, takes_pack_fallback, track_state,
+    EpisodeAiring, LeafWant, LibraryState, MonitoredChild, NewSeasons, SEASON_PACK_MIN_EPISODES,
+    SPAN_FALLBACK_EMPTY_CYCLES, SeasonAirDates, SeasonDelivery, SeasonStart, TrackState,
+    album_state, episode_accepts_import, episode_is_wanted, episode_state, leaf_want, movie_state,
+    rollup, takes_item_fill, takes_pack_fallback, track_state,
 };
 pub use media_type::MediaType;
 pub use metadata::{MovieCandidate, MovieDetail};
 pub use metadata_profile::{MetadataProfile, MetadataProfileKind};
-pub use movie::{Movie, MovieFile, MovieHistory, MovieHistoryKind, RootFolder};
+pub use movie::{Movie, MovieFile, MovieHistory, MovieHistoryKind, RootFolder, RootFolderKey};
 pub use music::{
     Album, AlbumEdition, Artist, EditionExtra, ReleaseType, Track, TrackFile, TrackHistory,
     TrackHistoryKind, VARIOUS_ARTISTS_MBID, release_group_cover_art_url,
@@ -82,11 +85,13 @@ pub use music_metadata::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
     ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, TrackMetadata,
 };
+pub use name_search::{NameMatch, NameQuery, SearchName};
 pub use naming::format_season_episode_tag;
 pub use protocol::ReleaseProtocol;
 pub use quality::{BetterCopy, HeldStays, QualityProfile, QualityTier};
 pub use request::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TargetSummary,
+    asks_for_season,
 };
 pub use resolution::Resolution;
 pub use role::Role;

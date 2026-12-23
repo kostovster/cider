@@ -23,21 +23,8 @@ import {
   makeReleaseSearch,
   makeReleaseView,
 } from "@/test/fixtures";
-import {
-  ReleasePicker,
-  ReleasePickerDialog,
-  type ReleaseTarget,
-} from "@/components/blocks/release-picker";
-import {
-  classesOf,
-  expectMark,
-  expectText,
-  REST,
-  stateColour,
-  surfaceOf,
-  THEME_NAMES,
-  token,
-} from "@/test/contrast";
+import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
+import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 
 const INDEXER: IndexerView = {
   ...NO_INDEXER_USE,
@@ -63,45 +50,32 @@ const NZB_INDEXER: IndexerView = {
   url: "https://nzbgeek.example",
 };
 
-// Entity targets search only on an explicit request — click the gate.
-async function startSearch() {
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Search now" }));
+const MOVIE: ReleaseTarget = { kind: "movie", id: 4 };
+
+function Picker({ target }: { target: ReleaseTarget }) {
+  return <ReleasePickerDialog target={target} subject="Wildwood · 2025" onClose={() => {}} />;
 }
 
 const TIMED_OUT: IndexerFailureView = { indexer: "MixtapeTorrent", reason: "deadline has elapsed" };
 
-const PICKERS: ReadonlyArray<{
-  name: string;
-  target: ReleaseTarget;
-  method: "get" | "post";
-  route: string;
-}> = [
-  {
-    name: "series",
-    target: { kind: "series", id: 1 },
-    method: "post",
-    route: "/api/series/1/search",
-  },
+const PICKERS: ReadonlyArray<{ name: string; target: ReleaseTarget; route: string }> = [
+  { name: "movie", target: MOVIE, route: "/api/movies/4/search" },
+  { name: "series", target: { kind: "series", id: 1 }, route: "/api/series/1/search" },
   {
     name: "season",
     target: { kind: "season", seriesId: 1, seasonNumber: 2 },
-    method: "post",
     route: "/api/series/1/seasons/2/search",
   },
   {
     name: "episode",
     target: { kind: "episode", seriesId: 1, episodeId: 9 },
-    method: "post",
     route: "/api/series/1/episodes/9/search",
   },
   {
     name: "album",
     target: { kind: "album", artistId: 1, albumId: 2 },
-    method: "post",
     route: "/api/artists/1/albums/2/search",
   },
-  { name: "query", target: { kind: "query", text: "dune" }, method: "get", route: "/api/search" },
 ];
 
 function listRowOf(element: HTMLElement): HTMLElement {
@@ -112,18 +86,20 @@ function listRowOf(element: HTMLElement): HTMLElement {
   return row;
 }
 
-describe("ReleasePicker", () => {
+describe("ReleasePickerDialog", () => {
   // Every search also reads the indexer list (it names the Usenet indexers).
   beforeEach(() => server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER]))));
 
   it.each(PICKERS)(
     "$name target: names the indexer that failed and still lists the others' releases",
-    async ({ target, method, route }) => {
-      const answer = () => HttpResponse.json(makeReleaseSearch([makeReleaseView()], [TIMED_OUT]));
-      server.use(method === "get" ? http.get(route, answer) : http.post(route, answer));
+    async ({ target, route }) => {
+      server.use(
+        http.post(route, () =>
+          HttpResponse.json(makeReleaseSearch([makeReleaseView()], [TIMED_OUT])),
+        ),
+      );
 
-      renderWithProviders(<ReleasePicker target={target} />);
-      if (target.kind !== "query") await startSearch();
+      renderWithProviders(<Picker target={target} />);
 
       expect(await screen.findByText(makeReleaseView().title)).toBeInTheDocument();
       expect(
@@ -147,8 +123,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
 
     expect(
       await screen.findByText("2 indexers didn’t answer, so their releases are missing here"),
@@ -179,8 +154,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
 
     expect(
       await screen.findByText("2 indexers sat out this search, so their releases are missing here"),
@@ -191,27 +165,10 @@ describe("ReleasePicker", () => {
     expect(screen.getByText("Dead").closest("li")).toHaveTextContent("Dead · can't be reached");
   });
 
-  it("series target: does not hit the indexers until Search now is clicked", async () => {
-    let searches = 0;
-    server.use(
-      http.post("/api/series/1/search", () => {
-        searches += 1;
-        return HttpResponse.json(makeReleaseSearch([makeReleaseView()]));
-      }),
-    );
-
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-
-    expect(await screen.findByRole("button", { name: "Search now" })).toBeInTheDocument();
-    expect(searches).toBe(0);
-    await startSearch();
-    await waitFor(() => expect(searches).toBe(1));
-  });
-
   it("keeps a blocklisted release in its place with a Blocklisted chip and Grab anyway", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(
           makeReleaseSearch([
             makeReleaseView({
@@ -229,7 +186,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "dune" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const blockedRow = (await screen.findByText("Blocked Release")).closest("li");
     if (!blockedRow) throw new Error("expected the blocklisted release to render a row");
@@ -256,7 +213,7 @@ describe("ReleasePicker", () => {
   it("flags a pack release with a Pack badge and leaves non-pack rows unbadged", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(
           makeReleaseSearch([
             makeReleaseView({
@@ -274,7 +231,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "artist" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const packRow = (await screen.findByText("Artist Discography Pack")).closest("li");
     if (!packRow) throw new Error("expected the pack release to render a row");
@@ -288,7 +245,7 @@ describe("ReleasePicker", () => {
   it("a release with no reported seeders says so and keeps the server's rank", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER, NZB_INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(
           makeReleaseSearch([
             makeReleaseView({ release_id: "few", title: "Few Seeders", seeders: 3 }),
@@ -305,7 +262,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "dune" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const usenetRow = (await screen.findByText("Usenet Copy")).closest("li");
     if (!usenetRow) throw new Error("expected the Usenet release to render a row");
@@ -324,7 +281,7 @@ describe("ReleasePicker", () => {
     async (layout) => {
       if (layout === "desktop") stubDesktop();
       server.use(
-        http.get("/api/search", () =>
+        http.post("/api/movies/4/search", () =>
           HttpResponse.json(
             makeReleaseSearch([
               makeReleaseView({ release_id: "few", title: "Few Seeders", seeders: 3 }),
@@ -336,11 +293,7 @@ describe("ReleasePicker", () => {
       );
 
       renderWithProviders(
-        <ReleasePickerDialog
-          target={{ kind: "query", text: "dune" }}
-          subject="dune"
-          onClose={() => {}}
-        />,
+        <ReleasePickerDialog target={MOVIE} subject="Wildwood · 2025" onClose={() => {}} />,
       );
       const dialog = await screen.findByRole("dialog", { name: "Releases" });
       await within(dialog).findByText("Few Seeders");
@@ -357,7 +310,7 @@ describe("ReleasePicker", () => {
   it("a release from Usenet indexers carries a Usenet tag", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER, NZB_INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(
           makeReleaseSearch([
             makeReleaseView({
@@ -378,7 +331,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "dune" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const usenetRow = (await screen.findByText("Usenet Only")).closest("li");
     if (!usenetRow) throw new Error("expected the Usenet release to render a row");
@@ -391,7 +344,7 @@ describe("ReleasePicker", () => {
   it("a torrent and a Usenet copy of one release are two rows", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER, NZB_INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(
           makeReleaseSearch([
             makeReleaseView({
@@ -411,7 +364,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "dune" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const copies = await screen.findAllByText("Dune.2021.1080p.WEB-DL");
     expect(copies).toHaveLength(2);
@@ -422,7 +375,7 @@ describe("ReleasePicker", () => {
   it("labels video and audio quality tiers instead of showing their enum names", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(
           makeReleaseSearch([
             makeReleaseView({ release_id: "video", title: "Video Release", quality: "WebDl1080p" }),
@@ -437,7 +390,7 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "anything" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const tierOf = async (title: string) => {
       const row = (await screen.findByText(title)).closest("li");
@@ -464,10 +417,7 @@ describe("ReleasePicker", () => {
       }),
     );
 
-    renderWithProviders(
-      <ReleasePicker target={{ kind: "season", seriesId: 1, seasonNumber: 2 }} />,
-    );
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "season", seriesId: 1, seasonNumber: 2 }} />);
     await screen.findByText(makeReleaseView().title);
 
     await user.click(screen.getByRole("button", { name: /Grab/ }));
@@ -494,8 +444,7 @@ describe("ReleasePicker", () => {
       }),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
     await screen.findByText(merged.title);
 
     await user.click(screen.getByRole("button", { name: /Grab/ }));
@@ -519,8 +468,7 @@ describe("ReleasePicker", () => {
       }),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "episode", seriesId: 1, episodeId: 9 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "episode", seriesId: 1, episodeId: 9 }} />);
     await screen.findByText(makeReleaseView().title);
 
     await user.click(screen.getByRole("button", { name: /Grab/ }));
@@ -544,8 +492,7 @@ describe("ReleasePicker", () => {
       }),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "album", artistId: 1, albumId: 2 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "album", artistId: 1, albumId: 2 }} />);
     await screen.findByText(makeReleaseView().title);
 
     await user.click(screen.getByRole("button", { name: /Grab/ }));
@@ -568,10 +515,9 @@ describe("ReleasePicker", () => {
       ),
     );
     const queryClient = clientHoldingHome();
-    renderWithProviders(<ReleasePicker target={{ kind: "movie", id: 7 }} />, ["/"], {
+    renderWithProviders(<Picker target={{ kind: "movie", id: 7 }} />, ["/"], {
       queryClient,
     });
-    await startSearch();
     await screen.findByText(makeReleaseView().title);
 
     await user.click(screen.getByRole("button", { name: /Grab/ }));
@@ -599,8 +545,7 @@ describe("ReleasePicker", () => {
       }),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "album", artistId: 1, albumId: 2 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "album", artistId: 1, albumId: 2 }} />);
     await screen.findByText(makeReleaseView().title);
 
     await user.click(screen.getByRole("button", { name: /Grab/ }));
@@ -615,116 +560,11 @@ describe("ReleasePicker", () => {
     });
   });
 
-  it("query target: searches free-text with category + indexer scope, then grabs with a hint", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
-    let requestedUrl = "";
-    server.use(
-      http.get("/api/search", ({ request }) => {
-        requestedUrl = request.url;
-        return HttpResponse.json(makeReleaseSearch([makeReleaseView({ title: "Free text hit" })]));
-      }),
-    );
-    let grabbed: Record<string, unknown> | null = null;
-    server.use(
-      http.post("/api/grab", async ({ request }) => {
-        grabbed = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ id: 1, release_id: "tv1", status: "grabbed" }, { status: 201 });
-      }),
-    );
-
-    function Harness() {
-      return (
-        <ReleasePicker
-          target={{ kind: "query", text: "dune", category: "5000", indexers: [] }}
-          showQueryControls
-        />
-      );
-    }
-
-    renderWithProviders(<Harness />);
-
-    expect(await screen.findByText("Free text hit")).toBeInTheDocument();
-    const url = new URL(requestedUrl);
-    expect(url.searchParams.get("query")).toBe("dune");
-    expect(url.searchParams.get("category")).toBe("5000");
-    expect(screen.getByRole("button", { name: "tpb" })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /Grab/ }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Target hint (optional)"), "movies");
-    await user.click(within(dialog).getByRole("button", { name: "Grab" }));
-
-    await waitFor(() => expect(grabbed).not.toBeNull());
-    expect(grabbed).toMatchObject({
-      release_id: "tv1",
-      download_url: "magnet:?xt=urn:btih:tv1",
-      target: { hint: "movies" },
-    });
-    // cider files every download under its one category, so the body names none.
-    expect(grabbed).not.toHaveProperty("category");
-  });
-
-  it("query target: the hint dialog keeps its typed hint across a re-read of the search", async () => {
-    const user = userEvent.setup();
-    const target = {
-      kind: "query" as const,
-      text: "dune",
-      category: "5000",
-      indexers: [] as string[],
-    };
-    server.use(
-      http.get("/api/indexers", () => HttpResponse.json([INDEXER])),
-      http.get("/api/search", () =>
-        HttpResponse.json(makeReleaseSearch([makeReleaseView({ title: "Free text hit" })])),
-      ),
-    );
-    const queryClient = testQueryClient();
-    renderWithProviders(<ReleasePicker target={target} showQueryControls />, ["/"], {
-      queryClient,
-    });
-    await user.click(await screen.findByRole("button", { name: "Grab Free text hit" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Target hint (optional)"), "movies");
-
-    await queryClient.refetchQueries({ queryKey: queryKeys.releasePicker.query(target) });
-
-    await waitFor(() =>
-      expect(queryClient.getQueryState(queryKeys.releasePicker.query(target))?.fetchStatus).toBe(
-        "idle",
-      ),
-    );
-    expect(screen.getByLabelText("Target hint (optional)")).toHaveValue("movies");
-  });
-
-  it("query target: shows a distinct empty state when no indexers are configured", async () => {
-    server.use(http.get("/api/indexers", () => HttpResponse.json([])));
-    server.use(http.get("/api/search", () => HttpResponse.json(makeReleaseSearch([]))));
-
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "dune" }} />);
-
-    expect(await screen.findByText("No indexers configured")).toBeInTheDocument();
-    expect(screen.queryByText("No releases found")).not.toBeInTheDocument();
-  });
-
-  it("query target: shows no-matches when indexers exist but nothing matched", async () => {
-    server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
-    server.use(http.get("/api/search", () => HttpResponse.json(makeReleaseSearch([]))));
-
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "dune" }} />);
-
-    expect(await screen.findByText("No releases found")).toBeInTheDocument();
-    expect(screen.queryByText("No indexers configured")).not.toBeInTheDocument();
-  });
-
-  it("detail target: zero configured indexers shows the distinct empty state", async () => {
-    // A DETAIL-page release search (not the interactive query path) with no
-    // indexers configured must not read as "no matches".
+  it("zero configured indexers shows the distinct empty state", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([])));
     server.use(http.post("/api/series/1/search", () => HttpResponse.json(makeReleaseSearch([]))));
 
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
 
     expect(await screen.findByText("No indexers configured")).toBeInTheDocument();
     expect(screen.queryByText("No releases found")).not.toBeInTheDocument();
@@ -734,27 +574,14 @@ describe("ReleasePicker", () => {
     );
   });
 
-  it("detail target: with indexers configured, empty results read as no-matches", async () => {
+  it("with indexers configured, empty results read as no-matches", async () => {
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
     server.use(http.post("/api/series/1/search", () => HttpResponse.json(makeReleaseSearch([]))));
 
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
 
     expect(await screen.findByText("No releases found")).toBeInTheDocument();
     expect(screen.queryByText("No indexers configured")).not.toBeInTheDocument();
-  });
-
-  it("renders the empty state when no releases are found", async () => {
-    // A search that resolves empty now probes the indexer list to disambiguate;
-    // with an indexer configured this stays a plain no-matches state.
-    server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
-    server.use(http.post("/api/series/1/search", () => HttpResponse.json(makeReleaseSearch([]))));
-
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
-
-    expect(await screen.findByText("No releases found")).toBeInTheDocument();
   });
 
   it("renders the error state with a retry on search failure", async () => {
@@ -770,8 +597,7 @@ describe("ReleasePicker", () => {
       }),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
 
     expect(await screen.findByText("indexer unreachable")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -785,46 +611,32 @@ describe("ReleasePicker", () => {
       ),
     );
 
-    renderWithProviders(
-      <ReleasePicker target={{ kind: "season", seriesId: 1, seasonNumber: 1 }} autoSearch />,
-    );
+    renderWithProviders(<Picker target={{ kind: "season", seriesId: 1, seasonNumber: 1 }} />);
 
     expect(await screen.findByText("Release search failed")).toBeInTheDocument();
     expect(screen.getByText("The search for season 1 could not run.")).toBeInTheDocument();
     expect(screen.queryByText("The library could not be read.")).toBeNull();
   });
 
-  it("names season 0 the specials before searching", async () => {
-    renderWithProviders(
-      <ReleasePicker target={{ kind: "season", seriesId: 1, seasonNumber: 0 }} />,
+  it("names season 0 the specials", async () => {
+    server.use(
+      http.post("/api/series/1/seasons/0/search", () => HttpResponse.json(makeReleaseSearch([]))),
     );
 
-    expect(
-      await screen.findByText("Search the enabled indexers for specials."),
-    ).toBeInTheDocument();
-  });
+    renderWithProviders(<Picker target={{ kind: "season", seriesId: 1, seasonNumber: 0 }} />);
 
-  it("query target: prompts for a query before searching", async () => {
-    server.use(http.get("/api/indexers", () => HttpResponse.json([])));
-
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "" }} showQueryControls />);
-
-    expect(await screen.findByText("Search any release")).toBeInTheDocument();
+    expect(await screen.findByText("No releases matched specials.")).toBeInTheDocument();
   });
 
   it("scrolls a long result set inside the dialog body, so the dialog header stays in view", async () => {
     const many = Array.from({ length: 20 }, (_, i) =>
       makeReleaseView({ release_id: `rel-${i}`, title: `Release ${i}` }),
     );
-    server.use(http.get("/api/search", () => HttpResponse.json(makeReleaseSearch(many))));
+    server.use(http.post("/api/movies/4/search", () => HttpResponse.json(makeReleaseSearch(many))));
     stubDesktop();
 
     renderWithProviders(
-      <ReleasePickerDialog
-        target={{ kind: "query", text: "dune" }}
-        subject="dune"
-        onClose={() => {}}
-      />,
+      <ReleasePickerDialog target={MOVIE} subject="Wildwood · 2025" onClose={() => {}} />,
     );
 
     // Every row renders: the dialog bounds its height, it does not page rows away.
@@ -842,12 +654,12 @@ describe("ReleasePicker", () => {
       "The_Allergies--Tear_The_Place_Up-JAL395-WEB-2023-OMA-Bonus_Disc_Remastered_Edition";
     server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER])));
     server.use(
-      http.get("/api/search", () =>
+      http.post("/api/movies/4/search", () =>
         HttpResponse.json(makeReleaseSearch([makeReleaseView({ title })])),
       ),
     );
 
-    renderWithProviders(<ReleasePicker target={{ kind: "query", text: "allergies" }} />);
+    renderWithProviders(<Picker target={MOVIE} />);
 
     const name = await screen.findByText(title);
     expect(name).toHaveClass("font-mono", "wrap-anywhere");
@@ -855,7 +667,7 @@ describe("ReleasePicker", () => {
   });
 });
 
-describe("ReleasePicker palette A contrast", () => {
+describe("ReleasePickerDialog palette A contrast", () => {
   it("keeps the failed-indexer lines at AA on their tint", async () => {
     server.use(
       http.get("/api/indexers", () => HttpResponse.json([INDEXER])),
@@ -863,30 +675,9 @@ describe("ReleasePicker palette A contrast", () => {
         HttpResponse.json(makeReleaseSearch([], [TIMED_OUT])),
       ),
     );
-    renderWithProviders(<ReleasePicker target={{ kind: "series", id: 1 }} />);
-    await startSearch();
+    renderWithProviders(<Picker target={{ kind: "series", id: 1 }} />);
     const lines = (await screen.findByText("MixtapeTorrent")).closest("ul");
     expectText("failed indexer line", classesOf(lines), surfaceOf(lines));
-  });
-
-  it("marks a selected indexer filter with the link token at 3:1 in a dialog", async () => {
-    server.use(
-      http.get("/api/indexers", () => HttpResponse.json([INDEXER])),
-      http.get("/api/search", () => HttpResponse.json(makeReleaseSearch([]))),
-    );
-    renderWithProviders(
-      <ReleasePicker target={{ kind: "query", text: "dune", indexers: [] }} showQueryControls />,
-    );
-    const badge = await screen.findByRole("button", { name: "tpb" });
-    expect(badge).toHaveAttribute("aria-pressed", "true");
-    const classes = classesOf(badge);
-    for (const theme of THEME_NAMES) {
-      expect(stateColour(theme, classes, "bg", REST), `${theme} selected indexer fill`).toBe(
-        token(theme, "--link"),
-      );
-    }
-    expectMark("selected indexer against the dialog", classes, ["--card"]);
-    expectText("selected indexer label", classes, ["--card"]);
   });
 });
 
@@ -1003,6 +794,27 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     ]);
   });
 
+  it.each(["phone", "desktop"])("says what a pick replaces above the results: %s", async (at) => {
+    stubSeason();
+    if (at === "desktop") {
+      stubDesktop();
+    }
+    renderWithProviders(
+      <ReleasePickerDialog
+        target={{ kind: "season", seriesId: 1, seasonNumber: 1 }}
+        subject="MobLand · season 1 packs"
+        replaces="A pack you pick replaces your files."
+        onClose={() => {}}
+      />,
+    );
+
+    const line = await screen.findByText("A pack you pick replaces your files.");
+    expect(
+      line.compareDocumentPosition(screen.getByRole("list", { name: "Releases" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("lays each release out as a card on the phone, with a 44 px Grab", async () => {
     stubSeason();
     renderSeason();
@@ -1021,6 +833,8 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
   const FLUX = "MobLand.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX";
   const ETHEL = "MobLand.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-ETHEL";
 
+  const DOWNLOADING = "Downloading MobLand · season 1 packs";
+
   function renderSeasonWithToasts(queryClient = testQueryClient()) {
     renderWithProviders(
       <>
@@ -1036,7 +850,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     );
   }
 
-  it("a Grab sends the grab at once and toasts it, with no dialog", async () => {
+  it("names the title, not the release, in the grab notice, with no dialog", async () => {
     const user = userEvent.setup();
     const grabbed = stubSeason();
     renderSeasonWithToasts();
@@ -1046,9 +860,8 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
     await user.click(within(picker).getByRole("button", { name: `Grab ${FLUX}` }));
 
     await waitFor(() => expect(grabbed).toEqual([expect.objectContaining({ release_id: "flux" })]));
-    expect(
-      await screen.findByText(`Grabbed “${FLUX}”, follow it under Downloading on Home`),
-    ).toBeInTheDocument();
+    const notice = (await screen.findByText(DOWNLOADING)).closest("li") ?? document.body;
+    expect(within(notice).getByRole("button", { name: "Show" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Grab/ })).toBeNull();
   });
 
@@ -1066,9 +879,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
         expect.objectContaining({ release_id: "ethel", indexer: "The Pirate Bay" }),
       ]),
     );
-    expect(
-      await screen.findByText(`Grabbed “${ETHEL}”, follow it under Downloading on Home`),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(DOWNLOADING)).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Grab/ })).toBeNull();
     expect(within(ethel).getByText("Blocklisted")).toBeInTheDocument();
   });
@@ -1096,13 +907,11 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
       );
       expect(within(picker).getAllByRole("alert")).toHaveLength(1);
       expect(grabbed).toHaveLength(1);
-      expect(screen.queryByText(/Grabbed/)).toBeNull();
+      expect(screen.queryByText(/Grabbed|Downloading/)).toBeNull();
 
       await user.click(within(flux).getByRole("button", { name: `Grab ${FLUX}` }));
 
-      expect(
-        await screen.findByText(`Grabbed “${FLUX}”, follow it under Downloading on Home`),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(DOWNLOADING)).toBeInTheDocument();
       expect(within(flux).queryByRole("alert")).toBeNull();
       expect(grabbed).toHaveLength(2);
     },
@@ -1217,7 +1026,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
   });
 });
 
-describe("ReleasePicker, the movie target", () => {
+describe("ReleasePickerDialog, the movie target", () => {
   it("searches the movie by hand and grabs through its own route", async () => {
     const user = userEvent.setup();
     let searches = 0;
@@ -1247,7 +1056,7 @@ describe("ReleasePicker, the movie target", () => {
     renderWithProviders(
       <>
         <Toaster />
-        <ReleasePicker target={{ kind: "movie", id: 4 }} autoSearch />
+        <Picker target={MOVIE} />
       </>,
     );
     await screen.findByText("Wildwood.2025.1080p.WEB-DL");
@@ -1264,10 +1073,6 @@ describe("ReleasePicker, the movie target", () => {
       size_bytes: 4_000_000_000,
       seeders: 44,
     });
-    expect(
-      await screen.findByText(
-        "Grabbed “Wildwood.2025.1080p.WEB-DL”, follow it under Downloading on Home",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Downloading Wildwood · 2025")).toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 import type { MovieView, QualityProfileView } from "@/lib/api";
-import { formatDayMonth, SECS_PER_HOUR, SECS_PER_MINUTE } from "@/lib/format";
+import { formatDayMonth, formatNearTime, SECS_PER_HOUR, SECS_PER_MINUTE } from "@/lib/format";
 import { audioQualityLabel } from "@/lib/musicMeta";
 import { AWAITED_RELEASE } from "@/lib/status";
 
@@ -141,7 +141,7 @@ export function waitingSentence(gate: ReleaseGate, nowMs: number = Date.now()): 
   return `Waiting for the ${AWAITED_RELEASE[gate.release]} on ${formatDayMonth(gate.opens_at, nowMs)}`;
 }
 
-/** When the movie's last search ended: the newer of its outcome's time and the loop's last search. */
+/** When a title's last search ended: the newer of its outcome's time and the loop's last search. */
 export function outcomeAt(
   outcome: NonNullable<MovieView["last_outcome"]>,
   lastSearchAt: MovieView["last_search_at"],
@@ -150,6 +150,17 @@ export function outcomeAt(
     return outcome.since;
   }
   return Date.parse(lastSearchAt) > Date.parse(outcome.since) ? lastSearchAt : outcome.since;
+}
+
+/**
+ * When cider searches next: "next search 14:12", `lead` its words before a time still
+ * ahead. A time that has passed is taken up at the loop's next round: "next search soon".
+ */
+export function nextSearchWords(
+  at: string,
+  { nowMs = Date.now(), lead = "next search" }: { nowMs?: number; lead?: string } = {},
+): string {
+  return Date.parse(at) <= nowMs ? "next search soon" : `${lead} ${formatNearTime(at, nowMs)}`;
 }
 
 const MINUTES_PER_HOUR = 60;
@@ -164,7 +175,7 @@ function cadenceWords(secs: number): string {
 }
 
 /**
- * Why Search now waits: "Searching starts on 3 Dec, then every 4 hours.", or, for an
+ * When cider starts searching for a movie not out yet: "Searching starts on 3 Dec, then every 4 hours.", or, for an
  * unmonitored movie, its day and that it is not searched.
  */
 export function searchStartsNote(

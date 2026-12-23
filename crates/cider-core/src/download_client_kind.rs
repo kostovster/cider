@@ -46,6 +46,17 @@ impl DownloadClientKind {
         }
     }
 
+    /// The program's own name, for a sentence the operator reads.
+    #[must_use]
+    pub const fn product_name(self) -> &'static str {
+        match self {
+            Self::Qbittorrent => "qBittorrent",
+            Self::Soulseek => "slskd",
+            Self::Sabnzbd => "SABnzbd",
+            Self::Nzbget => "NZBGet",
+        }
+    }
+
     /// The kind a storage `kind` string names, or [`None`] for an unknown
     /// string.
     #[must_use]
@@ -149,6 +160,20 @@ pub enum ReleaseUrlKind {
 #[cfg(test)]
 mod test {
     use super::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
+
+    #[test]
+    fn each_kind_is_named_as_its_program_names_itself() {
+        assert_eq!(
+            ["qBittorrent", "slskd", "SABnzbd", "NZBGet"],
+            [
+                DownloadClientKind::Qbittorrent,
+                DownloadClientKind::Soulseek,
+                DownloadClientKind::Sabnzbd,
+                DownloadClientKind::Nzbget,
+            ]
+            .map(DownloadClientKind::product_name),
+        );
+    }
 
     #[test]
     fn every_kind_round_trips_through_its_storage_string() {

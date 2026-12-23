@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 import { toast } from "sonner";
 import { Plus, Power, PowerOff, RadioTower, Rss, Trash2 } from "lucide-react";
@@ -17,7 +17,6 @@ import {
 } from "@/lib/connections";
 import { formatCount } from "@/lib/format";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
 import { DISABLED, healthChip, sitOutChip } from "@/lib/status";
 import { useFocusOnClose } from "@/components/blocks/connection-editor";
 import { NewConnectionPane } from "@/components/blocks/connection-pane";
@@ -35,9 +34,10 @@ import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
-import { useConnectionTests, useMenuTriggers } from "./connection-test";
+import { useConnectionTests } from "./connection-test";
 
 function chipOf(indexer: IndexerView) {
   if (!indexer.enabled) {
@@ -108,13 +108,11 @@ function useOpenSoulseekOnAnchor(
  */
 export function IndexersGroup() {
   const layout = useLayout();
-  const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
-  const menuTriggers = useMenuTriggers();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const indexers = useQuery(queries.indexers());
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.indexers() });
+  const refresh = useConnectionsChanged();
   const editor = useIndexerEditor({
     listed: indexers.data,
     guardId: (target) =>
@@ -163,9 +161,7 @@ export function IndexersGroup() {
           confirmLabel: "Delete",
           action: () => api.deleteIndexer(indexer.id),
           returnFocus: (deleted) =>
-            deleted
-              ? (addButton.current ?? document.getElementById("indexers"))
-              : menuTriggers.get(indexer.id),
+            deleted ? (addButton.current ?? document.getElementById("indexers")) : null,
         }),
       `Couldn't delete ${indexer.name}.`,
       { clearFirst: false },
@@ -211,7 +207,6 @@ export function IndexersGroup() {
         // Fire-and-forget is safe: the test shows every outcome itself.
         onTest={() => void tests.test(indexer)}
         testPending={tests.isTesting(indexer.id)}
-        menuTriggerRef={menuTriggers.ref(indexer.id)}
         open={open}
         onEdit={open ? editor.requestClose : () => editor.open({ stored: indexer })}
         pane={<IndexerPane editor={editor} satOut={indexer.sit_out !== null} />}

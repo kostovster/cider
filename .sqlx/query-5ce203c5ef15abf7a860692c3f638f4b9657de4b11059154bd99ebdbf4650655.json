@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CAST(asked.value AS TEXT) AS \"mb_id!: String\", albums.id AS \"id!: i64\",\n                      albums.artist_id AS \"artist_id!: i64\",\n                      albums.monitored AS \"monitored!: bool\"\n               FROM json_each(?1) AS asked\n               JOIN albums ON albums.id = COALESCE(\n                    (SELECT id FROM albums WHERE mb_id = asked.value),\n                    (SELECT merged_into FROM deleted_release_groups\n                      WHERE mb_id = asked.value AND merged_into IS NOT NULL\n                      ORDER BY artist_id LIMIT 1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "mb_id!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "artist_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "name": "monitored!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "monitored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "5ce203c5ef15abf7a860692c3f638f4b9657de4b11059154bd99ebdbf4650655"
+}

@@ -1,4 +1,14 @@
-import { useLocation, useNavigationType } from "react-router";
+import { useLocation, useNavigate, useNavigationType } from "react-router";
+
+/** The browser's back button. */
+export function BrowserBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      Browser back
+    </button>
+  );
+}
 
 /** The URL's path, query and hash, for a test to read under the test id `location`. */
 export function Location() {

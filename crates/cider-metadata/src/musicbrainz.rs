@@ -39,7 +39,9 @@ use url::Url;
 use crate::cache::TtlCache;
 use crate::provider_http::{self, Requester, Status, StatusTable};
 use crate::util;
-use crate::{Freshness, MetadataError, MusicMetadataProviderCore, TrackListings};
+use crate::{
+    Freshness, MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings,
+};
 
 const PROVIDER_NAME: &str = "musicbrainz";
 
@@ -113,7 +115,7 @@ const INC_RELEASE_DETAIL: &str = "recordings+artist-credits+media";
 const INC_ARTIST_LOOKUP: &str = "genres+url-rels";
 const INC_RECORDING_RELEASES: &str = "releases+media";
 const INC_RELEASE_LISTINGS: &str = "recordings";
-const INC_ARTIST_CREDITS: &str = "artist-credits";
+const INC_RELEASE_GROUP_LOOKUP: &str = "artist-credits+releases";
 const RELATION_WIKIDATA: &str = "wikidata";
 const WIKIDATA_ENTITY_PREFIX: &str = "https://www.wikidata.org/wiki/";
 const SEARCH_LIMIT: &str = "25";
@@ -147,6 +149,7 @@ const STATUSES: StatusTable = &[
 ];
 
 const RELEASE_STATUS_OFFICIAL: &str = "Official";
+const RELEASE_STATUS_WITHDRAWN: &str = "Withdrawn";
 
 const PRIMARY_ALBUM: &str = "Album";
 const PRIMARY_EP: &str = "EP";
@@ -209,7 +212,7 @@ pub struct MusicBrainzProvider {
     http: Requester,
     artists: TtlCache<MbId, ArtistMetadata>,
     artist_release_groups: TtlCache<MbId, Vec<AlbumMetadata>>,
-    release_groups: TtlCache<MbId, AlbumMetadata>,
+    release_groups: TtlCache<MbId, ReleaseGroupLookup>,
     editions: TtlCache<MbId, Option<Editions>>,
     edition_tracks: TtlCache<MbId, Vec<TrackMetadata>>,
     recordings: TtlCache<MbId, Kept<RecordingLengths>>,
@@ -411,27 +414,16 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
         &self,
         artist: &MbId,
         release_group: &MbId,
-    ) -> Result<Option<AlbumMetadata>, MetadataError> {
-        let url = self.request_url(
-            &[PATH_RELEASE_GROUP, release_group.as_str()],
-            &[(PARAM_INC, INC_ARTIST_CREDITS)],
-        );
-        let value = self.http.get_json(&url).await?;
-        let lookup: MbCreditedReleaseGroup =
-            provider_http::decode(value, "credited release-group lookup")?;
-        let credited = lookup
-            .artist_credit
-            .iter()
-            .take(MAX_ARTIST_CREDIT_ENTRIES)
-            .filter_map(|credit| credit.artist.as_ref())
-            .any(|named| MbId::try_from(named.id.clone()).is_ok_and(|id| id == *artist));
-        to_album_metadata(lookup.group).map(|album| credited.then_some(album))
+    ) -> Result<Option<ReleaseGroupLookup>, MetadataError> {
+        let lookup = self.fetch_release_group(release_group).await?;
+        let credited = lookup.credited_artists().contains(artist);
+        to_release_group_lookup(lookup).map(|lookup| credited.then_some(lookup))
     }
 
-    async fn release_group(&self, mb_id: &MbId) -> Result<AlbumMetadata, MetadataError> {
+    async fn release_group(&self, mb_id: &MbId) -> Result<ReleaseGroupLookup, MetadataError> {
         self.release_groups
-            .get_or_fetch(mb_id.clone(), Freshness::Cached, || {
-                self.fetch_release_group(mb_id)
+            .get_or_fetch(mb_id.clone(), Freshness::Cached, || async {
+                to_release_group_lookup(self.fetch_release_group(mb_id).await?)
             })
             .await
     }
@@ -590,11 +582,16 @@ impl MusicBrainzProvider {
         }
     }
 
-    async fn fetch_release_group(&self, mb_id: &MbId) -> Result<AlbumMetadata, MetadataError> {
-        let url = self.request_url(&[PATH_RELEASE_GROUP, mb_id.as_str()], &[]);
+    async fn fetch_release_group(
+        &self,
+        mb_id: &MbId,
+    ) -> Result<MbReleaseGroupLookup, MetadataError> {
+        let url = self.request_url(
+            &[PATH_RELEASE_GROUP, mb_id.as_str()],
+            &[(PARAM_INC, INC_RELEASE_GROUP_LOOKUP)],
+        );
         let value = self.http.get_json(&url).await?;
-        let group: MbReleaseGroup = provider_http::decode(value, "release-group lookup")?;
-        to_album_metadata(group)
+        provider_http::decode(value, "release-group lookup")
     }
 
     async fn fetch_editions(&self, mb_id: &MbId) -> Result<Option<Editions>, MetadataError> {
@@ -911,6 +908,17 @@ fn credited_artist(credit: MbArtistCredit) -> Option<CreditedArtist> {
     opt_text(Some(credit.name)).map(|name| CreditedArtist { mb_id, name })
 }
 
+fn to_release_group_lookup(
+    lookup: MbReleaseGroupLookup,
+) -> Result<ReleaseGroupLookup, MetadataError> {
+    let listed_for = if lookup.is_on_artist_pages() {
+        lookup.credited_artists()
+    } else {
+        Vec::new()
+    };
+    to_album_metadata(lookup.credited.group).map(|album| ReleaseGroupLookup { album, listed_for })
+}
+
 fn to_album_metadata(group: MbReleaseGroup) -> Result<AlbumMetadata, MetadataError> {
     Ok(AlbumMetadata {
         mb_id: parse_mbid(group.id, "release-group mbid")?,
@@ -1107,6 +1115,44 @@ struct MbCreditedReleaseGroup {
 }
 
 #[derive(Debug, Deserialize)]
+struct MbReleaseGroupLookup {
+    #[serde(flatten)]
+    credited: MbCreditedReleaseGroup,
+    // No serde default: a missing list must not read as a group with no release, which is listed.
+    releases: Vec<MbReleaseStatus>,
+}
+
+impl MbReleaseGroupLookup {
+    fn credited_artists(&self) -> Vec<MbId> {
+        self.credited
+            .artist_credit
+            .iter()
+            .take(MAX_ARTIST_CREDIT_ENTRIES)
+            .filter_map(|credit| credit.artist.as_ref())
+            .filter_map(|artist| MbId::try_from(artist.id.clone()).ok())
+            .collect()
+    }
+
+    // The rule of the browse's `website-default`: a group with no release, or with a release of one
+    // of these statuses or of none. It reads a group's first 25 releases alone, all a lookup holds.
+    fn is_on_artist_pages(&self) -> bool {
+        self.releases.is_empty()
+            || self.releases.iter().any(|release| {
+                matches!(
+                    release.status.as_deref(),
+                    None | Some(RELEASE_STATUS_OFFICIAL | RELEASE_STATUS_WITHDRAWN)
+                )
+            })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MbReleaseStatus {
+    #[serde(default)]
+    status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct MbCreditedArtist {
     id: String,
 }
@@ -1295,10 +1341,10 @@ mod test {
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     use super::{
-        MAX_RELEASE_PAGES, MusicBrainzConfig, MusicBrainzProvider, ReleaseGroupTerms,
-        release_group_query,
+        INC_RELEASE_GROUP_LOOKUP, MAX_RELEASE_PAGES, MusicBrainzConfig, MusicBrainzProvider,
+        ReleaseGroupTerms, release_group_query,
     };
-    use crate::{MetadataError, MusicMetadataProviderCore, TrackListings};
+    use crate::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings};
 
     const ARTIST_MBID: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
     const RG_MBID: &str = "b1392450-e666-3926-a536-22c65f834433";
@@ -1884,24 +1930,108 @@ mod test {
                 "title": "OK Computer",
                 "primary-type": "Album",
                 "secondary-types": [],
-                "first-release-date": "1997-05-21"
+                "first-release-date": "1997-05-21",
+                "artist-credit": [{ "name": "Radiohead", "artist": { "id": ARTIST_MBID } }],
+                "releases": [{ "id": RELEASE_MBID, "status": "Official" }]
             })))
             .expect(1)
             .mount(&server)
             .await;
-        let album = provider_for(&server)
+        let lookup = provider_for(&server)
             .release_group(&mbid(RG_MBID))
             .await
             .expect("lookup");
         assert_eq!(
-            AlbumMetadata {
-                mb_id: mbid(RG_MBID),
-                title: "OK Computer".to_owned(),
-                release_type: ReleaseType::Album,
-                year: Some(1997),
+            ReleaseGroupLookup {
+                album: AlbumMetadata {
+                    mb_id: mbid(RG_MBID),
+                    title: "OK Computer".to_owned(),
+                    release_type: ReleaseType::Album,
+                    year: Some(1997),
+                },
+                listed_for: vec![mbid(ARTIST_MBID)],
             },
-            album,
-            "the lookup maps the release group's id, title, type and first-release year",
+            lookup,
+            "the lookup maps the release group's id, title, type and first-release year, and names \
+             the artist whose page lists it",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_looked_up_release_group_is_listed_only_as_the_artist_page_view_lists_it() {
+        let bootleg = Some("Bootleg");
+        let cases = [
+            (vec![], true),
+            (vec![Some("Official")], true),
+            (vec![Some("Withdrawn")], true),
+            (vec![bootleg, Some("Official")], true),
+            (vec![bootleg], false),
+            (vec![Some("Promotion")], false),
+            (vec![Some("Pseudo-Release"), bootleg], false),
+            (vec![Some("Cancelled")], false),
+            (vec![None, None], true),
+            (vec![None, bootleg], true),
+            (vec![bootleg; 25], false),
+        ];
+        for (statuses, listed) in cases {
+            let server = MockServer::start().await;
+            let releases: Vec<serde_json::Value> = statuses
+                .iter()
+                .map(|status| serde_json::json!({ "id": RELEASE_MBID, "status": status }))
+                .collect();
+            Mock::given(method("GET"))
+                .and(path(format!("/ws/2/release-group/{RG_MBID}")))
+                .and(query_param("inc", INC_RELEASE_GROUP_LOOKUP))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": RG_MBID,
+                    "title": "OK Computer",
+                    "artist-credit": [{ "name": "Radiohead", "artist": { "id": ARTIST_MBID } }],
+                    "releases": releases,
+                })))
+                .expect(2)
+                .mount(&server)
+                .await;
+            let provider = provider_fast_refill(&server);
+
+            let by_id = provider
+                .release_group(&mbid(RG_MBID))
+                .await
+                .expect("the lookup answers");
+            let credited = provider
+                .credited_release_group(&mbid(ARTIST_MBID), &mbid(RG_MBID))
+                .await
+                .expect("the lookup answers")
+                .expect("the group credits the artist");
+
+            assert_eq!(
+                (listed, listed, false),
+                (
+                    by_id.is_listed_for(&mbid(ARTIST_MBID)),
+                    credited.is_listed_for(&mbid(ARTIST_MBID)),
+                    by_id.is_listed_for(&mbid(VA_MBID)),
+                ),
+                "releases of status {statuses:?}, for the credited artist and for another",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_release_group_lookup_without_its_releases_is_malformed() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/ws/2/release-group/{RG_MBID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": RG_MBID,
+                "title": "OK Computer"
+            })))
+            .mount(&server)
+            .await;
+
+        let answer = provider_for(&server).release_group(&mbid(RG_MBID)).await;
+
+        assert!(
+            matches!(answer, Err(MetadataError::Malformed { .. })),
+            "a missing release list never reads as a group with no release, got {answer:?}",
         );
     }
 
@@ -1932,7 +2062,7 @@ mod test {
     async fn mount_credited_lookup(server: &MockServer, requested: &str) {
         Mock::given(method("GET"))
             .and(path(format!("/ws/2/release-group/{requested}")))
-            .and(query_param("inc", "artist-credits"))
+            .and(query_param("inc", INC_RELEASE_GROUP_LOOKUP))
             .respond_with(ResponseTemplate::new(200).set_body_json(browse_fixture(
                 "release_group_credits_hybrid_theory_43091de5",
             )))
@@ -1941,12 +2071,15 @@ mod test {
             .await;
     }
 
-    fn fanmade_hybrid_theory() -> AlbumMetadata {
-        AlbumMetadata {
-            mb_id: mbid(CREDITED_RG_MBID),
-            title: "Hybrid Theory".to_owned(),
-            release_type: ReleaseType::Album,
-            year: Some(2023),
+    fn fanmade_hybrid_theory() -> ReleaseGroupLookup {
+        ReleaseGroupLookup {
+            album: AlbumMetadata {
+                mb_id: mbid(CREDITED_RG_MBID),
+                title: "Hybrid Theory".to_owned(),
+                release_type: ReleaseType::Album,
+                year: Some(2023),
+            },
+            listed_for: Vec::new(),
         }
     }
 
@@ -1963,7 +2096,8 @@ mod test {
         assert_eq!(
             Some(fanmade_hybrid_theory()),
             album,
-            "a release group whose artist credit names the artist is answered",
+            "a release group whose artist credit names the artist is answered, though its one \
+             release is a bootleg, so no artist page lists it",
         );
     }
 
@@ -2005,7 +2139,7 @@ mod test {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path(format!("/ws/2/release-group/{RG_MBID}")))
-            .and(query_param("inc", "artist-credits"))
+            .and(query_param("inc", INC_RELEASE_GROUP_LOOKUP))
             .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
                 "error": "Not Found"
             })))

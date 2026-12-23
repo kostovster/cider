@@ -67,6 +67,14 @@ pub enum ImportError {
         detail: String,
     },
 
+    /// No download client is enabled, so nothing was asked of one.
+    #[error("no enabled download client configured")]
+    NoDownloadClient,
+
+    /// A download was not removed: an open grab still waits on it.
+    #[error("an open grab still waits on this download; its files were kept")]
+    StillGrabbed,
+
     /// The download item named by the pipeline trigger is not in the client's
     /// queue (already removed, or an unknown id).
     #[error("download item not found: {external_id}")]
@@ -147,16 +155,14 @@ pub enum ImportError {
         id: i64,
     },
 
-    /// A movie write named a root folder or quality profile that does not
-    /// exist, or that belongs to a different media type than the movie. The
-    /// operator supplied a bad reference, so this is a request error, not a
-    /// server fault. An import answers it too for a library title whose root
-    /// folder or quality profile is gone, which the operator has to fix.
+    /// A request named something that does not exist, belongs to another title
+    /// or media type, or cannot be used: a root folder, a profile, an episode,
+    /// a release link, say. An import answers it too for a library title whose
+    /// root folder or quality profile is gone, which the operator has to fix.
     #[error("invalid {kind} reference: {detail}")]
     InvalidReference {
-        /// Which reference was rejected (`root_folder` / `quality_profile`).
+        /// What was named, as the message says it (`quality_profile`, say).
         kind: &'static str,
-        /// Why it was rejected (absent, or wrong media type).
         detail: String,
     },
 
@@ -185,6 +191,10 @@ pub enum ImportError {
         /// The series id that was missing.
         id: i64,
     },
+
+    /// A TV operation named a season its series does not list.
+    #[error("series {series_id} lists no season {number}")]
+    SeasonNotFound { series_id: i64, number: u16 },
 
     /// A music album operation referenced an album / artist row that does not
     /// exist (an FK target vanished between match and load).
@@ -256,8 +266,8 @@ pub enum ImportError {
         release_group: String,
     },
 
-    /// An album add named a release group another artist's album holds, so
-    /// nothing was added.
+    /// An add named a release group another artist's album holds, so nothing was
+    /// added.
     #[error(
         "release group {release_group} is another artist's album in the library; nothing was added"
     )]
@@ -265,6 +275,13 @@ pub enum ImportError {
         /// The release group the add named.
         release_group: String,
     },
+
+    /// A request to get an artist's studio albums named another number of them
+    /// than the artist lacks, so nothing was monitored.
+    #[error(
+        "the number of studio albums to get is now {lacking}, not {named}, so nothing was changed"
+    )]
+    StudioAlbumsChanged { named: u64, lacking: u64 },
 
     /// Monitoring was asked for an artist holding albums none of which both its
     /// metadata profile allows and its discography lists, so nothing was
@@ -276,6 +293,11 @@ pub enum ImportError {
         /// The artist's metadata profile.
         profile: String,
     },
+
+    /// The grab a download was claimed for ended while its import waited, so
+    /// nothing of it was filed.
+    #[error("grab {id} ended while its import waited")]
+    GrabEnded { id: i64 },
 
     /// A grab named a release that already has an open grab for the same
     /// title, so nothing was pushed.
@@ -317,6 +339,16 @@ impl ImportError {
     pub fn download_rejection(&self) -> Option<String> {
         match self {
             Self::Download(err) => err.refusal_message(),
+            _ => None,
+        }
+    }
+
+    /// The caller-facing sentence when the download client gave the request no
+    /// answer; `None` otherwise.
+    #[must_use]
+    pub fn download_silence(&self) -> Option<String> {
+        match self {
+            Self::Download(err @ DownloadError::NoAnswer { .. }) => Some(err.to_string()),
             _ => None,
         }
     }
@@ -409,7 +441,9 @@ mod test {
     #[test]
     fn a_download_client_the_egress_guard_refused_is_egress_blocked() {
         let refused = ImportError::from(DownloadError::Unreachable {
-            source: cider_http::Error::EgressRefused("download-client url: private".to_owned()),
+            source: cider_http::Error::EgressRefused(cider_http::test_util::egress_refused(
+                "download-client url: private",
+            )),
         });
         assert!(
             matches!(&refused, ImportError::EgressBlocked { detail }

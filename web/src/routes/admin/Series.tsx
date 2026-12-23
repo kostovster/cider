@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Tv } from "lucide-react";
 
-import { api } from "@/lib/api";
+import { api, isLibraryOff } from "@/lib/api";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
 import { useLayout } from "@/hooks/useLayout";
@@ -13,12 +13,13 @@ import {
   LibraryListState,
   ZeroResults,
 } from "@/components/blocks/library-controls";
+import { LibraryOffPage } from "@/components/blocks/library-off";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
   SERIES_LENSES,
   SERIES_SORTS,
-  seriesMatches,
+  seriesNames,
   seriesSubtitle,
   sortSeries,
 } from "@/routes/admin/series/series-list";
@@ -32,12 +33,15 @@ export function Series() {
     queryKey: queryKeys.seriesList({}),
     queryFn: (signal) => api.listSeries({}, signal),
     lenses: SERIES_LENSES,
-    matches: seriesMatches,
+    nameOf: seriesNames,
   });
   const [sort, setSort] = useListSort(SERIES_SORTS);
   const { items } = useQueueContext();
   const progress = useMemo(() => downloadProgressBySeries(items ?? []), [items]);
   const series = useMemo(() => sortSeries(list.visible, sort), [list.visible, sort]);
+  if (isLibraryOff(list.query.error)) {
+    return <LibraryOffPage media="tv" />;
+  }
   return (
     <ContentContainer>
       <LibraryHeader
@@ -67,7 +71,7 @@ export function Series() {
         }
       >
         {series.length === 0 ? (
-          <ZeroResults icon={Tv} noun="series" onClear={list.clear} />
+          <ZeroResults icon={Tv} kind="series" list={list} />
         ) : (
           <SeriesList series={series} sort={sort} layout={layout} progress={progress} now={now} />
         )}

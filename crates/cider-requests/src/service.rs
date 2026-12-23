@@ -4,26 +4,28 @@
 //! orchestrators `cider-import` / `cider-search`; the composition root wires
 //! thin adapters over their real services to the ports.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use jiff::Timestamp;
 
 use cider_common::redact;
 use cider_core::{
-    GrabTargetKind, Request, RequestStatus, RequestTarget, SeasonDelivery, SeasonPartial,
-    TargetSummary, TmdbId, TvdbId,
+    GrabTargetKind, Request, RequestStatus, RequestTarget, SeasonDelivery, SeasonPartial, TmdbId,
+    TvdbId,
 };
 use cider_events::{
     Event, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher, RequestApproved,
     RequestCompleted, RequestCreated, RequestDeclined,
 };
-use cider_storage::repo::{DecideOutcome, NewRequest, RequestDecision};
+use cider_storage::repo::{
+    ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
+};
 use cider_storage::{Storage, StorageError};
 
 use crate::delivery::SeriesRequestDelivery;
 use crate::eligibility::Eligibility;
 use crate::error::RequestError;
-use crate::ports::{RequestLibrary, RequestMetadata, SeasonMonitor};
+use crate::ports::{LibraryError, RequestLibrary, RequestMetadata, SeriesListing};
 
 /// Who decided a request — the actor behind an approve / decline, never taken
 /// from request input.
@@ -78,6 +80,13 @@ pub enum ImportedTarget {
     },
 }
 
+/// A request taken back, as it stood, and what that changed in the library.
+#[derive(Debug)]
+pub struct UndoneRequest {
+    pub request: Request,
+    pub undone: TakenBack,
+}
+
 /// What one [`RequestService::reconcile_removed_targets`] pass did.
 ///
 /// The requests it returned to `Pending`, and the first failure, if any. A
@@ -128,10 +137,10 @@ impl<'a> RequestService<'a> {
     /// in flight to its furthest completion fraction.
     ///
     /// # Errors
-    /// - [`RequestError::UnknownTarget`] when the target does not exist.
-    /// - [`RequestError::NotRequestable`] when its eligibility refuses the ask.
-    /// - [`RequestError::Metadata`] / [`RequestError::Storage`] /
-    ///   [`RequestError::Library`] on a collaborator failure.
+    /// [`RequestError::UnknownTarget`] for a target nobody knows,
+    /// [`RequestError::NotRequestable`] for an ask its eligibility refuses,
+    /// [`LibraryError::SeasonNotListed`] for a season nobody lists, else a
+    /// collaborator's failure.
     pub async fn create_request(
         &self,
         requester_id: i64,
@@ -140,13 +149,19 @@ impl<'a> RequestService<'a> {
         downloading: &HashMap<(GrabTargetKind, i64), f32>,
         now: Timestamp,
     ) -> Result<Request, RequestError> {
-        let summary = self.require_target_summary(target).await?;
-        if !Eligibility::read(self.storage, target, downloading, now)
-            .await?
-            .admits(partial.as_ref())
-        {
+        let listing = self.require_listed_target(target).await?;
+        let eligibility = Eligibility::read(self.storage, target, downloading, now).await?;
+        if !eligibility.admits(partial.as_ref()) {
             return Err(RequestError::NotRequestable);
         }
+        if let Some(number) = partial.as_ref().and_then(|asked| {
+            asked.season_numbers.iter().copied().find(|number| {
+                !listing.seasons.contains(number) && eligibility.season_episodes(*number).is_none()
+            })
+        }) {
+            return Err(LibraryError::SeasonNotListed { number }.into());
+        }
+        let summary = listing.summary;
         let created = self
             .storage
             .requests()
@@ -170,8 +185,8 @@ impl<'a> RequestService<'a> {
         self.try_auto_approve(created).await
     }
 
-    /// Approve request `id`: add its target to the library (monitored, with the
-    /// season-monitor derived from any partial), flip it to `Approved`, emit
+    /// Approve request `id`: add its target to the library, flip it to
+    /// `Approved` with what it asks for monitored, emit
     /// `cider.request.approved.v1`, then start the title's search.
     /// `approver` is the authenticated actor: it names the event's
     /// `approved_by`, and only [`Approver::User`] sets the stored `decided_by`.
@@ -180,9 +195,9 @@ impl<'a> RequestService<'a> {
     /// leaves the request `Pending` and undecided, and a retry adds it then.
     ///
     /// A decline, or a cancel (which deletes the request), that commits while
-    /// the add runs wins: the approval is refused, but the add has already
-    /// landed, so the title stays in the library while the request ends
-    /// `Declined` or gone.
+    /// the add runs wins: the approval is refused and monitors nothing, but the
+    /// add has already landed, so the title stays in the library while the
+    /// request ends `Declined` or gone.
     ///
     /// # Errors
     /// - [`RequestError::RequestNotFound`] when no request has `id` when the
@@ -202,22 +217,20 @@ impl<'a> RequestService<'a> {
         now: Timestamp,
     ) -> Result<Request, RequestError> {
         let pending = self.require_pending(id, RequestStatus::Approved).await?;
-        let library_id = self.add_to_library(&pending).await?;
+        let title = self.add_to_library(&pending).await?;
         let outcome = self
             .storage
             .requests()
-            .decide(
-                id,
-                &RequestDecision {
-                    from: RequestStatus::Pending,
-                    status: RequestStatus::Approved,
-                    decided_at: now.as_second(),
-                    decided_by: approver.decided_by(),
-                    decline_reason: None,
-                },
-            )
-            .await?;
-        let row = decided(outcome, id, RequestStatus::Approved).inspect_err(|err| {
+            .approve(id, title, now.as_second(), approver.decided_by())
+            .await;
+        // A title already there may have just been switched on, so the frame is
+        // published after every add rather than only on a fresh insert.
+        self.library_publisher.publish_library(LibraryChange::new(
+            pending.target.media_type(),
+            LibraryChangeAction::Added,
+            title.id,
+        ));
+        let row = decided(outcome?, id, RequestStatus::Approved).inspect_err(|err| {
             if matches!(
                 err,
                 RequestError::IllegalTransition {
@@ -234,7 +247,7 @@ impl<'a> RequestService<'a> {
                     request_id = id,
                     title = %redact::log_excerpt(&pending.target_title),
                     error = %err,
-                    "request was decided or cancelled while its title was being added; the title stays in the library",
+                    "request was decided or cancelled while its title was being added; the title stays in the library as it was",
                 );
             }
         })?;
@@ -245,7 +258,7 @@ impl<'a> RequestService<'a> {
             media_type: row.target.media_type(),
             approved_by: approver.label(),
         }));
-        self.library.start_search(row.target, library_id);
+        self.library.start_search(row.target, title.id);
         // The target may already be in the library and imported — the race a
         // not-yet-available title imported by another path before approval. No
         // future import event will arrive to drive `reconcile_imports`, so the
@@ -300,6 +313,54 @@ impl<'a> RequestService<'a> {
             reason,
         }));
         Ok(declined)
+    }
+
+    /// Take `requester_id`'s request `id` back with what approving it changed in
+    /// the library, until something it asks for has arrived. The caller removes
+    /// the downloads the answer names.
+    ///
+    /// # Errors
+    /// A [`RequestError`] naming why it stays, a title being grabbed or imported
+    /// right now included; nothing is changed then.
+    pub async fn take_back(
+        &self,
+        id: i64,
+        requester_id: i64,
+    ) -> Result<UndoneRequest, RequestError> {
+        let request = self
+            .storage
+            .requests()
+            .by_id(id)
+            .await?
+            .filter(|request| request.requester_id == requester_id)
+            .ok_or(RequestError::RequestNotFound { id })?;
+        // Only an approved request changed the library; one still waiting never
+        // waits for it.
+        let _held = match request.status {
+            RequestStatus::Approved => Some(self.library.hold(request.target).await?),
+            _ => None,
+        };
+        let taken_back = match self.storage.requests().take_back(id, requester_id).await? {
+            TakeBack::TakenBack(taken_back) => Ok(taken_back),
+            TakeBack::NotFound => Err(RequestError::RequestNotFound { id }),
+            TakeBack::Decided(RequestStatus::Declined) => Err(RequestError::AlreadyDeclined),
+            TakeBack::Arrived | TakeBack::Decided(_) => Err(RequestError::AlreadyArrived),
+        }?;
+        if let Some(change) = taken_back.title {
+            let (action, library_id) = match change {
+                TitleChange::Removed(library_id) => (LibraryChangeAction::Removed, library_id),
+                TitleChange::Stopped(library_id) => (LibraryChangeAction::Changed, library_id),
+            };
+            self.library_publisher.publish_library(LibraryChange::new(
+                request.target.media_type(),
+                action,
+                library_id,
+            ));
+        }
+        Ok(UndoneRequest {
+            request,
+            undone: taken_back,
+        })
     }
 
     /// Reconcile an import against the approved requests: for every approved
@@ -402,24 +463,28 @@ impl<'a> RequestService<'a> {
         reconcile
     }
 
-    async fn require_target_summary(
+    // A movie lists no season.
+    async fn require_listed_target(
         &self,
         target: RequestTarget,
-    ) -> Result<TargetSummary, RequestError> {
+    ) -> Result<SeriesListing, RequestError> {
         let kind = target.kind();
         match target {
-            RequestTarget::Movie { tmdb_id } => {
-                self.metadata
-                    .movie_summary(tmdb_id)
-                    .await?
-                    .ok_or(RequestError::UnknownTarget {
-                        kind,
-                        id: tmdb_id.get(),
-                    })
-            }
+            RequestTarget::Movie { tmdb_id } => self
+                .metadata
+                .movie_summary(tmdb_id)
+                .await?
+                .map(|summary| SeriesListing {
+                    summary,
+                    seasons: BTreeSet::new(),
+                })
+                .ok_or(RequestError::UnknownTarget {
+                    kind,
+                    id: tmdb_id.get(),
+                }),
             RequestTarget::Series { tvdb_id, .. } => self
                 .metadata
-                .series_summary(tvdb_id)
+                .series_listing(tvdb_id)
                 .await?
                 .ok_or(RequestError::UnknownTarget {
                     kind,
@@ -464,21 +529,16 @@ impl<'a> RequestService<'a> {
         }
     }
 
-    // The library add exposes no created-vs-already-present signal, so the frame is published after every successful add-to-library rather than only on a fresh insert.
-    async fn add_to_library(&self, request: &Request) -> Result<i64, RequestError> {
-        let id = match request.target {
-            RequestTarget::Movie { tmdb_id } => self.library.add_movie(tmdb_id).await?,
+    async fn add_to_library(&self, request: &Request) -> Result<ApprovedTitle, RequestError> {
+        match request.target {
+            RequestTarget::Movie { tmdb_id } => self.library.add_movie(tmdb_id).await,
             RequestTarget::Series { tvdb_id, .. } => {
-                let monitor = SeasonMonitor::from_partial(request.partial.as_ref());
-                self.library.add_series(tvdb_id, &monitor).await?
+                self.library
+                    .add_series(tvdb_id, request.partial.as_ref())
+                    .await
             }
-        };
-        self.library_publisher.publish_library(LibraryChange::new(
-            request.target.media_type(),
-            LibraryChangeAction::Added,
-            id,
-        ));
-        Ok(id)
+        }
+        .map_err(Into::into)
     }
 
     async fn target_in_library(&self, target: RequestTarget) -> Result<bool, RequestError> {
@@ -622,11 +682,13 @@ mod test {
         BusConfig, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher,
         NoopLibraryPublisher, Subscriber,
     };
-    use cider_storage::repo::{NewRequest, RequestDecision};
+    use cider_storage::repo::{
+        ApprovedTitle, LeftDownload, NewRequest, RequestDecision, TakenBack,
+    };
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
-        NewEpisode, NewMovie, NewQualityProfile, NewRootFolder, NewSeason, NewSeries, Storage,
-        UserUpdate,
+        GrabTarget, NewEpisode, NewGrab, NewMovie, NewQualityProfile, NewRootFolder, NewSeason,
+        NewSeries, Storage, UserUpdate,
     };
     use cider_test_support::fault;
 
@@ -634,7 +696,8 @@ mod test {
 
     use crate::error::RequestError;
     use crate::ports::{
-        LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeasonMonitor,
+        LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing,
+        TitleHold,
     };
 
     fn auto_approved() -> UserUpdate {
@@ -699,14 +762,17 @@ mod test {
             }
             Ok(Some(self.summary.clone()))
         }
-        async fn series_summary(
+        async fn series_listing(
             &self,
             tvdb_id: TvdbId,
-        ) -> Result<Option<TargetSummary>, MetadataLookupError> {
+        ) -> Result<Option<SeriesListing>, MetadataLookupError> {
             if self.absent_tvdb == Some(tvdb_id) {
                 return Ok(None);
             }
-            Ok(Some(self.summary.clone()))
+            Ok(Some(SeriesListing {
+                summary: self.summary.clone(),
+                seasons: (0..=5).collect(),
+            }))
         }
     }
 
@@ -880,9 +946,11 @@ mod test {
 
     struct RecordingLibrary {
         movie_adds: Mutex<Vec<TmdbId>>,
-        series_adds: Mutex<Vec<(TvdbId, SeasonMonitor)>>,
+        series_adds: Mutex<Vec<(TvdbId, Option<SeasonPartial>)>>,
         searches: Mutex<Vec<(RequestTarget, i64)>>,
+        holds: Mutex<Vec<RequestTarget>>,
         failing: AtomicBool,
+        busy: AtomicBool,
         rows: Arc<LibraryRows>,
     }
 
@@ -892,7 +960,9 @@ mod test {
                 movie_adds: Mutex::default(),
                 series_adds: Mutex::default(),
                 searches: Mutex::default(),
+                holds: Mutex::default(),
                 failing: AtomicBool::default(),
+                busy: AtomicBool::default(),
                 rows,
             }
         }
@@ -902,8 +972,11 @@ mod test {
         fn movie_adds(&self) -> Vec<TmdbId> {
             self.movie_adds.lock().expect("lock").clone()
         }
-        fn series_adds(&self) -> Vec<(TvdbId, SeasonMonitor)> {
+        fn series_adds(&self) -> Vec<(TvdbId, Option<SeasonPartial>)> {
             self.series_adds.lock().expect("lock").clone()
+        }
+        fn holds(&self) -> Vec<RequestTarget> {
+            self.holds.lock().expect("lock").clone()
         }
         fn fail_adds(&self, failing: bool) {
             self.failing.store(failing, Ordering::SeqCst);
@@ -921,27 +994,45 @@ mod test {
 
     #[async_trait]
     impl RequestLibrary for RecordingLibrary {
-        async fn add_movie(&self, tmdb_id: TmdbId) -> Result<i64, LibraryError> {
+        async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError> {
             self.refusal()?;
             self.movie_adds.lock().expect("lock").push(tmdb_id);
-            Ok(self.rows.movie(tmdb_id, true).await)
+            let added = self.rows.movie_id(tmdb_id).await.is_none();
+            let id = self.rows.movie(tmdb_id, false).await;
+            Ok(ApprovedTitle { id, added })
         }
         async fn add_series(
             &self,
             tvdb_id: TvdbId,
-            monitor: &SeasonMonitor,
-        ) -> Result<i64, LibraryError> {
+            partial: Option<&SeasonPartial>,
+        ) -> Result<ApprovedTitle, LibraryError> {
             self.refusal()?;
             self.series_adds
                 .lock()
                 .expect("lock")
-                .push((tvdb_id, monitor.clone()));
-            Ok(self.rows.series(tvdb_id).await)
+                .push((tvdb_id, partial.cloned()));
+            let added = self.rows.series_id(tvdb_id).await.is_none();
+            let id = self.rows.series(tvdb_id).await;
+            Ok(ApprovedTitle { id, added })
+        }
+        async fn hold(
+            &self,
+            target: RequestTarget,
+        ) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+            if self.busy.load(Ordering::SeqCst) {
+                return Err(LibraryError::TitleBusy);
+            }
+            self.holds.lock().expect("lock").push(target);
+            Ok(Box::new(Held))
         }
         fn start_search(&self, target: RequestTarget, id: i64) {
             self.searches.lock().expect("lock").push((target, id));
         }
     }
+
+    struct Held;
+
+    impl TitleHold for Held {}
 
     struct DecidingLibrary<'fixture> {
         inner: &'fixture RecordingLibrary,
@@ -952,7 +1043,7 @@ mod test {
 
     #[async_trait]
     impl RequestLibrary for DecidingLibrary<'_> {
-        async fn add_movie(&self, tmdb_id: TmdbId) -> Result<i64, LibraryError> {
+        async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError> {
             let row = self.inner.add_movie(tmdb_id).await?;
             self.storage
                 .requests()
@@ -973,9 +1064,15 @@ mod test {
         async fn add_series(
             &self,
             tvdb_id: TvdbId,
-            monitor: &SeasonMonitor,
-        ) -> Result<i64, LibraryError> {
-            self.inner.add_series(tvdb_id, monitor).await
+            partial: Option<&SeasonPartial>,
+        ) -> Result<ApprovedTitle, LibraryError> {
+            self.inner.add_series(tvdb_id, partial).await
+        }
+        async fn hold(
+            &self,
+            target: RequestTarget,
+        ) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+            self.inner.hold(target).await
         }
         fn start_search(&self, target: RequestTarget, id: i64) {
             self.inner.start_search(target, id);
@@ -1355,7 +1452,7 @@ mod test {
         assert_eq!(
             vec![tmdb()],
             fx.library.movie_adds(),
-            "the movie is added once, monitored",
+            "the movie is added once",
         );
         let stored = fx
             .storage
@@ -1495,6 +1592,7 @@ mod test {
                 decided_at: None,
                 decided_by: None,
                 decline_reason: None,
+                turned_on_new_seasons: false,
             },
             request,
             "the request stays Pending and undecided when its auto-approve add fails",
@@ -1544,9 +1642,16 @@ mod test {
             ),
             "a decline that commits during the add refuses the approval: {err:?}",
         );
-        assert!(
-            fx.rows.movie_id(tmdb()).await.is_some(),
-            "the movie the add put in the library stays there",
+        let movie = fx
+            .storage
+            .movies()
+            .by_tmdb_id(tmdb())
+            .await
+            .expect("movie read");
+        assert_eq!(
+            Some(false),
+            movie.map(|movie| movie.monitored),
+            "the movie the add put in the library stays there, with nothing switched on",
         );
         assert_eq!(vec![tmdb()], fx.library.movie_adds());
         assert_eq!(
@@ -1558,6 +1663,128 @@ mod test {
             fx.stored(request.id).await,
             "the request keeps the decline that won",
         );
+    }
+
+    // While it adds the title, the requester cancels and somebody else asks for `next`.
+    struct OvertakenLibrary<'fixture> {
+        inner: &'fixture RecordingLibrary,
+        storage: &'fixture Storage,
+        request: Request,
+        next: NewRequest,
+    }
+
+    #[async_trait]
+    impl RequestLibrary for OvertakenLibrary<'_> {
+        async fn add_movie(&self, tmdb_id: TmdbId) -> Result<ApprovedTitle, LibraryError> {
+            let requests = self.storage.requests();
+            requests
+                .take_back(self.request.id, self.request.requester_id)
+                .await
+                .expect("the requester cancels");
+            requests
+                .create(&self.next)
+                .await
+                .expect("another member asks");
+            self.inner.add_movie(tmdb_id).await
+        }
+        async fn add_series(
+            &self,
+            tvdb_id: TvdbId,
+            partial: Option<&SeasonPartial>,
+        ) -> Result<ApprovedTitle, LibraryError> {
+            self.inner.add_series(tvdb_id, partial).await
+        }
+        async fn hold(
+            &self,
+            target: RequestTarget,
+        ) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
+            self.inner.hold(target).await
+        }
+        fn start_search(&self, target: RequestTarget, id: i64) {
+            self.inner.start_search(target, id);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_approval_whose_request_is_cancelled_meanwhile_decides_no_other() {
+        let fx = Fixture::new().await;
+        let sam = fx.user(1, false).await;
+        let maria = fx.user(2, false).await;
+        // Held with nothing on, under the id the movie will have.
+        let series = fx.rows.series(tvdb()).await;
+        let season = fx
+            .storage
+            .seasons()
+            .create(&NewSeason {
+                series_id: series,
+                number: 1,
+                monitored: false,
+            })
+            .await
+            .expect("season");
+        let request = fx
+            .service()
+            .create_request(sam, movie_target(), None, &no_downloads(), at(100))
+            .await
+            .expect("request");
+        let library = OvertakenLibrary {
+            inner: &fx.library,
+            storage: &fx.storage,
+            request: request.clone(),
+            next: NewRequest {
+                requester_id: maria,
+                target: series_target(),
+                target_title: "The Wire".to_owned(),
+                target_year: None,
+                target_poster_url: None,
+                partial: None,
+                created_at: 150,
+            },
+        };
+        let service = RequestService::new(
+            &fx.storage,
+            &fx.events,
+            &fx.metadata,
+            &library,
+            &fx.publisher,
+        );
+
+        let err = service
+            .approve_request(request.id, Approver::Operator, at(200))
+            .await
+            .expect_err("the request is gone");
+
+        let marias = fx.storage.requests().history(maria, 5).await.expect("hers");
+        let movie = fx.rows.movie_id(tmdb()).await.expect("the movie was added");
+        assert_eq!(
+            (
+                true,
+                series,
+                vec![RequestStatus::Pending],
+                false,
+                Some(false)
+            ),
+            (
+                matches!(err, RequestError::RequestNotFound { id } if id == request.id),
+                movie,
+                marias.iter().map(|request| request.status).collect(),
+                fx.storage
+                    .seasons()
+                    .by_id(season.id)
+                    .await
+                    .expect("by_id")
+                    .expect("the season")
+                    .monitored,
+                fx.storage
+                    .series()
+                    .monitors_new_seasons(series)
+                    .await
+                    .expect("the switch"),
+            ),
+            "it answers as an unknown request, and neither the other request nor the series \
+             that has the movie's id is touched: {err:?}",
+        );
+        assert_eq!(Vec::<(RequestTarget, i64)>::new(), fx.library.searches());
     }
 
     #[tokio::test]
@@ -1880,6 +2107,51 @@ mod test {
     }
 
     #[tokio::test]
+    async fn every_approved_whole_series_request_counts_as_the_one_that_turned_new_seasons_on() {
+        let fx = Fixture::new().await;
+        let user = fx.user(1, false).await;
+        let mut recorded = Vec::new();
+        for partial in [
+            Some(SeasonPartial {
+                season_numbers: BTreeSet::from([1]),
+            }),
+            None,
+            None,
+        ] {
+            let request = fx
+                .storage
+                .requests()
+                .create(&NewRequest {
+                    requester_id: user,
+                    target: series_target(),
+                    target_title: "The Wire".to_owned(),
+                    target_year: Some(2002),
+                    target_poster_url: None,
+                    partial,
+                    created_at: 100,
+                })
+                .await
+                .expect("request");
+            let approved = fx
+                .service()
+                .approve_request(request.id, Approver::Operator, at(200))
+                .await
+                .expect("approve");
+            recorded.push((
+                approved.turned_on_new_seasons,
+                fx.stored(request.id).await.turned_on_new_seasons,
+            ));
+        }
+
+        assert_eq!(
+            vec![(false, false), (true, true), (true, true)],
+            recorded,
+            "a request for chosen seasons turns nothing on, the first whole-series one does, and \
+             the next one finds it on by a request that is still approved",
+        );
+    }
+
+    #[tokio::test]
     async fn partial_season_request_completes_only_when_every_season_imports() {
         let fx = Fixture::new().await;
         let user = fx.user(1, false).await;
@@ -1905,12 +2177,12 @@ mod test {
         assert_eq!(
             vec![(
                 tvdb(),
-                SeasonMonitor::Only {
+                Some(SeasonPartial {
                     season_numbers: BTreeSet::from([1, 2, 3]),
-                }
+                })
             )],
             fx.library.series_adds(),
-            "the series is added monitoring exactly the requested seasons",
+            "the series is added for exactly the requested seasons",
         );
 
         let mut episodes = Vec::new();
@@ -2178,6 +2450,48 @@ mod test {
             .await
             .expect_err("season 1 is locked on the title page");
         assert!(matches!(err, RequestError::NotRequestable), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn an_ask_for_a_season_nobody_lists_is_refused_and_stores_nothing() {
+        let fx = Fixture::new().await;
+        let user = fx.user(1, false).await;
+        // The library may list a season its provider dropped since.
+        let series_id = fx.rows.series(tvdb()).await;
+        fx.storage
+            .seasons()
+            .create(&NewSeason {
+                series_id,
+                number: 8,
+                monitored: false,
+            })
+            .await
+            .expect("season");
+        let ask = async |season: u16| {
+            fx.service()
+                .create_request(
+                    user,
+                    series_target(),
+                    Some(SeasonPartial {
+                        season_numbers: BTreeSet::from([season]),
+                    }),
+                    &no_downloads(),
+                    at(100),
+                )
+                .await
+        };
+
+        let refused = ask(99).await.expect_err("no season 99");
+        let stored = fx.storage.requests().history(user, 5).await.expect("none");
+        ask(8).await.expect("the library lists season 8");
+
+        assert!(
+            matches!(
+                refused,
+                RequestError::Library(LibraryError::SeasonNotListed { number: 99 })
+            ) && stored.is_empty(),
+            "got {refused:?} with {stored:?}",
+        );
     }
 
     #[tokio::test]
@@ -2635,11 +2949,174 @@ mod test {
             .approve_request(request.id, Approver::Operator, at(300))
             .await
             .expect("approve again");
-        let monitor = SeasonMonitor::from_partial(Some(&season_one));
         assert_eq!(
-            vec![(tvdb(), monitor.clone()), (tvdb(), monitor)],
+            vec![
+                (tvdb(), Some(season_one.clone())),
+                (tvdb(), Some(season_one))
+            ],
             fx.library.series_adds(),
             "approving the returned request adds the series back with its seasons",
+        );
+    }
+
+    async fn requested_movie(fx: &Fixture, auto_approve: bool) -> Request {
+        let user = fx.user(1, auto_approve).await;
+        fx.service()
+            .create_request(user, movie_target(), None, &no_downloads(), at(100))
+            .await
+            .expect("request")
+    }
+
+    async fn downloading(fx: &Fixture, movie_id: i64) {
+        fx.storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some("hash".to_owned()),
+                media_target: Some(GrabTarget {
+                    kind: GrabTargetKind::Movie,
+                    id: movie_id,
+                }),
+                ..test_util::new_grab("release", "Fight.Club.1999.1080p", 200)
+            })
+            .await
+            .expect("grab");
+    }
+
+    #[tokio::test]
+    async fn taking_a_request_back_tells_open_pages_and_returns_its_downloads() {
+        for held in [false, true] {
+            let fx = Fixture::new().await;
+            if held {
+                fx.rows.movie(tmdb(), false).await;
+            }
+            let request = requested_movie(&fx, true).await;
+            let movie_id = fx.rows.movie_id(tmdb()).await.expect("the movie row");
+            downloading(&fx, movie_id).await;
+
+            let taken_back = fx
+                .service()
+                .take_back(request.id, request.requester_id)
+                .await
+                .expect("the request is taken back");
+
+            let action = if held {
+                LibraryChangeAction::Changed
+            } else {
+                LibraryChangeAction::Removed
+            };
+            assert_eq!(
+                (
+                    vec![LeftDownload {
+                        download_client: 1,
+                        external_id: "hash".to_owned(),
+                    }],
+                    vec![
+                        LibraryChange::new(MediaType::Movies, LibraryChangeAction::Added, movie_id),
+                        LibraryChange::new(MediaType::Movies, action, movie_id),
+                    ],
+                    vec![movie_target()],
+                    held.then_some(movie_id),
+                ),
+                (
+                    taken_back.undone.downloads,
+                    fx.publisher.changes(),
+                    fx.library.holds(),
+                    fx.rows.movie_id(tmdb()).await,
+                ),
+                "in the library before the request: {held}",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_still_waiting_is_taken_back_without_waiting_for_its_title() {
+        let fx = Fixture::new().await;
+        let request = requested_movie(&fx, false).await;
+        fx.library.busy.store(true, Ordering::SeqCst);
+
+        let taken_back = fx
+            .service()
+            .take_back(request.id, request.requester_id)
+            .await
+            .expect("the request is taken back");
+
+        assert_eq!(
+            (TakenBack::default(), Vec::new(), None),
+            (
+                taken_back.undone,
+                fx.publisher.changes(),
+                fx.storage
+                    .requests()
+                    .by_id(request.id)
+                    .await
+                    .expect("by_id"),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_take_back_changes_nothing_and_answers_for_its_reason() {
+        let fx = Fixture::new().await;
+        let request = requested_movie(&fx, true).await;
+        let other = fx.user(2, false).await;
+        let service = fx.service();
+        let mut answers = Vec::new();
+        for (id, requester) in [(9_999, other), (request.id, other)] {
+            answers.push(service.take_back(id, requester).await);
+        }
+        fx.library.busy.store(true, Ordering::SeqCst);
+        answers.push(service.take_back(request.id, request.requester_id).await);
+        fx.library.busy.store(false, Ordering::SeqCst);
+        fx.rows.import_movie(tmdb()).await;
+        answers.push(service.take_back(request.id, request.requester_id).await);
+
+        let answers: Vec<(u16, String)> = answers
+            .into_iter()
+            .map(|answer| {
+                let err = CiderError::from(answer.expect_err("the take-back is refused"));
+                (err.status().as_u16(), err.public_message())
+            })
+            .collect();
+        assert_eq!(
+            vec![
+                (404, "not found".to_owned()),
+                (404, "not found".to_owned()),
+                (
+                    409,
+                    "This is just being added to the library. Try again in a moment.".to_owned()
+                ),
+                (
+                    409,
+                    "Part of this has already arrived, so it can't be cancelled.".to_owned()
+                ),
+            ],
+            answers,
+        );
+        assert_eq!(request, fx.stored(request.id).await);
+    }
+
+    #[tokio::test]
+    async fn a_declined_request_says_that_it_was_declined() {
+        let fx = Fixture::new().await;
+        let request = requested_movie(&fx, false).await;
+        fx.service()
+            .decline_request(request.id, Approver::Operator, None, at(200))
+            .await
+            .expect("decline");
+
+        let err = CiderError::from(
+            fx.service()
+                .take_back(request.id, request.requester_id)
+                .await
+                .expect_err("a declined request is over"),
+        );
+
+        assert_eq!(
+            (
+                409,
+                "This request was declined, so there is nothing to cancel.".to_owned()
+            ),
+            (err.status().as_u16(), err.public_message()),
         );
     }
 
@@ -2679,16 +3156,16 @@ mod test {
     async fn a_failed_movie_read_answers_500_on_create_import_and_removal() {
         let fx = Fixture::new().await;
         let user = fx.user(1, false).await;
+        fx.approved_without_library_entry(user, movie_target(), 100)
+            .await;
         fault::drop_table(&fx.storage, "movies").await;
         assert_answers_500(
             "movie read on create",
             fx.service()
-                .create_request(user, movie_target(), None, &no_downloads(), at(100))
+                .create_request(user, movie_target(), None, &no_downloads(), at(200))
                 .await
                 .expect_err("the movie read fails"),
         );
-        fx.approved_without_library_entry(user, movie_target(), 200)
-            .await;
 
         assert_answers_500(
             "movie read on import",

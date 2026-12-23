@@ -2,7 +2,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { reloadIfRestarted } from "@/lib/restart";
 
 type ErrorBoundaryProps = {
   children: ReactNode;
@@ -11,6 +12,12 @@ type ErrorBoundaryProps = {
 type ErrorBoundaryState = {
   hasError: boolean;
 };
+
+function startPage(pathname: string): { name: string; path: string } {
+  return pathname.startsWith("/request")
+    ? { name: "Browse", path: "/request/browse" }
+    : { name: "Home", path: "/admin" };
+}
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { hasError: false };
@@ -21,6 +28,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error("Unhandled render error", error, info.componentStack);
+    // Safe to leave: it never rejects, and without a reload the page below stands.
+    void reloadIfRestarted();
   }
 
   // A re-render repeats a failure that lives in the loaded page (a chunk a deploy
@@ -34,18 +43,25 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.children;
     }
 
+    const start = startPage(window.location.pathname);
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
-        <Card role="alert" className="max-w-md text-center">
-          <CardHeader className="items-center gap-3">
+        <Card role="alert" className="w-full max-w-md text-center">
+          <CardHeader className="justify-items-center gap-3">
             <AlertTriangle className="size-8 text-destructive" aria-hidden="true" />
-            <CardTitle>Something went wrong</CardTitle>
-            <CardDescription>
-              An unexpected error stopped this page from rendering. Reloading usually clears it.
-            </CardDescription>
+            <CardTitle>This page stopped working.</CardTitle>
           </CardHeader>
-          <CardContent className="flex justify-center">
-            <Button onClick={this.handleReload}>Reload</Button>
+          <CardContent className="flex justify-center gap-2">
+            <Button className="max-lg:h-11" onClick={this.handleReload}>
+              Reload
+            </Button>
+            <Button
+              variant="outline"
+              className="max-lg:h-11"
+              onClick={() => window.location.assign(start.path)}
+            >
+              Go to {start.name}
+            </Button>
           </CardContent>
         </Card>
       </div>

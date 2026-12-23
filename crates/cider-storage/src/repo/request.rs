@@ -5,13 +5,24 @@
 //! this repo needs no [`cider_common::crypto::Encryptor`].
 
 use cider_core::{Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial};
+use sqlx::SqliteConnection;
 
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::repo::convert::{
-    i64_to_tmdb, i64_to_tmdb_opt, i64_to_tvdb, i64_to_u16_opt, tmdb_to_i64, tmdb_to_i64_opt,
-    tvdb_to_i64, u16_to_i64_opt,
+    i64_to_tmdb, i64_to_tmdb_opt, i64_to_tvdb, i64_to_u16, i64_to_u16_opt, tmdb_to_i64,
+    tmdb_to_i64_opt, tvdb_to_i64, u16_to_i64_opt,
 };
+
+pub use self::approval::ApprovedTitle;
+pub(super) use self::monitoring::{newest_event, record_gained};
+pub use self::take_back::{TakeBack, TakenBack, TitleChange};
+
+mod approval;
+mod monitoring;
+mod take_back;
+#[cfg(test)]
+mod take_back_test;
 
 struct RequestRow {
     id: i64,
@@ -28,6 +39,7 @@ struct RequestRow {
     decided_at: Option<i64>,
     decided_by: Option<i64>,
     decline_reason: Option<String>,
+    turned_on_new_seasons: bool,
 }
 
 // `RequestRow`'s typed column list, spliced into its queries by `with_sql!`.
@@ -46,7 +58,8 @@ macro_rules! request_row {
                    created_at AS "created_at!: i64",
                    decided_at AS "decided_at?: i64",
                    decided_by AS "decided_by?: i64",
-                   decline_reason AS "decline_reason?: String""#
+                   decline_reason AS "decline_reason?: String",
+                   turned_on_new_seasons AS "turned_on_new_seasons!: bool""#
         ] $($rest)*)
     };
 }
@@ -175,16 +188,8 @@ impl<'a> RequestRepo<'a> {
     /// stored value cannot be decoded, or [`StorageError::Query`] on a query
     /// failure.
     pub async fn by_id(&self, id: i64) -> Result<Option<Request>, StorageError> {
-        let row = super::with_sql!(sqlx::query_as {
-            RequestRow,
-            r#"SELECT
-                   "# + request_row!() + r#"
-               FROM requests WHERE id = ?1"#,
-            id,
-        })
-        .fetch_optional(self.pool.read())
-        .await?;
-        row.map(decode_row).transpose()
+        let mut conn = self.pool.read().acquire().await?;
+        by_id_with(&mut conn, id).await
     }
 
     /// List the pending requests, oldest first (the admin review queue order).
@@ -309,14 +314,71 @@ impl<'a> RequestRepo<'a> {
         self.guarded_outcome(id, row).await
     }
 
-    /// Return an `Approved` request to `Pending`, clearing its decision
-    /// (`decided_at`, `decided_by`, `decline_reason`) so the row reads as it did
-    /// before it was approved and can be approved or declined again.
+    /// Approve the pending request `id` for the library title it resolved to:
+    /// what it asks for is monitored, a movie holding a file excepted, and, for a
+    /// whole series, the seasons it gains later too. A request that is not
+    /// pending changes nothing and is reported by its actual status.
     ///
-    /// Guarded like [`Self::decide`]: a single atomic `UPDATE … WHERE id = ?1
-    /// AND status = 'approved'`, so a row decided away in the meantime is left
-    /// alone and reported as [`DecideOutcome::IllegalTransition`] with its
-    /// actual status, and an absent id as [`DecideOutcome::NotFound`].
+    /// # Errors
+    /// Any [`StorageError`] of a read or write; nothing is written then.
+    pub async fn approve(
+        &self,
+        id: i64,
+        title: ApprovedTitle,
+        decided_at: i64,
+        decided_by: Option<i64>,
+    ) -> Result<DecideOutcome, StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        match by_id_with(&mut tx, id).await? {
+            None => Ok(DecideOutcome::NotFound),
+            Some(request) if matches!(request.status, RequestStatus::Pending) => {
+                approval::switch_on(&mut tx, &request, title).await?;
+                let approved = set_approved(&mut tx, id, decided_at, decided_by).await?;
+                tx.commit().await?;
+                Ok(DecideOutcome::Decided(approved))
+            }
+            Some(request) => Ok(DecideOutcome::IllegalTransition(request.status)),
+        }
+    }
+
+    /// Whether anything the approved `request` asks for has arrived since it was
+    /// approved: an import of a requested episode, or, for a movie, an import or
+    /// any file. It cannot be taken back then.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn arrived(&self, request: &Request) -> Result<bool, StorageError> {
+        let mut conn = self.pool.read().acquire().await?;
+        take_back::arrived(&mut conn, request).await
+    }
+
+    /// Delete `requester_id`'s request `id` and undo what approving it changed in
+    /// the library, until something it asks for has arrived. The title goes when
+    /// the approval added it and nobody else has a part in it, else what the
+    /// approval switched on goes off; the grabs made for it end as failed.
+    ///
+    /// # Errors
+    /// Any [`StorageError`] of a read or write; nothing is written then.
+    pub async fn take_back(&self, id: i64, requester_id: i64) -> Result<TakeBack, StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        let own = by_id_with(&mut tx, id)
+            .await?
+            .filter(|request| request.requester_id == requester_id);
+        let outcome = match own {
+            None => TakeBack::NotFound,
+            Some(request) => take_back::end(&mut tx, &request).await?,
+        };
+        if matches!(outcome, TakeBack::TakenBack(_)) {
+            tx.commit().await?;
+        }
+        Ok(outcome)
+    }
+
+    /// Return an `Approved` request to `Pending`, clearing its decision and what
+    /// its approval turned on. Any other row is left alone and reported as
+    /// [`DecideOutcome::IllegalTransition`] with its actual status, an absent id
+    /// as [`DecideOutcome::NotFound`].
     ///
     /// # Errors
     /// Returns [`StorageError::Json`] / [`StorageError::MalformedData`] on a
@@ -327,7 +389,8 @@ impl<'a> RequestRepo<'a> {
         let row = super::with_sql!(sqlx::query_as {
             RequestRow,
             r#"UPDATE requests
-                   SET status = ?3, decided_at = NULL, decided_by = NULL, decline_reason = NULL
+                   SET status = ?3, decided_at = NULL, decided_by = NULL, decline_reason = NULL,
+                       turned_on_new_seasons = 0
                  WHERE id = ?1 AND status = ?2
                RETURNING
                    "# + request_row!(),
@@ -356,18 +419,9 @@ impl<'a> RequestRepo<'a> {
     ) -> Result<Vec<ActiveRequest>, StorageError> {
         let pending = RequestStatus::Pending.as_str();
         let approved = RequestStatus::Approved.as_str();
-        // Dropping a series' cross-reference leaves the query's TMDB filter
-        // unbound, so only `target_kind` and the natural key match. The struct
-        // fields avoid the co-located `tmdb_id` / `tvdb_id` locals the
-        // `similar_names` lint rejects.
-        let identity = match target {
-            RequestTarget::Series { tvdb_id, .. } => RequestTarget::Series {
-                tvdb_id,
-                tmdb_id: None,
-            },
-            RequestTarget::Movie { .. } => target,
-        };
-        let columns = encode_target(identity);
+        // The struct fields avoid the co-located `tmdb_id` / `tvdb_id` locals
+        // the `similar_names` lint rejects.
+        let columns = encode_target(target.by_own_id());
         let rows = sqlx::query!(
             r#"SELECT
                    request_user_id AS "request_user_id!: i64",
@@ -396,32 +450,6 @@ impl<'a> RequestRepo<'a> {
             .collect()
     }
 
-    /// Delete `requester_id`'s request only while it is still `Pending`,
-    /// returning whether a row was deleted.
-    ///
-    /// Guarded like [`Self::decide`]: a single atomic `DELETE … WHERE id = ?1
-    /// AND status = 'pending' AND request_user_id = ?3`, so a row approved or
-    /// declined in the meantime is left alone, and so is a row owned by another
-    /// user (request ids are reused after a delete, so an id the caller owned a
-    /// moment ago may now name someone else's request). `false` means the id is
-    /// absent, not the requester's, or no longer pending; the caller re-reads
-    /// the row to tell these apart.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn delete_pending(&self, id: i64, requester_id: i64) -> Result<bool, StorageError> {
-        let pending = RequestStatus::Pending.as_str();
-        let result = sqlx::query!(
-            "DELETE FROM requests WHERE id = ?1 AND status = ?2 AND request_user_id = ?3",
-            id,
-            pending,
-            requester_id,
-        )
-        .execute(self.pool.write())
-        .await?;
-        Ok(result.rows_affected() == 1)
-    }
-
     async fn guarded_outcome(
         &self,
         id: i64,
@@ -435,6 +463,81 @@ impl<'a> RequestRepo<'a> {
             },
         }
     }
+}
+
+async fn by_id_with(conn: &mut SqliteConnection, id: i64) -> Result<Option<Request>, StorageError> {
+    let row = super::with_sql!(sqlx::query_as {
+        RequestRow,
+        r#"SELECT
+                   "# + request_row!() + r#"
+               FROM requests WHERE id = ?1"#,
+        id,
+    })
+    .fetch_optional(conn)
+    .await?;
+    row.map(decode_row).transpose()
+}
+
+async fn set_approved(
+    conn: &mut SqliteConnection,
+    id: i64,
+    decided_at: i64,
+    decided_by: Option<i64>,
+) -> Result<Request, StorageError> {
+    let approved = RequestStatus::Approved.as_str();
+    let row = super::with_sql!(sqlx::query_as {
+        RequestRow,
+        r#"UPDATE requests
+                   SET status = ?2, decided_at = ?3, decided_by = ?4
+                 WHERE id = ?1
+               RETURNING
+                   "# + request_row!(),
+        id,
+        approved,
+        decided_at,
+        decided_by,
+    })
+    .fetch_one(conn)
+    .await?;
+    decode_row(row)
+}
+
+async fn season_ids<F>(
+    conn: &mut SqliteConnection,
+    series_id: i64,
+    takes: F,
+) -> Result<Vec<i64>, StorageError>
+where
+    F: Fn(u16) -> bool,
+{
+    let rows = sqlx::query!(
+        r#"SELECT id AS "id!: i64", number AS "number!: i64" FROM seasons WHERE series_id = ?1"#,
+        series_id,
+    )
+    .fetch_all(conn)
+    .await?;
+    let mut ids = Vec::with_capacity(rows.len());
+    for row in rows {
+        if takes(i64_to_u16(row.number, "number")?) {
+            ids.push(row.id);
+        }
+    }
+    Ok(ids)
+}
+
+async fn episode_ids(
+    conn: &mut SqliteConnection,
+    seasons: &[i64],
+) -> Result<Vec<i64>, StorageError> {
+    let seasons = serde_json::to_string(seasons)?;
+    sqlx::query_scalar!(
+        r#"SELECT id AS "id!: i64" FROM episodes
+            WHERE season_id IN (SELECT value FROM json_each(?1))"#,
+        seasons,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(StorageError::from)
 }
 
 fn encode_target(target: RequestTarget) -> EncodedTarget {
@@ -516,6 +619,7 @@ fn decode_row(row: RequestRow) -> Result<Request, StorageError> {
         decided_at: row.decided_at,
         decided_by: row.decided_by,
         decline_reason: row.decline_reason,
+        turned_on_new_seasons: row.turned_on_new_seasons,
     })
 }
 
@@ -524,10 +628,13 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
-    use super::{DecideOutcome, NewRequest, RequestDecision};
+    use super::{ApprovedTitle, DecideOutcome, NewRequest, RequestDecision};
+    use crate::repo::GrabTarget;
     use crate::storage::Storage;
-    use crate::test_util::{TestStorage, storage};
-    use cider_core::{RequestStatus, RequestTarget, Role, SeasonPartial, TmdbId, TvdbId};
+    use crate::test_util::{TestStorage, seed_title, storage};
+    use cider_core::{
+        GrabTargetKind, Request, RequestStatus, RequestTarget, Role, SeasonPartial, TmdbId, TvdbId,
+    };
     use tempfile::TempDir;
 
     async fn storage_with_user() -> (Storage, TempDir, i64) {
@@ -585,6 +692,44 @@ mod test {
         assert_eq!(RequestTarget::Movie { tmdb_id: tmdb() }, loaded.target);
         assert_eq!(RequestStatus::Pending, loaded.status);
         assert_eq!(user_id, loaded.requester_id);
+    }
+
+    #[tokio::test]
+    async fn the_id_of_a_cancelled_request_is_given_to_no_other_and_names_nothing() {
+        let (storage, _dir, user_id) = storage_with_user().await;
+        let repo = storage.requests();
+        let cancelled = repo.create(&movie_request(user_id)).await.expect("create");
+        repo.take_back(cancelled.id, user_id).await.expect("cancel");
+        let next = repo
+            .create(&series_request(user_id, None))
+            .await
+            .expect("create");
+        let decline = RequestDecision {
+            from: RequestStatus::Pending,
+            status: RequestStatus::Declined,
+            decided_at: 200,
+            decided_by: None,
+            decline_reason: None,
+        };
+        let title = ApprovedTitle { id: 1, added: true };
+
+        let answers = [
+            repo.approve(cancelled.id, title, 200, None).await,
+            repo.decide(cancelled.id, &decline).await,
+        ]
+        .map(|answer| answer.expect("the decision reads"));
+
+        assert_eq!(
+            (
+                [DecideOutcome::NotFound, DecideOutcome::NotFound],
+                Some(next.clone())
+            ),
+            (answers, repo.by_id(next.id).await.expect("by_id")),
+        );
+        assert!(
+            cancelled.id < next.id,
+            "the next request has an id of its own"
+        );
     }
 
     #[tokio::test]
@@ -953,19 +1098,32 @@ mod test {
     async fn reopen_returns_an_approved_request_to_pending_and_clears_its_decision() {
         let (storage, _dir, user_id) = storage_with_user().await;
         let repo = storage.requests();
-        let created = repo.create(&movie_request(user_id)).await.expect("create");
-        repo.decide(
-            created.id,
-            &RequestDecision {
-                from: RequestStatus::Pending,
+        let created = repo
+            .create(&series_request(user_id, None))
+            .await
+            .expect("create");
+        let series = GrabTarget {
+            kind: GrabTargetKind::Series,
+            id: 7,
+        };
+        seed_title(&storage, series).await;
+        let title = ApprovedTitle {
+            id: series.id,
+            added: false,
+        };
+        assert_eq!(
+            DecideOutcome::Decided(Request {
                 status: RequestStatus::Approved,
-                decided_at: 200,
+                decided_at: Some(200),
                 decided_by: Some(user_id),
-                decline_reason: None,
-            },
-        )
-        .await
-        .expect("approve");
+                turned_on_new_seasons: true,
+                ..created.clone()
+            }),
+            repo.approve(created.id, title, 200, Some(user_id))
+                .await
+                .expect("approve"),
+            "the approved row says that approving it turned the new seasons on",
+        );
 
         let outcome = repo.reopen(created.id).await.expect("reopen");
 
@@ -1040,91 +1198,6 @@ mod test {
         let (storage, _dir, _user_id) = storage_with_user().await;
         let result = storage.requests().create(&movie_request(9_999)).await;
         assert!(result.is_err(), "an FK violation must surface as an error");
-    }
-
-    #[tokio::test]
-    async fn delete_pending_removes_a_pending_row() {
-        let (storage, _dir, user_id) = storage_with_user().await;
-        let repo = storage.requests();
-        let created = repo.create(&movie_request(user_id)).await.expect("create");
-        assert!(
-            repo.delete_pending(created.id, user_id)
-                .await
-                .expect("delete"),
-            "a pending row is reported deleted",
-        );
-        assert_eq!(None, repo.by_id(created.id).await.expect("by_id"));
-    }
-
-    #[tokio::test]
-    async fn delete_pending_leaves_another_users_request() {
-        let (storage, _dir, user_id) = storage_with_user().await;
-        let other = storage
-            .users()
-            .create("maria", "!seed", Role::User, 1)
-            .await
-            .expect("create other user");
-        let repo = storage.requests();
-        let created = repo.create(&movie_request(user_id)).await.expect("create");
-
-        assert!(
-            !repo
-                .delete_pending(created.id, other.id)
-                .await
-                .expect("delete"),
-            "another user's pending request is not deleted",
-        );
-        let stored = repo.by_id(created.id).await.expect("by_id");
-        assert_eq!(Some(created), stored, "the owner's request survives");
-    }
-
-    #[tokio::test]
-    async fn delete_pending_leaves_a_request_that_is_not_pending() {
-        let (storage, _dir, user_id) = storage_with_user().await;
-        let repo = storage.requests();
-        let created = repo.create(&movie_request(user_id)).await.expect("create");
-        let outcome = repo
-            .decide(
-                created.id,
-                &RequestDecision {
-                    from: RequestStatus::Pending,
-                    status: RequestStatus::Approved,
-                    decided_at: 200,
-                    decided_by: Some(user_id),
-                    decline_reason: None,
-                },
-            )
-            .await
-            .expect("approve");
-        let DecideOutcome::Decided(approved) = outcome else {
-            panic!("expected Decided, got {outcome:?}");
-        };
-
-        assert!(
-            !repo
-                .delete_pending(created.id, user_id)
-                .await
-                .expect("delete"),
-            "an Approved row is not deleted",
-        );
-        assert_eq!(
-            Some(approved),
-            repo.by_id(created.id).await.expect("by_id"),
-            "the approved row survives with its decision",
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_pending_of_an_absent_id_reports_no_row_deleted() {
-        let (storage, _dir, user_id) = storage_with_user().await;
-        assert!(
-            !storage
-                .requests()
-                .delete_pending(9_999, user_id)
-                .await
-                .expect("delete missing"),
-            "an absent id reports no row deleted",
-        );
     }
 
     #[tokio::test]

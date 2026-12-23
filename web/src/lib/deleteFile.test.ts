@@ -1,26 +1,47 @@
 import { describe, expect, it } from "vitest";
 
-import { commonFolder, deleteFileMessage } from "@/lib/deleteFile";
+import { anotherCopySearch, commonFolder, deleteFileMessage } from "@/lib/deleteFile";
 
 describe("deleteFileMessage", () => {
-  it("reports a plain delete when the caller did not opt in", () => {
-    expect(deleteFileMessage({ blocklisted: false, blocklist_unresolved: false })).toBe(
-      "File deleted",
-    );
-  });
+  const nothing = { blocklisted: false, barred_for_track: false, blocklist_unresolved: false };
+  const blocked = { ...nothing, blocklisted: true };
+  const forTheSong = { ...nothing, barred_for_track: true };
+  // The operator asked for the release to be blocked and none was found; a message that
+  // reads like success would be the silent no-op.
+  const unresolved = { ...nothing, blocklist_unresolved: true };
 
-  it("reports that the release was blocked", () => {
-    expect(deleteFileMessage({ blocklisted: true, blocklist_unresolved: false })).toBe(
-      "File deleted; the release it came from won't be downloaded again",
-    );
-  });
-
-  it("says nothing was blocked when the opt-in resolved no download", () => {
-    // The operator ticked the box; a message that reads like success would be
-    // the silent no-op.
-    expect(deleteFileMessage({ blocklisted: false, blocklist_unresolved: true })).toBe(
+  it.each([
+    ["delete", nothing, "File deleted"],
+    ["delete", blocked, "File deleted; the release it came from won't be downloaded again"],
+    [
+      "delete",
+      forTheSong,
+      "File deleted; the release it came from won't be downloaded for this song again",
+    ],
+    ["get_another", forTheSong, "File deleted, searching for another copy"],
+    [
+      "delete",
+      unresolved,
       "File deleted, but no completed download could be tied to it, so nothing was blocked",
-    );
+    ],
+    ["get_another", blocked, "File deleted, searching for another copy"],
+    [
+      "get_another",
+      unresolved,
+      "File deleted, searching for another copy. No download could be tied to it, so the same release may come back",
+    ],
+  ] as const)("for %s with %j reads %j", (purpose, outcome, message) => {
+    expect(deleteFileMessage(outcome, purpose)).toBe(message);
+  });
+});
+
+describe("anotherCopySearch", () => {
+  it.each([
+    [0, "Searches for one now"],
+    [1, "Searches for one now, and for the album’s 1 missing track"],
+    [10, "Searches for one now, and for the album’s 10 missing tracks"],
+  ])("beside %i missing tracks reads %j", (missingTracks, words) => {
+    expect(anotherCopySearch(missingTracks)).toBe(words);
   });
 });
 

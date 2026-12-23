@@ -21,6 +21,12 @@ use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
+const ALBUM_WITH_ARTIST: &str = "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
+         a.released_at, a.monitored, a.cover_art_url, a.last_search_at, \
+         ar.name AS artist_name \
+     FROM albums a \
+     JOIN artists ar ON a.artist_id = ar.id";
+
 /// Two albums of one artist that are one work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OneWorkPair {
@@ -77,46 +83,45 @@ pub struct AlbumTitle {
 }
 
 /// Album counts for one artist.
-///
-/// Carries an artist's total album count across the discography and how many of
-/// those are monitored, keyed by `artist_id`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AlbumCounts {
     /// Total albums for the artist.
     pub total: u32,
     /// Albums with the monitored flag set.
     pub monitored: u32,
+    /// Albums with a counted track on disk.
+    pub held: u32,
+    /// Held albums with every counted track on disk.
+    pub complete: u32,
 }
 
-/// Per-artist album-state rollup inputs.
-///
-/// The artist's unified library state is the worst of its **monitored**
-/// albums' states. `albums_missing_released_tracks` (released, has tracks, ≥1 track file-less)
-/// makes the artist `missing`; `albums_future_or_trackless` (future `released_at`
-/// or no tracks yet) makes it `upcoming`. An artist with neither, and no
-/// downloading album, reads `available`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ArtistAlbumRollupCounts {
-    /// Monitored albums across the artist's discography (unmonitored excluded).
-    pub monitored_album_total: u32,
-    /// Monitored, released (past/NULL `released_at`), tracked albums with at
-    /// least one file-less track — the wanted-now count that reads `missing`.
-    pub albums_missing_released_tracks: u32,
-    /// Monitored albums that are future-dated (`released_at > now`) or have no
-    /// tracks yet — the not-yet-actionable count that reads `upcoming`.
-    pub albums_future_or_trackless: u32,
+/// How many artists and albums hold a counted track on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShelfTotals {
+    pub artists: u64,
+    pub albums: u64,
+}
+
+/// How monitoring an artist's missing studio albums ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioMonitoring {
+    /// As many albums as the caller named are now monitored.
+    Monitored,
+    /// The artist lacks another number of albums than the caller named, so
+    /// nothing was written.
+    CountChanged { lacking: u64 },
 }
 
 /// Per-album track facets.
-///
-/// Carries an album's total track count and how many of those tracks have at
-/// least one imported file, keyed by `album_id`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AlbumTrackFacets {
-    /// Total tracks on the album.
+    /// The album's tracks: those not marked optional, or all of them when every
+    /// one is.
     pub total: u32,
-    /// Tracks with at least one imported file.
+    /// Counted tracks with at least one imported file.
     pub have: u32,
+    /// Tracks that make the album wanted and have no file.
+    pub missing: u32,
 }
 
 /// The imported files backing an album's tracks, summed up: the file count, the
@@ -150,15 +155,20 @@ pub struct AlbumWithArtist {
     pub last_search_at: Option<Timestamp>,
 }
 
-/// An album released inside a window, with its artist's name and how many
-/// tracks it has.
+/// The album holding a MusicBrainz release group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoldingAlbum {
+    pub id: i64,
+    pub artist_id: i64,
+    pub monitored: bool,
+}
+
+/// An album released inside a window, with its artist's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlbumRelease {
     pub album: Album,
     pub released_at: Timestamp,
     pub artist_name: String,
-    /// Its tracks, not counting those off its standard edition.
-    pub track_count: u32,
 }
 
 #[derive(FromRow)]
@@ -187,7 +197,6 @@ struct AlbumReleaseRow {
     album: AlbumRow,
     released_at: i64,
     artist_name: String,
-    track_count: i64,
 }
 
 /// Persistence for the `albums` table.
@@ -215,6 +224,25 @@ impl<'a> AlbumRepo<'a> {
     /// inconsistent, or [`StorageError::Query`] on any other query failure (an
     /// unknown `artist_id` violates the FK).
     pub async fn create(&self, album: &NewAlbum) -> Result<Album, StorageError> {
+        self.insert(album, false).await
+    }
+
+    /// Insert an album the artist's discography leaves out, or is not known to
+    /// list, and return the stored row.
+    ///
+    /// # Errors
+    /// [`StorageError::AlreadyExists`] if the `mb_id` is already tracked,
+    /// [`StorageError::MalformedData`] if a read-back row is inconsistent, or
+    /// [`StorageError::Query`] on any other query failure.
+    pub async fn create_left_out(&self, album: &NewAlbum) -> Result<Album, StorageError> {
+        self.insert(album, true).await
+    }
+
+    async fn insert(
+        &self,
+        album: &NewAlbum,
+        left_out_of_discography: bool,
+    ) -> Result<Album, StorageError> {
         let mb_id = album.mb_id.as_ref().map(|id| id.as_str().to_owned());
         let release_type = album.release_type.as_str();
         let released_at = album.released_at.map(datetime_to_unix);
@@ -225,8 +253,9 @@ impl<'a> AlbumRepo<'a> {
         let row = sqlx::query_as!(
             AlbumRow,
             r#"INSERT INTO albums
-                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                   (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url,
+                    left_out_of_discography)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                RETURNING
                    id AS "id!: i64",
                    artist_id AS "artist_id!: i64",
@@ -243,6 +272,7 @@ impl<'a> AlbumRepo<'a> {
             released_at,
             album.monitored,
             cover_art_url,
+            left_out_of_discography,
         )
         .fetch_one(self.pool.write())
         .await
@@ -456,15 +486,33 @@ impl<'a> AlbumRepo<'a> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list_all_with_artist(&self) -> Result<Vec<AlbumWithArtist>, StorageError> {
-        // The read uses the runtime query API so the `albums`-plus-`artists` projection stays out of the compile-time `.sqlx` cache alongside the other music aggregates.
-        let mut builder = QueryBuilder::new(
-            "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
-                 a.released_at, a.monitored, a.cover_art_url, a.last_search_at, \
-                 ar.name AS artist_name \
-             FROM albums a \
-             JOIN artists ar ON a.artist_id = ar.id \
-             ORDER BY a.title, a.id",
-        );
+        self.with_artist(QueryBuilder::new(ALBUM_WITH_ARTIST)).await
+    }
+
+    /// The albums among `ids` joined with their owning artist's display name,
+    /// title then id; an absent id is left out.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn list_with_artist(
+        &self,
+        ids: &[i64],
+    ) -> Result<Vec<AlbumWithArtist>, StorageError> {
+        let mut builder = QueryBuilder::new(ALBUM_WITH_ARTIST);
+        builder
+            .push(" WHERE a.id IN (SELECT value FROM json_each(")
+            .push_bind(serde_json::to_string(ids)?)
+            .push("))");
+        self.with_artist(builder).await
+    }
+
+    async fn with_artist(
+        &self,
+        mut builder: QueryBuilder<Sqlite>,
+    ) -> Result<Vec<AlbumWithArtist>, StorageError> {
+        builder.push(" ORDER BY a.title, a.id");
         let rows = builder
             .build_query_as::<AlbumWithArtistRow>()
             .fetch_all(self.pool.read())
@@ -484,7 +532,7 @@ impl<'a> AlbumRepo<'a> {
     }
 
     /// Albums released in `[start, end)`, oldest release first, each with its
-    /// artist's name and track count.
+    /// artist's name.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
@@ -496,13 +544,7 @@ impl<'a> AlbumRepo<'a> {
     ) -> Result<Vec<AlbumRelease>, StorageError> {
         let mut builder = QueryBuilder::new(
             "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
-                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name, \
-                 (SELECT COUNT(*) FROM tracks t \
-                  WHERE t.album_id = a.id AND t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(
-            ") AS track_count \
+                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name \
              FROM albums a \
              JOIN artists ar ON a.artist_id = ar.id \
              WHERE a.released_at >= ",
@@ -521,33 +563,132 @@ impl<'a> AlbumRepo<'a> {
                     album: Self::decode_row(row.album)?,
                     released_at: unix_to_datetime(row.released_at, "released_at")?,
                     artist_name: row.artist_name,
-                    track_count: i64_to_u32(row.track_count, "album track count")?,
                 })
             })
             .collect()
     }
 
-    /// The number of albums in the library.
+    /// The monitored albums, title then id.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn monitored(&self) -> Result<Vec<Album>, StorageError> {
+        let rows = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums WHERE monitored = 1 ORDER BY title, id"#,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
+    /// The monitored albums of `artist_ids`, title then id.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn monitored_of(&self, artist_ids: &[i64]) -> Result<Vec<Album>, StorageError> {
+        let artist_ids = serde_json::to_string(artist_ids)?;
+        let rows = sqlx::query_as!(
+            AlbumRow,
+            r#"SELECT
+                   id AS "id!: i64",
+                   artist_id AS "artist_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   title,
+                   release_type,
+                   released_at AS "released_at?: i64",
+                   monitored AS "monitored!: bool",
+                   cover_art_url AS "cover_art_url?: String"
+               FROM albums
+              WHERE monitored = 1
+                AND artist_id IN (SELECT value FROM json_each(?1))
+              ORDER BY title, id"#,
+            artist_ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
+    /// How many artists and albums hold a counted track on disk.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
-    pub async fn count(&self) -> Result<u64, StorageError> {
-        sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: u32" FROM albums"#)
+    pub async fn shelf_totals(&self) -> Result<ShelfTotals, StorageError> {
+        let mut builder =
+            QueryBuilder::new("SELECT COUNT(DISTINCT a.artist_id), COUNT(*) FROM albums a JOIN ");
+        push_track_facets(&mut builder, &FacetScope::Library);
+        builder.push(" facets ON facets.album_id = a.id WHERE 0 < facets.have");
+        let (artists, albums) = builder
+            .build_query_as::<(u32, u32)>()
+            .fetch_one(self.pool.read())
+            .await?;
+        Ok(ShelfTotals {
+            artists: artists.into(),
+            albums: albums.into(),
+        })
+    }
+
+    /// How many studio albums (type [`ReleaseType::Album`]) `artist_id`'s
+    /// discography lists that are not monitored and lack a tracklist or the file
+    /// of a track that makes its album wanted.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the id cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn studio_albums_lacking(&self, artist_id: i64) -> Result<u64, StorageError> {
+        let mut builder = QueryBuilder::new("SELECT COUNT(*) FROM (");
+        push_studio_albums_lacking(&mut builder, artist_id)?;
+        builder.push(")");
+        builder
+            .build_query_scalar()
             .fetch_one(self.pool.read())
             .await
-            .map(u64::from)
             .map_err(StorageError::from)
     }
 
-    /// Album counts for `artist_ids`: total albums and how many are monitored,
-    /// keyed by `artist_id`.
-    ///
-    /// An artist with no albums
-    /// (or one not in the database) has no entry in the returned map; the caller
-    /// defaults its counts to `0`/`0`. An empty `artist_ids` slice returns an empty
-    /// map without touching the database.
+    /// Monitor every studio album `artist_id` lacks, provided there are exactly
+    /// `named` of them.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the id cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure; nothing is written then.
+    pub async fn monitor_studio_albums(
+        &self,
+        artist_id: i64,
+        named: u64,
+    ) -> Result<StudioMonitoring, StorageError> {
+        let mut builder = QueryBuilder::new("UPDATE albums SET monitored = 1 WHERE id IN (");
+        push_studio_albums_lacking(&mut builder, artist_id)?;
+        builder.push(")");
+        let mut tx = self.pool.begin_immediate().await?;
+        let lacking = builder.build().execute(&mut *tx).await?.rows_affected();
+        if lacking == named {
+            tx.commit().await?;
+            Ok(StudioMonitoring::Monitored)
+        } else {
+            tx.rollback().await?;
+            Ok(StudioMonitoring::CountChanged { lacking })
+        }
+    }
+
+    /// Album counts for `artist_ids`, keyed by `artist_id`; an artist with no
+    /// albums, or one not in the database, has no entry.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list_counts_for_artists(
@@ -557,122 +698,33 @@ impl<'a> AlbumRepo<'a> {
         if artist_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let ids = serde_json::to_string(artist_ids)?;
         let mut builder = QueryBuilder::new(
-            "SELECT artist_id, COUNT(*) AS total, \
-                 COALESCE(SUM(monitored), 0) AS monitored \
-             FROM albums WHERE artist_id IN (",
+            "SELECT a.artist_id, COUNT(*), COALESCE(SUM(a.monitored), 0), \
+                 COALESCE(SUM(0 < facets.have), 0), \
+                 COALESCE(SUM(0 < facets.have AND facets.have = facets.total), 0) \
+             FROM albums a LEFT JOIN ",
         );
-        let mut separated = builder.separated(", ");
-        for id in artist_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY artist_id");
+        push_track_facets(&mut builder, &FacetScope::Artists(&ids));
+        builder.push(
+            " facets ON facets.album_id = a.id \
+              WHERE a.artist_id IN (SELECT value FROM json_each(",
+        );
+        builder.push_bind(ids.as_str());
+        builder.push(")) GROUP BY a.artist_id");
         let rows = builder
-            .build_query_as::<(i64, i64, i64)>()
+            .build_query_as::<(i64, i64, i64, i64, i64)>()
             .fetch_all(self.pool.read())
             .await?;
         rows.into_iter()
-            .map(|(artist_id, total, monitored)| {
+            .map(|(artist_id, total, monitored, held, complete)| {
                 Ok((
                     artist_id,
                     AlbumCounts {
                         total: i64_to_u32(total, "album total")?,
                         monitored: i64_to_u32(monitored, "monitored albums")?,
-                    },
-                ))
-            })
-            .collect()
-    }
-
-    /// Per-artist album-state rollup inputs for `artist_ids`, keyed by
-    /// `artist_id` (returned as [`ArtistAlbumRollupCounts`]): the monitored album
-    /// total plus the missing-shaped and upcoming-shaped monitored-album counts
-    /// the unified library state needs to roll an artist up to `missing`
-    /// vs `upcoming`, in one aggregate pass. Unmonitored albums are excluded,
-    /// and so is an [`EditionExtra::Optional`] track from the file-less tracks
-    /// that make an album missing-shaped.
-    /// `now_unix` splits future from released; a NULL `released_at` counts as
-    /// released. An artist with no monitored albums has no entry in the map. An
-    /// empty `artist_ids` slice returns an empty map without touching the
-    /// database.
-    ///
-    /// # Errors
-    /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn album_rollup_for_artists(
-        &self,
-        artist_ids: &[i64],
-        now_unix: i64,
-    ) -> Result<HashMap<i64, ArtistAlbumRollupCounts>, StorageError> {
-        if artist_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let mut builder = QueryBuilder::new(
-            "SELECT a.artist_id AS artist_id, COUNT(*) AS monitored_album_total, \
-                 SUM(CASE WHEN \
-                     (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) > 0 \
-                     AND (a.released_at IS NULL OR a.released_at <= ",
-        );
-        builder.push_bind(now_unix);
-        builder.push(
-            ") AND (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id \
-                     AND t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(
-            " AND NOT EXISTS ( \
-                         SELECT 1 FROM track_files tf WHERE tf.track_id = t.id \
-                     )) > 0 \
-                 THEN 1 ELSE 0 END) AS albums_missing_released_tracks, \
-                 SUM(CASE WHEN \
-                     (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id) = 0 \
-                     OR (a.released_at > ",
-        );
-        builder.push_bind(now_unix);
-        builder.push(
-            " AND (SELECT COUNT(*) FROM tracks t WHERE t.album_id = a.id \
-                     AND t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(
-            " AND NOT EXISTS ( \
-                         SELECT 1 FROM track_files tf WHERE tf.track_id = t.id \
-                     )) > 0) \
-                 THEN 1 ELSE 0 END) AS albums_future_or_trackless \
-             FROM albums a WHERE a.monitored = 1 AND a.artist_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in artist_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY a.artist_id");
-        let rows = builder
-            .build_query_as::<(i64, i64, i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        rows.into_iter()
-            .map(|row| {
-                let (
-                    artist_id,
-                    monitored_album_total,
-                    albums_missing_released_tracks,
-                    albums_future_or_trackless,
-                ) = row;
-                Ok((
-                    artist_id,
-                    ArtistAlbumRollupCounts {
-                        monitored_album_total: i64_to_u32(
-                            monitored_album_total,
-                            "monitored album total",
-                        )?,
-                        albums_missing_released_tracks: i64_to_u32(
-                            albums_missing_released_tracks,
-                            "albums missing released tracks",
-                        )?,
-                        albums_future_or_trackless: i64_to_u32(
-                            albums_future_or_trackless,
-                            "albums future or trackless",
-                        )?,
+                        held: i64_to_u32(held, "held albums")?,
+                        complete: i64_to_u32(complete, "complete albums")?,
                     },
                 ))
             })
@@ -777,18 +829,12 @@ impl<'a> AlbumRepo<'a> {
         .collect()
     }
 
-    /// Track facets for `album_ids`: the count of tracks that count toward the
-    /// album being wanted — every track but an [`EditionExtra::Optional`] one —
-    /// and how many of those tracks have at least one imported file, keyed by
-    /// `album_id`.
-    ///
-    /// `have` counts *tracks* that have a file, not files: a track backed by two
-    /// files still counts once, so `have <= total` always holds. An album with no such tracks (or one not in the
-    /// database) has no entry in the returned map; the caller defaults its facets to `0`/`0`.
-    /// An empty `album_ids` slice returns an empty map without touching the
-    /// database.
+    /// Track facets for `album_ids`, keyed by `album_id`; an album with no
+    /// tracks, or one not in the database, has no entry. A track backed by two
+    /// files counts once in `have`, so `have <= total` always holds.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list_track_facets_for_albums(
@@ -798,32 +844,21 @@ impl<'a> AlbumRepo<'a> {
         if album_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        // The query is a `LEFT JOIN` with `COUNT(DISTINCT …)` over both legs rather than a plain `COUNT`, which would inflate `total` per extra file and let `have` exceed `total`.
-        let mut builder = QueryBuilder::new(
-            "SELECT t.album_id, COUNT(DISTINCT t.id) AS total, \
-                 COUNT(DISTINCT tf.track_id) AS have \
-             FROM tracks t \
-             LEFT JOIN track_files tf ON tf.track_id = t.id \
-             WHERE t.edition_extra IS NOT ",
-        );
-        builder.push_bind(EditionExtra::Optional.as_str());
-        builder.push(" AND t.album_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in album_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY t.album_id");
+        let ids = serde_json::to_string(album_ids)?;
+        let mut builder = QueryBuilder::new("SELECT album_id, total, have, missing FROM ");
+        push_track_facets(&mut builder, &FacetScope::Albums(&ids));
         let rows = builder
-            .build_query_as::<(i64, i64, i64)>()
+            .build_query_as::<(i64, i64, i64, i64)>()
             .fetch_all(self.pool.read())
             .await?;
         rows.into_iter()
-            .map(|(album_id, total, have)| {
+            .map(|(album_id, total, have, missing)| {
                 Ok((
                     album_id,
                     AlbumTrackFacets {
                         total: i64_to_u32(total, "album track total")?,
                         have: i64_to_u32(have, "album tracks with files")?,
+                        missing: i64_to_u32(missing, "album tracks missing")?,
                     },
                 ))
             })
@@ -1209,32 +1244,53 @@ impl<'a> AlbumRepo<'a> {
     /// the album a merge kept in place of the album that held it.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the id cannot be encoded,
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn holding(&self, mb_id: &MbId) -> Result<Option<Album>, StorageError> {
-        let mb = mb_id.as_str();
-        let row = sqlx::query_as!(
-            AlbumRow,
-            r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
-               FROM albums
-               WHERE id = COALESCE(
-                   (SELECT id FROM albums WHERE mb_id = ?1),
-                   (SELECT merged_into FROM deleted_release_groups
-                     WHERE mb_id = ?1 AND merged_into IS NOT NULL
-                     ORDER BY artist_id LIMIT 1))"#,
-            mb,
+        match self.holding_each(&[mb_id]).await?.remove(mb_id) {
+            Some(holding) => self.by_id(holding.id).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The album holding each release group in `mb_ids`: the one stored under
+    /// it, else the album a merge kept in place of the album that held it. A
+    /// release group the library lacks has no entry.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
+    /// [`StorageError::MalformedData`] on a decode failure, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn holding_each(
+        &self,
+        mb_ids: &[&MbId],
+    ) -> Result<HashMap<MbId, HoldingAlbum>, StorageError> {
+        let asked = mb_id_list(mb_ids)?;
+        sqlx::query!(
+            r#"SELECT CAST(asked.value AS TEXT) AS "mb_id!: String", albums.id AS "id!: i64",
+                      albums.artist_id AS "artist_id!: i64",
+                      albums.monitored AS "monitored!: bool"
+               FROM json_each(?1) AS asked
+               JOIN albums ON albums.id = COALESCE(
+                    (SELECT id FROM albums WHERE mb_id = asked.value),
+                    (SELECT merged_into FROM deleted_release_groups
+                      WHERE mb_id = asked.value AND merged_into IS NOT NULL
+                      ORDER BY artist_id LIMIT 1))"#,
+            asked,
         )
-        .fetch_optional(self.pool.read())
-        .await?;
-        row.map(Self::decode_row).transpose()
+        .fetch_all(self.pool.read())
+        .await?
+        .into_iter()
+        .map(|row| {
+            let holding = HoldingAlbum {
+                id: row.id,
+                artist_id: row.artist_id,
+                monitored: row.monitored,
+            };
+            str_to_mb(row.mb_id).map(|mb_id| (mb_id, holding))
+        })
+        .collect()
     }
 
     /// The pairs of `artist_id`'s albums that are one work: each lists at least
@@ -1413,6 +1469,77 @@ impl<'a> AlbumRepo<'a> {
     }
 }
 
+// Whose tracks are counted, by a JSON list of ids. Narrowing the tracks before
+// they are grouped keeps a few albums' facets from costing the whole library's.
+enum FacetScope<'ids> {
+    Library,
+    Albums(&'ids str),
+    Artists(&'ids str),
+}
+
+fn push_studio_albums_lacking(
+    builder: &mut QueryBuilder<Sqlite>,
+    artist_id: i64,
+) -> Result<(), StorageError> {
+    let artist = serde_json::to_string(&[artist_id])?;
+    builder.push("SELECT a.id FROM albums a LEFT JOIN ");
+    push_track_facets(builder, &FacetScope::Artists(&artist));
+    builder
+        .push(" facets ON facets.album_id = a.id WHERE a.artist_id = ")
+        .push_bind(artist_id)
+        .push(" AND a.release_type = ")
+        .push_bind(ReleaseType::Album.as_str())
+        .push(
+            " AND a.monitored = 0 AND a.left_out_of_discography = 0 \
+              AND (facets.album_id IS NULL OR 0 < facets.missing)",
+        );
+    Ok(())
+}
+
+fn push_track_facets(builder: &mut QueryBuilder<Sqlite>, scope: &FacetScope<'_>) {
+    let optional = EditionExtra::Optional.as_str();
+    // `COUNT(DISTINCT …)` over both legs: a plain `COUNT` would count a track once per file.
+    builder.push(
+        "(SELECT album_id, \
+              CASE WHEN standard = 0 THEN every ELSE standard END AS total, \
+              CASE WHEN standard = 0 THEN every_held ELSE standard_held END AS have, \
+              standard - standard_held AS missing \
+          FROM (SELECT t.album_id AS album_id, \
+                    COUNT(DISTINCT t.id) AS every, \
+                    COUNT(DISTINCT tf.track_id) AS every_held, \
+                    COUNT(DISTINCT CASE WHEN t.edition_extra IS NOT ",
+    );
+    builder.push_bind(optional);
+    builder.push(
+        " THEN t.id END) AS standard, \
+                    COUNT(DISTINCT CASE WHEN t.edition_extra IS NOT ",
+    );
+    builder.push_bind(optional);
+    builder.push(
+        " THEN tf.track_id END) AS standard_held \
+                FROM tracks t LEFT JOIN track_files tf ON tf.track_id = t.id",
+    );
+    match *scope {
+        FacetScope::Library => {}
+        FacetScope::Albums(ids) => {
+            builder
+                .push(" WHERE t.album_id IN (SELECT value FROM json_each(")
+                .push_bind(ids.to_owned())
+                .push("))");
+        }
+        FacetScope::Artists(ids) => {
+            builder
+                .push(
+                    " WHERE t.album_id IN (SELECT id FROM albums \
+                       WHERE artist_id IN (SELECT value FROM json_each(",
+                )
+                .push_bind(ids.to_owned())
+                .push(")))");
+        }
+    }
+    builder.push(" GROUP BY t.album_id))");
+}
+
 #[derive(Default)]
 struct AggregateBuilder {
     track_file_count: u32,
@@ -1448,6 +1575,15 @@ impl AggregateBuilder {
             dominant_quality: self.dominant.map(|(tier, _files)| tier),
         }
     }
+}
+
+/// `mb_ids` as the JSON list a query's `json_each` reads.
+///
+/// # Errors
+/// [`StorageError::Json`] if the ids cannot be encoded.
+pub(super) fn mb_id_list(mb_ids: &[&MbId]) -> Result<String, StorageError> {
+    let ids: Vec<&str> = mb_ids.iter().map(|mb_id| mb_id.as_str()).collect();
+    serde_json::to_string(&ids).map_err(StorageError::from)
 }
 
 /// Set album `id`'s monitored flag through `executor`; returns whether it

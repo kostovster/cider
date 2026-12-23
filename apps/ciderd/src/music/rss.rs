@@ -701,9 +701,9 @@ mod test {
         ReleaseType, TrackHistoryKind, TrackerKind,
     };
     use cider_download::{
-        DownloadClient, DownloadClientAuthKind, DownloadClientId, DownloadClientKind,
-        DownloadError, DownloadHandle, EnqueueRequest, FileSelection, FinishedOutput,
-        NetworkSession, QueueItem, ReleaseUrl, WantedFiles,
+        ClientEndpoint, DownloadClient, DownloadClientAuthKind, DownloadClientId,
+        DownloadClientKind, DownloadError, DownloadHandle, EnqueueRequest, FileSelection,
+        FinishedOutput, NetworkSession, QueueItem, ReleaseUrl, WantedFiles,
     };
     use cider_events::{BusConfig, EventBus};
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
@@ -2590,7 +2590,7 @@ mod test {
         insert_open_album_grab(&storage, album_id, "hash-open").await;
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "hash-open", 1_000)
+            .mark_imported_by_client_handle(1, "hash-open", None, 1_000)
             .await
             .expect("flip imported");
         assert!(
@@ -2721,6 +2721,10 @@ mod test {
             self.inner.name()
         }
 
+        fn endpoint(&self) -> ClientEndpoint {
+            self.inner.endpoint()
+        }
+
         async fn enqueue(&self, _request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
             Err((self.refusal)())
         }
@@ -2780,6 +2784,10 @@ mod test {
 
         fn name(&self) -> &str {
             self.inner.name()
+        }
+
+        fn endpoint(&self) -> ClientEndpoint {
+            self.inner.endpoint()
         }
 
         async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {

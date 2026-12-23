@@ -3,6 +3,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowUpDown, Check, Plus, Search, type LucideIcon } from "lucide-react";
 
 import { errorMessage } from "@/lib/api";
+import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
@@ -223,25 +224,76 @@ export function LibraryListState({
   return libraryEmpty ? firstRun : children;
 }
 
-/** A list whose lens and search match nothing, with Clear filters. */
-export function ZeroResults({
+const NOUN: Readonly<Record<AddTitleKind, string>> = {
+  movie: "movies",
+  series: "series",
+  artist: "artists",
+};
+
+function nothingFound(kind: AddTitleKind, words: string): string {
+  // The Music list searches the artists alone, so an album the library has finds nothing there.
+  return kind === "artist" ? `No artist matches “${words}”` : `“${words}” is not in your library`;
+}
+
+/**
+ * A list whose lens and search match nothing. Words the library has nothing under offer Add
+ * with them; words with matches in another lens offer the first lens, which keeps them all;
+ * without words the lens alone is empty, with Clear filters.
+ */
+export function ZeroResults<T, V extends string>({
   icon,
-  noun,
-  onClear,
+  kind,
+  list,
 }: {
   icon: LucideIcon;
-  noun: string;
-  onClear: () => void;
+  kind: AddTitleKind;
+  list: LibraryList<T, V>;
 }) {
+  const openAddModal = useUiStore((s) => s.openAddModal);
+  const words = list.search.trim();
+  if (words === "") {
+    return (
+      <EmptyState
+        icon={icon}
+        title="No matches"
+        description={`No ${NOUN[kind]} match the current filters.`}
+        action={
+          <Button variant="outline" className="max-lg:h-11 max-lg:px-4" onClick={list.clear}>
+            Clear filters
+          </Button>
+        }
+      />
+    );
+  }
+  const [everything] = list.chips;
+  const elsewhere = everything?.count ? everything : null;
+  const lens = list.chips.find((chip) => chip.value === list.lens);
   return (
     <EmptyState
       icon={icon}
-      title="No matches"
-      description={`No ${noun} match the current filters.`}
+      title={elsewhere ? `No match under ${lens?.label ?? ""}` : nothingFound(kind, words)}
       action={
-        <Button variant="outline" className="max-lg:h-11 max-lg:px-4" onClick={onClear}>
-          Clear filters
-        </Button>
+        <div className="flex flex-col gap-2 lg:flex-row lg:justify-center">
+          {elsewhere ? (
+            <Button
+              variant="outline"
+              className="max-lg:h-11"
+              onClick={() => list.setLens(elsewhere.value)}
+            >
+              {`Show ${formatCount(elsewhere.count ?? 0)} in ${elsewhere.label}`}
+            </Button>
+          ) : (
+            <Button
+              className="max-w-full min-w-0 max-lg:h-11"
+              onClick={() => openAddModal(kind, words)}
+            >
+              <span className="truncate">{`Add “${words}”`}</span>
+            </Button>
+          )}
+          <Button variant="ghost" className="max-lg:h-11" onClick={() => list.setSearch("")}>
+            Clear search
+          </Button>
+        </div>
       }
     />
   );

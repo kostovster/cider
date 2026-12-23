@@ -65,6 +65,7 @@ use cider_storage::repo::{
 };
 use cider_storage::{Storage, StorageError};
 
+use crate::library_publisher;
 use crate::library_scan::{
     Deferral, ScanError, ScanPipeline, ScanUnit, Unanswered, UnitOnDisk, UnitVerdict,
 };
@@ -838,12 +839,9 @@ impl CiderScanPipeline {
         if self.records_another_movie(tmdb_id, file).await? {
             return Ok(Err(no_file(RECORDED_FOR_ANOTHER_MOVIE)));
         }
-        let movie = match self.movie_for(bundle, tmdb_id, root_folder_id, now).await? {
-            Added::Created(movie) => {
-                self.added(MediaType::Movies, movie.id);
-                movie
-            }
-            Added::Stored(movie) => movie,
+        let (movie, is_new) = match self.movie_for(bundle, tmdb_id, root_folder_id, now).await? {
+            Added::Created(movie) => (movie, true),
+            Added::Stored(movie) => (movie, false),
             Added::Collided => return Ok(Err(ScanReviewError::Conflict(MOVIE_ADD_VANISHED))),
         };
         let notifiers = bundle.notifiers();
@@ -853,11 +851,14 @@ impl CiderScanPipeline {
             notifiers,
             self.adoptions.clone(),
         );
-        pipeline
+        let adopted = pipeline
             .adopt_in_place(&movie, Path::new(file), now)
             .await
             .map(|outcome| movie_answer(&outcome))
-            .map_err(ScanError::from)
+            .map_err(ScanError::from);
+        let landed = matches!(adopted, Ok(Ok(_)));
+        self.tell(MediaType::Movies, movie.id, Adoption { is_new, landed });
+        adopted
     }
 
     async fn records_another_movie(&self, tmdb_id: TmdbId, file: &str) -> Result<bool, ScanError> {
@@ -901,15 +902,12 @@ impl CiderScanPipeline {
         now: Timestamp,
     ) -> Result<Result<AdoptionOutcome, ScanReviewError>, ScanError> {
         let _adopting = self.adoptions.turn().await;
-        let series = match self
+        let (series, is_new) = match self
             .series_for(bundle, tvdb_id, root_folder_id, now)
             .await?
         {
-            Added::Created(series) => {
-                self.added(MediaType::Tv, series.id);
-                series
-            }
-            Added::Stored(series) => series,
+            Added::Created(series) => (series, true),
+            Added::Stored(series) => (series, false),
             Added::Collided => return Ok(Err(ScanReviewError::Conflict(SERIES_ADD_COLLIDES))),
         };
         let notifiers = bundle.notifiers();
@@ -919,11 +917,14 @@ impl CiderScanPipeline {
             notifiers,
             self.adoptions.clone(),
         );
-        pipeline
+        let adopted = pipeline
             .adopt_in_place(&series, unit.key_path(), &unit.file_paths(), now)
             .await
             .map(|outcomes| series_answer(&outcomes))
-            .map_err(ScanError::from)
+            .map_err(ScanError::from);
+        let landed = matches!(adopted, Ok(Ok(_)));
+        self.tell(MediaType::Tv, series.id, Adoption { is_new, landed });
+        adopted
     }
 
     // One a manual add stored since the adoption looked is taken as it is.
@@ -1456,6 +1457,7 @@ impl CiderScanPipeline {
                 .collect();
             music_import::drop_partials(&self.storage, unit.unreadable(), &took, judging.now)
                 .await?;
+            self.tell_settled(&settled, None).await;
             settled
                 .iter()
                 .filter(|settled| settled_elsewhere(settled))
@@ -1538,15 +1540,59 @@ impl CiderScanPipeline {
         let adopted = self
             .adopt_into_album(bundle, album, release_group, unit, now)
             .await;
-        if self.remove_fileless(created).await.any() {
-            self.added(MediaType::Music, album.artist_id);
-        }
+        let is_new = self.remove_fileless(created).await.any();
+        let landed = matches!(
+            &adopted,
+            Ok(MusicAdoption::Adopted(files)) if matches!(files.landing, Landing::Recorded { .. })
+        );
+        self.tell(
+            MediaType::Music,
+            album.artist_id,
+            Adoption { is_new, landed },
+        );
         adopted
     }
 
-    fn added(&self, media: MediaType, id: i64) {
-        self.library
-            .publish_library(LibraryChange::new(media, LibraryChangeAction::Added, id));
+    // Of the artists whose albums `settled` changed; the adoption tells of
+    // `adopting`, its own.
+    async fn tell_settled(&self, settled: &[SettledCopy], adopting: Option<i64>) {
+        let albums: Vec<i64> = settled
+            .iter()
+            .filter_map(|settled| {
+                if let MusicImportOutcome::RemovedAsCopy { album_id, .. }
+                | MusicImportOutcome::Replaced { album_id, .. } = &settled.outcome
+                {
+                    Some(*album_id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        match self.storage.albums().artists_for(&albums).await {
+            Ok(artists) => library_publisher::publish_changed(
+                self.library.as_ref(),
+                MediaType::Music,
+                &artists
+                    .into_values()
+                    .filter(|artist| Some(*artist) != adopting)
+                    .collect(),
+            ),
+            Err(err) => {
+                tracing::warn!(error = %err, "the artists of the albums a settle changed could not be read; open pages are not told");
+            }
+        }
+    }
+
+    fn tell(&self, media: MediaType, id: i64, Adoption { is_new, landed }: Adoption) {
+        let action = if is_new {
+            Some(LibraryChangeAction::Added)
+        } else {
+            landed.then_some(LibraryChangeAction::Changed)
+        };
+        if let Some(action) = action {
+            self.library
+                .publish_library(LibraryChange::new(media, action, id));
+        }
     }
 
     // A refusal leaves no row this adoption added.
@@ -1788,6 +1834,7 @@ impl CiderScanPipeline {
             now,
         )
         .await?;
+        self.tell_settled(&settled, Some(album.artist_id)).await;
         Ok(settled.into_iter().filter(settled_elsewhere).collect())
     }
 
@@ -2048,6 +2095,14 @@ impl ScanPipeline for CiderScanPipeline {
             .await;
         }
     }
+}
+
+// What an adoption did to its title: whether it added a row it kept, and whether
+// a file of the unit is recorded there now.
+#[derive(Debug, Clone, Copy)]
+struct Adoption {
+    is_new: bool,
+    landed: bool,
 }
 
 enum MusicAdoption {
@@ -8068,6 +8123,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_file_the_scan_adopts_onto_a_held_movie_is_told_to_its_open_page() {
+        let server = MockServer::start().await;
+        let library = Arc::new(RecordingLibrary::default());
+        let (pipeline, storage, dir) = movie_harness_telling(&server, library.clone()).await;
+        add_movie_manually(&storage).await;
+
+        pipeline
+            .process(&stage_movie_unit(&dir), 1_000)
+            .await
+            .expect("process movie unit");
+
+        assert_eq!(
+            vec![LibraryChange::new(
+                MediaType::Movies,
+                LibraryChangeAction::Changed,
+                1,
+            )],
+            library.told(),
+        );
+    }
+
+    #[tokio::test]
     async fn a_series_the_scan_adds_is_told_to_open_lists() {
         let library = Arc::new(RecordingLibrary::default());
         let (pipeline, storage, dir) =
@@ -11241,7 +11318,8 @@ mod tests {
                 "id": REMIX_RELEASE_GROUP_MB,
                 "title": REMIX_SINGLE,
                 "primary-type": "Single",
-                "first-release-date": "2023-01-01"
+                "first-release-date": "2023-01-01",
+                "releases": [{ "id": REMIX_RELEASE_MB, "status": "Official" }]
             })))
             .mount(&server)
             .await;
@@ -11613,7 +11691,8 @@ mod tests {
                 "id": album.release_group,
                 "title": album.title,
                 "primary-type": "Album",
-                "first-release-date": album.first_release
+                "first-release-date": album.first_release,
+                "releases": [{ "status": "Official" }]
             })))
             .mount(&server)
             .await;

@@ -1,5 +1,5 @@
-import type { SearchResultView, TrackView } from "@/lib/api";
-import { formatCountOf, formatList, initialOf } from "@/lib/format";
+import type { AlbumView, SearchResultView, TrackView } from "@/lib/api";
+import { formatCountOf, formatList, formatUtcDay, initialOf } from "@/lib/format";
 import { unreachable } from "@/lib/utils";
 
 /**
@@ -47,6 +47,16 @@ export function releaseTypeSingularLabel(type: string): string {
   return RELEASE_TYPE_SINGULAR_LABELS[type] ?? type;
 }
 
+/** What cider does with an artist's new releases, by the release types it monitors of them. */
+export function newReleasesLine(types: readonly string[]): string {
+  if (types.length === 0) {
+    return "cider adds nothing new by them";
+  }
+  return types.every((type) => type === "Album")
+    ? "cider adds their new albums"
+    : "cider adds their new releases";
+}
+
 /** The uppercased first letter of an artist's name for the placeholder tile, or "?" when empty. */
 export function artistInitial(name: string): string {
   return initialOf(name) || "?";
@@ -69,7 +79,7 @@ export function isMultiDisc(tracks: readonly TrackSlot[]): boolean {
   return new Set(tracks.map((track) => track.disc_number)).size > 1;
 }
 
-/** A track's number as the screens show it: "2", or "2-1" on a multi-disc album. */
+/** A track's number where no disc is named beside it: "2", or "2-1" on a multi-disc album. */
 export function trackNumber(track: TrackSlot, multiDisc: boolean): string {
   return multiDisc ? `${track.disc_number}-${track.number}` : `${track.number}`;
 }
@@ -81,6 +91,19 @@ export function releaseYear(releasedAt: string | null | undefined): number | nul
   }
   const ms = Date.parse(releasedAt);
   return Number.isNaN(ms) ? null : new Date(ms).getUTCFullYear();
+}
+
+/** What the add of an album says: "Added “4 AM”, searching now", or "…, searching from 1 Jan 2027". */
+export function albumAddedNotice(
+  album: Pick<AlbumView, "title" | "released_at">,
+  nowMs: number = Date.now(),
+): string {
+  const releasedAt = album.released_at ?? null;
+  const start =
+    releasedAt !== null && nowMs < Date.parse(releasedAt)
+      ? `searching from ${formatUtcDay(releasedAt)}`
+      : "searching now";
+  return `Added “${album.title}”, ${start}`;
 }
 
 /** How a search ended, in a few words: "Nothing found", "Grab failed". */
@@ -129,6 +152,38 @@ export function searchResultSentence(
 ): string {
   const missed = "missed_sources" in result ? (result.missed_sources ?? []) : [];
   return missed.length === 0 ? word : `${word}; ${formatList(missed)} sat out this search`;
+}
+
+const REFUSED_SEARCH = {
+  all_refused: { one: "not accepted", many: "none accepted" },
+  all_identity_rejected: { one: "not this album", many: "none was this album" },
+  unconfirmed: { one: "not confirmed", many: "none could be confirmed" },
+  all_blocklisted: { one: "blocklisted", many: "all blocklisted" },
+  all_judged: { one: "tried", many: "all tried" },
+} as const satisfies Partial<
+  Record<SearchResultView["reason"], { readonly one: string; readonly many: string }>
+>;
+
+type RefusedSearch = Extract<SearchResultView, { reason: keyof typeof REFUSED_SEARCH }>;
+
+function isRefused(result: SearchResultView): result is RefusedSearch {
+  return Object.hasOwn(REFUSED_SEARCH, result.reason);
+}
+
+/**
+ * How an album's search that found releases and took none ended ("429 releases, none
+ * accepted"), with the sources it missed; `null` for a search that ended otherwise.
+ */
+export function refusedSearchSentence(result: SearchResultView): string | null {
+  if (!isRefused(result)) {
+    return null;
+  }
+  const words = REFUSED_SEARCH[result.reason];
+  const found = formatCountOf(result.candidates, { one: "release", many: "releases" });
+  return searchResultSentence(
+    result,
+    `${found}, ${result.candidates === 1 ? words.one : words.many}`,
+  );
 }
 
 const AUDIO_QUALITY_LABELS: Record<string, string> = {

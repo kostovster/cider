@@ -6,6 +6,8 @@ import {
   downloadProgressByArtist,
   downloadProgressByMovie,
   downloadProgressBySeries,
+  inListOrder,
+  queueParts,
 } from "@/lib/queueProgress";
 
 function item(overrides: Partial<QueueItemView>): QueueItemView {
@@ -23,6 +25,40 @@ function item(overrides: Partial<QueueItemView>): QueueItemView {
     ...overrides,
   };
 }
+
+const MIXED = [
+  item({ id: "failed", state: { kind: "errored", reason: "x" } }),
+  item({ id: "waiting", state: { kind: "queued" } }),
+  item({ id: "done", state: { kind: "completed" } }),
+  item({ id: "held", state: { kind: "paused" } }),
+  item({ id: "first" }),
+  item({ id: "finishing", state: { kind: "relocating" } }),
+  item({ id: "second" }),
+];
+
+describe("queueParts", () => {
+  it("counts what downloads, waits and is paused, a part each", () => {
+    expect(queueParts(MIXED)).toEqual(["2 downloading", "1 queued", "1 paused"]);
+  });
+
+  it("leaves out a state no download is in", () => {
+    expect(queueParts([item({ state: { kind: "queued" } })])).toEqual(["1 queued"]);
+    expect(queueParts([item({ state: { kind: "relocating" } })])).toEqual([]);
+  });
+});
+
+describe("inListOrder", () => {
+  it("puts the moving downloads first and leaves out the finished ones", () => {
+    expect(inListOrder(MIXED).map(({ id }) => id)).toEqual([
+      "first",
+      "second",
+      "finishing",
+      "waiting",
+      "held",
+      "failed",
+    ]);
+  });
+});
 
 describe("downloadProgressByMovie", () => {
   it("maps each downloading item to its movie fraction", () => {

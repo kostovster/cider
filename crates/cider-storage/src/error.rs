@@ -3,6 +3,9 @@
 use cider_common::error::CiderError;
 use thiserror::Error;
 
+#[cfg(feature = "crypto")]
+use crate::repo::SlskdHalf;
+
 /// Errors raised by [`crate::pool::Pool`] and migration runs.
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -39,6 +42,30 @@ pub enum StorageError {
     /// not an admin account when the key would have been stored.
     #[error("api keys are admin-only: the target account is not an admin")]
     KeyOwnerNotAdmin,
+
+    /// A write that would give one address a second slskd source or download
+    /// client was refused, writing nothing.
+    #[cfg(feature = "crypto")]
+    #[error("The slskd at {url} is already {half}.")]
+    SlskdTaken {
+        /// The address, as the write named it.
+        url: String,
+        /// What the slskd there already is.
+        half: SlskdHalf,
+    },
+
+    /// An slskd that is no download client yet was refused as a source that
+    /// names no downloads folder, writing nothing.
+    #[cfg(feature = "crypto")]
+    #[error(
+        "downloads_dir must name where this slskd puts finished downloads: it is added as a \
+         download client too"
+    )]
+    SlskdWithoutFolder,
+
+    /// A user write naming a blank login name was refused, writing nothing.
+    #[error("username must not be empty")]
+    BlankUsername,
 
     /// At-rest encryption or decryption of an `_enc` column failed. Carries
     /// the crypto-domain failure mapped at the storage boundary so
@@ -99,7 +126,13 @@ impl From<StorageError> for CiderError {
             StorageError::AlreadyExists(_) | StorageError::OpenGrabs(_) => {
                 Self::Conflict(err.to_string())
             }
-            StorageError::KeyOwnerNotAdmin => Self::BadRequest(err.to_string()),
+            StorageError::KeyOwnerNotAdmin | StorageError::BlankUsername => {
+                Self::BadRequest(err.to_string())
+            }
+            #[cfg(feature = "crypto")]
+            StorageError::SlskdTaken { .. } => Self::Conflict(err.to_string()),
+            #[cfg(feature = "crypto")]
+            StorageError::SlskdWithoutFolder => Self::BadRequest(err.to_string()),
             #[cfg(feature = "crypto")]
             StorageError::Crypto { .. } => Self::Internal(err.to_string()),
             StorageError::Json { .. }

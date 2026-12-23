@@ -1,8 +1,8 @@
 //! Error type for the requests orchestrator. Storage and port failures keep
-//! their cause; the REST status of each: `NotRequestable` and
-//! `IllegalTransition` 409, `UnknownTarget` 422, the not-found variants 404, a library that is not
-//! set up 503 with its sentence, a library store failure 500, any other port
-//! failure 502.
+//! their cause. The REST status of each: a refusal 409, `UnknownTarget` and a
+//! season the provider does not list 422, the not-found variants 404, a library
+//! that is not set up 503 with its sentence, a library store failure 500, any
+//! other port failure 502.
 
 use cider_core::{RequestStatus, RequestTargetKind};
 use cider_storage::StorageError;
@@ -22,8 +22,8 @@ pub enum RequestError {
     #[error("metadata lookup: {0}")]
     Metadata(#[from] MetadataLookupError),
 
-    /// A library add could not run: its library is not set up, a store read
-    /// failed, or the add failed.
+    /// A library add or hold could not run: the library is not set up, a store
+    /// read failed, the title is busy, or the add failed.
     #[error("library: {0}")]
     Library(#[from] LibraryError),
 
@@ -50,7 +50,8 @@ pub enum RequestError {
         id: i64,
     },
 
-    /// A decision targeted a request row that does not exist.
+    /// A decision targeted a request row that does not exist, or a user's
+    /// take-back one that is not the user's own.
     #[error("request {id} not found")]
     RequestNotFound {
         /// The request id that was missing.
@@ -70,6 +71,14 @@ pub enum RequestError {
         /// The status the caller tried to move it to.
         to: RequestStatus,
     },
+
+    /// A request was to be taken back after something it asks for arrived.
+    #[error("Part of this has already arrived, so it can't be cancelled.")]
+    AlreadyArrived,
+
+    /// A declined request was to be taken back.
+    #[error("This request was declined, so there is nothing to cancel.")]
+    AlreadyDeclined,
 }
 
 impl From<RequestError> for cider_common::error::CiderError {
@@ -79,9 +88,16 @@ impl From<RequestError> for cider_common::error::CiderError {
             E::Storage(storage) | E::Library(LibraryError::Storage(storage)) => storage.into(),
             E::Metadata(MetadataLookupError::Unconfigured(sentence))
             | E::Library(LibraryError::Unconfigured(sentence)) => Self::Unavailable(sentence),
+            E::Library(refused @ LibraryError::SeasonNotListed { .. }) => {
+                Self::Unprocessable(refused.to_string())
+            }
+            E::Library(busy @ LibraryError::TitleBusy) => Self::Conflict(busy.to_string()),
             E::Metadata(_) | E::Library(_) => Self::Upstream(err.to_string()),
             E::UnknownTarget { .. } => Self::Unprocessable(err.to_string()),
-            E::NotRequestable | E::IllegalTransition { .. } => Self::Conflict(err.to_string()),
+            E::NotRequestable
+            | E::IllegalTransition { .. }
+            | E::AlreadyArrived
+            | E::AlreadyDeclined => Self::Conflict(err.to_string()),
             E::RequesterNotFound { .. } | E::RequestNotFound { .. } => Self::NotFound,
         }
     }
@@ -132,6 +148,20 @@ mod test {
                 (err.status().as_u16(), err.public_message()),
             );
         }
+    }
+
+    #[test]
+    fn a_season_the_provider_does_not_list_answers_422_naming_it() {
+        let err = CiderError::from(RequestError::Library(LibraryError::SeasonNotListed {
+            number: 9,
+        }));
+        assert_eq!(
+            (
+                422,
+                "the metadata provider lists no season 9 of this series".to_owned(),
+            ),
+            (err.status().as_u16(), err.public_message()),
+        );
     }
 
     #[test]

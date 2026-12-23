@@ -15,11 +15,15 @@ pub fn map_import_error(err: ImportError) -> CiderError {
     if let Some(message) = err.download_rejection() {
         return CiderError::Unprocessable(message);
     }
+    if let Some(message) = err.download_silence() {
+        return CiderError::NoAnswer(message);
+    }
     match err {
         ImportError::MovieNotFound { .. }
         | ImportError::MetadataNotFound { .. }
         | ImportError::DownloadItemNotFound { .. }
         | ImportError::SeriesNotFound { .. }
+        | ImportError::SeasonNotFound { .. }
         | ImportError::AlbumNotFound { .. }
         | ImportError::ArtistNotFound { .. } => CiderError::NotFound,
         // A file the pipeline judged not to be the feature is the same class as
@@ -34,6 +38,8 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::ImplausibleForRuntime { .. }
         | ImportError::NoEpisodeMatch { .. }
         | ImportError::DownloadRefused { .. }
+        | ImportError::NoDownloadClient
+        | ImportError::StillGrabbed
         | ImportError::TooManyReleaseGroups { .. }
         | ImportError::ReleaseGroupNotListed { .. } => CiderError::Unprocessable(err.to_string()),
         ImportError::ProviderRateLimited => CiderError::RateLimited,
@@ -55,8 +61,10 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::NoCapableClient { .. } => CiderError::BadRequest(err.to_string()),
         ImportError::ProfileAllowsNoRelease { .. }
         | ImportError::ReleaseGroupHeldByAnotherArtist { .. }
+        | ImportError::StudioAlbumsChanged { .. }
         | ImportError::NotAnUpgrade { .. }
         | ImportError::CutoffSatisfied { .. }
+        | ImportError::GrabEnded { .. }
         | ImportError::AlreadyDownloading => CiderError::Conflict(err.to_string()),
         // This crate may not name the provider's error type, so every provider
         // failure, an unknown TMDB id included, is one upstream 502.

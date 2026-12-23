@@ -1,25 +1,46 @@
 import { useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { ChevronLeft } from "lucide-react";
-import { toast } from "sonner";
+import { useParams } from "react-router";
+import type { UseMutationResult } from "@tanstack/react-query";
+import { Play } from "lucide-react";
 
+import { usePortalPlexLink } from "@/hooks/usePlexLink";
 import {
   useCreateMovieRequest,
   useCreateSeriesRequest,
   useMovieDetail,
   useSeriesDetail,
 } from "@/hooks/useRequestPortal";
+import { useRequestedNotice } from "@/hooks/useRequestedNotice";
+import { runtimeLabel } from "@/lib/movieMeta";
+import { OPEN_IN_PLEX, plexAnchor, type PlexListing } from "@/lib/plexLink";
 import {
-  RequestApiError,
+  isConflict,
+  isPortalOff,
+  requestFailure,
   type MovieBrowseDetailView,
+  type RequestView,
   type SeriesBrowseDetailView,
 } from "@/lib/requestApi";
-import { closedSeriesChip, portalChip, portalSeasonChip, type ChipStatus } from "@/lib/status";
+import {
+  closedSeriesChip,
+  episodesReadyChip,
+  inCinemasChip,
+  inCinemasSince,
+  libraryChip,
+  nextEpisodeText,
+  nextReleaseText,
+  portalChip,
+  portalSeasonChip,
+} from "@/lib/status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BackLink } from "@/components/primitives/back-link";
 import { ErrorState } from "@/components/primitives/error-state";
+import { PageTitle } from "@/components/primitives/page-title";
 import { StatusChip } from "@/components/primitives/status-chip";
+import { usePreviousPath } from "@/components/primitives/trail-context";
+import { PortalOff } from "@/components/request/PortalOff";
 import { DownloadBar, Poster } from "@/components/request/PosterFrame";
 import { KIND_LABEL, type PortalKind } from "@/lib/portalKind";
 import { SPECIALS, seasonName } from "@/lib/seasons";
@@ -33,37 +54,18 @@ const EPISODES = { one: "episode", many: "episodes" } as const;
 const BROWSE = "/request/browse";
 const MY_REQUESTS = "/request/me";
 
-function requestError(err: unknown): string {
-  return err instanceof RequestApiError ? err.message : "The request did not go through.";
-}
-
-function browseViewOf(state: unknown): string | null {
-  if (typeof state !== "object" || state === null || !("from" in state)) {
-    return null;
-  }
-  return typeof state.from === "string" && state.from.startsWith(BROWSE) ? state.from : null;
-}
-
-function useBackTo(): string {
-  return browseViewOf(useLocation().state) ?? BROWSE;
-}
-
-function BackLink() {
-  return (
-    <Link
-      to={useBackTo()}
-      className="-ml-2.5 inline-flex h-11 items-center gap-0.75 rounded-sm pr-2 text-body-m text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:ml-0 lg:h-5 lg:gap-1 lg:pr-0 lg:text-small lg:text-muted-foreground"
-    >
-      <ChevronLeft className="size-6 lg:size-4" aria-hidden />
-      Browse
-    </Link>
+function TitleBack() {
+  return usePreviousPath() === MY_REQUESTS ? (
+    <BackLink label="My requests" to={MY_REQUESTS} />
+  ) : (
+    <BackLink label="Browse" to={BROWSE} />
   );
 }
 
 function DetailSkeleton() {
   return (
     <div className="mx-auto flex w-full max-w-286 gap-6" aria-busy="true">
-      <Skeleton className="aspect-[2/3] w-24 shrink-0 self-start rounded-md lg:w-50" />
+      <Skeleton className="aspect-[2/3] w-[96px] shrink-0 self-start rounded-md lg:w-[200px]" />
       <div className="flex flex-1 flex-col gap-3">
         <Skeleton className="h-8 w-2/3" />
         <Skeleton className="h-24 w-full" />
@@ -72,16 +74,21 @@ function DetailSkeleton() {
   );
 }
 
-function DetailError({ retry }: { retry: () => void }) {
+function DetailError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <BackLink />
-      <ErrorState
-        className="mt-4"
-        title="Could not load this title"
-        message="The title service did not answer. Try again in a moment."
-        onRetry={retry}
-      />
+      <TitleBack />
+      <div className="mt-4">
+        {isPortalOff(error) ? (
+          <PortalOff />
+        ) : (
+          <ErrorState
+            title="Could not load this title"
+            message="The title service did not answer. Try again in a moment."
+            onRetry={retry}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -134,16 +141,16 @@ function TitlePage({
 }) {
   return (
     <div className="mx-auto w-full max-w-3xl lg:max-w-286">
-      <BackLink />
+      <TitleBack />
       <div
         className={cn(
           "mt-1 grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-4 lg:mt-2 lg:grid-rows-[auto_1fr] lg:gap-x-8",
           aside ? "lg:grid-cols-[200px_minmax(0,1fr)_360px]" : "lg:grid-cols-[200px_minmax(0,1fr)]",
         )}
       >
-        <Poster posterUrl={posterUrl} kind={kind} className="w-24 lg:row-span-2 lg:w-50" />
+        <Poster posterUrl={posterUrl} kind={kind} className="w-[96px] lg:row-span-2 lg:w-[200px]" />
         <div className="min-w-0">
-          <h1 className="text-section font-semibold break-words lg:text-page-title">{title}</h1>
+          <PageTitle className="text-section break-words lg:text-page-title">{title}</PageTitle>
           <TitleFacts facts={facts} more={more} genres={genres} />
         </div>
         <div className="col-span-2 min-w-0 lg:col-span-1 lg:col-start-2">
@@ -162,22 +169,55 @@ function TitlePage({
   );
 }
 
-function TitleState({
-  status,
-  title,
-}: {
-  status: ChipStatus | null;
-  title: Pick<MovieBrowseDetailView, "state" | "download_progress">;
-}) {
-  if (status === null) {
+// A request, any member's, leads: it is why the title will come, whatever its cinema date.
+function MovieState({ movie }: { movie: MovieBrowseDetailView }) {
+  const since = movie.only_in_cinemas_since;
+  const requested = movie.state === "requested";
+  const status = since === null || requested ? portalChip(movie) : inCinemasChip(since);
+  const facts = [
+    since !== null && requested ? inCinemasSince(since) : null,
+    nextReleaseText(movie.next_release),
+  ].filter((fact) => fact !== null);
+  if (status === null && facts.length === 0) {
     return null;
   }
   return (
+    <div className="flex flex-col gap-2">
+      {status === null ? null : <StatusChip variant="line" status={status} className="text-body" />}
+      {movie.state === "downloading" && movie.download_progress != null ? (
+        <DownloadBar progress={movie.download_progress} className="max-w-60" />
+      ) : null}
+      {facts.length === 0 ? null : (
+        <p className="text-small text-muted-foreground">{facts.join(" · ")}</p>
+      )}
+    </div>
+  );
+}
+
+function SeriesState({ series, closed }: { series: SeriesBrowseDetailView; closed: boolean }) {
+  const ready = episodesReadyChip(series.episodes);
+  const status = ready ?? (closed ? closedSeriesChip(series) : portalChip(series));
+  if (status === null) {
+    return null;
+  }
+  const next = series.episodes === null ? null : nextEpisodeText(series.episodes);
+  const download = series.download_progress ?? null;
+  const bar = download === null ? null : <DownloadBar progress={download} />;
+  return (
     <div className="mt-6 flex max-w-60 flex-col gap-2">
       <StatusChip variant="line" status={status} className="text-body" />
-      {title.state === "downloading" && title.download_progress != null ? (
-        <DownloadBar progress={title.download_progress} />
-      ) : null}
+      {ready === null ? bar : null}
+      {next === null ? null : <p className="text-small text-muted-foreground">{next}</p>}
+      {ready === null || bar === null ? null : (
+        <>
+          <StatusChip
+            variant="line"
+            status={libraryChip("downloading", { progress: download })}
+            className="text-body"
+          />
+          {bar}
+        </>
+      )}
     </div>
   );
 }
@@ -190,36 +230,67 @@ function RequestFailure({ message }: { message: string | null }) {
   );
 }
 
-function useRequestOutcome(title: string) {
-  const navigate = useNavigate();
+// The page stays, and reads the title again. A refusal is no failure to word: it says that the
+// title changed since the page was read, which the page then shows.
+function useAsk<Body>(create: UseMutationResult<RequestView, unknown, Body>, onAsked?: () => void) {
+  const notify = useRequestedNotice();
   const [failure, setFailure] = useState<string | null>(null);
-  return {
-    failure,
-    clear: () => setFailure(null),
-    callbacks: {
-      onSuccess: () => {
-        toast.success(`Requested “${title}”`);
-        navigate(MY_REQUESTS);
-      },
-      onError: (err: unknown) => setFailure(requestError(err)),
-    },
+  const ask = async (body: Body) => {
+    setFailure(null);
+    try {
+      notify(await create.mutateAsync(body));
+      onAsked?.();
+    } catch (err) {
+      if (!isConflict(err)) {
+        setFailure(requestFailure(err));
+      }
+    }
   };
+  // Fire-and-forget is safe: ask reports every failure but a refusal, which the page shows.
+  return { failure, pending: create.isPending, ask: (body: Body) => void ask(body) };
 }
 
 const REQUEST_BUTTON = "h-11 border border-transparent px-4 text-body-m font-medium max-lg:w-full";
+// A page has one primary action, and what can still be asked for is what the visitor lacks.
+function WatchInPlex({
+  kind,
+  listing,
+  primary,
+  className,
+}: {
+  kind: PortalKind;
+  listing: PlexListing | null;
+  primary: boolean;
+  className?: string;
+}) {
+  return listing === null ? null : (
+    <div className={className}>
+      <Button
+        asChild
+        variant={primary ? "default" : "outline"}
+        className={cn(REQUEST_BUTTON, !primary && "border-input")}
+      >
+        <a {...plexAnchor(listing, navigator)}>
+          <Play />
+          {OPEN_IN_PLEX[kind]}
+        </a>
+      </Button>
+    </div>
+  );
+}
+
 const SWITCH_BUTTON =
   "mt-1 h-11 px-0 text-body-m text-link hover:bg-transparent max-lg:w-full lg:mt-3 lg:h-auto lg:py-0 lg:text-small";
 
 function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
-  const create = useCreateMovieRequest();
-  const outcome = useRequestOutcome(movie.title);
+  const { ask, pending, failure } = useAsk(useCreateMovieRequest());
+  const listing = usePortalPlexLink({
+    kind: "movie",
+    id: movie.tmdb_id,
+    onDisk: movie.state === "have",
+  });
   const facts = [KIND_LABEL.movie, ...(movie.year != null ? [String(movie.year)] : [])];
-  const runtime = movie.runtime_minutes != null ? [`${movie.runtime_minutes} min`] : [];
-
-  const handleRequest = () => {
-    outcome.clear();
-    create.mutate({ tmdb_id: movie.tmdb_id }, outcome.callbacks);
-  };
+  const runtime = movie.runtime_minutes != null ? [runtimeLabel(movie.runtime_minutes)] : [];
 
   return (
     <TitlePage
@@ -231,16 +302,22 @@ function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
       genres={movie.genres}
       overview={movie.overview}
     >
-      {movie.requestable ? (
-        <div className="mt-4 lg:mt-6">
-          <Button className={REQUEST_BUTTON} onClick={handleRequest} disabled={create.isPending}>
-            {create.isPending ? "Requesting…" : "Request movie"}
-          </Button>
-          <RequestFailure message={outcome.failure} />
-        </div>
-      ) : (
-        <TitleState status={portalChip(movie)} title={movie} />
-      )}
+      <div className="mt-6 flex flex-col gap-4">
+        <MovieState movie={movie} />
+        <WatchInPlex kind="movie" listing={listing} primary={!movie.requestable} />
+        {movie.requestable ? (
+          <div>
+            <Button
+              className={REQUEST_BUTTON}
+              onClick={() => ask({ tmdb_id: movie.tmdb_id })}
+              disabled={pending}
+            >
+              {pending ? "Requesting…" : "Request movie"}
+            </Button>
+            <RequestFailure message={failure} />
+          </div>
+        ) : null}
+      </div>
     </TitlePage>
   );
 }
@@ -252,7 +329,7 @@ export function MovieDetail() {
     return <DetailSkeleton />;
   }
   if (detail.error || detail.data === undefined) {
-    return <DetailError retry={() => void detail.refetch()} />;
+    return <DetailError error={detail.error} retry={() => void detail.refetch()} />;
   }
   return <MoviePage movie={detail.data} />;
 }
@@ -291,12 +368,16 @@ function SeasonRow({
   onToggle: (number: number) => void;
 }) {
   const note = portalSeasonChip(season);
+  const next = note === null || season.episodes === null ? null : nextEpisodeText(season.episodes);
   const taken = !season.requestable;
   const text = (
     <>
       <span className="min-w-0">
         <span className="block text-body-m lg:text-body">{seasonName(season.number)}</span>
         {note ? <StatusChip variant="line" status={note} className="flex text-caption" /> : null}
+        {next === null ? null : (
+          <span className="block text-caption text-muted-foreground">{next}</span>
+        )}
       </span>
       <span className="shrink-0 text-small text-muted-foreground">
         {formatCountOf(season.episode_count, EPISODES)}
@@ -442,35 +523,27 @@ function SeasonChoiceRequest({
   );
 }
 
-// How a series can be asked for: not at all (its state shows), whole, or by season.
-type SeriesAsk = "state" | "whole" | "choose";
-
-function isClosed(series: SeriesBrowseDetailView): boolean {
-  const seasons = series.season_states;
-  return !series.requestable || (seasons.length > 0 && seasons.every((s) => !s.requestable));
-}
-
-function offersWhole(series: SeriesBrowseDetailView): boolean {
-  return (
-    !isClosed(series) && series.season_states.every((s) => s.number === SPECIALS || s.requestable)
-  );
-}
+type SeriesOffer = "state" | "whole" | "choose";
 
 function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
-  const create = useCreateSeriesRequest();
-  const outcome = useRequestOutcome(series.title);
   const [choosing, setChoosing] = useState(false);
   const [picked, setPicked] = useState<number[] | null>(null);
+  const handleWholeSeries = () => {
+    setChoosing(false);
+    setPicked(null);
+  };
+  const { ask, pending, failure } = useAsk(useCreateSeriesRequest(), handleWholeSeries);
+  const watchable = series.episodes !== null && series.episodes.ready > 0;
+  const listing = usePortalPlexLink({ kind: "series", id: series.tvdb_id, onDisk: watchable });
 
   const regular = series.season_states.filter((s) => s.number !== SPECIALS);
   const free = regular.filter((s) => s.requestable).map((s) => s.number);
-  const chosen = picked ?? free;
-  const wholeOffered = offersWhole(series);
-  const ask: SeriesAsk = isClosed(series)
-    ? "state"
-    : choosing || !wholeOffered
-      ? "choose"
-      : "whole";
+  // A picked season can be taken since, by this ask or by someone else's.
+  const open = series.season_states.filter((s) => s.requestable).map((s) => s.number);
+  const chosen = (picked ?? free).filter((number) => open.includes(number));
+  const wholeOffered = series.whole_series_requestable;
+  const offer: SeriesOffer =
+    !wholeOffered && open.length === 0 ? "state" : choosing || !wholeOffered ? "choose" : "whole";
 
   const facts = [
     KIND_LABEL.series,
@@ -487,22 +560,16 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
         : [...base, number].sort((a, b) => a - b);
     });
   };
-  const handleRequest = (seasonPartial: number[]) => {
-    outcome.clear();
-    create.mutate({ tvdb_id: series.tvdb_id, season_partial: seasonPartial }, outcome.callbacks);
-  };
-  const handleWholeSeries = () => {
-    setChoosing(false);
-    setPicked(null);
-  };
+  const handleRequest = (seasonPartial: number[]) =>
+    ask({ tvdb_id: series.tvdb_id, season_partial: seasonPartial });
 
   const requestBlock = {
-    state: <TitleState status={closedSeriesChip(series)} title={series} />,
+    state: null,
     whole: (
       <WholeSeriesRequest
         regular={regular.map((s) => s.number)}
-        pending={create.isPending}
-        failure={outcome.failure}
+        pending={pending}
+        failure={failure}
         onRequest={() => handleRequest([])}
         onChoose={() => setChoosing(true)}
       />
@@ -510,13 +577,13 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
     choose: (
       <SeasonChoiceRequest
         chosen={chosen}
-        pending={create.isPending}
-        failure={outcome.failure}
+        pending={pending}
+        failure={failure}
         onRequest={() => handleRequest(chosen)}
         onWholeSeries={wholeOffered ? handleWholeSeries : null}
       />
     ),
-  }[ask];
+  }[offer];
 
   return (
     <TitlePage
@@ -531,13 +598,15 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
         series.season_states.length > 0 ? (
           <SeasonList
             series={series}
-            choosing={ask === "choose"}
+            choosing={offer === "choose"}
             chosen={chosen}
             onToggle={handleToggle}
           />
         ) : undefined
       }
     >
+      <SeriesState series={series} closed={offer === "state"} />
+      <WatchInPlex kind="series" listing={listing} primary={offer === "state"} className="mt-4" />
       {requestBlock}
     </TitlePage>
   );
@@ -550,7 +619,7 @@ export function SeriesDetail() {
     return <DetailSkeleton />;
   }
   if (detail.error || detail.data === undefined) {
-    return <DetailError retry={() => void detail.refetch()} />;
+    return <DetailError error={detail.error} retry={() => void detail.refetch()} />;
   }
   return <SeriesPage series={detail.data} />;
 }

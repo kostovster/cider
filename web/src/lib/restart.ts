@@ -1,4 +1,4 @@
-/** The wait after a save that restarts cider. */
+/** What a restart of cider asks of the page: the wait after a save, and the reload of an old page. */
 import { api } from "@/lib/api";
 
 const RESTART_POLL_MS = 500;
@@ -21,6 +21,27 @@ async function bootId(): Promise<string | null> {
     // A refused connection or a 5xx, a proxy's 502 included, means cider is not back yet.
     return null;
   }
+}
+
+let loadedUnder: Promise<string | null> = Promise.resolve(null);
+
+/** Notes which start of cider the page was loaded under; the app calls it once, as it loads. */
+export function notePageLoad(): void {
+  loadedUnder = bootId();
+}
+
+/**
+ * Loads the page anew when cider has restarted since the page was loaded, and says whether it
+ * does: an update replaces the files an open page still names. Without an answer from cider
+ * it does nothing.
+ */
+export async function reloadIfRestarted(): Promise<boolean> {
+  const [before, now] = await Promise.all([loadedUnder, bootId()]);
+  const restarted = before !== null && now !== null && now !== before;
+  if (restarted) {
+    window.location.reload();
+  }
+  return restarted;
 }
 
 function pause(ms: number): Promise<void> {

@@ -4,17 +4,20 @@ import userEvent from "@testing-library/user-event";
 import { Toaster } from "sonner";
 
 import { ApiError } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
-import { renderWithProviders } from "@/test/render";
+import { SEVERANCE } from "@/test/add-title";
+import { renderWithProviders, testQueryClient } from "@/test/render";
 import { stubDesktop } from "@/test/music";
 
 type TitleDelete = Parameters<ReturnType<typeof useDeleteTitle>["deleteTitle"]>[0];
 
 const MOBLAND: Omit<TitleDelete, "remove"> = {
   name: "MobLand",
-  noun: "series",
+  kind: "series",
+  id: 1,
   leaving: "MobLand, its 20 episodes and their history leave cider.",
-  leave: { to: "/admin/series", titleKey: ["series", 1], media: "tv" },
+  leaveFor: "/admin/series",
 };
 
 function Harness({ title, onDone }: { title: TitleDelete; onDone: (deleted: boolean) => void }) {
@@ -30,9 +33,13 @@ function Harness({ title, onDone }: { title: TitleDelete; onDone: (deleted: bool
   );
 }
 
-async function open(title: TitleDelete, onDone: (deleted: boolean) => void = () => {}) {
+async function open(
+  title: TitleDelete,
+  onDone: (deleted: boolean) => void = () => {},
+  queryClient = testQueryClient(),
+) {
   const user = userEvent.setup();
-  renderWithProviders(<Harness title={title} onDone={onDone} />);
+  renderWithProviders(<Harness title={title} onDone={onDone} />, ["/"], { queryClient });
   await user.click(screen.getByRole("button", { name: "open" }));
   return { user, dialog: await screen.findByRole("dialog") };
 }
@@ -66,6 +73,25 @@ describe("useDeleteTitle", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(true));
     expect(remove).toHaveBeenCalledWith(false);
     expect(await screen.findByText("Deleted “MobLand”")).toBeInTheDocument();
+  });
+
+  it("drops the title's own reads and lets a lookup offer it again", async () => {
+    const queryClient = testQueryClient();
+    const lookup = queryKeys.seriesLookup("mobland", undefined);
+    queryClient.setQueryData(queryKeys.series(1), {});
+    queryClient.setQueryData(lookup, [{ ...SEVERANCE, library: { id: 1, held: true } }]);
+    const onDone = vi.fn();
+    const { user, dialog } = await open(
+      { ...MOBLAND, remove: () => Promise.resolve() },
+      onDone,
+      queryClient,
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete series" }));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(true));
+    expect(queryClient.getQueryData(queryKeys.series(1))).toBeUndefined();
+    expect(queryClient.getQueryData(lookup)).toEqual([{ ...SEVERANCE, library: null }]);
   });
 
   it("deletes the files once the box is ticked", async () => {

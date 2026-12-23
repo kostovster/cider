@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(DISTINCT episodes.series_id) AS \"count!: u32\"\n               FROM episodes\n               JOIN seasons ON seasons.id = episodes.season_id\n               JOIN episode_file_episodes ON episode_file_episodes.episode_id = episodes.id\n               WHERE seasons.number <> ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d148f3a6eb07643c0089ee78eeda5e15c5846b71fb1a26b534449c26c6678ff3"
+}

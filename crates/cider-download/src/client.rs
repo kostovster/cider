@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -19,7 +20,11 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use url::Url;
 
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::{FinishedOutput, KeptFiles};
+
+// Well inside the 30 s an API request has, and past what a busy client takes.
+const PROMPT_ANSWER: Duration = Duration::from_secs(5);
 
 const JOB_NAME_FALLBACK_PREFIX: &str = "cider-release-";
 const JOB_NAME_PUNCTUATION: [char; 8] = ['.', '-', '_', '(', ')', '[', ']', '+'];
@@ -554,6 +559,15 @@ pub enum DownloadError {
         #[source]
         source: cider_http::Error,
     },
+    /// The client gave a prompt read no answer: no connection, or its few
+    /// seconds passed. Its text is the operator's sentence.
+    #[error("{}", .endpoint.no_answer())]
+    NoAnswer {
+        endpoint: ClientEndpoint,
+        /// The transport's failure; `None` when the few seconds passed first.
+        #[source]
+        source: Option<Box<Self>>,
+    },
     /// The client refused the request (duplicate, invalid file, …).
     #[error("download client rejected request: {reason}")]
     Rejected {
@@ -576,6 +590,15 @@ pub enum DownloadError {
     Offline {
         /// Human-readable cause.
         reason: String,
+    },
+    /// cider cannot list the folder the client's finished downloads land in.
+    /// Its text is the operator's sentence.
+    #[error("{}", unread_folder(.path, .source))]
+    FolderUnread {
+        /// The folder, as cider sees it.
+        path: PathBuf,
+        #[source]
+        source: io::Error,
     },
     /// cider refused or failed to delete a finished download's files and kept
     /// them; the client still holds the download.
@@ -602,6 +625,30 @@ pub enum DownloadError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+}
+
+fn unread_folder(path: &Path, source: &io::Error) -> String {
+    let path = path.display();
+    match source.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            format!("cider can't find the folder {path}.")
+        }
+        _ => format!("cider can't read {path}. Run cider as the user who owns that folder."),
+    }
+}
+
+/// Another program answers at the client's address: it does not know a page
+/// every client of the kind has. Held in a [`DownloadError::Other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("another program answers at this address")]
+pub struct WrongService;
+
+impl From<WrongService> for DownloadError {
+    fn from(other: WrongService) -> Self {
+        Self::Other {
+            source: Box::new(other),
+        }
+    }
 }
 
 /// Whose fault a [`DownloadError::CopyRefused`] is.
@@ -632,7 +679,9 @@ impl DownloadError {
             Self::SelectionRefused { source, .. } => source.refusal_message(),
             Self::AuthFailed { .. }
             | Self::Unreachable { .. }
+            | Self::NoAnswer { .. }
             | Self::Offline { .. }
+            | Self::FolderUnread { .. }
             | Self::Other { .. } => None,
         }
     }
@@ -644,10 +693,20 @@ impl DownloadError {
     pub fn egress_refusal(&self) -> Option<&str> {
         match self {
             Self::Unreachable {
-                source: cider_http::Error::EgressRefused(reason),
-            } => Some(reason),
+                source: cider_http::Error::EgressRefused(refused),
+            } => Some(refused.reason()),
             _ => None,
         }
+    }
+
+    pub(crate) const fn is_silence(&self) -> bool {
+        matches!(
+            self,
+            Self::NoAnswer { .. }
+                | Self::Unreachable {
+                    source: cider_http::Error::Timeout | cider_http::Error::Connect(_),
+                }
+        )
     }
 
     /// `err` as a client failure: a 401 or 403 is [`Self::AuthFailed`], any
@@ -676,6 +735,8 @@ pub trait DownloadClient: Send + Sync {
 
     /// Operator-facing display name.
     fn name(&self) -> &str;
+
+    fn endpoint(&self) -> ClientEndpoint;
 
     /// Send a release to the client, returning a tracking handle.
     ///
@@ -727,8 +788,9 @@ pub trait DownloadClient: Send + Sync {
     /// Probe client reachability and authentication.
     ///
     /// # Errors
-    /// Returns [`DownloadError`] when the client is unreachable or rejects
-    /// authentication.
+    /// Returns [`DownloadError::AuthFailed`] only when the client refuses the
+    /// sign-in its queue needs too, any other [`DownloadError`] when it is
+    /// unreachable or fails otherwise.
     async fn health(&self) -> Result<(), DownloadError>;
 
     /// The client's default save directory, as a **host** path.
@@ -748,6 +810,41 @@ pub trait DownloadClient: Send + Sync {
     /// The session the client keeps with the network it downloads from, or
     /// `None` for a client that keeps none.
     fn network_session(&self) -> Option<&dyn NetworkSession>;
+}
+
+/// What every [`DownloadClient`] answers alike.
+#[async_trait]
+pub trait DownloadClientExt: DownloadClient {
+    /// The client's current queue, for a caller that somebody waits on.
+    ///
+    /// # Errors
+    /// [`DownloadError::NoAnswer`] when the client takes no connection or more
+    /// than a few seconds, any other [`DownloadError`] when it answers with a
+    /// failure.
+    async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError>;
+}
+
+#[async_trait]
+impl<T> DownloadClientExt for T
+where
+    T: DownloadClient + ?Sized,
+{
+    async fn prompt_queue(&self) -> Result<Vec<QueueItem>, DownloadError> {
+        let no_answer = |source| DownloadError::NoAnswer {
+            endpoint: self.endpoint(),
+            source,
+        };
+        tokio::time::timeout(PROMPT_ANSWER, self.queue())
+            .await
+            .map_err(|_elapsed| no_answer(None))?
+            .map_err(|err| {
+                if err.is_silence() {
+                    no_answer(Some(Box::new(err)))
+                } else {
+                    err
+                }
+            })
+    }
 }
 
 /// A download client's session with the network it downloads from.
@@ -813,14 +910,45 @@ fn selection_digest(release: &Url, wanted: &WantedFiles) -> String {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use cider_core::ReleaseUrlKind;
+    use std::io;
+
+    use cider_core::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
     use proptest::prelude::*;
     use url::Url;
 
     use super::{
-        CopyFault, DownloadClientId, DownloadError, DownloadHandle, FileSelection, JobName,
-        ReleaseUrl, WantedFiles, transfer_progress,
+        CopyFault, DownloadClientExt as _, DownloadClientId, DownloadError, DownloadHandle,
+        FileSelection, JobName, ReleaseUrl, WantedFiles, transfer_progress,
     };
+    use crate::factory::{DownloadClientConfig, build};
+
+    #[tokio::test]
+    async fn a_prompt_read_without_a_connection_keeps_why_none_was_made() {
+        let nowhere = Url::parse("http://127.0.0.1:1").expect("url");
+        let client = build(
+            DownloadClientKind::Qbittorrent,
+            DownloadClientConfig::for_test("off", nowhere, DownloadClientAuthKind::Subnet),
+        )
+        .expect("the client builds");
+
+        let err = client.prompt_queue().await.expect_err("nothing listens");
+
+        assert!(
+            matches!(
+                &err,
+                DownloadError::NoAnswer {
+                    source: Some(cause),
+                    ..
+                } if matches!(
+                    **cause,
+                    DownloadError::Unreachable {
+                        source: cider_http::Error::Connect(_)
+                    }
+                )
+            ),
+            "the refused connection is the source of the silence: {err:?}"
+        );
+    }
 
     #[test]
     fn each_release_reads_as_its_kind() {
@@ -849,6 +977,31 @@ mod test {
                 .iter()
                 .map(ReleaseUrlKind::from)
                 .collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_told_in_a_sentence() {
+        let told = [
+            io::ErrorKind::NotFound,
+            io::ErrorKind::NotADirectory,
+            io::ErrorKind::PermissionDenied,
+        ]
+        .map(|kind| {
+            DownloadError::FolderUnread {
+                path: "/downloads".into(),
+                source: kind.into(),
+            }
+            .to_string()
+        });
+
+        assert_eq!(
+            [
+                "cider can't find the folder /downloads.",
+                "cider can't find the folder /downloads.",
+                "cider can't read /downloads. Run cider as the user who owns that folder.",
+            ],
+            told.each_ref().map(String::as_str),
         );
     }
 

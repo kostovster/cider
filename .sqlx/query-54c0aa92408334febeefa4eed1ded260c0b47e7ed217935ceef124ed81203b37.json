@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT seasons.number AS \"number!: i64\"\n                     FROM episode_history history\n                     JOIN episodes ON episodes.id = history.episode_id\n                     JOIN seasons ON seasons.id = episodes.season_id\n                     JOIN series ON series.id = seasons.series_id\n                    WHERE series.tvdb_id = ?1 AND history.kind = ?2\n                      AND history.created_at >= ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "number!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "54c0aa92408334febeefa4eed1ded260c0b47e7ed217935ceef124ed81203b37"
+}

@@ -6,13 +6,12 @@ import type { ArtistView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { groupByLetter, type IndexLetter } from "@/lib/letters";
 import { albumCountLabel } from "@/lib/musicMeta";
-import { artistChip, type ChipStatus } from "@/lib/status";
+import { artistChip, notMonitored, type ChipStatus } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
-import { XL_UP, type Layout } from "@/hooks/useLayout";
-import { useMediaQuery } from "@/hooks/useMediaQuery";
+import type { Layout } from "@/hooks/useLayout";
 import { LetterSections } from "@/components/blocks/az-index";
-import { ListRow, RowThumb } from "@/components/blocks/list-row";
+import { ListRow, RowLine, RowThumb, type LinePart } from "@/components/blocks/list-row";
 import { StatusChip } from "@/components/primitives/status-chip";
 import {
   Table,
@@ -25,59 +24,59 @@ import {
 import { LetterRow } from "@/routes/admin/music/letter-row";
 import { HEAD_CELL, ROW_LINK, TABLE_CELL } from "@/components/blocks/library-list";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
-import { artistThumb } from "@/routes/admin/music/music-list";
+import { artistThumb, missingLine } from "@/routes/admin/music/music-list";
 
-function monitoredAlbums(artist: ArtistView): string {
-  return artist.monitored_album_count === 0
-    ? "None"
-    : `${formatCount(artist.monitored_album_count)} of ${formatCount(artist.album_count)}`;
-}
-
-// Beside Artist. Below `xl` Albums gives way; Monitored albums still reads "N of M".
-const COLUMNS = [
-  { label: "Status", className: "w-50" },
-  { label: "Albums", className: "w-30 text-right" },
-  { label: "Monitored albums", className: "w-40 text-right" },
-] as const satisfies readonly { label: string; className: string }[];
+const COLUMN_COUNT = 3;
 
 // A `null` letter is one run of rows in the given order, with no letter row.
 type Groups = readonly { letter: IndexLetter | null; items: readonly ArtistView[] }[];
 
+type Line = readonly (LinePart | null)[];
+
+function inLibrary({ held_album_count: held, album_count: total }: ArtistView): string {
+  return held === 0 ? "None" : `${formatCount(held)} of ${formatCount(total)}`;
+}
+
+function monitoredLine(artist: ArtistView): Line {
+  return [notMonitored(artist)];
+}
+
+function heldLine(artist: ArtistView): Line {
+  const held = artist.held_album_count;
+  return [held === 0 ? "No albums" : albumCountLabel(held), notMonitored(artist)];
+}
+
 function ArtistRow({
   artist,
   chip,
-  wide,
+  line,
 }: {
   artist: ArtistView;
-  chip: ChipStatus;
-  wide: boolean;
+  chip: ChipStatus | null;
+  line: Line;
 }) {
   return (
     <TableRow className="relative">
       <TableCell className={TABLE_CELL}>
         <span className="flex min-w-0 items-center gap-3">
           <RowThumb thumb={artistThumb(artist)} />
-          <Link to={titlePath("artist", artist.id)} className={ROW_LINK}>
-            {artist.name}
-          </Link>
+          <span className="min-w-0">
+            <Link to={titlePath("artist", artist.id)} className={cn(ROW_LINK, "block")}>
+              {artist.name}
+            </Link>
+            <RowLine parts={line} />
+          </span>
         </span>
       </TableCell>
-      <TableCell className={TABLE_CELL}>
-        <StatusChip status={chip} />
-      </TableCell>
-      {wide ? (
-        <TableCell className={cn(TABLE_CELL, "text-right tabular-nums")}>
-          {formatCount(artist.album_count)}
-        </TableCell>
-      ) : null}
+      <TableCell className={TABLE_CELL}>{chip ? <StatusChip status={chip} /> : null}</TableCell>
       <TableCell
         className={cn(
           TABLE_CELL,
           "text-right tabular-nums",
-          artist.monitored_album_count === 0 && "text-muted-foreground",
+          artist.held_album_count === 0 && "text-muted-foreground",
         )}
       >
-        {monitoredAlbums(artist)}
+        {inLibrary(artist)}
       </TableCell>
     </TableRow>
   );
@@ -86,12 +85,12 @@ function ArtistRow({
 function ArtistTable({
   groups,
   chip,
+  line,
 }: {
   groups: Groups;
-  chip: (artist: ArtistView) => ChipStatus;
+  chip: (artist: ArtistView) => ChipStatus | null;
+  line: (artist: ArtistView) => Line;
 }) {
-  const wide = useMediaQuery(XL_UP);
-  const columns = wide ? COLUMNS : COLUMNS.filter((column) => column.label !== "Albums");
   return (
     <div className={CARD_SURFACE}>
       <Table className="table-fixed">
@@ -103,19 +102,21 @@ function ArtistTable({
                 <ChevronDown className="size-3.5" aria-hidden />
               </span>
             </TableHead>
-            {columns.map(({ label, className }) => (
-              <TableHead key={label} className={cn(HEAD_CELL, className)}>
-                {label}
-              </TableHead>
-            ))}
+            <TableHead className={cn(HEAD_CELL, "w-50")}>Status</TableHead>
+            <TableHead className={cn(HEAD_CELL, "w-40 text-right")}>In library</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {groups.map(({ letter, items }) => (
             <Fragment key={letter ?? ""}>
-              {letter === null ? null : <LetterRow letter={letter} span={columns.length + 1} />}
+              {letter === null ? null : <LetterRow letter={letter} span={COLUMN_COUNT} />}
               {items.map((artist) => (
-                <ArtistRow key={artist.id} artist={artist} chip={chip(artist)} wide={wide} />
+                <ArtistRow
+                  key={artist.id}
+                  artist={artist}
+                  chip={chip(artist)}
+                  line={line(artist)}
+                />
               ))}
             </Fragment>
           ))}
@@ -126,57 +127,55 @@ function ArtistTable({
 }
 
 /**
- * The artists: a table from `lg`, else 64 px rows. `byLetter` files them under letter
- * group rows (letter headers with the A–Z strip on the phone); otherwise they keep
- * their order with no letters.
+ * The artists: a table from `lg`, else 64 px rows, filed under letter group rows (letter
+ * headers with the A–Z strip on the phone). Under `missingLens` they keep their order with
+ * no letters, each row naming the albums it misses.
  */
 export function ArtistList({
   artists,
-  byLetter,
+  missingLens,
   layout,
-  missingByArtist,
   progressByArtist,
 }: {
   artists: readonly ArtistView[];
-  byLetter: boolean;
+  missingLens: boolean;
   layout: Layout;
-  missingByArtist: ReadonlyMap<number, number>;
   progressByArtist: ReadonlyMap<number, number>;
 }) {
   const chip = (artist: ArtistView) =>
-    artistChip(artist, {
-      incomplete: missingByArtist.get(artist.id) ?? 0,
-      progress: progressByArtist.get(artist.id) ?? null,
-    });
-  const renderRow = (artist: ArtistView) => (
-    <ListRow
-      key={artist.id}
-      to={titlePath("artist", artist.id)}
-      thumb={artistThumb(artist)}
-      title={artist.name}
-      meta={albumCountLabel(artist.album_count)}
-      status={chip(artist)}
-    />
-  );
+    artistChip(artist, { progress: progressByArtist.get(artist.id) ?? null });
+  const byLetter = () => groupByLetter(artists, (artist) => artist.name);
+  const fullLine = layout === "desktop" ? monitoredLine : heldLine;
+  const line = missingLens ? missingLine : fullLine;
 
   if (layout === "desktop") {
-    const groups: Groups = byLetter
-      ? groupByLetter(artists, (a) => a.sort_name)
-      : [{ letter: null, items: artists }];
-    return <ArtistTable groups={groups} chip={chip} />;
-  }
-  if (!byLetter) {
     return (
-      <ul aria-label="Artists" className="-mx-4 border-t border-border">
+      <ArtistTable
+        groups={missingLens ? [{ letter: null, items: artists }] : byLetter()}
+        chip={chip}
+        line={line}
+      />
+    );
+  }
+  const renderRow = (artist: ArtistView) => {
+    const status = chip(artist);
+    return (
+      <ListRow
+        key={artist.id}
+        to={titlePath("artist", artist.id)}
+        thumb={artistThumb(artist)}
+        title={artist.name}
+        line={line(artist)}
+        {...(status ? { status } : {})}
+      />
+    );
+  };
+  if (missingLens) {
+    return (
+      <ul aria-label="Artists" className="-mx-[16px] border-t border-border">
         {artists.map(renderRow)}
       </ul>
     );
   }
-  return (
-    <LetterSections
-      label="Artists"
-      groups={groupByLetter(artists, (a) => a.sort_name)}
-      renderRow={renderRow}
-    />
-  );
+  return <LetterSections label="Artists" groups={byLetter()} renderRow={renderRow} />;
 }

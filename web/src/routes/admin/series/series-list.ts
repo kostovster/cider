@@ -1,32 +1,29 @@
 import type { SeriesView } from "@/lib/api";
 import { formatCount, formatCountOf, formatDayHeading } from "@/lib/format";
+import type { SearchedName } from "@/lib/names";
+import { seasonName } from "@/lib/seasons";
 import { broadcastWord, episodeCode } from "@/lib/seriesMeta";
+import { isMissing } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { Thumb } from "@/components/primitives/artwork";
 
-type SeriesLens = "all" | "missing" | "downloading" | "monitored" | "unmonitored";
-
-function isMissingSeries(series: Pick<SeriesView, "state" | "monitored">): boolean {
-  return series.monitored && series.state === "missing";
-}
+type SeriesLens = "all" | "on-disk" | "missing" | "downloading" | "monitored" | "unmonitored";
 
 export const SERIES_LENSES: readonly [
   Lens<SeriesView, SeriesLens>,
   ...Lens<SeriesView, SeriesLens>[],
 ] = [
   { value: "all", label: "All", keeps: () => true },
-  { value: "missing", label: "Missing", keeps: isMissingSeries },
+  { value: "on-disk", label: "On disk", keeps: (s) => s.downloaded_episodes > 0 },
+  { value: "missing", label: "Missing", keeps: isMissing },
   { value: "downloading", label: "Downloading", keeps: (s) => s.state === "downloading" },
   { value: "monitored", label: "Monitored", keeps: (s) => s.monitored },
-  { value: "unmonitored", label: "Unmonitored", keeps: (s) => !s.monitored },
+  { value: "unmonitored", label: "Not monitored", keeps: (s) => !s.monitored },
 ];
 
-export function seriesMatches(series: SeriesView, needle: string): boolean {
-  return (
-    series.title.toLocaleLowerCase().includes(needle) ||
-    (series.original_title ?? "").toLocaleLowerCase().includes(needle)
-  );
+export function seriesNames(series: SeriesView): SearchedName {
+  return { title: series.title, also: series.original_title };
 }
 
 export const SERIES_SORTS = [
@@ -43,9 +40,16 @@ function byTitle(a: SeriesView, b: SeriesView): number {
 }
 
 function byNextAiring(a: SeriesView, b: SeriesView): number {
-  const left = a.next_airing ? Date.parse(a.next_airing.at) : Number.POSITIVE_INFINITY;
-  const right = b.next_airing ? Date.parse(b.next_airing.at) : Number.POSITIVE_INFINITY;
-  return left === right ? byTitle(a, b) : left - right;
+  if (a.next_airing && b.next_airing) {
+    return Date.parse(a.next_airing.at) - Date.parse(b.next_airing.at) || byTitle(a, b);
+  }
+  const rank = (series: SeriesView) => {
+    if (series.next_airing) {
+      return 0;
+    }
+    return series.announced_season === null ? 2 : 1;
+  };
+  return rank(a) - rank(b) || byTitle(a, b);
 }
 
 export function sortSeries(series: readonly SeriesView[], sort: SeriesSort): SeriesView[] {
@@ -78,25 +82,30 @@ export function nextAiringLine(next: NonNullable<SeriesView["next_airing"]>, now
   return `${episodeCode(next.season_number, next.episode_number)} · ${formatDayHeading(new Date(next.at), now)}`;
 }
 
-/** What the table says when nothing is announced: "Ended" for an ended series, else "None announced". */
-export function noAiringWord(series: Pick<SeriesView, "status">): string {
-  return series.status === "ended" ? broadcastWord("ended") : "None announced";
+/** An announced season as the list reads it: "Season 5, no date"; `null` with none. */
+export function announcedWord(series: Pick<SeriesView, "announced_season">): string | null {
+  return series.announced_season === null
+    ? null
+    : `${seasonName(series.announced_season)}, no date`;
 }
 
-/** "4 of 20". */
-export function episodesWithFiles(series: SeriesView): string {
-  return `${formatCount(series.downloaded_episodes)} of ${formatCount(series.total_episodes)}`;
+/**
+ * What the table says of a series with no episode dated to air: its announced season, else
+ * "Ended" for an ended series, else "None announced".
+ */
+export function noAiringWord(series: Pick<SeriesView, "status" | "announced_season">): string {
+  return (
+    announcedWord(series) ?? (series.status === "ended" ? broadcastWord("ended") : "None announced")
+  );
 }
 
-/** The network and the season count: "Paramount+ · 2 seasons". */
-export function networkAndSeasons(series: SeriesView): string {
-  const seasons = formatCountOf(series.season_count, { one: "season", many: "seasons" });
-  return series.network ? `${series.network} · ${seasons}` : seasons;
+export function seasonsLabel(series: Pick<SeriesView, "season_count">): string {
+  return formatCountOf(series.season_count, { one: "season", many: "seasons" });
 }
 
 /** The page's one number: "4 series missing episodes · 8 with episodes coming". */
 export function seriesSubtitle(series: readonly SeriesView[]): string {
-  const missing = series.filter(isMissingSeries).length;
+  const missing = series.filter(isMissing).length;
   const coming = series.filter((s) => s.next_airing).length;
   const lead =
     missing === 0

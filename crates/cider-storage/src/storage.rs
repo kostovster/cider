@@ -23,15 +23,16 @@ use crate::repo::{
     BrowseSettingsRepo, CleanupRunRepo, CleanupSettingsRepo, CutoffRepo, DownloadHoldRepo,
     DownloadSettingsRepo, EpisodeFileRepo, EpisodeHistoryRepo, EpisodeRepo, GrabHistoryRepo,
     GrabRefusalRepo, GrabTrackRepo, IndexerHealthSettingsRepo, IndexerSearchOutcomeRepo,
-    MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo, MovieRepo, QualityProfileRepo,
-    ReconcileSettingsRepo, RequestRepo, RootFolderRepo, ScanReviewItemRepo, ScanRunRepo,
-    SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo,
-    TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
+    LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo, MovieRepo,
+    QualityProfileRepo, ReconcileSettingsRepo, RequestRepo, RootFolderRepo, ScanReviewItemRepo,
+    ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo, SitOutRepo,
+    SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo,
+    WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{
     DownloadClientRepo, IndexerRepo, JellyfinSettingsRepo, MetadataSettingsRepo, PlexSettingsRepo,
-    SubscriberRepo, TrackerSessionRepo,
+    SlskdRepo, SubscriberRepo, TrackerSessionRepo,
 };
 
 /// The persistence layer's public handle.
@@ -206,6 +207,12 @@ impl Storage {
         GrabHistoryRepo::new(&self.pool)
     }
 
+    /// The movies, series, artists and albums of the library, read alike.
+    #[must_use]
+    pub const fn library_titles(&self) -> LibraryTitleRepo<'_> {
+        LibraryTitleRepo::new(&self.pool)
+    }
+
     /// Each indexer's search outcomes (`indexer_search_outcome`).
     #[must_use]
     pub const fn indexer_search_outcomes(&self) -> IndexerSearchOutcomeRepo<'_> {
@@ -233,10 +240,24 @@ impl Storage {
     }
 
     /// Claim `items` of one `kind` for an automatic grab: `None` while another
-    /// grab holds any of them. Never waits. Holds only across clones of this
-    /// handle.
+    /// grab, or a request being taken back, holds any of them. Never waits. Holds
+    /// only across clones of this handle.
     pub fn claim_grab(&self, kind: &'static str, items: &[i64]) -> Option<GrabClaim<'_>> {
         self.grab_claims.claim(kind, items)
+    }
+
+    /// Claim `items` of one `kind` for a caller that must find no grab of them
+    /// under way: waits, without a limit of its own, while a grab holds any of
+    /// them or any grab is registering. Until the claim drops, no automatic grab
+    /// starts for them. Holds only across clones of this handle.
+    pub async fn claim_when_no_grab_runs(
+        &self,
+        kind: &'static str,
+        items: &[i64],
+    ) -> GrabClaim<'_> {
+        let claim = self.grab_claims.claim_when_free(kind, items).await;
+        self.grab_gate.until_settled().await;
+        claim
     }
 
     /// For an import loop about to read a download client's queue: `None` while a
@@ -297,6 +318,14 @@ impl Storage {
     #[must_use]
     pub fn download_clients(&self) -> DownloadClientRepo<'_> {
         DownloadClientRepo::new(&self.pool, &self.encryptor)
+    }
+
+    /// The writes that add an slskd as a source and a download client at once,
+    /// and the read that pairs them.
+    #[cfg(feature = "crypto")]
+    #[must_use]
+    pub fn slskd(&self) -> SlskdRepo<'_> {
+        SlskdRepo::new(&self.pool, &self.encryptor)
     }
 
     /// Persisted tracker-session repository. Its `session_enc`
@@ -501,6 +530,7 @@ mod test {
     use std::collections::BTreeMap;
     use std::ffi::OsString;
     use std::path::Path;
+    use std::time::Duration;
 
     #[cfg(feature = "crypto")]
     use cider_common::crypto::CryptoError;
@@ -545,6 +575,38 @@ mod test {
             (false, true, true, true),
             (overlapping, disjoint, other_kind, after),
             "a claim refuses only the same kind's items another claim holds, until it drops",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_claim_waits_for_a_grab_of_its_items_and_for_every_push_to_be_recorded() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        tokio::time::pause();
+        let grabbing = storage.claim_grab("tv", &[1, 2]);
+        let registering = storage.grab_registration();
+        let mut waiting = std::pin::pin!(storage.claim_when_no_grab_runs("tv", &[2, 3]));
+        let mut still = async || {
+            tokio::time::timeout(Duration::from_secs(1), waiting.as_mut())
+                .await
+                .is_err()
+        };
+
+        let while_grabbing = still().await;
+        drop(grabbing);
+        let while_registering = still().await;
+        drop(registering);
+        let claim = waiting.await;
+        let refused = storage.claim_grab("tv", &[3]).is_none();
+        drop(claim);
+
+        assert_eq!(
+            (true, true, true, true),
+            (
+                while_grabbing,
+                while_registering,
+                refused,
+                storage.claim_grab("tv", &[3]).is_some(),
+            ),
         );
     }
 
@@ -679,7 +741,12 @@ mod test {
     #[tokio::test]
     async fn a_copy_runs_the_pending_migrations_and_leaves_the_original_s_folder_as_it_was() {
         let TestStorage { storage, dir } = storage().await;
+        let shipped = migrations_applied(&storage).await;
         for statement in [
+            "DROP INDEX idx_grab_history_picked_episode",
+            "ALTER TABLE grab_history DROP COLUMN picked_episode_id",
+            "ALTER TABLE grab_history DROP COLUMN picked_by_hand",
+            "DELETE FROM _sqlx_migrations WHERE version = 132",
             "ALTER TABLE cleanup_settings DROP COLUMN watch_quorum_rule",
             "DELETE FROM _sqlx_migrations WHERE version = 131",
             "DELETE FROM _sqlx_migrations WHERE version = 130",
@@ -691,8 +758,13 @@ mod test {
             sqlx::query(statement)
                 .execute(storage.pool().write())
                 .await
-                .expect("take the newest migrations back");
+                .expect("take five migrations back");
         }
+        assert_eq!(
+            shipped - 5,
+            migrations_applied(&storage).await,
+            "five are pending",
+        );
         storage.close().await;
         let before = files_in(dir.path());
         let folder = TempDir::new().expect("tempdir");
@@ -700,13 +772,10 @@ mod test {
         let copy = Storage::open_copy(&dir.path().join("cider.db"), folder.path())
             .await
             .expect("the copy opens");
-        let newest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(copy.pool().read())
-            .await
-            .expect("the copy's newest migration");
+        let applied = migrations_applied(&copy).await;
         copy.close().await;
 
-        assert_eq!(131, newest, "the copy is migrated");
+        assert_eq!(shipped, applied, "the copy is migrated");
         assert!(
             before == files_in(dir.path()),
             "no file beside the original is changed, added or gone: {:?}",
@@ -772,6 +841,13 @@ mod test {
             .into_iter()
             .map(|user| user.username)
             .collect()
+    }
+
+    async fn migrations_applied(storage: &Storage) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
+            .fetch_one(storage.pool().read())
+            .await
+            .expect("the applied migrations")
     }
 
     fn files_in(folder: &Path) -> BTreeMap<OsString, Vec<u8>> {

@@ -1,11 +1,12 @@
 use cider_api::music_routes::port::ManualImportDownload;
 use cider_core::{GrabStatus, GrabTargetKind};
-use cider_download::{DownloadClient, QueueItem, QueueState};
+use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueState};
 use cider_import::ImportError;
 use cider_import::music::{
     self as music_import, DownloadFile, FileMapping, MappedFile, MappedImport, MappedOutcome,
 };
 use cider_storage::{GrabRecord, GrabTarget, Storage};
+use futures_util::future;
 use jiff::Timestamp;
 
 use super::{DownloadKey, MusicCollaborators};
@@ -26,26 +27,17 @@ pub async fn downloads(
         .grab_history()
         .for_target(GrabTargetKind::Album, album_id)
         .await?;
-    let mut downloads = Vec::new();
-    for EnabledClient {
-        id: client_id,
-        client,
-        ..
-    } in enabled_download_clients(storage, &collaborators.adapter_cache).await?
-    {
-        if !grabs.iter().any(|grab| grab.download_client == client_id) {
-            continue;
-        }
-        let queue = match client.queue().await {
-            Ok(queue) => queue,
-            Err(err) => {
-                tracing::warn!(client_id, error = %err, "manual import could not read a download client's queue; its downloads are not listed");
-                continue;
-            }
-        };
-        let readable = readable_downloads(client_id, &queue, &grabs);
-        downloads.extend(with_files(client.as_ref(), readable).await);
-    }
+    let clients = enabled_download_clients(storage, &collaborators.adapter_cache).await?;
+    let mut downloads: Vec<ManualImportDownload> = future::join_all(
+        clients
+            .iter()
+            .filter(|enabled| grabs.iter().any(|grab| grab.download_client == enabled.id))
+            .map(|enabled| on_client(enabled, &grabs)),
+    )
+    .await
+    .into_iter()
+    .flatten()
+    .collect();
     downloads.sort_by_key(|download| {
         (
             std::cmp::Reverse(download.grabbed_at),
@@ -53,6 +45,19 @@ pub async fn downloads(
         )
     });
     Ok(downloads)
+}
+
+async fn on_client(enabled: &EnabledClient, grabs: &[GrabRecord]) -> Vec<ManualImportDownload> {
+    match enabled.client.prompt_queue().await {
+        Ok(queue) => {
+            let readable = readable_downloads(enabled.id, &queue, grabs);
+            with_files(enabled.client.as_ref(), readable).await
+        }
+        Err(err) => {
+            tracing::warn!(client_id = enabled.id, error = %err, "manual import could not read a download client's queue; its downloads are not listed");
+            Vec::new()
+        }
+    }
 }
 
 /// A completed download of an album grab its client lists, before its files
@@ -217,23 +222,16 @@ pub async fn import_with_client(
         .iter()
         .any(|file| file.outcome == MappedOutcome::Imported)
     {
-        settle_grab(collaborators.storage(), &grab, external_id, album_id, now).await;
+        settle_grab(collaborators.storage(), &grab, album_id, now).await;
     }
     failure.map_or(Ok(files), Err)
 }
 
 // Best-effort: a failure is logged, since the files already landed.
 // Settle `grab` as the import loop finalizes a download it imported but without recording a matcher verdict (a mapping is the operator's, not the matcher's) and without removing the download (the operator may import more of it).
-async fn settle_grab(
-    storage: &Storage,
-    grab: &GrabRecord,
-    external_id: &str,
-    album_id: i64,
-    now: Timestamp,
-) {
+async fn settle_grab(storage: &Storage, grab: &GrabRecord, album_id: i64, now: Timestamp) {
     if matches!(grab.status, GrabStatus::Grabbed) {
-        super::import::record_album_gap_failures(storage, grab.download_client, external_id, now)
-            .await;
+        super::import::record_album_gap_failures(storage, Some(grab), now).await;
     }
     if let Err(err) = storage
         .grab_history()

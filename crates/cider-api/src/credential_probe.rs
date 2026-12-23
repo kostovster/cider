@@ -2,6 +2,7 @@
 //! before they store a row.
 
 use async_trait::async_trait;
+use cider_common::error::CiderError;
 use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
 
 use crate::config_routes::plex_settings::PlexSectionView;
@@ -11,6 +12,7 @@ use crate::config_routes::plex_settings::PlexSectionView;
 #[derive(Debug, Clone)]
 pub struct ProbeError {
     message: String,
+    local_network: bool,
 }
 
 impl ProbeError {
@@ -19,7 +21,25 @@ impl ProbeError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            local_network: false,
         }
+    }
+
+    /// The server is on this machine or the home network, and only the
+    /// operator's local-network switch keeps cider from it.
+    #[must_use]
+    pub fn local_network(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            local_network: true,
+        }
+    }
+
+    /// Whether only the operator's local-network switch keeps cider from the
+    /// server.
+    #[must_use]
+    pub const fn is_local_network(&self) -> bool {
+        self.local_network
     }
 
     /// The operator-facing message (never contains a secret).
@@ -36,6 +56,16 @@ impl std::fmt::Display for ProbeError {
 }
 
 impl std::error::Error for ProbeError {}
+
+impl From<ProbeError> for CiderError {
+    fn from(err: ProbeError) -> Self {
+        if err.local_network {
+            Self::LocalNetworkRefused(err.message)
+        } else {
+            Self::BadRequest(err.message)
+        }
+    }
+}
 
 /// Probes candidate metadata, Plex and Jellyfin credentials against the live
 /// services, persisting nothing.

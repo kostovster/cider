@@ -118,6 +118,12 @@ describe("searchSettings", () => {
     expect(ids(searchSettings("remote path"))).toEqual(["downloading.path-mappings"]);
   });
 
+  it("matches the words in any order, whatever the punctuation of either side", () => {
+    expect(ids(searchSettings("signing secret api key"))).toEqual(["network.api-key-secret"]);
+    expect(ids(searchSettings("auto approve"))).toEqual(["access.auto-approve"]);
+    expect(ids(searchSettings("key tmdb"))).toEqual(["plex.tmdb-key"]);
+  });
+
   it("caps the result count", () => {
     expect(ids(searchSettings("pro", 2))).toEqual(["account.profile", "quality.quality-profiles"]);
   });

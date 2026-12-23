@@ -4,10 +4,12 @@ import { CircleAlert, Clock, ServerCrash, WifiOff, type LucideIcon } from "lucid
 import { useForm, type Control, type UseFormReturn } from "react-hook-form";
 import { z } from "zod";
 
+import { SetupTokenHelp } from "@/components/blocks/setup-token-help";
 import { BrandMark } from "@/components/shell/brand-mark";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { usePageTitle } from "@/hooks/usePageTitle";
 import { ApiError, type WaitSecs } from "@/lib/api";
 import { formatDuration, MS_PER_SECOND, SECS_PER_MINUTE } from "@/lib/format";
 import { readCsrfToken } from "@/lib/session";
@@ -159,6 +161,7 @@ function SignInPanel({ online, shown }: { online: boolean; shown: SignInFailure 
 
 /** The sign-in page: the wordmark and `heading`, on a 400 px card from `lg`, full width below it. */
 export function SignInScreen({ heading, children }: { heading: ReactNode; children: ReactNode }) {
+  usePageTitle("Sign in");
   return (
     <main className="flex min-h-dvh justify-center bg-background pt-12 pr-[calc(16px+var(--inset-right))] pb-10 pl-[calc(16px+var(--inset-left))] lg:items-center lg:py-12">
       <div className="w-full max-w-100 lg:rounded-xl lg:border lg:border-border lg:bg-card lg:p-8 lg:shadow-card">
@@ -258,6 +261,7 @@ function SignInFields({ control, setup }: { control: Control<SignInValues>; setu
                   {...input}
                 />
               </FormControl>
+              {field.name === "token" ? <SetupTokenHelp /> : null}
             </FormItem>
           )}
         />

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n                       SELECT 1 FROM requests\n                         JOIN movies ON movies.id = requests.added_movie_id\n                        WHERE requests.id = ?1 AND movies.id = ?2 AND movies.monitored = 0\n                          AND NOT EXISTS (SELECT 1 FROM movie_files\n                                           WHERE movie_files.movie_id = movies.id)\n                          AND NOT EXISTS (SELECT 1 FROM grab_history\n                                           WHERE grab_history.movie_id = movies.id\n                                             AND grab_history.status = ?3)\n                   ) AS \"only!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "only!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "52b1ec15ec4fbc10d8fdf3475d531ef34f10353f017d848e1f434815fe2b6a23"
+}

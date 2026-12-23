@@ -31,6 +31,7 @@ pub struct FakeSeriesLibrary {
     candidates: Mutex<Vec<SeriesCandidate>>,
     add_result: Mutex<Option<Series>>,
     last_add: Mutex<Option<AddSeries>>,
+    last_update: Mutex<Option<(i64, SeriesPatch)>>,
     history: Mutex<HashMap<i64, Vec<EpisodeHistory>>>,
     seasons: Mutex<HashMap<(i64, u16), Season>>,
     last_season_toggle: Mutex<Option<(i64, u16, bool)>>,
@@ -43,10 +44,10 @@ pub struct FakeSeriesLibrary {
     last_search_scope: Mutex<Option<SearchScope>>,
     calendar: Mutex<Vec<CalendarEntry>>,
     last_calendar: Mutex<Option<CalendarCall>>,
-    grabbed: Mutex<Vec<(i64, GrabRelease)>>,
+    grabbed: Mutex<Vec<(i64, Option<i64>, GrabRelease)>>,
     grab_refusal: Mutex<Option<String>>,
     copy_downloading: Mutex<bool>,
-    refresh_counts: Mutex<(u32, u32)>,
+    refresh_counts: Mutex<(usize, usize)>,
     alias_refusal: Mutex<Option<AliasRefusal>>,
     // A search-missing waits for a permit; each start and end is reported as `search 7`, `done 7`.
     search_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
@@ -81,7 +82,7 @@ impl FakeSeriesLibrary {
         self
     }
     #[must_use]
-    pub fn seed_refresh_counts(self, new_seasons: u32, new_episodes: u32) -> Self {
+    pub fn seed_refresh_counts(self, new_seasons: usize, new_episodes: usize) -> Self {
         *self.refresh_counts.lock().expect("lock") = (new_seasons, new_episodes);
         self
     }
@@ -170,11 +171,14 @@ impl FakeSeriesLibrary {
         *self.copy_downloading.lock().expect("lock") = true;
         self
     }
-    pub fn grabbed(&self) -> Vec<(i64, GrabRelease)> {
+    pub fn grabbed(&self) -> Vec<(i64, Option<i64>, GrabRelease)> {
         self.grabbed.lock().expect("lock").clone()
     }
     pub fn last_add(&self) -> Option<AddSeries> {
         *self.last_add.lock().expect("lock")
+    }
+    pub fn last_update(&self) -> Option<(i64, SeriesPatch)> {
+        self.last_update.lock().expect("lock").clone()
     }
     pub fn last_delete(&self) -> Option<(i64, bool)> {
         *self.last_delete.lock().expect("lock")
@@ -219,12 +223,18 @@ impl SeriesLibrary for FakeSeriesLibrary {
             })
     }
 
-    async fn list(&self, _filter: &SeriesFilter) -> Result<Vec<SeriesWithCounts>, ImportError> {
+    async fn list(&self, filter: &SeriesFilter) -> Result<Vec<SeriesWithCounts>, ImportError> {
         let mut rows: Vec<Series> = self
             .series
             .lock()
             .expect("lock")
             .values()
+            .filter(|series| {
+                filter
+                    .ids
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&series.id))
+            })
             .cloned()
             .collect();
         rows.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
@@ -240,6 +250,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
                     total_episodes,
                     season_count: 0,
                     next_airing: None,
+                    announced_season: None,
                 }
             })
             .collect())
@@ -269,6 +280,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
     }
 
     async fn update(&self, id: i64, patch: &SeriesPatch) -> Result<Option<Series>, ImportError> {
+        *self.last_update.lock().expect("lock") = Some((id, patch.clone()));
         let mut series = self.series.lock().expect("lock");
         Ok(series.get_mut(&id).map(|s| {
             if let Some(monitored) = patch.monitored {
@@ -318,19 +330,22 @@ impl SeriesLibrary for FakeSeriesLibrary {
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError> {
+    ) -> Result<Season, ImportError> {
         *self.last_season_toggle.lock().expect("lock") =
             Some((series_id, season_number, monitored));
-        Ok(self
-            .seasons
+        self.seasons
             .lock()
             .expect("lock")
             .get(&(series_id, season_number))
             .cloned()
-            .map(|mut season| {
-                season.monitored = monitored;
-                season
-            }))
+            .map(|season| Season {
+                monitored,
+                ..season
+            })
+            .ok_or(ImportError::SeasonNotFound {
+                series_id,
+                number: season_number,
+            })
     }
 
     async fn set_episode_monitored(
@@ -374,6 +389,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
     async fn grab(
         &self,
         series_id: i64,
+        episode_id: Option<i64>,
         release: &GrabRelease,
         _now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
@@ -389,7 +405,7 @@ impl SeriesLibrary for FakeSeriesLibrary {
                 self.grabbed
                     .lock()
                     .expect("lock")
-                    .push((series_id, release.clone()));
+                    .push((series_id, episode_id, release.clone()));
                 Ok(Some(format!("handle-{}", release.release_id)))
             }
             None => Ok(None),

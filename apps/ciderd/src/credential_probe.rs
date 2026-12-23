@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use cider_api::config_routes::plex_settings::{PlexSectionKind, PlexSectionView};
 use cider_api::{CredentialProbe, ProbeError};
 use cider_core::MediaType;
+use cider_http::egress::EgressRefused;
 use cider_http::error::HttpError;
 use cider_mediaserver::{JellyfinError, PlexError, PlexSection};
 use cider_metadata::{MetadataError, MovieMetadataProviderCore};
@@ -142,20 +143,30 @@ fn map_metadata_probe<T>(
 // there means nothing at the URL serves the Plex API — typically the web
 // app's `/web` path or another site — not a token or library-section fault.
 fn map_plex_probe(err: PlexError) -> ProbeError {
-    ProbeError::new(plex_failure_sentence(err, PLEX_PROBE_NOT_FOUND))
+    plex_failure(err, PLEX_PROBE_NOT_FOUND)
 }
 
-fn plex_failure_sentence(err: PlexError, not_found: &str) -> String {
+fn plex_failure(err: PlexError, not_found: &str) -> ProbeError {
     match err {
-        PlexError::AuthFailed { .. } => PLEX_AUTH_FAILED.to_owned(),
-        PlexError::NotFound { .. } => not_found.to_owned(),
-        PlexError::EgressRefused { reason } => reason,
-        PlexError::Redirected => PLEX_REDIRECTED.to_owned(),
-        PlexError::Unreachable { .. } => PLEX_UNREACHABLE.to_owned(),
-        PlexError::Rejected { .. } => PLEX_REJECTED.to_owned(),
+        PlexError::EgressRefused { source } => egress_failure(&source),
+        PlexError::AuthFailed { .. } => ProbeError::new(PLEX_AUTH_FAILED),
+        PlexError::NotFound { .. } => ProbeError::new(not_found),
+        PlexError::Redirected => ProbeError::new(PLEX_REDIRECTED),
+        PlexError::Unreachable { .. } => ProbeError::new(PLEX_UNREACHABLE),
+        PlexError::Rejected { .. } => ProbeError::new(PLEX_REJECTED),
         PlexError::Other { .. } => {
             unreachable!("invariant: only building a Plex client fails as Other")
         }
+    }
+}
+
+// Neither client follows a redirect, so the refused address is always the
+// server's own.
+fn egress_failure(refused: &EgressRefused) -> ProbeError {
+    if refused.is_local() {
+        ProbeError::local_network(refused.reason())
+    } else {
+        ProbeError::new(refused.reason())
     }
 }
 
@@ -163,46 +174,51 @@ fn plex_failure_sentence(err: PlexError, not_found: &str) -> String {
 // reads: never a status, a response body or an error chain.
 // An egress refusal reads as the guard's own text.
 fn map_jellyfin_probe(err: JellyfinError) -> ProbeError {
-    ProbeError::new(match err {
-        JellyfinError::EgressRefused { reason } => reason,
-        JellyfinError::Unreachable { .. } => "Could not reach a Jellyfin server at this address. \
-             Check the address and that Jellyfin is running."
-            .to_owned(),
-        JellyfinError::Redirected => "This address redirects. Use the server's own address, \
+    match err {
+        JellyfinError::EgressRefused { source } => egress_failure(&source),
+        JellyfinError::Unreachable { .. } => ProbeError::new(
+            "Could not reach a Jellyfin server at this address. \
+             Check the address and that Jellyfin is running.",
+        ),
+        JellyfinError::Redirected => ProbeError::new(
+            "This address redirects. Use the server's own address, \
              including its base path if Jellyfin has one (for example \
-             http://host:8096/jellyfin), or use https:// if the server redirects there."
-            .to_owned(),
-        JellyfinError::NotFound { .. } => "Nothing at this address answers as a Jellyfin \
-             server. Check the address and the base path, without a /web path."
-            .to_owned(),
-        JellyfinError::NotJellyfin => "The server at this address is not a Jellyfin server. \
-             Use the server's own address, without a /web path."
-            .to_owned(),
-        JellyfinError::AuthFailed { .. } => "Jellyfin did not accept this API key. Create one \
-             in Jellyfin under Dashboard, API Keys, and paste it here."
-            .to_owned(),
+             http://host:8096/jellyfin), or use https:// if the server redirects there.",
+        ),
+        JellyfinError::NotFound { .. } => ProbeError::new(
+            "Nothing at this address answers as a Jellyfin \
+             server. Check the address and the base path, without a /web path.",
+        ),
+        JellyfinError::NotJellyfin => ProbeError::new(
+            "The server at this address is not a Jellyfin server. \
+             Use the server's own address, without a /web path.",
+        ),
+        JellyfinError::AuthFailed { .. } => ProbeError::new(
+            "Jellyfin did not accept this API key. Create one \
+             in Jellyfin under Dashboard, API Keys, and paste it here.",
+        ),
         JellyfinError::Decode { .. } => {
-            "Jellyfin answered, but cider could not read its library list.".to_owned()
+            ProbeError::new("Jellyfin answered, but cider could not read its library list.")
         }
-        JellyfinError::Rejected { .. } => "Jellyfin refused the request. Check the address \
-             and the API key."
-            .to_owned(),
+        JellyfinError::Rejected { .. } => {
+            ProbeError::new("Jellyfin refused the request. Check the address and the API key.")
+        }
         JellyfinError::Other { .. } => {
-            "cider could not build a request to Jellyfin from this API key.".to_owned()
+            ProbeError::new("cider could not build a request to Jellyfin from this API key.")
         }
-    })
+    }
 }
 
 // Map a Plex library-listing failure onto a [`ProbeError`]: the sentences
 // [`map_plex_probe`] reports, except a `404` and an unreadable listing, which
 // are worded for the listing.
 fn map_plex_listing(err: PlexError) -> ProbeError {
-    ProbeError::new(match err {
+    match err {
         PlexError::Unreachable {
             source: HttpError::Decode(_) | HttpError::BodyTooLarge { .. },
-        } => PLEX_LISTING_UNREADABLE.to_owned(),
-        other => plex_failure_sentence(other, PLEX_LISTING_NOT_FOUND),
-    })
+        } => ProbeError::new(PLEX_LISTING_UNREADABLE),
+        other => plex_failure(other, PLEX_LISTING_NOT_FOUND),
+    }
 }
 
 fn to_section_view(section: PlexSection) -> PlexSectionView {
@@ -267,15 +283,16 @@ mod test {
     use cider_common::settings_validation::{
         EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL, egress_block_reason,
     };
+    use cider_http::egress::EgressGuard;
     use cider_http::error::MAX_RESPONSE_BODY_BYTES;
-    use cider_mediaserver::{JELLYFIN_PROBE_DEADLINE, JellyfinError};
+    use cider_mediaserver::{JELLYFIN_PROBE_DEADLINE, JellyfinError, PlexError};
     use cider_search::AdapterCache;
     use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
     use cider_test_support::mocks::{JELLYFIN_API_KEY, jellyfin_mock};
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{PLEX_PROBE_DEADLINE, Prober, map_jellyfin_probe};
+    use super::{PLEX_PROBE_DEADLINE, Prober, map_jellyfin_probe, map_plex_probe};
     use crate::config::{CiderdConfig, MetadataConfig, TmdbBlock};
 
     fn metadata_settings(tmdb_api_key: Option<&str>) -> MetadataSettingsUpdate {
@@ -1038,21 +1055,48 @@ mod test {
         );
     }
 
-    // A docker service name passes the write-time check and is refused only at
-    // dial; the operator must read the guard's remedy. No test can make a
-    // hostname resolve to a refused address through the probe, so this one
-    // case calls the mapper directly.
-    #[test]
-    fn map_jellyfin_probe_renders_a_dial_time_egress_refusal_as_the_guard_text() {
-        let reason = egress_block_reason("http://10.0.0.5:8096", false, JELLYFIN_URL_LABEL)
-            .expect("a private address is refused without the opt-in");
-        assert_eq!(
-            reason,
+    // What Plex's and Jellyfin's Test say of the guard's refusal of `url`. A
+    // docker service name is refused only at dial, which no test can make
+    // happen through the probe, so the mappers are called directly.
+    fn mapped(policy: &EgressPolicy, url: &str) -> [(bool, String); 2] {
+        let refused = |label| {
+            EgressGuard::for_policy(policy.clone(), label)
+                .literal_refusal(&url.parse().expect("a test URL parses"))
+                .expect("the guard refuses the address")
+        };
+        [
+            map_plex_probe(PlexError::EgressRefused {
+                source: refused(PLEX_URL_LABEL),
+            }),
             map_jellyfin_probe(JellyfinError::EgressRefused {
-                reason: reason.clone()
-            })
-            .message(),
-        );
+                source: refused(JELLYFIN_URL_LABEL),
+            }),
+        ]
+        .map(|err| (err.is_local_network(), err.message().to_owned()))
+    }
+
+    #[test]
+    fn a_media_server_s_refusal_is_the_local_network_s_only_where_the_switch_lifts_it() {
+        for (url, allow_private, expected) in [
+            ("http://10.0.0.5:8096", false, true),
+            ("http://127.0.0.1:8096", false, true),
+            ("http://[::ffff:192.168.1.20]:8096", false, true),
+            ("http://169.254.169.254", false, false),
+            ("http://169.254.169.254", true, false),
+            ("http://[::ffff:169.254.169.254]", true, false),
+            ("http://[fe80::1]:8096", true, false),
+            ("http://0.0.0.0:8096", false, false),
+        ] {
+            let said = |label| {
+                let reason = egress_block_reason(url, allow_private, label);
+                (expected, reason.expect("the address is refused"))
+            };
+            assert_eq!(
+                [said(PLEX_URL_LABEL), said(JELLYFIN_URL_LABEL)],
+                mapped(&EgressPolicy::new(allow_private), url),
+                "{url}, switch on: {allow_private}",
+            );
+        }
     }
 
     #[tokio::test]

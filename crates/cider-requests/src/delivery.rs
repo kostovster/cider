@@ -2,16 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use cider_core::{SPECIALS_SEASON_NUMBER, SeasonDelivery, SeasonPartial};
-use jiff::Timestamp;
+use cider_core::{SeasonDelivery, SeasonPartial};
 
 /// How far the seasons a series request asks for have arrived.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SeriesRequestDelivery {
-    requested: u32,
-    aired: u32,
-    complete: u32,
-    next_airing: Option<Timestamp>,
+    episodes: SeasonDelivery,
+    complete_seasons: u32,
 }
 
 impl SeriesRequestDelivery {
@@ -20,71 +17,37 @@ impl SeriesRequestDelivery {
     /// from `seasons` has nothing aired.
     #[must_use]
     pub fn new(partial: Option<&SeasonPartial>, seasons: &BTreeMap<u16, SeasonDelivery>) -> Self {
-        let requested: Vec<SeasonDelivery> = partial.map_or_else(
-            || {
-                seasons
-                    .iter()
-                    .filter(|(number, _)| **number != SPECIALS_SEASON_NUMBER)
-                    .map(|(_, season)| *season)
-                    .collect()
-            },
-            |partial| {
-                partial
-                    .season_numbers
-                    .iter()
-                    .map(|number| seasons.get(number).copied().unwrap_or_default())
-                    .collect()
-            },
-        );
-        let count = |keep: fn(&SeasonDelivery) -> bool| {
-            requested
+        let requested = || {
+            seasons
                 .iter()
-                .filter(|season| keep(season))
-                .fold(0_u32, |count, _season| count.strict_add(1))
+                .filter(|&(&number, _season)| cider_core::asks_for_season(partial, number))
+                .map(|(_number, &season)| season)
         };
         Self {
-            requested: count(|_season| true),
-            aired: count(|season| season.has_aired()),
-            complete: count(|season| season.is_complete()),
-            next_airing: requested
-                .iter()
-                .copied()
-                .sum::<SeasonDelivery>()
-                .next_airing(),
+            episodes: requested().sum(),
+            complete_seasons: requested()
+                .filter(|season| season.is_complete())
+                .fold(0_u32, |count, _season| count.strict_add(1)),
         }
     }
 
-    /// Whether the request is delivered: a requested season has aired, and
-    /// every requested season that has aired holds a file for each aired
-    /// episode.
+    /// Whether the request is delivered: an episode of its seasons has aired,
+    /// and every one that has aired holds a file.
     #[must_use]
     pub const fn is_delivered(self) -> bool {
-        0 < self.aired && self.complete == self.aired
+        self.episodes.is_complete()
     }
 
-    /// How many seasons the request asks for.
+    /// The episodes of the requested seasons, all together.
     #[must_use]
-    pub const fn requested(self) -> u32 {
-        self.requested
+    pub const fn episodes(self) -> SeasonDelivery {
+        self.episodes
     }
 
     /// How many requested seasons hold a file for each aired episode.
     #[must_use]
-    pub const fn complete(self) -> u32 {
-        self.complete
-    }
-
-    /// Whether any requested season has an aired episode.
-    #[must_use]
-    pub const fn has_aired(self) -> bool {
-        0 < self.aired
-    }
-
-    /// When the next episode of a requested season airs; `None` when none is
-    /// dated to air later.
-    #[must_use]
-    pub const fn next_airing(self) -> Option<Timestamp> {
-        self.next_airing
+    pub const fn complete_seasons(self) -> u32 {
+        self.complete_seasons
     }
 }
 
@@ -96,6 +59,7 @@ mod test {
 
     use cider_core::{EpisodeAiring, SeasonDelivery, SeasonPartial};
     use cider_storage::test_util::at;
+    use proptest::prelude::*;
 
     use super::SeriesRequestDelivery;
 
@@ -125,12 +89,8 @@ mod test {
         ]);
         let delivery = SeriesRequestDelivery::new(None, &seasons);
         assert_eq!(
-            (false, 2, 1),
-            (
-                delivery.is_delivered(),
-                delivery.requested(),
-                delivery.complete()
-            ),
+            (false, 1),
+            (delivery.is_delivered(), delivery.complete_seasons()),
         );
         let seasons = BTreeMap::from([
             (0, season(&[(100, false)])),
@@ -148,11 +108,11 @@ mod test {
         let seasons = BTreeMap::from([(1, season(&[(100, true)])), (2, season(&[(2_000, false)]))]);
         let delivery = SeriesRequestDelivery::new(Some(&partial(&[2])), &seasons);
         assert_eq!(
-            (false, false, Some(at(2_000))),
+            (false, 0, Some(at(2_000))),
             (
                 delivery.is_delivered(),
-                delivery.has_aired(),
-                delivery.next_airing()
+                delivery.episodes().aired(),
+                delivery.episodes().next_airing()
             ),
         );
         assert!(
@@ -172,5 +132,53 @@ mod test {
             SeriesRequestDelivery::new(Some(&partial(&[2, 3])), &seasons).is_delivered(),
             "season 2 is complete and season 3 has not aired; season 1 was not asked for",
         );
+    }
+
+    #[test]
+    fn a_request_counts_the_ready_and_aired_episodes_of_its_seasons_only() {
+        let seasons = BTreeMap::from([
+            (0, season(&[(100, true)])),
+            (1, season(&[(100, true), (200, false), (300, true)])),
+            (2, season(&[(400, true), (2_000, false)])),
+            (3, season(&[(500, false)])),
+        ]);
+        let counts = |partial: Option<&SeasonPartial>| {
+            let episodes = SeriesRequestDelivery::new(partial, &seasons).episodes();
+            (episodes.ready(), episodes.aired(), episodes.next_airing())
+        };
+        assert_eq!(
+            [
+                (3, 5, Some(at(2_000))),
+                (2, 3, None),
+                (2, 2, Some(at(2_000))),
+            ],
+            [
+                counts(None),
+                counts(Some(&partial(&[1]))),
+                counts(Some(&partial(&[0, 2]))),
+            ],
+            "the whole series without the specials, season 1, then the specials and season 2",
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn a_request_is_delivered_once_a_season_aired_and_every_aired_one_is_complete(
+            shapes in prop::collection::vec(
+                prop::collection::vec((0_i64..2_000, any::<bool>()), 0..5),
+                0..5,
+            ),
+        ) {
+            let seasons: BTreeMap<u16, SeasonDelivery> = (1_u16..)
+                .zip(&shapes)
+                .map(|(number, episodes)| (number, season(episodes)))
+                .collect();
+            let aired: Vec<&SeasonDelivery> =
+                seasons.values().filter(|season| season.has_aired()).collect();
+            prop_assert_eq!(
+                !aired.is_empty() && aired.iter().all(|season| season.is_complete()),
+                SeriesRequestDelivery::new(None, &seasons).is_delivered()
+            );
+        }
     }
 }

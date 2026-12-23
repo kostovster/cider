@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { localNetworkConnections } from "@/lib/private-address";
+import { hostOf, localNetworkConnections } from "@/lib/private-address";
+
+describe("hostOf", () => {
+  it.each([
+    ["http://192.168.1.20:8080", { host: "192.168.1.20", isMachine: false }],
+    ["http://qbittorrent:8080/", { host: "qbittorrent", isMachine: false }],
+    ["http://localhost:8080", { host: "localhost", isMachine: true }],
+    ["http://127.0.0.1:8080", { host: "127.0.0.1", isMachine: true }],
+    ["http://[::1]:8080", { host: "[::1]", isMachine: true }],
+  ])("names the host of %s, and whether it is this machine", (url, expected) => {
+    expect(hostOf(url)).toEqual(expected);
+  });
+});
 
 function reachOf(url: string | null): string | null {
   const [connection] = localNetworkConnections({
@@ -86,12 +98,35 @@ describe("localNetworkConnections", () => {
     expect(
       localNetworkConnections({
         indexers: [
-          { name: "Prowlarr", kind: "torznab", url: "http://prowlarr:9696/api" },
-          { name: "The Pirate Bay", kind: "the_pirate_bay", url: "https://tracker.example.com" },
+          {
+            name: "Prowlarr",
+            kind: "torznab",
+            url: "http://prowlarr:9696/api",
+            download_client_id: null,
+          },
+          {
+            name: "The Pirate Bay",
+            kind: "the_pirate_bay",
+            url: "https://tracker.example.com",
+            download_client_id: null,
+          },
+          {
+            name: "slskd",
+            kind: "soulseek",
+            url: "http://127.0.0.1:5030",
+            download_client_id: 2,
+          },
+          {
+            name: "second slskd",
+            kind: "soulseek",
+            url: "http://10.0.0.9:5030",
+            download_client_id: null,
+          },
         ],
         downloadClients: [
-          { name: "qBittorrent", url: "http://localhost:8082" },
-          { name: "slskd", url: "http://127.0.0.1:5030" },
+          { id: 1, name: "qBittorrent", url: "http://localhost:8082" },
+          { id: 2, name: "slskd", url: "http://127.0.0.1:5030" },
+          { id: 3, name: "third slskd", url: "http://127.0.0.1:5031" },
         ],
         plexUrl: "http://127.0.0.1:32400",
         jellyfinUrl: "https://jellyfin.example.com",
@@ -105,13 +140,26 @@ describe("localNetworkConnections", () => {
         address: "prowlarr:9696",
         reach: "network",
       },
+      { kind: "slskd", name: "slskd", address: "127.0.0.1:5030", reach: "machine" },
+      {
+        kind: "indexer",
+        name: "second slskd",
+        backend: "soulseek",
+        address: "10.0.0.9:5030",
+        reach: "network",
+      },
       {
         kind: "download-client",
         name: "qBittorrent",
         address: "localhost:8082",
         reach: "machine",
       },
-      { kind: "download-client", name: "slskd", address: "127.0.0.1:5030", reach: "machine" },
+      {
+        kind: "download-client",
+        name: "third slskd",
+        address: "127.0.0.1:5031",
+        reach: "machine",
+      },
       { kind: "plex", address: "127.0.0.1:32400", reach: "machine" },
       { kind: "webhook", name: "enhance-album", address: "10.0.4.80:7982", reach: "network" },
     ]);
@@ -133,7 +181,12 @@ describe("localNetworkConnections", () => {
     expect(
       localNetworkConnections({
         indexers: [
-          { name: "Internet Archive", kind: "internet_archive", url: "https://archive.example" },
+          {
+            name: "Internet Archive",
+            kind: "internet_archive",
+            url: "https://archive.example",
+            download_client_id: null,
+          },
         ],
         downloadClients: [],
         plexUrl: null,

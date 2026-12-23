@@ -2,6 +2,7 @@ import * as React from "react";
 import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
+import { returningFocus } from "@/lib/usedControls";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -44,6 +45,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   scrollBody = false,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
@@ -62,7 +64,9 @@ function DialogContent({
           // [kit-shadcn] Customized: added `wrap-anywhere [&>*]:min-w-0` so one
           // unbroken token (a release or file name) cannot push a grid child —
           // whose default min-width is auto — past the surface's own max-width.
-          "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-card p-6 wrap-anywhere shadow-card duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg [&>*]:min-w-0",
+          // [kit-shadcn] Customized: the 16 px beside the surface stay px, so enlarged
+          // text takes no width from it.
+          "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-32px)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border bg-card p-6 wrap-anywhere shadow-card duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg [&>*]:min-w-0",
           // [kit-shadcn] Customized: opt-in `scrollBody` caps the surface to the
           // viewport and hands scrolling to `DialogBody`, so the header, footer
           // and close button stay in view. Without it the surface is unchanged.
@@ -73,6 +77,9 @@ function DialogContent({
             "flex max-h-[90dvh] flex-col overflow-hidden [&>form]:flex [&>form]:min-h-0 [&>form]:flex-col",
           className,
         )}
+        // [kit-shadcn] Customized: the stock dialog returns the focus to a DialogTrigger
+        // alone; one opened by its `open` left it on the body.
+        onCloseAutoFocus={returningFocus(onCloseAutoFocus)}
         {...props}
       >
         {children}
@@ -106,7 +113,8 @@ function DialogHeader({
         // DialogContent p-6 edges via the negative-margin trick. `chrome={false}`
         // opts out for command palettes and sr-only headers, which keep the
         // plain shadcn header.
-        chrome && "-m-6 mb-0 rounded-t-lg border-b border-border px-6 py-4",
+        // [kit-shadcn] Customized: a container, so its title can clear the close button.
+        chrome && "@container -m-6 mb-0 rounded-t-lg border-b border-border px-6 py-4",
         className,
       )}
       {...props}
@@ -163,7 +171,8 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-lg leading-none font-semibold", className)}
+      // [kit-shadcn] Customized: with enlarged text on a phone the title stays off the close button.
+      className={cn("text-lg leading-none font-semibold @max-[13rem]:px-4", className)}
       {...props}
     />
   );

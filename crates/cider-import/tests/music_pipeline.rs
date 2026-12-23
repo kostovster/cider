@@ -37,8 +37,8 @@ use cider_import::music::{
 };
 use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError};
 use cider_storage::{
-    AlbumUpdate, GrabTarget, NewAlbum, NewArtist, NewGrab, NewQualityProfile, NewRootFolder,
-    NewTrack, QualityProfileUpdate, Storage,
+    AlbumUpdate, GrabTarget, GrabbedBy, NewAlbum, NewArtist, NewGrab, NewQualityProfile,
+    NewRootFolder, NewTrack, QualityProfileUpdate, Storage,
 };
 use cider_test_support::media_files::{self, AudioTags};
 use cider_test_support::{FakeDownloadClient, scan_fixture};
@@ -3479,6 +3479,7 @@ async fn album_grab(storage: &Storage, album_id: i64, handle: &str) -> i64 {
                 kind: GrabTargetKind::Album,
                 id: album_id,
             }),
+            by: GrabbedBy::Cider,
             status: GrabStatus::Grabbed,
             grabbed_at: 1,
         })

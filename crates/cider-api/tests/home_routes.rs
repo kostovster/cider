@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -7,13 +8,15 @@ use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
 use cider_api::{EventHub, RouterDeps, build_router};
 use cider_core::{
-    DownloadClientKind, GrabStatus, GrabTargetKind, Health, IndexerAuth, TrackerKind,
+    DownloadClientKind, GrabStatus, GrabTargetKind, IndexerAuth, MediaType, QualityTier,
+    TrackerKind,
 };
 use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
-    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewGrab, NewIndexer, ProbeReport,
-    ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
+    GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewEpisode, NewEpisodeFile,
+    NewEpisodeImport, NewGrab, NewIndexer, NewMovieFile, NewMovieImport, NewSeason, NewTrackFile,
+    ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -159,7 +162,7 @@ async fn seed_one_stuck_grab(h: &Harness) -> (i64, i64) {
 }
 
 #[tokio::test]
-async fn an_empty_library_needs_nothing() {
+async fn a_fresh_installation_needs_only_what_is_not_set_up() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
 
@@ -170,27 +173,186 @@ async fn an_empty_library_needs_nothing() {
             StatusCode::OK,
             json!({
                 "attention": {
+                    "clients_not_answering": [],
+                    "root_folders_unusable": [],
+                    "setup_gaps": ["root_folder", "tmdb_api_key", "download_client", "indexer"],
                     "source_sitting_out": [],
                     "review_pending": null,
                     "scan_waiting": null,
                     "grabs_stuck": null,
-                    "grabs_failed": null,
+                    "titles_got_nothing": null,
                     "hardlinks_unavailable": [],
                     "movies_missing": null,
                     "albums_missing": null,
                 },
+                "arrived": { "movies": [], "series": [], "albums": 0 },
                 "library": {
                     "movies": 0,
                     "series": 0,
                     "artists": 0,
                     "albums": 0,
+                    "has_titles": false,
                     "free_bytes": 0,
                 },
                 "settings_health": { "failing_sources": 0, "failing_clients": 0 },
             }),
         ),
         (status, body),
-        "an empty library holds no attention condition and every total is zero",
+        "nothing holds but what is not set up, nothing arrived and every total is zero",
+    );
+}
+
+impl Harness {
+    // A series "Seeded series <id>" holding episodes 1 to `episodes` of its season 4, each
+    // downloaded at `at`; answers the last episode's id.
+    async fn arrived_series(&self, id: i64, episodes: u16, grab: i64, at: i64) -> i64 {
+        seed_title(
+            &self.storage,
+            GrabTarget {
+                kind: GrabTargetKind::Series,
+                id,
+            },
+        )
+        .await;
+        let season = self
+            .storage
+            .seasons()
+            .create(&NewSeason {
+                series_id: id,
+                number: 4,
+                monitored: true,
+            })
+            .await
+            .expect("season");
+        let mut last = 0;
+        for number in 1..=episodes {
+            last = self
+                .storage
+                .episodes()
+                .create(&NewEpisode {
+                    series_id: id,
+                    season_id: season.id,
+                    number,
+                    absolute_number: None,
+                    title: None,
+                    aired_at: None,
+                    monitored: true,
+                })
+                .await
+                .expect("episode")
+                .id;
+            self.storage
+                .episode_files()
+                .record_import(&NewEpisodeImport {
+                    file: NewEpisodeFile {
+                        path: format!("/data/tv/{id}/{number}.mkv"),
+                        size_bytes: 1,
+                        quality: None,
+                        parsed: None,
+                        imported_at: Timestamp::from_second(at).expect("time"),
+                        grab_id: Some(grab),
+                    },
+                    episode_ids: &[last],
+                    upgraded_episode_ids: &BTreeSet::new(),
+                    superseded: &[],
+                    unlinked: &[],
+                    monitors_landed: false,
+                    settled: &[],
+                })
+                .await
+                .expect("the episode lands");
+        }
+        last
+    }
+}
+
+#[tokio::test]
+async fn home_lists_what_arrived_in_the_last_seven_days() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let at = now() - 6 * DAY;
+    let movie = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: 7,
+    };
+    let grab = h
+        .ended_grab(Some(movie), "movie", GrabStatus::Imported, at)
+        .await;
+    h.storage
+        .movie_files()
+        .record_import(NewMovieImport {
+            file: NewMovieFile {
+                movie_id: movie.id,
+                path: "/movies/Dune.mkv".to_owned(),
+                size_bytes: 1,
+                quality: QualityTier::WebDl1080p,
+                added_at: Timestamp::from_second(at).expect("time"),
+                grab_id: Some(grab),
+            },
+            replaced: &[],
+            is_upgrade: false,
+            detail: None,
+            monitors_movie: false,
+            settled: &[],
+        })
+        .await
+        .expect("the movie lands");
+    let lone = h.arrived_series(1, 1, grab, at).await;
+    h.arrived_series(2, 2, grab, at + 1).await;
+    h.arrived_series(3, 1, grab, now() - 8 * DAY).await;
+    let [album, ..] = seed_music_library(&h).await;
+    let tracks = h.storage.tracks().by_album(album).await.expect("tracks");
+    let landed: Vec<_> = tracks
+        .iter()
+        .map(|track| NewTrackFile {
+            track_id: track.id,
+            path: format!("/data/music/{}.flac", track.id),
+            size_bytes: 1,
+            quality: None,
+            parsed: None,
+            imported_at: Timestamp::from_second(at).expect("time"),
+            grab_id: Some(grab),
+        })
+        .collect();
+    h.storage
+        .track_files()
+        .record_landed(&landed, None)
+        .await
+        .expect("the album lands");
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!({
+                "movies": [{
+                    "id": 7,
+                    "title": "Seeded movie 7",
+                    "poster_url": null,
+                    "arrived_at": at,
+                }],
+                "series": [
+                    {
+                        "id": 2,
+                        "title": "Seeded series 2",
+                        "poster_url": null,
+                        "episodes": { "kind": "several", "count": 2 },
+                    },
+                    {
+                        "id": 1,
+                        "title": "Seeded series 1",
+                        "poster_url": null,
+                        "episodes": {
+                            "kind": "one", "id": lone, "season_number": 4, "number": 1,
+                        },
+                    },
+                ],
+                "albums": 1,
+            }),
+        ),
+        (status, body["arrived"].clone()),
+        "an album's two tracks are one album, and what came eight days ago is not listed",
     );
 }
 
@@ -331,12 +493,17 @@ fn track_guess(artist: &str, album: &str) -> Value {
     })
 }
 
-async fn seed_missing_movie(h: &Harness, path: &str) -> i64 {
-    use cider_core::MediaType;
+struct SeededMovie {
+    id: i64,
+    root: i64,
+}
+
+async fn seed_missing_movie(h: &Harness, path: &str) -> SeededMovie {
     use cider_storage::NewMovie;
 
     let placement = Placement::on_seeded_profile(&h.storage, MediaType::Movies, path).await;
-    h.storage
+    let movie = h
+        .storage
         .movies()
         .create(&NewMovie {
             year: Some(1995),
@@ -345,19 +512,58 @@ async fn seed_missing_movie(h: &Harness, path: &str) -> i64 {
         })
         .await
         .expect("movie");
-    placement.root_folder_id
+    SeededMovie {
+        id: movie.id,
+        root: placement.root_folder_id,
+    }
+}
+
+#[tokio::test]
+async fn home_counts_the_wanted_movies_in_cinemas_apart_from_those_not_out_yet() {
+    use cider_storage::NewMovie;
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let placement = Placement::on_seeded_profile(&h.storage, MediaType::Movies, "/movies").await;
+    let day = |days: i64| Timestamp::from_second(now() + days * 86_400).expect("time");
+    for (tmdb, monitored, cinema, digital) in [
+        (1, true, Some(day(-4)), None),
+        (2, true, Some(day(-30)), Some(day(20))),
+        (3, true, Some(day(30)), None),
+        (4, true, Some(day(-200)), Some(day(-100))),
+        (5, false, Some(day(-4)), None),
+    ] {
+        h.storage
+            .movies()
+            .create(&NewMovie {
+                monitored,
+                in_cinemas_at: cinema,
+                digital_release_at: digital,
+                ..test_util::new_movie(tmdb, "Movie", placement)
+            })
+            .await
+            .expect("movie");
+    }
+
+    let (_, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        json!({ "count": 4, "in_cinemas": 2, "waiting_for_release": 1 }),
+        body["attention"]["movies_missing"],
+        "the fourth is out at home and the fifth not monitored",
+    );
 }
 
 #[tokio::test]
 async fn each_attention_condition_shows_when_it_holds() {
     use cider_api::{HardlinkCheck, HardlinkVerdict};
-    use cider_storage::DownloadClientHealth;
+    use cider_storage::ClientVerdict;
 
     let h = harness().await;
     let bearer = h.admin_bearer().await;
     let library = TempDir::new().expect("library dir");
     let path = library.path().to_string_lossy().into_owned();
-    let root = seed_missing_movie(&h, &path).await;
+    let root = seed_missing_movie(&h, &path).await.root;
     h.hub.set_hardlinks(vec![
         HardlinkCheck {
             client: "qBittorrent".to_owned(),
@@ -379,11 +585,10 @@ async fn each_attention_condition_shows_when_it_holds() {
         .download_clients()
         .update_health(
             client,
-            &DownloadClientHealth {
-                checked_at: now(),
-                health: Health::Unhealthy,
-                last_error: None,
+            &ClientVerdict::Faulty {
+                reason: "downloads folder not readable".to_owned(),
             },
+            now(),
         )
         .await
         .expect("health");
@@ -406,7 +611,7 @@ async fn each_attention_condition_shows_when_it_holds() {
     assert_eq!(
         (
             StatusCode::OK,
-            json!({ "count": 1, "waiting_for_release": 0 }),
+            json!({ "count": 1, "in_cinemas": 0, "waiting_for_release": 0 }),
             json!([{ "root_folder_id": root, "path": path, "clients": ["qBittorrent"] }]),
             json!(1),
             json!({ "failing_sources": 0, "failing_clients": 1 }),
@@ -424,6 +629,66 @@ async fn each_attention_condition_shows_when_it_holds() {
         ),
         "a monitored movie with no file, a root one client copies into, a review row of the \
          running scan, an unhealthy client and a readable root each show",
+    );
+}
+
+#[tokio::test]
+async fn home_lists_each_enabled_client_that_does_not_answer() {
+    use cider_storage::{ClientVerdict, DownloadClientUpdate};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let clients = h.storage.download_clients();
+    let unread = |reason: &str| ClientVerdict::Unread {
+        reason: reason.to_owned(),
+    };
+    let mut ids = Vec::new();
+    for (name, verdict) in [
+        ("qBittorrent", unread("connection refused")),
+        ("SABnzbd", ClientVerdict::Healthy),
+        ("switched off", unread("connection refused")),
+        (
+            "slskd",
+            ClientVerdict::Faulty {
+                reason: "off the network".to_owned(),
+            },
+        ),
+        ("NZBGet", unread("timed out")),
+    ] {
+        let id = h.download_client(name).await;
+        clients
+            .update_health(id, &verdict, 100)
+            .await
+            .expect("the verdict is stored");
+        ids.push(id);
+    }
+    h.download_client("not read yet").await;
+    let off = DownloadClientUpdate {
+        enabled: Some(false),
+        ..DownloadClientUpdate::default()
+    };
+    clients
+        .update(ids[2], &off, 200)
+        .await
+        .expect("the operator switches it off");
+
+    let (status, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            json!([
+                { "client_id": ids[0], "name": "qBittorrent", "since": 100 },
+                { "client_id": ids[4], "name": "NZBGet", "since": 100 },
+            ]),
+            json!(3),
+        ),
+        (
+            status,
+            body["attention"]["clients_not_answering"].clone(),
+            body["settings_health"]["failing_clients"].clone(),
+        ),
+        "a fault a Test found is counted as failing, but only a silent client is listed",
     );
 }
 
@@ -514,7 +779,6 @@ async fn a_stuck_grab_whose_bytes_once_moved_is_not_never_moved() {
 }
 
 async fn seed_music_artist(h: &Harness) -> i64 {
-    use cider_core::MediaType;
     let storage = &h.storage;
     let placement = Placement::on_seeded_profile(storage, MediaType::Music, "/data/music").await;
     let metadata = storage
@@ -539,7 +803,7 @@ async fn seed_music_artist(h: &Harness) -> i64 {
 // Returns the album ids in that order.
 async fn seed_music_library(h: &Harness) -> [i64; 3] {
     use cider_core::ReleaseType;
-    use cider_storage::repo::{NewAlbum, NewTrack, NewTrackFile};
+    use cider_storage::repo::{NewAlbum, NewTrack};
     let storage = &h.storage;
     let artist = seed_music_artist(h).await;
     let mut ids = [0; 3];
@@ -654,7 +918,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn the_music_library_raises_its_missing_and_failed_rows() {
+async fn the_music_library_raises_its_missing_and_got_nothing_rows() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
     let [animals, meddle, _complete] = seed_music_library(&h).await;
@@ -696,20 +960,59 @@ async fn the_music_library_raises_its_missing_and_failed_rows() {
     let (status, body) = h.get("/api/home", Some(&bearer)).await;
 
     assert_eq!(
-        (
-            StatusCode::OK,
-            json!({ "count": 2 }),
-            json!({ "albums_failed": 2, "albums_imported": 1 }),
-            json!({ "movies": 0, "series": 0, "artists": 1, "albums": 3, "free_bytes": 0 }),
-        ),
+        (StatusCode::OK, json!({ "count": 2 }), json!({ "count": 1 }),),
         (
             status,
             body["attention"]["albums_missing"].clone(),
-            body["attention"]["grabs_failed"].clone(),
-            body["library"].clone(),
+            body["attention"]["titles_got_nothing"].clone(),
         ),
-        "two albums miss a track, two album grabs failed and one imported in 30 days, and the library counts one \
-         artist and three albums",
+        "two albums miss a track, and one album's two failed grabs brought it nothing",
+    );
+}
+
+#[tokio::test]
+async fn home_counts_the_titles_on_disk_and_says_when_it_knows_others() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    seed_missing_movie(&h, "/movies").await;
+    seed_title(
+        &h.storage,
+        GrabTarget {
+            kind: GrabTargetKind::Series,
+            id: 1,
+        },
+    )
+    .await;
+    let library = async || h.get("/api/home", Some(&bearer)).await.1["library"].clone();
+    let nothing_on_disk = library().await;
+
+    h.storage
+        .movie_files()
+        .insert(&NewMovieFile {
+            movie_id: 1,
+            path: "/movies/Heat (1995)/Heat.mkv".to_owned(),
+            size_bytes: 1,
+            quality: QualityTier::WebDl1080p,
+            added_at: Timestamp::from_second(1).expect("time"),
+            grab_id: None,
+        })
+        .await
+        .expect("movie file");
+    seed_music_library(&h).await;
+
+    assert_eq!(
+        (
+            json!({
+                "movies": 0, "series": 0, "artists": 0, "albums": 0,
+                "has_titles": true, "free_bytes": 0,
+            }),
+            json!({
+                "movies": 1, "series": 0, "artists": 1, "albums": 2,
+                "has_titles": true, "free_bytes": 0,
+            }),
+        ),
+        (nothing_on_disk, library().await),
+        "a title with no file counts in no total; of three albums the two with a file count",
     );
 }
 
@@ -1011,48 +1314,51 @@ async fn a_source_slowed_down_is_never_listed_however_long_its_wait_holds() {
 }
 
 #[tokio::test]
-async fn the_downloads_screen_totals_typed_grabs_that_ended_in_30_days() {
+async fn home_and_downloads_count_the_titles_that_got_nothing() {
     let h = harness().await;
     let bearer = h.admin_bearer().await;
     let target = |kind, id| Some(GrabTarget { kind, id });
-    h.ended_grab(
-        target(GrabTargetKind::Movie, 7),
-        "movie",
-        GrabStatus::Imported,
-        now() - DAY,
-    )
-    .await;
-    h.ended_grab(
-        target(GrabTargetKind::Series, 8),
-        "series",
-        GrabStatus::Failed,
-        now() - DAY,
-    )
-    .await;
-    h.ended_grab(
-        target(GrabTargetKind::Album, 9),
-        "album",
-        GrabStatus::Failed,
-        now() - 2 * DAY,
-    )
-    .await;
-    h.ended_grab(None, "untargeted", GrabStatus::Imported, now() - DAY)
-        .await;
-    h.ended_grab(
-        target(GrabTargetKind::Album, 9),
-        "old",
-        GrabStatus::Failed,
-        now() - 31 * DAY,
-    )
-    .await;
+    for (title, handle, days) in [
+        (target(GrabTargetKind::Series, 8), "series", 1),
+        (target(GrabTargetKind::Album, 9), "album", 2),
+        (target(GrabTargetKind::Album, 9), "album again", 3),
+        (target(GrabTargetKind::Album, 10), "too long ago", 31),
+        (target(GrabTargetKind::Movie, 7), "arrived since", 6),
+        (None, "for no title", 1),
+    ] {
+        h.ended_grab(title, handle, GrabStatus::Failed, now() - days * DAY)
+            .await;
+    }
+    h.storage
+        .movie_files()
+        .record_import(NewMovieImport {
+            file: NewMovieFile {
+                movie_id: 7,
+                path: "/movies/7.mkv".to_owned(),
+                size_bytes: 1,
+                quality: QualityTier::WebDl1080p,
+                added_at: Timestamp::from_second(now() - 4 * DAY).expect("time"),
+                grab_id: None,
+            },
+            replaced: &[],
+            is_upgrade: false,
+            detail: None,
+            monitors_movie: false,
+            settled: &[],
+        })
+        .await
+        .expect("the movie lands");
 
-    let (status, body) = h.get("/api/downloads", Some(&bearer)).await;
+    let (_, home) = h.get("/api/home", Some(&bearer)).await;
+    let (_, downloads) = h.get("/api/downloads", Some(&bearer)).await;
 
     assert_eq!(
-        (StatusCode::OK, json!({ "imported": 1, "failed": 2 })),
-        (status, body["last_30_days"].clone()),
-        "grabs made for a library title that ended in the last 30 days count by how they \
-         ended; an untargeted grab and an older one do not",
+        (json!({ "count": 2 }), json!(2)),
+        (
+            home["attention"]["titles_got_nothing"].clone(),
+            downloads["titles_got_nothing"].clone(),
+        ),
+        "a title counts once whatever it tried, and not once something of it arrived",
     );
 }
 
@@ -1064,7 +1370,7 @@ async fn home_leaves_out_a_root_folder_whose_copies_were_accepted() {
     let bearer = h.admin_bearer().await;
     let library = TempDir::new().expect("library dir");
     let path = library.path().to_string_lossy().into_owned();
-    let root = seed_missing_movie(&h, &path).await;
+    let root = seed_missing_movie(&h, &path).await.root;
     h.hub.set_hardlinks(vec![HardlinkCheck {
         client: "qBittorrent".to_owned(),
         root_folder_id: root,
@@ -1102,5 +1408,156 @@ async fn home_leaves_out_a_root_folder_whose_copies_were_accepted() {
             after["attention"]["hardlinks_unavailable"].clone(),
         ),
         "a root folder some client copies into shows on Home until its copies are accepted",
+    );
+}
+
+#[tokio::test]
+async fn a_root_folder_that_disappeared_is_listed_and_a_ready_one_is_not() {
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let library = TempDir::new().expect("library dir");
+    let gone = library.path().join("gone");
+    let gone = gone.to_string_lossy();
+    test_util::seed_root_folder(
+        &h.storage,
+        &library.path().to_string_lossy(),
+        MediaType::Movies,
+    )
+    .await;
+    let root = test_util::seed_root_folder(&h.storage, &gone, MediaType::Tv).await;
+
+    let (_, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        json!([{
+            "root_folder_id": root,
+            "path": gone,
+            "media_type": "tv",
+            "state": "missing",
+        }]),
+        body["attention"]["root_folders_unusable"],
+    );
+}
+
+#[tokio::test]
+async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
+    use cider_api::{LibraryMediaView, MissingSetting, RootWalk, ScanRootProgress, ScanRootView};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let started = now();
+    test_util::seed_root_folder(&h.storage, "/movies", MediaType::Movies).await;
+    let folder = h.storage.root_folders().list().await.expect("list")[0].clone();
+    h.storage
+        .scan_run()
+        .try_start(started - 60)
+        .await
+        .expect("start a scan");
+    h.hub.set_scan_roots(
+        Some(started - 60),
+        vec![ScanRootProgress {
+            folder: folder.key(),
+            view: ScanRootView {
+                path: folder.path.clone(),
+                media_type: LibraryMediaView::Movies,
+                walk: RootWalk::Waiting {
+                    waiting_for: Some(MissingSetting::for_media(MediaType::Movies)),
+                },
+                done: 0,
+                total: Some(3),
+            },
+        }],
+    );
+    let shown = async || {
+        let (_, scan) = h.get("/api/library/scan", Some(&bearer)).await;
+        let (_, home) = h.get("/api/home", Some(&bearer)).await;
+        (
+            scan["state"].clone(),
+            scan["roots"].as_array().map(Vec::len),
+            home["attention"]["scan_waiting"].is_null(),
+            home["attention"]["setup_gaps"].clone(),
+        )
+    };
+
+    let first = shown().await;
+    h.storage
+        .scan_run()
+        .finish(ScanEnd::Completed, started - 30, None)
+        .await
+        .expect("end it");
+    h.storage
+        .scan_run()
+        .try_start(started)
+        .await
+        .expect("start the next");
+
+    assert_eq!(
+        [
+            (
+                json!("running"),
+                Some(1),
+                false,
+                json!(["download_client", "indexer"]),
+            ),
+            (
+                json!("running"),
+                Some(0),
+                true,
+                json!(["tmdb_api_key", "download_client", "indexer"]),
+            ),
+        ],
+        [first, shown().await],
+        "the key the scan waits for has the scan's row alone",
+    );
+}
+
+#[tokio::test]
+async fn an_unmounted_root_folder_has_one_row_and_adds_no_free_space() {
+    use cider_api::{HardlinkCheck, HardlinkVerdict};
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let mount_point = TempDir::new().expect("library dir");
+    let path = mount_point.path().to_string_lossy().into_owned();
+    let movie = seed_missing_movie(&h, &path).await;
+    h.storage
+        .movie_files()
+        .insert(&test_util::movie_file(
+            movie.id,
+            format!("{path}/Heat (1995)/Heat.mkv"),
+            8_000_000_000,
+            QualityTier::WebDl1080p,
+            Timestamp::from_second(2).expect("time"),
+        ))
+        .await
+        .expect("movie file");
+    h.hub.set_hardlinks(vec![HardlinkCheck {
+        client: "qBittorrent".to_owned(),
+        root_folder_id: movie.root,
+        root: path.clone(),
+        downloads: Some("/downloads".to_owned()),
+        verdict: HardlinkVerdict::Copies,
+    }]);
+
+    let (_, body) = h.get("/api/home", Some(&bearer)).await;
+
+    assert_eq!(
+        (
+            json!([{
+                "root_folder_id": movie.root,
+                "path": path,
+                "media_type": "movies",
+                "state": "missing",
+            }]),
+            json!([]),
+            json!(0),
+        ),
+        (
+            body["attention"]["root_folders_unusable"].clone(),
+            body["attention"]["hardlinks_unavailable"].clone(),
+            body["library"]["free_bytes"].clone(),
+        ),
+        "the row says what is wrong with the folder now, and the disk under its empty mount \
+         point is not the library's",
     );
 }

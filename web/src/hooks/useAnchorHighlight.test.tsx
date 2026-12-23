@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useQuery } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Toaster } from "sonner";
 
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
@@ -27,6 +27,15 @@ function Page({ lateMs }: { lateMs?: number }) {
       {showLate ? <section id="late" tabIndex={-1} aria-label="Late" /> : null}
       <Toaster />
     </>
+  );
+}
+
+function GoBack() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      Browser back
+    </button>
   );
 }
 
@@ -250,6 +259,27 @@ describe("useAnchorHighlight", () => {
     await waitFor(() => expect(second).toHaveFocus());
     expect(second).toHaveAttribute("data-highlighted");
     expect(screen.getByRole("region", { name: "First" })).not.toHaveAttribute("data-highlighted");
+  });
+
+  it("leaves a page gone back to where it was left", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <Page />
+        <GoBack />
+      </>,
+      ["/settings#first"],
+    );
+    const first = screen.getByRole("region", { name: "First" });
+    const second = screen.getByRole("region", { name: "Second" });
+    await waitFor(() => expect(first).toHaveFocus());
+    await user.click(screen.getByRole("link", { name: "Go to second" }));
+    await waitFor(() => expect(second).toHaveFocus());
+
+    await user.click(screen.getByRole("button", { name: "Browser back" }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    expect(scrolledElements(scrollSpy)).toEqual([first, second]);
   });
 
   it("targets the anchor again on a repeat navigation to the same hash", async () => {

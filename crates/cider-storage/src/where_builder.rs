@@ -18,6 +18,8 @@ const RELEASE_COLUMNS: [&str; 3] = ["in_cinemas_at", "digital_release_at", "phys
 /// the whole library; any `Some` narrows it. All filters combine with `AND`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MovieFilter {
+    /// Restrict to the movies with these ids, or `None` for any.
+    pub ids: Option<Vec<i64>>,
     /// Restrict to monitored / unmonitored movies, or `None` for either.
     pub monitored: Option<bool>,
     /// Restrict to a single root folder, or `None` for any.
@@ -43,7 +45,8 @@ impl MovieFilter {
     /// nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.monitored.is_none()
+        self.ids.is_none()
+            && self.monitored.is_none()
             && self.root_folder_id.is_none()
             && self.quality_profile_id.is_none()
             && self.year_min.is_none()
@@ -62,6 +65,9 @@ impl MovieFilter {
             return;
         }
         let mut separated = SeparatedWhere::new(builder);
+        if let Some(ids) = &self.ids {
+            separated.one_of("movies.id", ids);
+        }
         if let Some(monitored) = self.monitored {
             separated.condition("monitored = ", monitored);
         }
@@ -97,6 +103,8 @@ impl MovieFilter {
 /// interpolated.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeriesFilter {
+    /// Restrict to the series with these ids, or `None` for any.
+    pub ids: Option<Vec<i64>>,
     /// Restrict to monitored / unmonitored series, or `None` for either.
     pub monitored: Option<bool>,
     /// Restrict to a single root folder, or `None` for any.
@@ -119,7 +127,8 @@ impl SeriesFilter {
     /// nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.monitored.is_none()
+        self.ids.is_none()
+            && self.monitored.is_none()
             && self.root_folder_id.is_none()
             && self.quality_profile_id.is_none()
             && self.status.is_none()
@@ -136,9 +145,12 @@ impl SeriesFilter {
             return;
         }
         let mut separated = SeparatedWhere::new(builder);
+        if let Some(ids) = &self.ids {
+            separated.one_of("series.id", ids);
+        }
         if let Some(monitored) = self.monitored {
-            // Top-level monitored is derived: a series
-            // is monitored iff any season or episode is. `(... OR ...) = ?` binds
+            // Top-level monitored is derived, from the seasons, the episodes and
+            // the New seasons switch. `(... OR ...) = ?` binds
             // the requested bool as SQLite's `0`/`1`, so both the `true` and
             // `false` filters work off the same correlated subqueries.
             separated.condition(
@@ -181,6 +193,16 @@ impl<'b> SeparatedWhere<'b> {
     {
         self.keyword();
         self.builder.push(fragment).push_bind(value);
+    }
+
+    fn one_of(&mut self, column: &str, ids: &[i64]) {
+        self.keyword();
+        self.builder.push(column).push(" IN (");
+        let mut separated = self.builder.separated(", ");
+        for id in ids {
+            separated.push_bind(*id);
+        }
+        self.builder.push(")");
     }
 
     fn title_like(&mut self, pattern: String) {

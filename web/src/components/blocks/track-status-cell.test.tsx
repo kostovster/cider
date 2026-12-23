@@ -123,11 +123,11 @@ describe("TrackStatusCell", () => {
     await waitFor(() => expect(captured.body).toEqual({ monitored: false }));
   });
 
-  it("refreshes the album and artist lists and Home once the toggle lands", async () => {
+  it("refreshes the album, the artist list and Home once the toggle lands", async () => {
     const user = userEvent.setup();
     capturePatch();
     const queryClient = new QueryClient();
-    queryClient.setQueryData(queryKeys.albums({}), []);
+    queryClient.setQueryData(queryKeys.album(2), {});
     queryClient.setQueryData(queryKeys.artists({}), []);
     queryClient.setQueryData(queryKeys.home(), {});
     renderWithProviders(
@@ -150,7 +150,7 @@ describe("TrackStatusCell", () => {
     await user.click(screen.getByRole("button", { name: TOGGLE }));
 
     await waitFor(() => {
-      expect(queryClient.getQueryState(queryKeys.albums({}))?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(queryKeys.album(2))?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(queryKeys.artists({}))?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(queryKeys.home())?.isInvalidated).toBe(true);
     });

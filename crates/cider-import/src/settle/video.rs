@@ -1,8 +1,7 @@
 //! Settling a video file the library scan adopts against the files its movie
 //! or episode set already holds: a copy as good or worse is deleted, a better
 //! copy replaces the held file, any other version is recorded beside it, and a
-//! kept copy takes the scheme's name in the title's folder when it is free. A
-//! movie or TV import's better copy replaces every held file the profile ranks.
+//! kept copy takes the scheme's name in the title's folder when it is free.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -224,10 +223,13 @@ pub async fn held_outside_extras(
     Ok(held)
 }
 
-/// A recorded video file's row: its path and the tier it records.
+/// A recorded video file's row.
 pub trait VideoRow: Clone + Send + Sync {
     fn path(&self) -> &str;
     fn recorded_tier(&self) -> QualityTier;
+    fn size_bytes(&self) -> u64;
+    fn grab_id(&self) -> Option<i64>;
+    fn recorded_at(&self) -> Timestamp;
 }
 
 impl VideoRow for MovieFile {
@@ -237,6 +239,18 @@ impl VideoRow for MovieFile {
 
     fn recorded_tier(&self) -> QualityTier {
         self.quality
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+
+    fn grab_id(&self) -> Option<i64> {
+        self.grab_id
+    }
+
+    fn recorded_at(&self) -> Timestamp {
+        self.added_at
     }
 }
 
@@ -248,15 +262,17 @@ impl VideoRow for EpisodeFile {
     fn recorded_tier(&self) -> QualityTier {
         self.quality.unwrap_or(QualityTier::Unknown)
     }
-}
 
-impl VideoRow for HeldEpisodeFile {
-    fn path(&self) -> &str {
-        self.file.path()
+    fn size_bytes(&self) -> u64 {
+        self.size_bytes
     }
 
-    fn recorded_tier(&self) -> QualityTier {
-        self.file.recorded_tier()
+    fn grab_id(&self) -> Option<i64> {
+        self.grab_id
+    }
+
+    fn recorded_at(&self) -> Timestamp {
+        self.imported_at
     }
 }
 
@@ -268,7 +284,7 @@ where
 {
     held.iter()
         .filter(|row| !is_extra(Path::new(row.path())))
-        .map(|row| settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path())))
+        .map(row_tier)
 }
 
 /// The better copy `episode` may take under `profile` over the files of `held`
@@ -279,10 +295,10 @@ pub fn episode_better_copy(
     held: &[HeldEpisodeFile],
     episode: i64,
 ) -> Option<BetterCopy> {
-    let backing: Vec<HeldEpisodeFile> = held
+    let backing: Vec<EpisodeFile> = held
         .iter()
-        .filter(|file| file.episodes.contains(&episode))
-        .cloned()
+        .filter(|held| held.episodes.contains(&episode))
+        .map(|held| held.file.clone())
         .collect();
     profile
         .best_held(held_tiers(&backing))
@@ -309,34 +325,12 @@ where
         .collect()
 }
 
-/// The held files a better copy the upgrade gate admitted replaces, the ones of
-/// an effective tier the profile ranks, and the rest, which stay beside it.
-pub struct Replacing<Row> {
-    pub replaced: Vec<Row>,
-    pub beside: Vec<Row>,
-}
-
-impl<Row> Replacing<Row>
+/// The effective tier `row`'s file is weighed at.
+pub fn row_tier<Row>(row: &Row) -> QualityTier
 where
     Row: VideoRow,
 {
-    /// Split `held`, rows outside every extras folder, by whether `profile`
-    /// ranks their effective tier.
-    pub fn of(held: Vec<Row>, profile: &QualityProfile) -> Self {
-        let (replaced, beside) = held.into_iter().partition(|row| {
-            profile.ranks(settle::effective_tier(
-                Some(row.recorded_tier()),
-                Path::new(row.path()),
-            ))
-        });
-        Self { replaced, beside }
-    }
-
-    /// The best tier, by `profile`'s order, among the replaced files; `None`
-    /// when none is replaced.
-    pub fn previous_quality(&self, profile: &QualityProfile) -> Option<QualityTier> {
-        profile.best_held(held_tiers(&self.replaced))
-    }
+    settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path()))
 }
 
 /// Delete `replaced`, the file a landing at `kept` replaced, inside `roots`
@@ -621,7 +615,7 @@ impl Title for EpisodeTitle<'_> {
     ) -> Result<bool, ImportError> {
         let replaced_ids: BTreeSet<i64> = claim.episode_ids.iter().copied().collect();
         let none = BTreeSet::new();
-        let import = |landing: &Landing, replaced_episode_ids| NewEpisodeImport {
+        let import = |landing: &Landing, upgraded_episode_ids| NewEpisodeImport {
             file: NewEpisodeFile {
                 path: landing.path.clone(),
                 size_bytes: landing.size_bytes,
@@ -631,7 +625,7 @@ impl Title for EpisodeTitle<'_> {
                 grab_id: None,
             },
             episode_ids: &claim.episode_ids,
-            replaced_episode_ids,
+            upgraded_episode_ids,
             superseded: &[],
             unlinked: &[],
             monitors_landed: true,

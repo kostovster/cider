@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use cider_core::{GrabStatus, GrabTargetKind};
+use cider_core::{FailureReason, GrabStatus, GrabTargetKind};
 use sqlx::{Executor, Sqlite};
 
 use super::grab_history::{GrabRecord, GrabTarget, TitleColumns};
@@ -151,6 +151,9 @@ pub struct BlocklistEntry {
     /// the entry is listed, or `None` when there is no target or no row holds
     /// it.
     pub target_title: Option<String>,
+    /// The artist of the album [`Self::target`] names, read with its title;
+    /// `None` for every other target.
+    pub target_artist: Option<String>,
     /// Why the release was blocklisted (e.g. the terminal download error).
     pub reason: String,
     /// The indexer the blocklisted grab came from, or `None` when the grab
@@ -202,6 +205,7 @@ struct BlocklistRow {
     series_id: Option<i64>,
     album_id: Option<i64>,
     target_title: Option<String>,
+    target_artist: Option<String>,
     reason: String,
     indexer: Option<String>,
     blocklisted_at: i64,
@@ -248,6 +252,7 @@ impl BlocklistRow {
             title: self.title,
             target,
             target_title: self.target_title,
+            target_artist: self.target_artist,
             reason: self.reason,
             indexer: self.indexer,
             blocklisted_at: self.blocklisted_at,
@@ -289,7 +294,7 @@ impl BlocklistSnapshot {
 
 /// Persistence for the `download_blocklist` table.
 pub struct BlocklistRepo<'a> {
-    pool: &'a Pool,
+    pub(super) pool: &'a Pool,
 }
 
 impl<'a> BlocklistRepo<'a> {
@@ -322,12 +327,12 @@ impl<'a> BlocklistRepo<'a> {
     pub async fn insert_for_grab(
         &self,
         grab: &GrabRecord,
-        reason: &str,
+        reason: impl Into<FailureReason>,
         blocklisted_at: i64,
         kind: BlocklistKind,
     ) -> Result<bool, StorageError> {
         let title = TitleColumns::of(grab.media_target);
-        let reason = redact::sanitize_failure_reason(reason);
+        let reason = redact::sanitize_failure_reason(&reason.into().to_string());
         let columns = kind.columns();
         // The new entry's title replaces the stored one whole, so the two never
         // mix into a row naming two titles.
@@ -403,6 +408,7 @@ impl<'a> BlocklistRepo<'a> {
                    b.series_id AS "series_id?: i64",
                    b.album_id AS "album_id?: i64",
                    COALESCE(m.title, s.title, a.title) AS "target_title?: String",
+                   artist.name AS "target_artist?: String",
                    b.reason,
                    b.indexer AS "indexer?: String",
                    b.blocklisted_at AS "blocklisted_at!: i64",
@@ -412,6 +418,7 @@ impl<'a> BlocklistRepo<'a> {
                LEFT JOIN movies AS m ON m.id = b.movie_id
                LEFT JOIN series AS s ON s.id = b.series_id
                LEFT JOIN albums AS a ON a.id = b.album_id
+               LEFT JOIN artists AS artist ON artist.id = a.artist_id
                ORDER BY b.blocklisted_at DESC, b.id DESC"#,
         )
         .fetch_all(self.pool.read())
@@ -442,6 +449,7 @@ impl<'a> BlocklistRepo<'a> {
                    b.series_id AS "series_id?: i64",
                    b.album_id AS "album_id?: i64",
                    COALESCE(m.title, s.title, a.title) AS "target_title?: String",
+                   artist.name AS "target_artist?: String",
                    b.reason,
                    b.indexer AS "indexer?: String",
                    b.blocklisted_at AS "blocklisted_at!: i64",
@@ -451,6 +459,7 @@ impl<'a> BlocklistRepo<'a> {
                LEFT JOIN movies AS m ON m.id = b.movie_id
                LEFT JOIN series AS s ON s.id = b.series_id
                LEFT JOIN albums AS a ON a.id = b.album_id
+               LEFT JOIN artists AS artist ON artist.id = a.artist_id
                WHERE b.movie_id = ?1 OR b.series_id = ?2 OR b.album_id = ?3
                ORDER BY b.blocklisted_at DESC, b.id DESC"#,
             title.movie,
@@ -531,6 +540,9 @@ impl<'a> BlocklistRepo<'a> {
                        (SELECT s.title FROM series AS s WHERE s.id = download_blocklist.series_id),
                        (SELECT a.title FROM albums AS a WHERE a.id = download_blocklist.album_id)
                    ) AS "target_title?: String",
+                   (SELECT artist.name
+                    FROM albums AS a JOIN artists AS artist ON artist.id = a.artist_id
+                    WHERE a.id = download_blocklist.album_id) AS "target_artist?: String",
                    reason,
                    indexer AS "indexer?: String",
                    blocklisted_at AS "blocklisted_at!: i64",
@@ -1063,18 +1075,31 @@ mod test {
             .await
             .expect("list")
             .into_iter()
-            .map(|entry| (entry.release_id, entry.target_title))
+            .map(|entry| (entry.release_id, entry.target_title, entry.target_artist))
             .collect::<Vec<_>>();
         titles.sort();
         assert_eq!(
             vec![
-                ("rid-album".to_owned(), Some("OK Computer".to_owned())),
-                ("rid-movie".to_owned(), Some("Dune: Part Two".to_owned())),
-                ("rid-series".to_owned(), Some("Breaking Bad".to_owned())),
-                ("rid-untargeted".to_owned(), None),
+                (
+                    "rid-album".to_owned(),
+                    Some("OK Computer".to_owned()),
+                    Some("Radiohead".to_owned()),
+                ),
+                (
+                    "rid-movie".to_owned(),
+                    Some("Dune: Part Two".to_owned()),
+                    None
+                ),
+                (
+                    "rid-series".to_owned(),
+                    Some("Breaking Bad".to_owned()),
+                    None
+                ),
+                ("rid-untargeted".to_owned(), None, None),
             ],
             titles,
-            "each target reads its own kind's title; a missing row or no target has none",
+            "each target reads its own kind's title and an album its artist; a missing row or no \
+             target has none",
         );
     }
 

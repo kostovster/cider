@@ -15,7 +15,6 @@ use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{Request, RequestStatus, RequestTarget};
 use cider_requests::Approver;
-use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -198,7 +197,6 @@ fn parse_status(status: Option<&str>) -> Result<Option<RequestStatus>, CiderErro
 )]
 pub async fn list_requests(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
     params: AppQuery<AdminRequestParams>,
 ) -> Result<Json<Vec<AdminRequestView>>, CiderError> {
@@ -206,7 +204,7 @@ pub async fn list_requests(
     let status = parse_status(params.status.as_deref())?;
     let needle = params.q.map(|q| q.to_lowercase());
     let rows = storage.requests().list(status).await?;
-    let reads = ProgressReads::read(&storage, &clients, &hub, time::now_whole_second()).await;
+    let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
         if needle
@@ -229,6 +227,7 @@ pub async fn list_requests(
         (status = 200, description = "The approved request", body = AdminRequestView),
         (status = 404, description = "No such request"),
         (status = 409, description = "Request is not pending"),
+        (status = 422, description = "The metadata provider does not list a season asked for; the request stays pending"),
         (status = 502, description = "Library or metadata provider failure"),
         (status = 503, description = "Target library disabled or missing its root folder or quality profile")
     ),
@@ -236,7 +235,6 @@ pub async fn list_requests(
 )]
 pub async fn approve_request(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
     State(event_bus): State<Arc<cider_events::EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
@@ -246,7 +244,7 @@ pub async fn approve_request(
     let approved = ops::request_service(&storage, &event_bus, ops)
         .approve_request(id, Approver::Operator, time::now_whole_second())
         .await?;
-    let reads = ProgressReads::read(&storage, &clients, &hub, time::now_whole_second()).await;
+    let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
     Ok(Json(admin_view(&storage, &reads, approved).await))
 }
 
@@ -322,6 +320,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         }
     }
 

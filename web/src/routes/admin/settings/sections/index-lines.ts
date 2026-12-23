@@ -11,6 +11,7 @@ import type {
 import { isHousehold } from "@/lib/accounts";
 import { isUnhealthy, sitOutStanding } from "@/lib/connections";
 import { formatBytes, formatCount, formatCountOf, formatList } from "@/lib/format";
+import { MEDIA } from "@/lib/libraryMedia";
 import { factChip, type ChipStatus } from "@/lib/status";
 
 /** A section's health line: what needs the operator first, in its status colour, then the facts. */
@@ -82,10 +83,13 @@ export function downloadingLines({
   }
   const failing = enabled.filter(isUnhealthy);
   const healthy = enabled.filter((client) => client.health === HEALTHY);
+  const state = failing.every((client) => client.unread_since !== null)
+    ? "not answering"
+    : "failing";
   const lead =
     failing.length === 0
       ? undefined
-      : factChip("failed", `${formatList(failing.map((client) => client.name))} failing`);
+      : factChip("failed", `${formatList(failing.map((client) => client.name))} ${state}`);
   const withLead = (facts: string[]): HealthLine => (lead ? { lead, facts } : { facts });
   return {
     desktop: withLead(
@@ -104,7 +108,28 @@ export function downloadingLines({
   };
 }
 
-/** Library: the listed roots imports copy into, then the free space. */
+const ROOT_FOLDERS = { one: "root folder", many: "root folders" } as const;
+
+function unusableLead(unusable: readonly RootFolderView[]): ChipStatus {
+  const [first] = unusable;
+  if (first !== undefined && unusable.length === 1) {
+    const { label } = MEDIA[first.media_type];
+    return factChip(
+      "failed",
+      first.state === "missing" ? `${label} folder not found` : `No access to the ${label} folder`,
+    );
+  }
+  const count = formatCountOf(unusable.length, ROOT_FOLDERS);
+  return factChip(
+    "failed",
+    unusable.every((root) => root.state === "missing") ? `${count} not found` : `${count} need you`,
+  );
+}
+
+/**
+ * Library: the root folders cider cannot use, else the listed ones imports copy into,
+ * then the free space.
+ */
 export function libraryLines({
   unavailable,
   roots,
@@ -118,10 +143,18 @@ export function libraryLines({
     return both({ lead: factChip("missing", "No root folder"), facts: [] });
   }
   const free = `${formatBytes(freeBytes)} free`;
+  const folders = formatCountOf(roots.length, ROOT_FOLDERS);
+  const unusable = roots.filter((root) => root.state !== "ready");
+  if (unusable.length > 0) {
+    const lead = unusableLead(unusable);
+    return {
+      desktop: { lead, facts: present(folders, unusable.length < roots.length && free) },
+      phone: { lead, facts: [folders] },
+    };
+  }
   const copyingIds = new Set(unavailable.map((root) => root.root_folder_id));
   const copying = roots.filter((root) => copyingIds.has(root.id)).length;
   if (copying === 0) {
-    const folders = formatCountOf(roots.length, { one: "root folder", many: "root folders" });
     return { desktop: { facts: [folders, free] }, phone: { facts: [folders] } };
   }
   const hardlinks = "Hardlinks unavailable on";

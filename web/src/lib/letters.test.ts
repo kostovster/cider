@@ -16,9 +16,37 @@ describe("indexLetter", () => {
   ])("files %j under %s", (name, letter) => {
     expect(indexLetter(name)).toBe(letter);
   });
+
+  it.each([
+    ["The Allergies", "A"],
+    ["the bug", "B"],
+    ["The 2 Bears", "#"],
+    ["The The", "T"],
+    ["The", "T"],
+    ["Theo Parrish", "T"],
+    ["A Tribe Called Quest", "A"],
+    ["Nicolas Jaar", "N"],
+    ["Øyvind Torvund", "O"],
+    ["Þeyr", "T"],
+  ])("files an artist under the name shown, passing over The: %j under %s", (name, letter) => {
+    expect(indexLetter(name)).toBe(letter);
+  });
 });
 
 describe("compareForIndex", () => {
+  it("orders by the name after The, a folded letter among its Latin ones", () => {
+    const names = ["Allttä", "The Allergies", "Ærtemis", "Alligatorz", "The Zombies", "Øystein"];
+
+    expect([...names].sort(compareForIndex)).toEqual([
+      "Ærtemis",
+      "The Allergies",
+      "Alligatorz",
+      "Allttä",
+      "Øystein",
+      "The Zombies",
+    ]);
+  });
+
   it("puts the # names first, then each letter in name order", () => {
     const names = ["Zenith", "Ψυχώ", "Aquanote", "20syl", "artemis", "Blu"];
 

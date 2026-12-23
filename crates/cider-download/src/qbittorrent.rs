@@ -21,6 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
+use cider_core::DownloadClientKind;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use cider_http::retry::{self, RetryPolicy};
@@ -30,13 +31,17 @@ use reqwest::multipart::{Form, Part};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
 use crate::client::{
     CIDER_CATEGORY, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
     EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl, WantedFiles,
+    WrongService,
 };
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::FinishedOutput;
 use crate::path_mapping::PathMappings;
 
@@ -92,6 +97,13 @@ const INFOHASH_HEX_LEN: usize = 40;
 
 const NOT_ONE_TORRENT: &str = "the handle is not one qBittorrent info-hash";
 const LOGIN_OK_BODY: &str = "Ok.";
+// How long qBittorrent bans an address by default, so a login refused by the
+// ban is asked again once it is over.
+const ASK_AGAIN_AFTER: Duration = Duration::from_hours(1);
+// qBittorrent counts refused passwords until a login passes or its ban ends,
+// however far apart they came, and bans the address at the fifth by default.
+// This leaves two of them to the operator's own tries.
+const MOST_REFUSALS: u32 = 3;
 // `eta` sentinel meaning "unknown" in the info response.
 const ETA_UNKNOWN: i64 = -1;
 // The serializer clamps every unknown or effectively-infinite ETA to this ceiling instead of emitting [`ETA_UNKNOWN`] — a `metaDL` torrent that has not found a peer reports it — so a value at or above the ceiling carries no information about completion.
@@ -143,6 +155,8 @@ const MIN_WEB_API: WebApiVersion = WebApiVersion {
     major: 2,
     minor: 11,
 };
+
+type Mapping = fn(HttpError) -> DownloadError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct WebApiVersion {
@@ -216,9 +230,42 @@ pub struct QbitClient {
     config: QbitConfig,
     http: Client,
     session: Arc<Jar>,
+    // Held while a login is asked, so calls at one moment share its answer.
+    refused_login: Mutex<Option<RefusedLogin>>,
     retry_policy: RetryPolicy,
     add_poll_attempts: u32,
     add_poll_interval: Duration,
+}
+
+struct RefusedLogin {
+    status: StatusCode,
+    at: Instant,
+    counted: u32,
+}
+
+impl RefusedLogin {
+    // A 403 is the ban itself, which qBittorrent does not count.
+    fn after(earlier: Option<Self>, status: StatusCode) -> Self {
+        let counted = earlier.map_or(0, |refused| refused.counted);
+        Self {
+            status,
+            at: Instant::now(),
+            counted: if status == StatusCode::FORBIDDEN {
+                counted
+            } else {
+                counted.strict_add(1)
+            },
+        }
+    }
+
+    fn stands(&self) -> bool {
+        MOST_REFUSALS <= self.counted || self.at.elapsed() < ASK_AGAIN_AFTER
+    }
+}
+
+enum Login {
+    Accepted,
+    Refused(StatusCode),
 }
 
 #[derive(Debug, Deserialize)]
@@ -269,6 +316,7 @@ impl QbitClient {
                 config,
                 http,
                 session,
+                refused_login: Mutex::new(None),
                 retry_policy,
                 add_poll_attempts: ADD_POLL_ATTEMPTS,
                 add_poll_interval: ADD_POLL_INTERVAL,
@@ -303,26 +351,43 @@ impl QbitClient {
     }
 
     // qBittorrent is a private local API, not an etiquette-bound public one, so no per-host rate bucket gates it: the poll loop is already paced by its own interval.
-    async fn run<F, Fut, T>(&self, op: F) -> Result<T, DownloadError>
+    async fn run<F, Fut, T>(&self, op: F, failed: Mapping) -> Result<T, DownloadError>
     where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<T, HttpError>>,
     {
         retry::with_backoff(self.retry_policy, op)
             .await
-            .map_err(map_http_error)
+            .map_err(failed)
     }
 
     async fn login(&self) -> Result<(), DownloadError> {
         let QbitAuth::Credentials { username, password } = &self.config.auth else {
             return Ok(());
         };
+        let mut refused = self.refused_login.lock().await;
+        if refused.as_ref().is_none_or(|refused| !refused.stands()) {
+            *refused = match self.ask_login(username, password).await? {
+                Login::Accepted => None,
+                Login::Refused(status) => Some(RefusedLogin::after(refused.take(), status)),
+            };
+        }
+        refused
+            .as_ref()
+            .map_or(Ok(()), |refused| Err(login_rejected(refused.status)))
+    }
+
+    async fn ask_login(
+        &self,
+        username: &str,
+        password: &SecretString,
+    ) -> Result<Login, DownloadError> {
         let url = self.api_endpoint(&PATH_LOGIN);
         let form = [
-            (FIELD_USERNAME, username.as_str()),
+            (FIELD_USERNAME, username),
             (FIELD_PASSWORD, password.expose()),
         ];
-        let (status, body) = retry::with_backoff(self.retry_policy, || async {
+        let answer = retry::with_backoff(self.retry_policy, || async {
             let resp = self.http.post(url.clone()).form(&form).send().await?;
             let status = resp.status();
             // The login body never reaches an error: a host or proxy that
@@ -341,20 +406,20 @@ impl QbitClient {
                 })
             }
         })
-        .await
-        .map_err(|err| match err.status() {
-            Some(status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)) => {
-                login_rejected(status)
-            }
-            _ => map_http_error(err),
-        })?;
+        .await;
         // qBittorrent 5.2.4 answers the right password 204 with no body and a
         // wrong one 401; 5.0.0 answers both 200, with `Ok.` or `Fails.`.
-        let trimmed = body.trim();
-        if trimmed.is_empty() || trimmed == LOGIN_OK_BODY {
-            Ok(())
-        } else {
-            Err(login_rejected(status))
+        match answer {
+            Ok((status, body)) => Ok(match body.trim() {
+                "" | LOGIN_OK_BODY => Login::Accepted,
+                _ => Login::Refused(status),
+            }),
+            Err(err) => match err.status() {
+                Some(status @ (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)) => {
+                    Ok(Login::Refused(status))
+                }
+                _ => Err(map_http_error(err)),
+            },
         }
     }
 
@@ -376,7 +441,12 @@ impl QbitClient {
     // One Web API call: the request `build` makes, carrying the session, sent
     // under the retry policy and its success answer read by `read`, again after
     // a login when it meets an auth failure.
-    async fn call<T, B, R, Fut>(&self, build: B, read: R) -> Result<T, DownloadError>
+    async fn call<T, B, R, Fut>(
+        &self,
+        build: B,
+        read: R,
+        failed: Mapping,
+    ) -> Result<T, DownloadError>
     where
         B: Fn() -> RequestBuilder + Send + Sync,
         R: Fn(Response) -> Fut + Send + Sync,
@@ -384,15 +454,18 @@ impl QbitClient {
         T: Send,
     {
         self.with_reauth(|| {
-            self.run(|| async {
-                let response = error::send_ok(self.with_session(build())).await?;
-                read(response).await
-            })
+            self.run(
+                || async {
+                    let response = error::send_ok(self.with_session(build())).await?;
+                    read(response).await
+                },
+                failed,
+            )
         })
         .await
     }
 
-    async fn get_json<T>(&self, url: Url) -> Result<T, DownloadError>
+    async fn get_json<T>(&self, url: Url, failed: Mapping) -> Result<T, DownloadError>
     where
         T: DeserializeOwned + Send,
     {
@@ -404,6 +477,7 @@ impl QbitClient {
                         .map_err(|err| HttpError::Decode(err.to_string()))
                 })
             },
+            failed,
         )
         .await
     }
@@ -417,6 +491,7 @@ impl QbitClient {
                     .await
                     .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             },
+            map_own_page_error,
         )
         .await
     }
@@ -431,6 +506,7 @@ impl QbitClient {
         self.call(
             || self.http.post(url.clone()).form(form),
             |_response| future::ready(Ok(())),
+            map_http_error,
         )
         .await
     }
@@ -441,7 +517,7 @@ impl QbitClient {
             .append_pair(QUERY_FILTER, FILTER_ALL)
             .append_pair(QUERY_CATEGORY, CIDER_CATEGORY)
             .extend_pairs(tag.map(|tag| (QUERY_TAG, tag)));
-        self.get_json(url).await
+        self.get_json(url, map_own_page_error).await
     }
 
     async fn lists(&self, hash: &str) -> Result<bool, DownloadError> {
@@ -457,6 +533,7 @@ impl QbitClient {
         self.call(
             || self.http.post(url.clone()).multipart(add.form()),
             |response| async move { error::read_body_capped(response).await.map(drop) },
+            map_http_error,
         )
         .await?;
         let hash = self.poll_for_tagged(&add.tag).await?;
@@ -495,7 +572,7 @@ impl QbitClient {
     async fn fetch_files(&self, hash: &str) -> Result<Vec<QbitFile>, DownloadError> {
         let mut url = self.api_endpoint(&PATH_TORRENTS_FILES);
         url.query_pairs_mut().append_pair(QUERY_HASH, hash);
-        self.get_json(url).await
+        self.get_json(url, map_http_error).await
     }
 
     async fn with_files(
@@ -640,6 +717,15 @@ fn map_http_error(err: HttpError) -> DownloadError {
     }
 }
 
+// Every qBittorrent has a page that names no torrent, so one it does not know
+// belongs to another program.
+fn map_own_page_error(err: HttpError) -> DownloadError {
+    match err.status() {
+        Some(StatusCode::NOT_FOUND) => WrongService.into(),
+        _ => map_http_error(err),
+    }
+}
+
 #[async_trait]
 impl DownloadClient for QbitClient {
     fn id(&self) -> DownloadClientId {
@@ -648,6 +734,13 @@ impl DownloadClient for QbitClient {
 
     fn name(&self) -> &str {
         self.name.as_str()
+    }
+
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(
+            DownloadClientKind::Qbittorrent,
+            self.config.base_url.as_url(),
+        )
     }
 
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
@@ -1108,8 +1201,8 @@ mod test {
         assert!(
             matches!(
                 &err,
-                DownloadError::Unreachable { source: HttpError::EgressRefused(reason) }
-                    if reason.contains("link-local")
+                DownloadError::Unreachable { source: HttpError::EgressRefused(refused) }
+                    if refused.reason().contains("link-local")
             ),
             "refused by the egress guard: {err:?}",
         );
@@ -3000,7 +3093,7 @@ mod test {
             ),
             (
                 404,
-                "download client rejected request: upstream 404 Not Found: refused",
+                "download client error: another program answers at this address",
                 0,
             ),
             (

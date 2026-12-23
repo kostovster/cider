@@ -11,8 +11,8 @@ use crate::music::MusicCollaborators;
 use crate::tv::TvCollaborators;
 
 /// Start the movie leg's loops: import, art / metadata backfill, and the
-/// search / grab loop, which also runs when `wakes` wakes movies. The import
-/// loop tells `library` about each title it changed.
+/// search / grab loop, which also runs when `wakes` wakes movies. The first two
+/// tell `library` about each title they changed.
 pub fn start_movie(
     bundle: &Arc<MovieCollaborators>,
     library: &Arc<dyn LibraryPublisher>,
@@ -22,9 +22,10 @@ pub fn start_movie(
         Arc::clone(bundle),
         Arc::clone(library),
     ));
-    tokio::spawn(crate::art_backfill::run_art_backfill_loop(Arc::clone(
-        bundle,
-    )));
+    tokio::spawn(crate::art_backfill::run_art_backfill_loop(
+        Arc::clone(bundle),
+        Arc::clone(library),
+    ));
     tokio::spawn(crate::movies::run_search_loop(
         Arc::clone(bundle),
         Arc::clone(wakes.of(GrabTargetKind::Movie)),
@@ -45,10 +46,12 @@ pub fn start_tv(
     ));
     tokio::spawn(crate::art_backfill::run_series_art_backfill_loop(
         Arc::clone(bundle),
+        Arc::clone(library),
     ));
-    tokio::spawn(crate::episode_sync::run_episode_sync_loop(Arc::clone(
-        bundle,
-    )));
+    tokio::spawn(crate::episode_sync::run_episode_sync_loop(
+        Arc::clone(bundle),
+        Arc::clone(library),
+    ));
     tokio::spawn(crate::tv::run_rss_sync_loop(
         Arc::clone(bundle),
         Arc::clone(wakes.of(GrabTargetKind::Series)),

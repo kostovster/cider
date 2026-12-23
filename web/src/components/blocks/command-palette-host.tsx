@@ -1,56 +1,62 @@
-/**
- * Lazy boundary for the ⌘K palette: the `cmdk`
- * dep + the palette body live in a separate chunk and load only the first time
- * the palette opens.
- *
- * Once the palette has opened, `CommandPalette` stays mounted (its inner Dialog
- * owns the open/close + exit transition); unmounting on close would cut the
- * close animation and re-pay the chunk cost on every re-open.
- */
 import { Suspense, lazy, useEffect, useState } from "react";
 
+import { reloadIfRestarted } from "@/lib/restart";
 import { useUiStore } from "@/store";
 
-// A tab opened before a deploy names chunk files the server no longer holds, so
-// a failed chunk load reloads the page; the stamp keeps a chunk that still fails
-// after that reload from reloading again and again, and the error screen shows.
-const RELOADED_AT_KEY = "cider.chunk-reload-at";
-const RELOAD_WINDOW_MS = 10_000;
+const NO_IDLE_CALLBACK_MS = 2000;
 
-function reloadOnce(): boolean {
-  const now = Date.now();
-  if (now - Number(sessionStorage.getItem(RELOADED_AT_KEY)) < RELOAD_WINDOW_MS) {
-    return false;
+const loadPalette = () => import("@/components/blocks/command-palette/palette");
+
+const CommandPalette = lazy(async () => {
+  try {
+    const { CommandPalette } = await loadPalette();
+    return { default: CommandPalette };
+  } catch (error) {
+    // A page opened before an update names a file cider no longer holds.
+    if (await reloadIfRestarted()) {
+      // Stay suspended until the reload replaces the page.
+      return new Promise<never>(() => {});
+    }
+    throw error;
   }
-  sessionStorage.setItem(RELOADED_AT_KEY, String(now));
-  window.location.reload();
-  return true;
-}
+});
 
-const CommandPalette = lazy(() =>
-  import("@/components/blocks/command-palette").then(
-    (m) => ({ default: m.CommandPalette }),
-    (error: unknown) => {
-      if (reloadOnce()) {
-        // Stay suspended until the reload replaces the page.
-        return new Promise<never>(() => {});
-      }
-      throw error;
-    },
-  ),
-);
+function onceIdle(run: () => void): () => void {
+  // Safari has no idle callback.
+  if (typeof window.requestIdleCallback !== "function") {
+    const timer = setTimeout(run, NO_IDLE_CALLBACK_MS);
+    return () => clearTimeout(timer);
+  }
+  const handle = window.requestIdleCallback(run);
+  return () => window.cancelIdleCallback(handle);
+}
 
 export function CommandPaletteHost() {
   const open = useUiStore((s) => s.commandPaletteOpen);
-  const [everOpened, setEverOpened] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setEverOpened(true);
+      setMounted(true);
     }
   }, [open]);
 
-  if (!everOpened) {
+  useEffect(() => {
+    const loadAhead = async () => {
+      try {
+        await loadPalette();
+      } catch {
+        // Nobody asked for the palette yet: its opening loads it again and handles a failure.
+        return;
+      }
+      setMounted(true);
+    };
+    // loadAhead catches its own failure.
+    return onceIdle(() => void loadAhead());
+  }, []);
+
+  // Mounted once and for good: an unmount on close would cut the dialog's exit short.
+  if (!mounted) {
     return null;
   }
 

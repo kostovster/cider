@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE grab_history SET status = ?2, failure_reason = ?3\n            WHERE series_id = ?1 AND status = ?4 AND grabbed_at >= ?5 AND picked_by_hand = 0\n              AND EXISTS (SELECT 1 FROM episode_history covered\n                            JOIN episodes ON episodes.id = covered.episode_id\n                           WHERE covered.grab_id = grab_history.id AND covered.kind = ?6\n                             AND episodes.monitored = 0)\n              AND NOT EXISTS (\n                  SELECT 1 FROM episode_history covered\n                    JOIN episodes ON episodes.id = covered.episode_id\n                   WHERE covered.grab_id = grab_history.id AND covered.kind = ?6\n                     AND (episodes.season_id NOT IN (SELECT value FROM json_each(?7))\n                          OR (episodes.monitored = 1\n                              AND NOT EXISTS (SELECT 1 FROM episode_file_episodes held\n                                               WHERE held.episode_id = episodes.id))))\n           RETURNING id AS \"id!\", download_client AS \"download_client!\", external_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "download_client!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "download_client"
+          }
+        }
+      },
+      {
+        "name": "external_id",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "external_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "849cabaf8295aa23f0872fc6fea25de57bbf7afca346cc164a03b285ab9878a1"
+}

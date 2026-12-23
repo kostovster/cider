@@ -11,6 +11,7 @@ import { NO_INDEXER_USE, apiError } from "@/test/fixtures";
 import { stubDesktop, stubWidth } from "@/test/music";
 import { makeSettingsMockup } from "@/test/settings";
 import { IndexersGroup } from "@/routes/admin/settings/groups/IndexersGroup";
+import { servePassingTests } from "@/test/connections";
 import { DirtyProbe } from "@/test/dirty-probe";
 
 const INDEXER: IndexerView = {
@@ -94,6 +95,12 @@ function row(name: string): HTMLElement {
   return found;
 }
 
+async function chooseSignIn(user: UserEvent, dialog: HTMLElement, label: string): Promise<void> {
+  await user.click(within(dialog).getByRole("combobox", { name: "Sign-in" }));
+  await user.click(await screen.findByRole("option", { name: label }));
+  await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+}
+
 async function chooseRowAction(user: UserEvent, name: string, action: string): Promise<void> {
   await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
   await user.click(await screen.findByRole("menuitem", { name: action }));
@@ -110,7 +117,10 @@ async function openNew(user: UserEvent): Promise<HTMLElement> {
 }
 
 describe("IndexersGroup", () => {
-  beforeEach(() => stubDesktop());
+  beforeEach(() => {
+    stubDesktop();
+    servePassingTests("indexers");
+  });
 
   it("renders the indexer status pill from the real health field", async () => {
     listAll({
@@ -305,6 +315,7 @@ describe("IndexersGroup", () => {
     await chooseType(user, dialog, "Usenet (Newznab)");
     await user.type(within(dialog).getByLabelText("Name"), "New Indexer");
     await user.type(within(dialog).getByLabelText("Address"), "https://new.example");
+    await chooseSignIn(user, dialog, "None");
     await user.click(within(dialog).getByRole("button", { name: "Add indexer" }));
 
     await waitFor(() => expect(created).not.toBeNull());
@@ -331,6 +342,11 @@ describe("IndexersGroup", () => {
     await user.type(within(dialog).getByLabelText("Name"), "Tracker");
     await user.type(within(dialog).getByLabelText("Address"), "https://t.example");
 
+    await chooseSignIn(user, dialog, "None");
+
+    await user.click(within(dialog).getByLabelText("TV"));
+    await user.click(within(dialog).getByLabelText("Movies"));
+    await user.click(within(dialog).getByLabelText("Music"));
     await user.click(within(dialog).getByLabelText("TV"));
 
     await user.click(within(dialog).getByRole("button", { name: "Add indexer" }));
@@ -403,24 +419,26 @@ describe("IndexersGroup", () => {
     expect((body as unknown as { categories: string[] }).categories).toEqual(["5030", "9999"]);
   });
 
-  it("surfaces the server 400 when every media type is unticked", async () => {
+  it("saves nothing while every media type is unticked, and says to tick one", async () => {
     const user = userEvent.setup();
     listAll({ indexers: [{ ...INDEXER, categories: ["2040"] }] });
+    let saves = 0;
     server.use(
-      http.patch("/api/indexers/1", () => apiError(400, "invalid", "categories must not be empty")),
+      http.patch("/api/indexers/1", () => {
+        saves += 1;
+        return HttpResponse.json(INDEXER);
+      }),
     );
 
     renderWithProviders(<IndexersGroup />);
     await screen.findByText("My Indexer");
     const dialog = await openEdit(user, "My Indexer");
 
-    // One click can now clear the last category. There is no client-side guard,
-    // so the only thing standing between that and a confusing no-op is the
-    // server message actually reaching the dialog.
     await user.click(within(dialog).getByLabelText("Movies"));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("categories must not be empty")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Tick at least one.")).toBeInTheDocument();
+    expect(saves).toBe(0);
   });
 
   it("treats a non-digit stored code as out of every media block", async () => {
@@ -507,13 +525,17 @@ describe("IndexersGroup", () => {
     expect(within(dialog).queryByRole("button", { name: "Add" })).toBeNull();
     expect(within(dialog).getByLabelText("API key")).toBeInTheDocument();
 
-    await user.type(within(dialog).getByLabelText("Name"), "slskd");
     await user.type(within(dialog).getByLabelText("Address"), "http://127.0.0.1:5030");
     await user.type(within(dialog).getByLabelText("API key"), "slskd-key");
+    await user.type(within(dialog).getByLabelText("Downloads directory"), "/downloads");
     await user.click(within(dialog).getByRole("button", { name: "Add indexer" }));
 
     await waitFor(() => expect(created).not.toBeNull());
-    expect(created).toMatchObject({ name: "slskd", kind: "soulseek" });
+    expect(created).toMatchObject({
+      name: "slskd",
+      kind: "soulseek",
+      downloads_dir: "/downloads",
+    });
     expect((created as unknown as IndexerCreatedBody).auth).toEqual({
       kind: "api_key",
       key: "slskd-key",
@@ -1143,6 +1165,7 @@ describe("IndexersGroup as R5-02 draws it", () => {
   const mockup = makeSettingsMockup(now);
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now });
+    server.use(http.get("/api/download-clients", () => HttpResponse.json([])));
   });
 
   it("lists every indexer, slskd last, the benched one with its reason and since when", async () => {
@@ -1224,6 +1247,7 @@ describe("IndexersGroup deleting the indexer its pane holds", () => {
     stubWidth(390);
     const user = userEvent.setup();
     const backend = serveIndexers([INDEXER, { ...INDEXER, id: 2, name: "Other" }]);
+    server.use(http.get("/api/download-clients", () => HttpResponse.json([])));
 
     renderWithProviders(
       <>

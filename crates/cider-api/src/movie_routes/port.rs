@@ -114,14 +114,14 @@ pub trait MovieLibrary: Send + Sync {
     /// failure.
     async fn refresh_movie(&self, id: i64, now: Timestamp) -> Result<Movie, ImportError>;
 
-    /// Auto-grab movie `id` right now if it is wanted (monitored, file-less, out
-    /// by its first release). Returns the run tally (`considered` is
-    /// `1` when the movie was wanted, `0` when it was already satisfied), or
-    /// `None` when no movie has `id`.
+    /// Auto-grab movie `id` right now if it is wanted, monitored and file-less
+    /// or sought for a better copy, and released. Returns the run tally
+    /// (`considered` is `1` when it was wanted, released or not), `None` when no
+    /// movie has `id`.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence / search failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_missing(
         &self,
         id: i64,

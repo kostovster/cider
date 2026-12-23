@@ -10,11 +10,12 @@ use jiff::{SignedDuration, Timestamp};
 use cider_api::series_routes::port::{CalendarEntry, SeriesLibrary};
 use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{RouterDeps, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::rfc3339;
-use cider_core::{Episode, Series, SeriesStatus, TvdbId};
-use cider_storage::Storage;
+use cider_core::{Episode, EpisodeHistoryKind, GrabTargetKind, Series, SeriesStatus, TvdbId};
+use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
+use cider_storage::{GrabTarget, NewEpisode, NewEpisodeHistory, NewGrab, NewTrack, Storage};
 use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
@@ -26,6 +27,7 @@ struct Harness {
     router: axum::Router,
     key: String,
     storage: Storage,
+    hub: EventHub,
     _dir: TempDir,
 }
 
@@ -151,14 +153,17 @@ async fn harness_inner(entries: Option<Vec<CalendarEntry>>) -> Harness {
             .collect();
         Arc::new(FakeSeriesLibrary::default().seed_calendar(calendar))
     });
+    let hub = EventHub::new();
     let (router, _token) = build_router(RouterDeps {
         series: library,
+        events: hub.clone(),
         ..RouterDeps::for_tests(storage.clone())
     });
     Harness {
         router,
         key,
         storage,
+        hub,
         _dir: dir,
     }
 }
@@ -711,6 +716,36 @@ async fn the_calendar_without_the_tv_library_lists_a_movies_two_days_and_when_it
 }
 
 #[tokio::test]
+async fn a_cinema_day_carries_since_when_the_movie_is_only_in_cinemas() {
+    let harness = harness_disabled().await;
+    seed_movie_released_tomorrow(&harness.storage).await;
+    let since = whole_second(Timestamp::now() - SignedDuration::from_hours(24 * 2));
+    set_release_dates(
+        &harness.storage,
+        Some(since),
+        whole_second(Timestamp::now() + SignedDuration::from_hours(24)),
+    )
+    .await;
+
+    let (status, body) = harness
+        .send("GET", &format!("/api/calendar?{}", calendar_window()), None)
+        .await;
+
+    assert_eq!(StatusCode::OK, status, "calendar: {body}");
+    let served = serde_json::json!(cider_common::rfc3339::print(since));
+    assert_eq!(
+        vec![served.clone(), served],
+        body.as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["movie"]["only_in_cinemas_since"].clone())
+            .collect::<Vec<_>>(),
+        "on its cinema day and on its digital day still ahead: {body}",
+    );
+    harness.close().await;
+}
+
+#[tokio::test]
 async fn the_feed_carries_a_movies_release() {
     let aired_at = Timestamp::now();
     let harness = harness(vec![seed_entry(aired_at)]).await;
@@ -817,6 +852,92 @@ async fn the_calendar_lists_an_albums_release() {
         })),
         body.as_array().expect("items").get(1),
         "the album's release follows the episode: {body}",
+    );
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn an_episode_a_movie_and_an_album_downloading_now_read_so_on_the_calendar() {
+    let day = SignedDuration::from_hours(24);
+    let aired_at = Timestamp::now() - day * 2;
+    // The first episode the empty database takes.
+    let mut downloading = seed_entry(aired_at);
+    downloading.episode.id = 1;
+    let harness = harness(vec![downloading, seed_entry(aired_at)]).await;
+    let storage = &harness.storage;
+    let season = storage
+        .seasons()
+        .by_series(1)
+        .await
+        .expect("seasons")
+        .remove(0);
+    let episode = storage
+        .episodes()
+        .create(&NewEpisode {
+            series_id: season.series_id,
+            season_id: season.id,
+            number: 7,
+            absolute_number: None,
+            title: None,
+            aired_at: Some(aired_at),
+            monitored: true,
+        })
+        .await
+        .expect("episode");
+    seed_movie_released_tomorrow(storage).await;
+    let released_at = Timestamp::now() - day;
+    set_release_dates(storage, None, released_at).await;
+    let (album, _artist) = seed_album_releasing_on(storage, released_at).await;
+    storage
+        .tracks()
+        .create(&NewTrack {
+            album_id: album,
+            mb_id: None,
+            disc_number: 1,
+            track_number: 1,
+            title: "Low Season".to_owned(),
+            duration_ms: None,
+        })
+        .await
+        .expect("track");
+    let uri = format!("/api/calendar?{}", calendar_window());
+
+    let (_, idle) = harness.send("GET", &uri, None).await;
+    let mut in_flight = Vec::new();
+    for (kind, id) in [
+        (GrabTargetKind::Series, season.series_id),
+        (GrabTargetKind::Movie, 1),
+        (GrabTargetKind::Album, album),
+    ] {
+        let covered = (kind == GrabTargetKind::Series).then_some(episode.id);
+        in_flight.push(start_download(storage, GrabTarget { kind, id }, covered).await);
+    }
+    harness
+        .hub
+        .publish_client_queue(1, ClientQueue::answering(in_flight));
+    let (_, busy) = harness.send("GET", &uri, None).await;
+    harness.hub.publish_client_queue(1, ClientQueue::Unread);
+    let (_, unread) = harness.send("GET", &uri, None).await;
+
+    let missing = vec![
+        "episode missing",
+        "episode missing",
+        "movie missing",
+        "album missing",
+    ];
+    assert_eq!(
+        [
+            missing.clone(),
+            vec![
+                "episode downloading",
+                "episode missing",
+                "movie downloading",
+                "album downloading",
+            ],
+            missing,
+        ],
+        [&idle, &busy, &unread].map(served_states),
+        "before the grabs, while their client lists them, and once it cannot be read: {busy}",
     );
     harness.close().await;
 }
@@ -1002,6 +1123,56 @@ async fn the_monitored_calendar_keeps_a_held_album_cider_stopped_watching() {
     harness.close().await;
 }
 
+#[tokio::test]
+async fn the_calendar_and_the_feed_count_every_track_of_an_album_of_optional_tracks_alone() {
+    let harness = harness_disabled().await;
+    let released_at = whole_second(Timestamp::now() + SignedDuration::from_hours(24 * 3));
+    let (album, _artist) = seed_album_releasing_on(&harness.storage, released_at).await;
+    let tracks = harness.storage.tracks();
+    let mut ids = Vec::new();
+    for track_number in 1..=2 {
+        let track = tracks
+            .create(&NewTrack {
+                album_id: album,
+                mb_id: None,
+                disc_number: 1,
+                track_number,
+                title: format!("Remix {track_number}"),
+                duration_ms: None,
+            })
+            .await
+            .expect("track");
+        ids.push(track.id);
+    }
+    tracks
+        .mark_edition_extras(album, &ids, Timestamp::now())
+        .await
+        .expect("mark");
+    let (_status, minted) = harness
+        .send("POST", "/api/calendar/tokens", Some(serde_json::json!({})))
+        .await;
+    let token = minted["token"].as_str().expect("token").to_owned();
+
+    let (status, body) = harness
+        .send("GET", &format!("/api/calendar?{}", calendar_window()), None)
+        .await;
+    let (_status, _ct, doc) = harness.fetch_ics(&format!("?token={token}")).await;
+
+    assert_eq!(StatusCode::OK, status, "calendar: {body}");
+    assert_eq!(serde_json::json!(2), body[0]["track_count"], "{body}");
+    assert_eq!(
+        vec![vec![
+            format!("UID:album-{album}@cider.local"),
+            format!("DTSTART;VALUE=DATE:{}", day_of(released_at)),
+            "SUMMARY:Axel Boman - Low Season".to_owned(),
+            "DESCRIPTION:2 tracks".to_owned(),
+        ]],
+        events(&doc),
+        "{doc}",
+    );
+    harness.close().await;
+}
+
 async fn seed_album_releasing_on(storage: &Storage, released_at: Timestamp) -> (i64, i64) {
     let now = Timestamp::now();
     let root = storage
@@ -1066,6 +1237,79 @@ async fn seed_album_releasing_on(storage: &Storage, released_at: Timestamp) -> (
         .await
         .expect("album");
     (album.id, artist.id)
+}
+
+// Each item as its kind and the state it is served in.
+fn served_states(body: &Value) -> Vec<String> {
+    body.as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            let state = [&item["episode"], &item["movie"], item]
+                .iter()
+                .find_map(|view| view["state"].as_str())
+                .expect("a served state");
+            format!("{} {state}", item["kind"].as_str().expect("a kind"))
+        })
+        .collect()
+}
+
+// An open grab for `target`, of its episode `covered`, and its download as a client lists it.
+async fn start_download(
+    storage: &Storage,
+    target: GrabTarget,
+    covered: Option<i64>,
+) -> QueueItemView {
+    let handle = format!("{:?}", target.kind);
+    let grab = storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some(handle.clone()),
+            media_target: Some(target),
+            ..test_util::new_grab(&handle, &handle, 1_000)
+        })
+        .await
+        .expect("grab");
+    if let Some(episode_id) = covered {
+        storage
+            .episode_history()
+            .record(&NewEpisodeHistory {
+                episode_id,
+                kind: EpisodeHistoryKind::Grabbed,
+                release_title: None,
+                quality: None,
+                error: None,
+                grab_id: Some(grab.id),
+                created_at: Timestamp::now(),
+            })
+            .await
+            .expect("the episode the grab covers");
+    }
+    downloading_item(&handle)
+}
+
+fn downloading_item(handle: &str) -> QueueItemView {
+    QueueItemView {
+        id: handle.to_owned(),
+        client_id: 1,
+        name: handle.to_owned(),
+        client: "qbittorrent".to_owned(),
+        category: "cider".to_owned(),
+        progress: 0.5,
+        state: QueueStateView::Downloading,
+        size_bytes: 1_000,
+        downloaded_bytes: 500,
+        speed_bytes_per_sec: 10,
+        eta_secs: None,
+        save_path: "/downloads".to_owned(),
+        movie_id: None,
+        series_id: None,
+        poster_url: None,
+        album_id: None,
+        artist_id: None,
+        title: None,
+        artist: None,
+    }
 }
 
 fn whole_second(at: Timestamp) -> Timestamp {

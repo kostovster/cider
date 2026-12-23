@@ -21,7 +21,8 @@ use crate::config_routes::settings::validate_browse_root;
 /// The browse settings as the UI reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct BrowseSettingsView {
-    /// The absolute base directories the picker may traverse.
+    /// The absolute base directories the picker may traverse; with none, the
+    /// top folders cider can see, without the system's and its own data folder.
     pub roots: Vec<String>,
     /// Last write time, Unix seconds, or `None` when never edited.
     pub updated_at: Option<i64>,
@@ -106,7 +107,7 @@ mod test {
         assert_eq!(
             serde_json::json!([]),
             json(&body)["roots"],
-            "fresh install exposes no roots"
+            "a fresh install has no roots saved"
         );
         let (status, body) = settings_req(
             app,

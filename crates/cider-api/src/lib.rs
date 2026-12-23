@@ -9,18 +9,23 @@ pub mod auth;
 pub mod auth_routes;
 pub mod blocklist_routes;
 pub mod calendar_routes;
+mod client_queues;
 pub mod config_routes;
 pub mod cookies;
 pub mod credential_probe;
 pub mod file_delete;
+pub mod folder;
 pub mod fs_routes;
 pub mod grab;
 mod home_routes;
+mod library_ref;
+mod library_search_routes;
 pub mod library_state;
 pub mod me_routes;
 pub mod movie_routes;
 pub mod music_routes;
 pub mod openapi;
+mod plex_links;
 pub mod ready;
 pub mod request_routes;
 pub mod restart;
@@ -32,6 +37,7 @@ pub mod spa;
 pub mod state;
 #[cfg(feature = "test-util")]
 pub mod test_util;
+mod title_writes;
 pub mod trust;
 pub mod user_routes;
 pub mod version;
@@ -39,6 +45,7 @@ pub mod webhook_bus;
 pub mod ws;
 
 pub use artwork::ArtworkCache;
+pub use client_queues::{ClientQueue, ClientQueues};
 pub use config_routes::browse_settings::{BrowseSettingsView, UpdateBrowseSettingsRequest};
 pub use config_routes::cleanup::{
     CleanupAccount, CleanupEpisode, CleanupError, CleanupMovie, CleanupPort, CleanupReport,
@@ -67,6 +74,7 @@ pub use movie_routes::MovieLibrary;
 pub use music_routes::ArtistLibrary;
 pub use music_routes::port::{AddArtist, AlbumDetail, ArtistDetail, ArtistListFilter, ArtistPatch};
 pub use openapi::ApiDoc;
+pub use plex_links::{NoPlex, PlexLinkError, PlexLinkView, PlexLinks, PlexTitle};
 pub use request_routes::{BrowseError, BrowseProvider, RequestOps};
 pub use restart::RestartTrigger;
 pub use router::{RouterDeps, build_router};
@@ -80,5 +88,5 @@ pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
 pub use ws::{
     EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanDeferral, ScanProgressPayload, ScanRootView, ServerEvent,
+    ScanDeferral, ScanProgressPayload, ScanRootProgress, ScanRootView, ServerEvent,
 };

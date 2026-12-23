@@ -19,17 +19,20 @@ export const SETTINGS_CARD = cn(
   "overflow-clip",
 );
 
-/** A row's 36 px icon tile, 32 px below `lg`; a failing row's tile is red. */
+/**
+ * A row's 36 px icon tile, 32 px below `lg`; a failing row's tile is red. A row too narrow for
+ * its words with enlarged text leaves it out.
+ */
 export function RowTile({ icon: Icon, failing = false }: { icon: LucideIcon; failing?: boolean }) {
   return (
     <span
       aria-hidden
       className={cn(
-        "grid size-8 shrink-0 place-items-center rounded-md lg:size-9",
+        "grid size-[32px] shrink-0 place-items-center rounded-md lg:size-[36px] @max-[9rem]:hidden",
         failing ? "bg-status-failed-soft text-status-failed" : "bg-secondary text-foreground",
       )}
     >
-      <Icon className="size-4.5" />
+      <Icon className="size-[18px]" />
     </span>
   );
 }
@@ -65,6 +68,7 @@ interface SettingsRowProps {
 const PAD = "py-2.5 pl-4 lg:py-3";
 const END = "pr-3 lg:pr-4";
 const OPTION_END = "pr-4";
+const NARROW_WRAP = "@max-[20rem]:wrap-break-word @max-[20rem]:whitespace-normal";
 
 /**
  * A settings row: the leading tile, the name with its tag and chip, the line with
@@ -107,10 +111,11 @@ export function SettingsRow({
     <>
       {leading}
       <span className="block min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2 @max-[20rem]:flex-wrap @max-[20rem]:gap-y-1">
           <span
             className={cn(
               "truncate text-body-m lg:text-body lg:font-medium",
+              NARROW_WRAP,
               !option && "font-medium",
               mono && "font-mono max-lg:text-[15px]/6",
             )}
@@ -133,7 +138,10 @@ export function SettingsRow({
           </>
         ) : null}
         <span
-          className={cn("block text-small text-muted-foreground", wrapDetail ? "" : "truncate")}
+          className={cn(
+            "block text-small text-muted-foreground",
+            wrapDetail ? "" : cn("truncate", NARROW_WRAP),
+          )}
         >
           {detail}
         </span>
@@ -154,7 +162,7 @@ export function SettingsRow({
     chevron
   );
   return (
-    <div data-slot="settings-row">
+    <div data-slot="settings-row" className="@container">
       <div className={cn("flex min-h-16 items-center gap-2", className)}>
         {to !== undefined ? (
           <Link to={to} className={opener}>
@@ -178,7 +186,11 @@ export function SettingsRow({
           </div>
         ) : null}
       </div>
-      {error ? <div className="-mt-1.5 pr-4 pb-2.5 pl-15 lg:pl-16">{error}</div> : null}
+      {error ? (
+        <div className="-mt-1.5 pr-4 pb-2.5 pl-[calc(1.75rem+32px)] lg:pl-[calc(1.75rem+36px)]">
+          {error}
+        </div>
+      ) : null}
     </div>
   );
 }

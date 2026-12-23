@@ -45,10 +45,10 @@ export function EmptyState({
         <Icon className="size-[22px]" aria-hidden />
       </div>
       <div className="flex max-w-[32ch] flex-col gap-1.5">
-        <p className="text-body font-semibold">{title}</p>
+        <p className="text-body font-semibold wrap-anywhere">{title}</p>
         {description ? <p className="text-[13px] text-muted-foreground">{description}</p> : null}
       </div>
-      {action ? <div className="mt-1">{action}</div> : null}
+      {action ? <div className="mt-1 w-full">{action}</div> : null}
     </div>
   );
 }

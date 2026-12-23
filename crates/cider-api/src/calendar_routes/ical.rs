@@ -19,10 +19,9 @@ use serde::Deserialize;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::{DAY, Episode, MovieRelease, SearchOpening};
-use cider_storage::AlbumRelease;
 use cider_storage::Storage;
 
-use crate::calendar_routes::items::{self, CalendarItem, MovieDay};
+use crate::calendar_routes::items::{self, AlbumDay, CalendarItem, MovieDay};
 use crate::config_routes::time::parse_rfc3339;
 use crate::series_routes::port::{CalendarEntry, SeriesLibrary};
 use crate::state::ApiKeyVerifier;
@@ -125,7 +124,7 @@ fn render_calendar(items: &[CalendarItem], now: Timestamp) -> String {
         match item {
             CalendarItem::Episode(entry) => render_event(&mut out, entry, now),
             CalendarItem::Movie(day) => render_movie_day(&mut out, day, now),
-            CalendarItem::Album(album) => render_album(&mut out, &album.release, now),
+            CalendarItem::Album(album) => render_album(&mut out, album, now),
         }
     }
     push_line(&mut out, "END:VCALENDAR");
@@ -219,8 +218,8 @@ fn search_line(opening: SearchOpening, on: Date) -> String {
     }
 }
 
-fn render_album(out: &mut String, release: &AlbumRelease, now: Timestamp) {
-    let description = match release.track_count {
+fn render_album(out: &mut String, AlbumDay { release, facets }: &AlbumDay, now: Timestamp) {
+    let description = match facets.total {
         0 => None,
         1 => Some("1 track".to_owned()),
         tracks => Some(format!("{tracks} tracks")),

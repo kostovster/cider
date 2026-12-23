@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 
-use crate::{BetterCopy, EditionExtra, Episode};
+use crate::{BetterCopy, EditionExtra, Episode, SPECIALS_SEASON_NUMBER};
 
 /// The unified per-title library state.
 ///
@@ -152,6 +152,69 @@ impl SeasonAirDates {
     }
 }
 
+/// A season as the New seasons switch of its series sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeasonStart {
+    /// The season's number, 0 for the specials.
+    pub number: u16,
+    /// Whether the season itself is monitored.
+    pub monitored: bool,
+    /// Whether an episode of it has aired.
+    pub started: bool,
+}
+
+/// A series' New seasons switch: whether it is on, and the season it speaks of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewSeasons {
+    monitored: bool,
+    number: u32,
+}
+
+impl NewSeasons {
+    /// The switch of a series holding `seasons`. It speaks of the first regular
+    /// season yet to start whose own monitoring agrees with it, else of the one
+    /// after the last season listed.
+    #[must_use]
+    pub fn of<S>(monitored: bool, seasons: S) -> Self
+    where
+        S: IntoIterator<Item = SeasonStart>,
+    {
+        let regular: Vec<SeasonStart> = seasons
+            .into_iter()
+            .filter(|season| season.number != SPECIALS_SEASON_NUMBER)
+            .collect();
+        let listed = regular
+            .iter()
+            .filter(|season| !season.started && season.monitored == monitored)
+            .map(|season| u32::from(season.number))
+            .min();
+        let next = || {
+            regular
+                .iter()
+                .map(|season| u32::from(season.number))
+                .max()
+                .unwrap_or_default()
+                .strict_add(1)
+        };
+        Self {
+            monitored,
+            number: listed.unwrap_or_else(next),
+        }
+    }
+
+    /// Whether the seasons yet to start download when they air.
+    #[must_use]
+    pub const fn monitored(self) -> bool {
+        self.monitored
+    }
+
+    /// The number of the season the switch speaks of.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        self.number
+    }
+}
+
 /// How far one season, or several together, has arrived at a moment: its
 /// aired episodes, how many of them hold a file, and when the next one airs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -185,6 +248,18 @@ impl SeasonDelivery {
                     }
                 }
             })
+    }
+
+    /// How many episodes have aired.
+    #[must_use]
+    pub const fn aired(self) -> u32 {
+        self.aired
+    }
+
+    /// How many aired episodes hold a file; never more than have aired.
+    #[must_use]
+    pub const fn ready(self) -> u32 {
+        self.aired_with_file
     }
 
     /// Whether at least one episode has aired.
@@ -491,9 +566,9 @@ mod tests {
     use jiff::Timestamp;
 
     use super::{
-        EpisodeAiring, LeafWant, LibraryState, MonitoredChild, SeasonAirDates, SeasonDelivery,
-        TrackState, album_state, episode_accepts_import, episode_is_wanted, episode_state,
-        leaf_want, movie_state, rollup, track_state,
+        EpisodeAiring, LeafWant, LibraryState, MonitoredChild, NewSeasons, SeasonAirDates,
+        SeasonDelivery, SeasonStart, TrackState, album_state, episode_accepts_import,
+        episode_is_wanted, episode_state, leaf_want, movie_state, rollup, track_state,
     };
     use crate::{
         EditionExtra, Episode, MediaType, ProfileLanguage, QualityProfile, QualityTier,
@@ -1027,8 +1102,13 @@ mod tests {
         .into_iter()
         .sum();
         assert_eq!(
-            (true, Some(at(2_000))),
-            (total.is_complete(), total.next_airing())
+            (true, 2, 2, Some(at(2_000))),
+            (
+                total.is_complete(),
+                total.ready(),
+                total.aired(),
+                total.next_airing()
+            )
         );
     }
 
@@ -1071,6 +1151,70 @@ mod tests {
                 .collect::<Vec<_>>(),
             "two empty cycles over an aired season with a missing episode, none downloading \
              and at least two monitored, and nothing else",
+        );
+    }
+
+    fn started(number: u16) -> SeasonStart {
+        SeasonStart {
+            number,
+            monitored: false,
+            started: true,
+        }
+    }
+
+    fn yet_to_start(number: u16, monitored: bool) -> SeasonStart {
+        SeasonStart {
+            number,
+            monitored,
+            started: false,
+        }
+    }
+
+    fn named(monitored: bool, seasons: &[SeasonStart]) -> (bool, u32) {
+        let switch = NewSeasons::of(monitored, seasons.iter().copied());
+        (switch.monitored(), switch.number())
+    }
+
+    #[test]
+    fn the_new_seasons_switch_names_the_first_season_yet_to_start_that_follows_it() {
+        let seasons = [
+            started(1),
+            yet_to_start(4, true),
+            yet_to_start(3, true),
+            started(2),
+        ];
+        assert_eq!((true, 3), named(true, &seasons));
+        let off = [started(1), yet_to_start(2, false), yet_to_start(3, false)];
+        assert_eq!((false, 2), named(false, &off));
+    }
+
+    #[test]
+    fn the_new_seasons_switch_names_the_next_number_when_every_listed_season_started() {
+        assert_eq!(
+            (true, 5),
+            named(true, &[started(4), started(1), started(2)])
+        );
+        assert_eq!((true, 65_536), named(true, &[started(u16::MAX)]));
+    }
+
+    #[test]
+    fn the_new_seasons_switch_names_season_one_with_no_season() {
+        assert_eq!((false, 1), named(false, &[]));
+    }
+
+    #[test]
+    fn the_new_seasons_switch_skips_a_listed_season_set_against_it() {
+        let seasons = [started(4), yet_to_start(5, false)];
+        assert_eq!((true, 6), named(true, &seasons));
+        assert_eq!((false, 5), named(false, &seasons));
+    }
+
+    #[test]
+    fn the_new_seasons_switch_never_names_the_specials() {
+        assert_eq!((true, 1), named(true, &[yet_to_start(0, true)]));
+        assert_eq!(
+            (false, 2),
+            named(false, &[yet_to_start(0, false), started(1)])
         );
     }
 

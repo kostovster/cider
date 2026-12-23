@@ -16,17 +16,20 @@ use cider_common::settings_validation::{
     self, INDEXER_URL_CREDENTIALS_FIX, INDEXER_URL_LABEL, validate_egress_url,
 };
 use cider_core::{Health, IndexerAuth, IndexerCategory, IndexerTimeout, TrackerKind};
-use cider_search::{AdapterCache, probe_indexer};
-use cider_storage::{DialEdit, IndexerRecord, IndexerUpdate, NewIndexer, Prober, Storage};
+use cider_search::AdapterCache;
+use cider_storage::{
+    IndexerRecord, IndexerUpdate, NewDownloadClient, NewIndexer, Prober, SlskdAddresses, Storage,
+};
 use jiff::Timestamp;
 
-use crate::config_routes::render_indexer_probe;
 use crate::config_routes::settings::{self, CredentialRequest, StoredCredential};
 use crate::config_routes::view::{
     AuthInput, AuthUpdate, CreateIndexerRequest, IndexerSitOutView, IndexerStats, IndexerView,
     ProbeIndexerRequest, ProbeResult, UpdateIndexerRequest, keeps_stored,
 };
+use crate::config_routes::{self, download_clients, slskd};
 use crate::state::WebhookPolicy;
+use crate::ws::EventHub;
 
 const SEARCH_TIME_WINDOW_SECS: i64 = 30 * 86_400;
 const INDEXER_CREDENTIAL: &str = "indexer credential";
@@ -36,6 +39,7 @@ struct Usage {
     imported: HashMap<i64, u64>,
     answer_times: HashMap<i64, u64>,
     last_searched_at: HashMap<i64, i64>,
+    slskds: SlskdAddresses,
 }
 
 impl Usage {
@@ -49,6 +53,7 @@ impl Usage {
                 .answer_times(now - SEARCH_TIME_WINDOW_SECS)
                 .await?,
             last_searched_at: storage.indexer_search_outcomes().last_searched_at().await?,
+            slskds: storage.slskd().addresses().await?,
         })
     }
 
@@ -77,6 +82,9 @@ impl Usage {
             avg_search_ms: self.answer_times.get(&record.id).copied(),
             last_search_at: self.last_searched_at.get(&record.id).copied(),
             sit_out,
+            download_client_id: (record.kind == TrackerKind::Soulseek)
+                .then(|| self.slskds.client_at(&record.url))
+                .flatten(),
         };
         Ok(IndexerView::new(record, stats))
     }
@@ -107,21 +115,34 @@ fn validate_kind(kind: &str) -> Result<TrackerKind, CiderError> {
 
 // One-directional: api_key stays valid for the Usenet / torrent kinds that legitimately use it, so the guard keys off the kind, not the auth.
 fn validate_soulseek_create_auth(kind: TrackerKind, auth: &AuthInput) -> Result<(), CiderError> {
-    if matches!(kind, TrackerKind::Soulseek) && !matches!(auth, AuthInput::ApiKey { .. }) {
-        return Err(soulseek_auth_error());
+    match auth {
+        _ if kind != TrackerKind::Soulseek => Ok(()),
+        AuthInput::ApiKey { key } => refuse_blank_soulseek_key(key),
+        _ => Err(soulseek_auth_error()),
     }
-    Ok(())
 }
 
 fn validate_soulseek_update_auth(kind: TrackerKind, auth: &AuthUpdate) -> Result<(), CiderError> {
-    if matches!(kind, TrackerKind::Soulseek) && !matches!(auth, AuthUpdate::ApiKey { .. }) {
-        return Err(soulseek_auth_error());
+    match auth {
+        _ if kind != TrackerKind::Soulseek => Ok(()),
+        AuthUpdate::ApiKey { key } => refuse_blank_soulseek_key(key),
+        _ => Err(soulseek_auth_error()),
     }
-    Ok(())
 }
 
 fn soulseek_auth_error() -> CiderError {
     CiderError::BadRequest("a soulseek indexer must authenticate by api_key".to_owned())
+}
+
+// Its download client shares the key, and would be blanked with it.
+fn refuse_blank_soulseek_key(key: &str) -> Result<(), CiderError> {
+    if key.trim().is_empty() {
+        Err(CiderError::BadRequest(
+            "a soulseek indexer requires a non-empty key".to_owned(),
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_timeout_secs(timeout_secs: Option<u32>) -> Result<Option<IndexerTimeout>, CiderError> {
@@ -202,7 +223,38 @@ fn parse_categories(tokens: &[String]) -> Result<Vec<IndexerCategory>, CiderErro
     }
 }
 
-fn validate_create(
+// What a create stores: an indexer and, for an slskd that names its folder, the
+// download client it is too.
+struct Create {
+    indexer: NewIndexer,
+    client: Option<NewDownloadClient>,
+}
+
+fn load_for_create(
+    mut request: CreateIndexerRequest,
+    policy: &WebhookPolicy,
+    created_at: i64,
+) -> Result<Create, CiderError> {
+    let downloads_dir = request.downloads_dir.take();
+    let indexer = validate_create(request, policy, created_at)?;
+    match downloads_dir {
+        None => Ok(None),
+        Some(dir) if indexer.kind == TrackerKind::Soulseek => {
+            slskd::client_of(&indexer, dir, policy).map(Some)
+        }
+        Some(_) => Err(CiderError::BadRequest(
+            "downloads_dir is for a soulseek indexer alone".to_owned(),
+        )),
+    }
+    .map(|client| Create { indexer, client })
+}
+
+/// The indexer `request` creates, once every check of it passed.
+///
+/// # Errors
+/// [`CiderError::BadRequest`] or [`CiderError::LocalNetworkRefused`] naming
+/// what is refused.
+pub(super) fn validate_create(
     request: CreateIndexerRequest,
     policy: &WebhookPolicy,
     created_at: i64,
@@ -232,7 +284,8 @@ fn validate_create(
     })
 }
 
-fn unsaved_record(new: NewIndexer) -> IndexerRecord {
+/// `new` as a probe reads it before it is stored.
+pub(super) fn unsaved_record(new: NewIndexer) -> IndexerRecord {
     IndexerRecord {
         // Never stored, so no id and no health.
         id: 0,
@@ -290,6 +343,13 @@ async fn load_for_update(
         validate_form_login_switch(&stored.auth, auth)?;
     }
     let timeout_secs = validate_timeout_secs(request.timeout_secs)?;
+    if let (TrackerKind::Soulseek, Some(url)) = (stored.kind, request.url.as_deref()) {
+        storage
+            .slskd()
+            .addresses()
+            .await?
+            .check_move(&stored.url, url)?;
+    }
     settings::guard_stored_secret_against_url_change(
         CredentialRequest {
             url: request.url.as_deref(),
@@ -328,26 +388,53 @@ pub async fn list_indexers(
 }
 
 /// `POST /api/indexers` — create an indexer; returns the stored view.
+///
+/// A `soulseek` one is created with the download client of the same slskd,
+/// unless one has its address already.
 #[utoipa::path(
     post,
     path = "/api/indexers",
     tag = "indexers",
     request_body = CreateIndexerRequest,
-    responses((status = 201, description = "Created indexer", body = IndexerView)),
+    responses(
+        (status = 201, description = "Created indexer", body = IndexerView),
+        (status = 409, description = "A soulseek indexer has that address already; nothing was created")
+    ),
     security(("api_key" = []))
 )]
 pub async fn create_indexer(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
+    State(hub): State<EventHub>,
     body: AppJson<CreateIndexerRequest>,
 ) -> Result<(StatusCode, Json<IndexerView>), CiderError> {
-    let new = validate_create(body.into_inner(), &policy, Timestamp::now().as_second())?;
-    let record = storage.indexers().create(&new).await?;
+    let Create { indexer, client } =
+        load_for_create(body.into_inner(), &policy, Timestamp::now().as_second())?;
+    let record = if indexer.kind == TrackerKind::Soulseek {
+        storage
+            .slskd()
+            .add_source(&indexer, client.as_ref())
+            .await?
+    } else {
+        storage.indexers().create(&indexer).await?
+    };
     let view = Usage::read(&storage).await?.view(&storage, record).await?;
+    check_hardlinks_of(&view, &hub);
     Ok((StatusCode::CREATED, Json(view)))
 }
 
+// A write that reached a download client asks for the hard-link check, as a
+// write of the client itself does.
+fn check_hardlinks_of(view: &IndexerView, hub: &EventHub) {
+    if view.download_client_id.is_some() {
+        hub.request_hardlink_probe();
+    }
+}
+
 /// `PATCH /api/indexers/{id}` — partial update; returns the stored view.
+///
+/// A `soulseek` one's new address and key reach the download client of the
+/// same slskd too.
 #[utoipa::path(
     patch,
     path = "/api/indexers/{id}",
@@ -356,38 +443,27 @@ pub async fn create_indexer(
     request_body = UpdateIndexerRequest,
     responses(
         (status = 200, description = "Updated indexer", body = IndexerView),
-        (status = 404, description = "No such indexer")
+        (status = 404, description = "No such indexer"),
+        (status = 409, description = "Another slskd has that address already; nothing was changed")
     ),
     security(("api_key" = []))
 )]
 pub async fn update_indexer(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
+    State(hub): State<EventHub>,
     Path(id): Path<i64>,
     body: AppJson<UpdateIndexerRequest>,
 ) -> Result<Json<IndexerView>, CiderError> {
-    let Edit { stored, update } = load_for_update(&storage, &policy, id, body.into_inner()).await?;
+    let Edit { update, .. } = load_for_update(&storage, &policy, id, body.into_inner()).await?;
     let record = storage
         .indexers()
-        .update(id, &update)
+        .update(id, &update, Timestamp::now().as_second())
         .await?
         .ok_or(CiderError::NotFound)?;
-    let edit = DialEdit {
-        address: stored.url != record.url || stored.auth != record.auth,
-        timeout: stored.timeout_secs != record.timeout_secs,
-    };
-    storage
-        .sit_outs()
-        .note_edit(id, Timestamp::now().as_second(), edit)
-        .await?;
-    let record = storage
-        .indexers()
-        .by_id(id)
-        .await?
-        .ok_or(CiderError::NotFound)?;
-    Ok(Json(
-        Usage::read(&storage).await?.view(&storage, record).await?,
-    ))
+    let view = Usage::read(&storage).await?.view(&storage, record).await?;
+    check_hardlinks_of(&view, &hub);
+    Ok(Json(view))
 }
 
 /// `DELETE /api/indexers/{id}` — remove an indexer.
@@ -426,7 +502,7 @@ pub async fn delete_indexer(
     tag = "indexers",
     params(("id" = i64, Path, description = "Indexer id")),
     responses(
-        (status = 200, description = "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled", body = ProbeResult),
+        (status = 200, description = "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled", body = ProbeResult),
         (status = 404, description = "No such indexer")
     ),
     security(("api_key" = []))
@@ -450,14 +526,15 @@ pub async fn test_indexer(
         Prober::Operator,
     )
     .await?;
-    Ok(render_indexer_probe(&stored.probe))
+    Ok(config_routes::render_indexer_probe(&stored.probe))
 }
 
 /// `POST /api/indexers/test` — probe indexer settings before they are saved.
 ///
-/// Probes a whole new indexer, or unsaved changes applied over a stored one.
-/// The settings pass the same checks a save runs, and nothing is persisted:
-/// not the settings, and not the probe's health.
+/// Probes a whole new indexer, or unsaved changes applied over a stored one; a
+/// new slskd as the download client it is added as too. The settings pass the
+/// same checks a save runs, and nothing is persisted: not the settings, and not
+/// the probe's health.
 #[utoipa::path(
     post,
     path = "/api/indexers/test",
@@ -466,7 +543,8 @@ pub async fn test_indexer(
     responses(
         (status = 200, description = "Probe ran (see status field); nothing was stored", body = ProbeResult),
         (status = 400, description = "The settings fail a check a save would run; nothing was dialled"),
-        (status = 404, description = "No such indexer (`existing` mode)")
+        (status = 404, description = "No such indexer (`existing` mode)"),
+        (status = 409, description = "Another slskd has that address already; nothing was dialled")
     ),
     security(("api_key" = []))
 )]
@@ -475,18 +553,46 @@ pub async fn test_unsaved_indexer(
     State(policy): State<WebhookPolicy>,
     body: AppJson<ProbeIndexerRequest>,
 ) -> Result<Json<ProbeResult>, CiderError> {
-    let candidate = match body.into_inner() {
+    match body.into_inner() {
         ProbeIndexerRequest::New { indexer } => {
-            unsaved_record(validate_create(indexer, &policy, 0)?)
+            probe_new(&storage, &policy, load_for_create(indexer, &policy, 0)?).await
         }
         ProbeIndexerRequest::Existing { id, changes } => {
             let Edit { stored, update } = load_for_update(&storage, &policy, id, changes).await?;
-            stored.with_update(&update)?
+            let candidate = stored.with_update(&update)?;
+            Ok(config_routes::render_indexer_probe(
+                &cider_search::probe_indexer(&candidate, policy.egress()).await,
+            ))
         }
+    }
+}
+
+async fn probe_new(
+    storage: &Storage,
+    policy: &WebhookPolicy,
+    Create { indexer, client }: Create,
+) -> Result<Json<ProbeResult>, CiderError> {
+    let client_too = if indexer.kind == TrackerKind::Soulseek {
+        let addresses = storage.slskd().addresses().await?;
+        addresses.check_new_source(&indexer.url, client.is_some())?;
+        client.filter(|client| addresses.client_at(&client.url).is_none())
+    } else {
+        None
     };
-    Ok(render_indexer_probe(
-        &probe_indexer(&candidate, policy.egress()).await,
-    ))
+    let source = unsaved_record(indexer);
+    Ok(match client_too {
+        Some(client) => config_routes::render_client_probe(
+            &cider_search::probe_slskd(
+                &source,
+                &download_clients::unsaved_record(client),
+                policy.egress(),
+            )
+            .await,
+        ),
+        None => config_routes::render_indexer_probe(
+            &cider_search::probe_indexer(&source, policy.egress()).await,
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -518,6 +624,7 @@ mod test {
     use wiremock::matchers::{method, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    use crate::config_routes::hardlink_check_requested;
     use crate::config_routes::view::{
         AuthInput, AuthUpdate, CreateIndexerRequest, HealthView, IndexerSitOutView,
         ProbeIndexerRequest, ProbeResult, ProbeStatusView, UpdateIndexerRequest,
@@ -527,7 +634,9 @@ mod test {
     use crate::state::WebhookPolicy;
     use crate::ws::EventHub;
 
-    use super::{test_indexer, test_unsaved_indexer, update_indexer, validate_timeout_secs};
+    use super::{
+        create_indexer, test_indexer, test_unsaved_indexer, update_indexer, validate_timeout_secs,
+    };
 
     const STORED_KEY: &str = "stored-secret-key";
     const TYPED_KEY: &str = "typed-secret-key";
@@ -696,17 +805,13 @@ mod test {
                 .expect("a failed search");
         }
         let failing = || async {
-            home_routes::home(
-                State(storage.clone()),
-                State(AdapterCache::default()),
-                State(EventHub::new()),
-            )
-            .await
-            .expect("home")
-            .0
-            .attention
-            .source_sitting_out
-            .len()
+            home_routes::home(State(storage.clone()), State(EventHub::new()))
+                .await
+                .expect("home")
+                .0
+                .attention
+                .source_sitting_out
+                .len()
         };
         let before = failing().await;
 
@@ -831,11 +936,11 @@ mod test {
         let from_stored = probe(&storage, deny_private(), existing(id, changes)).await;
 
         assert!(
-            matches!(from_new, Err(CiderError::BadRequest(_))),
+            matches!(from_new, Err(CiderError::LocalNetworkRefused(_))),
             "new: {from_new:?}"
         );
         assert!(
-            matches!(from_stored, Err(CiderError::BadRequest(_))),
+            matches!(from_stored, Err(CiderError::LocalNetworkRefused(_))),
             "existing: {from_stored:?}"
         );
         assert_eq!(0, received(&private).await, "nothing was dialled");
@@ -850,6 +955,7 @@ mod test {
         let updated = update_indexer(
             State(storage.clone()),
             State(allow_private()),
+            State(EventHub::new()),
             Path(id),
             AppJson::new(form_login_username_only()),
         )
@@ -871,6 +977,7 @@ mod test {
         let updated = update_indexer(
             State(storage.clone()),
             State(allow_private()),
+            State(EventHub::new()),
             Path(id),
             AppJson::new(UpdateIndexerRequest {
                 auth: Some(AuthUpdate::FormLogin {
@@ -897,6 +1004,7 @@ mod test {
             update_indexer(
                 State(storage.clone()),
                 State(allow_private()),
+                State(EventHub::new()),
                 Path(id),
                 AppJson::new(UpdateIndexerRequest {
                     auth: Some(AuthUpdate::FormLogin {
@@ -926,6 +1034,58 @@ mod test {
             )),
             stored(&storage, id).await.auth
         );
+    }
+
+    // The hard-link check reads each client's downloads folder and address.
+    #[tokio::test]
+    async fn a_source_write_that_reaches_a_client_asks_for_the_hardlink_check_again() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let hub = EventHub::new();
+        let slskd = |url: &str| CreateIndexerRequest {
+            name: "slskd".to_owned(),
+            kind: "soulseek".to_owned(),
+            url: url.to_owned(),
+            auth: AuthInput::ApiKey {
+                key: TYPED_KEY.to_owned(),
+            },
+            categories: Vec::new(),
+            enabled: true,
+            priority: 1,
+            timeout_secs: None,
+            downloads_dir: Some("/downloads".to_owned()),
+        };
+        let rename = || {
+            AppJson::new(UpdateIndexerRequest {
+                name: Some("renamed".to_owned()),
+                ..UpdateIndexerRequest::default()
+            })
+        };
+
+        let (_status, Json(added)) = create_indexer(
+            State(storage.clone()),
+            State(allow_private()),
+            State(hub.clone()),
+            AppJson::new(slskd("http://slskd.example:5030")),
+        )
+        .await
+        .expect("an slskd is added");
+        let after_add = hardlink_check_requested(&hub);
+        let lone = seed(&storage, REFUSED_URL).await;
+        let mut after_edits = Vec::new();
+        for id in [added.id, lone] {
+            let Json(_edited) = update_indexer(
+                State(storage.clone()),
+                State(allow_private()),
+                State(hub.clone()),
+                Path(id),
+                rename(),
+            )
+            .await
+            .expect("the edit is stored");
+            after_edits.push(hardlink_check_requested(&hub));
+        }
+
+        assert_eq!((true, vec![true, false]), (after_add, after_edits));
     }
 
     #[tokio::test]
@@ -994,6 +1154,7 @@ mod test {
                 enabled: true,
                 priority: 1,
                 timeout_secs: None,
+                downloads_dir: None,
             },
         }
     }
@@ -1363,6 +1524,7 @@ mod test {
         // query, so the kind need not carry one).
         let body = r#"{
             "name":"slskd","kind":"soulseek","url":"http://slskd.example:5030",
+            "downloads_dir":"/downloads",
             "auth":{"kind":"api_key","key":"slskd-key"},
             "categories":[],"enabled":true,"priority":1
         }"#;
@@ -1395,6 +1557,7 @@ mod test {
         // rejected up front, not left to fail at /test.
         let body = r#"{
             "name":"slskd","kind":"soulseek","url":"http://slskd.example:5030",
+            "downloads_dir":"/downloads",
             "auth":{"kind":"none"},
             "categories":[],"enabled":true,"priority":1
         }"#;
@@ -1408,6 +1571,7 @@ mod test {
         let (app, key, storage, _dir) = authed_router().await;
         let create_body = r#"{
             "name":"slskd","kind":"soulseek","url":"http://slskd.example:5030",
+            "downloads_dir":"/downloads",
             "auth":{"kind":"api_key","key":"slskd-key"},
             "categories":[],"enabled":true,"priority":1
         }"#;
@@ -1847,14 +2011,10 @@ mod test {
             .await
             .expect("the indexers list")
             .0;
-        let home = home_routes::home(
-            State(storage.clone()),
-            State(AdapterCache::default()),
-            State(EventHub::new()),
-        )
-        .await
-        .expect("home")
-        .0;
+        let home = home_routes::home(State(storage.clone()), State(EventHub::new()))
+            .await
+            .expect("home")
+            .0;
         Surfaces {
             sit_outs: views.into_iter().map(|view| view.sit_out).collect(),
             failing_sources: home.settings_health.failing_sources,
@@ -2222,6 +2382,7 @@ mod test {
                     enabled: Some(false),
                     ..IndexerUpdate::default()
                 },
+                since,
             )
             .await
             .expect("disable the indexer");

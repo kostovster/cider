@@ -5,11 +5,11 @@
 
 use std::collections::HashMap;
 
-use cider_core::{EpisodeHistory, EpisodeHistoryKind, QualityTier};
+use cider_core::{EpisodeHistory, EpisodeHistoryKind, FailureReason, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, QueryBuilder, Sqlite};
 
-use super::convert::{datetime_to_unix, str_to_quality_opt, unix_to_datetime};
+use super::convert::{datetime_to_unix, i64_to_u16, str_to_quality_opt, unix_to_datetime};
 use super::failure_backoff::{ConsecutiveFailures, EPISODE_STREAK_ENDS};
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -19,13 +19,16 @@ use crate::redact;
 /// episode whose file it removed after the episode was watched.
 pub const REMOVED_AFTER_WATCHING: &str = "removed after watching";
 
-/// A cleanup removal after watching: when, and the removed file's quality.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovedAfterWatching {
-    /// When cleanup removed the file.
+/// The removal of an episode's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EpisodeRemoval {
+    /// When the file was removed.
     pub at: Timestamp,
     /// The removed file's quality tier, when it was known.
     pub quality: Option<QualityTier>,
+    /// Whether cleanup removed it after the episode was watched, by its own note
+    /// ([`REMOVED_AFTER_WATCHING`]) alone.
+    pub after_watching: bool,
 }
 
 /// Input to [`EpisodeHistoryRepo::record`].
@@ -60,6 +63,8 @@ pub struct NewEpisodeHistory {
 pub struct EpisodeGrabCoverage {
     /// The episode an open grab covers.
     pub episode_id: i64,
+    /// The number of that episode's season.
+    pub season_number: u16,
     /// Client-side handle id (qBittorrent info-hash) of the covering open grab to
     /// intersect with the in-flight queue, or `None` when the client reported
     /// none.
@@ -73,7 +78,7 @@ pub enum EpisodeFailure<'a> {
     /// the stored error.
     Release {
         release_title: &'a str,
-        reason: &'a str,
+        reason: &'a FailureReason,
         grab_id: Option<i64>,
     },
     /// An import of `source` found another file at `destination`, keyed by the
@@ -138,7 +143,7 @@ impl<'a> EpisodeHistoryRepo<'a> {
                 grab_id,
             } => (
                 release_title,
-                redact::sanitize_failure_reason(reason),
+                redact::sanitize_failure_reason(&reason.to_string()),
                 grab_id,
                 true,
             ),
@@ -233,29 +238,31 @@ impl<'a> EpisodeHistoryRepo<'a> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
-    /// When cleanup last removed each of `episode_ids`' files after it was
-    /// watched, with the removed file's quality, for the episodes not imported
-    /// again since; an episode with no such removal has no entry.
+    /// The newest removal of a file of each of `episode_ids`, for the episodes not
+    /// imported again since; an episode with none has no entry.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a stored time out of range or a
     /// stored quality that names no tier, or [`StorageError::Query`] on a
     /// query failure.
-    pub async fn removed_after_watching(
+    pub async fn last_removals(
         &self,
         episode_ids: &[i64],
-    ) -> Result<HashMap<i64, RemovedAfterWatching>, StorageError> {
+    ) -> Result<HashMap<i64, EpisodeRemoval>, StorageError> {
         if episode_ids.is_empty() {
             return Ok(HashMap::new());
         }
         let mut builder = QueryBuilder::<Sqlite>::new(
-            "SELECT h.episode_id AS episode_id, h.created_at AS created_at, h.quality AS quality \
+            "SELECT h.episode_id AS episode_id, h.created_at AS created_at, \
+                 h.quality AS quality, h.release_title IS ",
+        );
+        builder.push_bind(REMOVED_AFTER_WATCHING);
+        builder.push(
+            " AS after_watching \
              FROM episode_history h \
              WHERE h.kind = ",
         );
         builder.push_bind(EpisodeHistoryKind::Deleted.as_str());
-        builder.push(" AND h.release_title = ");
-        builder.push_bind(REMOVED_AFTER_WATCHING);
         builder.push(
             " AND h.created_at > COALESCE((SELECT MAX(i.created_at) FROM episode_history i \
                  WHERE i.episode_id = h.episode_id AND i.kind IN (",
@@ -272,17 +279,18 @@ impl<'a> EpisodeHistoryRepo<'a> {
         }
         builder.push(") ORDER BY h.created_at, h.id");
         let rows = builder
-            .build_query_as::<(i64, i64, Option<String>)>()
+            .build_query_as::<(i64, i64, Option<String>, bool)>()
             .fetch_all(self.pool.read())
             .await?;
         // Rows come oldest first, so each episode keeps its newest removal.
         rows.into_iter()
-            .map(|(episode_id, created_at, quality)| {
+            .map(|(episode_id, created_at, quality, after_watching)| {
                 Ok((
                     episode_id,
-                    RemovedAfterWatching {
+                    EpisodeRemoval {
                         at: unix_to_datetime(created_at, "episode_history.created_at")?,
                         quality: str_to_quality_opt(quality, "episode_history")?,
+                        after_watching,
                     },
                 ))
             })
@@ -313,13 +321,11 @@ impl<'a> EpisodeHistoryRepo<'a> {
         Ok(rows.into_iter().map(|row| row.episode_id).collect())
     }
 
-    /// The open-grab download handle per covered episode across `series_id`
-    /// (returned as [`EpisodeGrabCoverage`]): each episode whose `Grabbed` history
-    /// row links to an open (`grabbed`) grab, paired with that grab's
-    /// `external_id`. An episode
-    /// whose grab has gone terminal, or which has no open linked grab, is omitted.
+    /// Each episode of `series_id` an open grab covers, with that grab's download
+    /// handle; an episode no open grab covers is omitted.
     ///
     /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn open_grab_coverage_for_series(
         &self,
@@ -329,9 +335,11 @@ impl<'a> EpisodeHistoryRepo<'a> {
         let rows = sqlx::query!(
             r#"SELECT DISTINCT
                    eh.episode_id AS "episode_id!: i64",
+                   s.number AS "season_number!: i64",
                    gh.external_id AS "external_id?: String"
                FROM episode_history eh
                JOIN episodes e ON e.id = eh.episode_id
+               JOIN seasons s ON s.id = e.season_id
                JOIN grab_history gh ON gh.id = eh.grab_id
                WHERE e.series_id = ?1 AND eh.kind = ?2 AND gh.status = 'grabbed'
                ORDER BY eh.episode_id"#,
@@ -340,50 +348,15 @@ impl<'a> EpisodeHistoryRepo<'a> {
         )
         .fetch_all(self.pool.read())
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| EpisodeGrabCoverage {
-                episode_id: row.episode_id,
-                external_id: row.external_id,
+        rows.into_iter()
+            .map(|row| {
+                Ok(EpisodeGrabCoverage {
+                    episode_id: row.episode_id,
+                    season_number: i64_to_u16(row.season_number, "season_number")?,
+                    external_id: row.external_id,
+                })
             })
-            .collect())
-    }
-
-    /// The id of the grab that landed the newest file for `episode_id` — its
-    /// most recent `Grabbed` history row whose linked grab reached `imported`.
-    ///
-    /// Two limits the caller should know. The grain is the EPISODE, not the
-    /// file: an episode backing more than one file resolves the newest landed
-    /// grab for either, which only a file's own link tells apart. And on a row
-    /// older than migration 0056, `grab_id` was backfilled by matching an
-    /// identical release title within the same series, so such a row is a
-    /// strong correlation rather than a proven origin.
-    ///
-    /// `None` when the episode has no such row: a manually imported file, or a
-    /// grab predating the `grab_id` link.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn latest_imported_grab_for_episode(
-        &self,
-        episode_id: i64,
-    ) -> Result<Option<i64>, StorageError> {
-        let kind = EpisodeHistoryKind::Grabbed.as_str();
-        // Through the episode's own `Grabbed` row: a TV grab targets the series,
-        // whose newest imported grab is rarely the one that landed this episode.
-        let row = sqlx::query!(
-            r#"SELECT gh.id AS "grab_id!: i64"
-               FROM episode_history eh
-               JOIN grab_history gh ON gh.id = eh.grab_id
-               WHERE eh.episode_id = ?1 AND eh.kind = ?2 AND gh.status = 'imported'
-               ORDER BY eh.created_at DESC, eh.id DESC
-               LIMIT 1"#,
-            episode_id,
-            kind,
-        )
-        .fetch_optional(self.pool.read())
-        .await?;
-        Ok(row.map(|row| row.grab_id))
+            .collect()
     }
 
     /// The episode ids whose `Grabbed` history row links to `grab_id` — exactly
@@ -514,10 +487,10 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         ConsecutiveFailures, EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo,
-        NewEpisodeHistory,
+        EpisodeRemoval, NewEpisodeHistory,
     };
     use crate::repo::episode::NewEpisode;
-    use crate::repo::grab_history::{GrabTarget, NewGrab};
+    use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
     use crate::repo::quality_profile::NewQualityProfile;
     use crate::repo::root_folder::NewRootFolder;
     use crate::repo::season::NewSeason;
@@ -525,10 +498,10 @@ mod test {
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, at, storage};
     use cider_core::{
-        EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile,
-        QualityTier, Series, SeriesStatus, TvdbId,
+        EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage,
+        QualityProfile, QualityTier, Series, SeriesStatus, TvdbId,
     };
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashMap};
 
     async fn episode(storage: &Storage) -> i64 {
         let root = storage
@@ -604,7 +577,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn a_removal_after_watching_reads_back_until_the_episode_is_imported_again() {
+    async fn the_newest_removal_since_the_last_import_says_whether_it_was_watched() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let id = episode(&storage).await;
         let repo = storage.episode_history();
@@ -617,7 +590,17 @@ mod test {
             grab_id: None,
             created_at: at(created_at),
         };
-        let read = || async { repo.removed_after_watching(&[id]).await.expect("read") };
+        let read = || async { repo.last_removals(&[id]).await.expect("read") };
+        let removal = |secs, after_watching| {
+            HashMap::from([(
+                id,
+                EpisodeRemoval {
+                    at: at(secs),
+                    quality: Some(QualityTier::WebDl1080p),
+                    after_watching,
+                },
+            )])
+        };
 
         repo.record(&record(EpisodeHistoryKind::Deleted, None, 100))
             .await
@@ -642,27 +625,18 @@ mod test {
 
         assert_eq!(
             (
-                std::collections::HashMap::new(),
-                std::collections::HashMap::from([(
-                    id,
-                    super::RemovedAfterWatching {
-                        at: at(200),
-                        quality: Some(QualityTier::WebDl1080p),
-                    },
-                )]),
-                std::collections::HashMap::new(),
-                true,
+                removal(100, false),
+                removal(200, true),
+                HashMap::new(),
+                HashMap::new(),
             ),
             (
                 after_operator,
                 after_cleanup,
                 after_import,
-                repo.removed_after_watching(&[])
-                    .await
-                    .expect("none")
-                    .is_empty(),
+                repo.last_removals(&[]).await.expect("none"),
             ),
-            "only the noted delete reads as a removal, until an import follows it",
+            "only cleanup's own note says the episode was watched, and an import ends it",
         );
         storage.close().await;
     }
@@ -906,7 +880,7 @@ mod test {
     fn release(release_title: &str) -> EpisodeFailure<'_> {
         EpisodeFailure::Release {
             release_title,
-            reason: "stalled",
+            reason: &FailureReason::Stalled,
             grab_id: None,
         }
     }
@@ -941,7 +915,7 @@ mod test {
                 oldest_first: vec![
                     StoredFailure {
                         release_title: Some("Show.S01E01".to_owned()),
-                        error: Some("stalled".to_owned()),
+                        error: Some(FailureReason::Stalled.to_string()),
                     },
                     StoredFailure {
                         release_title: Some("/dl/a.mkv".to_owned()),
@@ -1031,6 +1005,7 @@ mod test {
                     kind: GrabTargetKind::Series,
                     id: series_id,
                 }),
+                by: GrabbedBy::Cider,
                 status,
                 grabbed_at: 100,
             })
@@ -1200,56 +1175,11 @@ mod test {
         assert_eq!(
             vec![EpisodeGrabCoverage {
                 episode_id: live_ep,
+                season_number: 1,
                 external_id: Some("rid-live".to_owned()),
             }],
             coverage,
             "only the episode under a live grab is covered, with the grab's handle",
-        );
-    }
-
-    #[tokio::test]
-    async fn latest_imported_grab_for_episode_narrows_to_landed_grabs() {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        let episode_id = episode(&storage).await;
-        let series_id = storage
-            .episodes()
-            .by_id(episode_id)
-            .await
-            .expect("by_id")
-            .expect("episode")
-            .series_id;
-        let repo = storage.episode_history();
-
-        assert_eq!(
-            None,
-            repo.latest_imported_grab_for_episode(episode_id)
-                .await
-                .expect("query"),
-            "an episode with no history resolves nothing",
-        );
-
-        // A still-open grab is not a landed release.
-        let open = grab_for(&storage, "rid-open", series_id, GrabStatus::Grabbed).await;
-        record_grabbed(&repo, episode_id, open, 1_000).await;
-        assert_eq!(
-            None,
-            repo.latest_imported_grab_for_episode(episode_id)
-                .await
-                .expect("query"),
-            "only an imported grab counts as landed",
-        );
-
-        let older = grab_for(&storage, "rid-older", series_id, GrabStatus::Imported).await;
-        record_grabbed(&repo, episode_id, older, 2_000).await;
-        let newer = grab_for(&storage, "rid-newer", series_id, GrabStatus::Imported).await;
-        record_grabbed(&repo, episode_id, newer, 3_000).await;
-
-        assert_eq!(
-            Some(newer),
-            repo.latest_imported_grab_for_episode(episode_id)
-                .await
-                .expect("query"),
-            "the most recent landed grab wins",
         );
     }
 

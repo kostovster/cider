@@ -516,12 +516,12 @@
             "type": "string"
           },
           "metadata_profile_id": {
-            "description": "Metadata profile whose allowed release types drive which albums start\nmonitored.",
+            "description": "Metadata profile whose allowed release types drive which albums start\nmonitored while no release group is picked.",
             "format": "int64",
             "type": "integer"
           },
           "monitored": {
-            "description": "Whether the artist starts monitored. Defaults to `true`. Top-level\nmonitored is DERIVED from the albums (an artist is monitored iff any album\nis), so `false` here means monitor no album (children-all-unmonitored);\n`true` lets the metadata profile's `allowed_release_types` decide per album.",
+            "description": "Whether the artist starts monitored. Defaults to `true`. Top-level\nmonitored is DERIVED from the albums (an artist is monitored iff any album\nis), so `false` here means monitor no album (children-all-unmonitored);\n`true` monitors the picked release group alone or, with none picked, lets\nthe metadata profile's `allowed_release_types` decide per album.",
             "type": "boolean"
           },
           "quality_profile_id": {
@@ -530,7 +530,7 @@
             "type": "integer"
           },
           "release_group_mb_id": {
-            "description": "MusicBrainz release group (release-group MBID) the operator picked\namong the artist's releases: it is monitored whatever the metadata\nprofile allows, unless `monitored` is `false`. MusicBrainz must credit\nthe artist with it (else `422`, nothing added).",
+            "description": "MusicBrainz release group (release-group MBID) the operator picked\namong the artist's releases: the only one monitored, whatever the\nmetadata profile allows, unless `monitored` is `false`. MusicBrainz must\ncredit the artist with it (else `422`), and another artist's album must\nnot hold it (else `409`); either way nothing is added.",
             "type": [
               "string",
               "null"
@@ -586,7 +586,7 @@
         "description": "Body for `POST /api/series` — add a series by its TMDB id.",
         "properties": {
           "monitored": {
-            "description": "Whether the series starts monitored. Top-level monitored is DERIVED from\nthe children (a series is monitored iff any season or episode is), so this\nmaps onto the season-monitor policy: `false` means monitor no season (the\nseries reads unmonitored); `true` applies `season_monitor`.",
+            "description": "Whether the series starts monitored: `false` monitors no season, now or\nlater (the series reads unmonitored); `true` applies `season_monitor`.",
             "type": "boolean"
           },
           "quality_profile_id": {
@@ -810,6 +810,14 @@
       "AlbumCandidateView": {
         "description": "Read view of an album (release-group) metadata search candidate.\n\nThe add flow is artist-centric: picking an album adds its parent artist via\n`artist_mb_id`. A candidate with no `artist_mb_id` (a rare creditless row)\nis shown but cannot be added.",
         "properties": {
+          "artist_id": {
+            "description": "The library's artist to add the album to: the one that has the album\nalready, else the first credited artist the library has; `null` when it\nhas none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "artist_mb_id": {
             "description": "MusicBrainz id of the first credited artist (the add key), when present.",
             "type": [
@@ -827,6 +835,17 @@
           "cover_art_url": {
             "description": "Cover Art Archive front-cover URL, derived from `mb_id`.",
             "type": "string"
+          },
+          "library": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryRefView",
+                "description": "The library's album of this release group, when it is monitored or on\ndisk; `null` when the library has none or only lists it."
+              }
+            ]
           },
           "mb_id": {
             "description": "MusicBrainz release-group id.",
@@ -854,7 +873,9 @@
           "mb_id",
           "title",
           "release_type",
-          "cover_art_url"
+          "cover_art_url",
+          "library",
+          "artist_id"
         ],
         "type": "object"
       },
@@ -978,7 +999,7 @@
             "type": "string"
           },
           "track_count": {
-            "description": "Tracks on the album, an optional one (not on the standard edition) not\ncounted.",
+            "description": "Tracks on the album, an optional one (not on the standard edition) not\ncounted unless every track is one.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1042,12 +1063,9 @@
             "format": "int64",
             "type": "integer"
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the album on its own because a grab's import\nbrought every wanted track to its quality profile's cutoff (RFC3339),\nwhile that is why it is unmonitored; `null` for a monitored album, one\ncider never unmonitored, one monitored again since, and one unmonitored\nbefore this was recorded. `null` on the monitor-toggle\nresponse, which reads neither this nor `edition_judged_at`.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the album is unmonitored because cider stopped watching it on its\nown, and every wanted track has a file meeting its artist's quality\nprofile's cutoff as it stands now; `false` on the monitor-toggle\nresponse, which reads neither this nor `edition_judged_at`.",
+            "type": "boolean"
           },
           "cover_art_url": {
             "description": "Cover Art Archive front-cover URL, derived from `mb_id`; `None` until\nderived at album create or a rescan refresh.",
@@ -1064,7 +1082,7 @@
             ]
           },
           "have_track_count": {
-            "description": "Counted tracks with at least one imported file — the numerator behind\nthe row's have/total badge.",
+            "description": "Counted tracks with at least one imported file.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1105,7 +1123,7 @@
             "type": "string"
           },
           "track_count": {
-            "description": "Tracks on the album — the discography row's track-count. A track made\noptional because it is not on the standard edition is not counted.",
+            "description": "Tracks on the album. A track made optional because it is not on the\nstandard edition is not counted, unless every track is one.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1117,7 +1135,7 @@
           "title",
           "release_type",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "edition_judged_at",
           "track_count",
           "have_track_count",
@@ -1216,6 +1234,151 @@
         ],
         "type": "object"
       },
+      "ArrivedEpisodesView": {
+        "description": "Which of a series' episodes arrived.",
+        "oneOf": [
+          {
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "one"
+                ],
+                "type": "string"
+              },
+              "number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "season_number": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "season_number",
+              "number",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "count": {
+                "format": "int32",
+                "minimum": 2,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "several"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ArrivedMovieView": {
+        "description": "A movie that arrived.",
+        "properties": {
+          "arrived_at": {
+            "description": "When it last arrived, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "arrived_at"
+        ],
+        "type": "object"
+      },
+      "ArrivedSeriesView": {
+        "description": "A series with an episode that arrived.",
+        "properties": {
+          "episodes": {
+            "$ref": "#/components/schemas/ArrivedEpisodesView"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "poster_url",
+          "episodes"
+        ],
+        "type": "object"
+      },
+      "ArrivedView": {
+        "description": "The movies, episodes and albums that arrived in the last 7 days, each once.\nA file the library scan adopted, a better copy of a held title and a file\ndeleted since are no arrivals.",
+        "properties": {
+          "albums": {
+            "description": "How many albums got a track.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "movies": {
+            "description": "Newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedMovieView"
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "The series with an episode that arrived, newest arrival first.",
+            "items": {
+              "$ref": "#/components/schemas/ArrivedSeriesView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "movies",
+          "series",
+          "albums"
+        ],
+        "type": "object"
+      },
       "ArtistCandidateView": {
         "description": "Read view of an artist metadata search candidate (MusicBrainz).",
         "properties": {
@@ -1231,6 +1394,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "library": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryRefView",
+                "description": "The library's artist of this MusicBrainz id; `null` when it has none."
+              }
             ]
           },
           "mb_id": {
@@ -1251,7 +1425,8 @@
         },
         "required": [
           "mb_id",
-          "name"
+          "name",
+          "library"
         ],
         "type": "object"
       },
@@ -1317,8 +1492,21 @@
               "null"
             ]
           },
+          "new_release_types": {
+            "description": "The release types cider monitors when the artist puts out something new;\nempty when it brings nothing new.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "studio_albums_lacking": {
+            "description": "Studio albums (type `Album`) the artist's discography lists that are not\nmonitored and lack a track list or a wanted track's file: what\n`POST /api/artists/{id}/studio-albums` would monitor.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "track_total": {
-            "description": "Tracks across the discography, an optional one (not on the standard\nedition) not counted.",
+            "description": "Every album's `track_count`, summed.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1330,7 +1518,9 @@
           "albums",
           "history",
           "track_total",
-          "complete_album_count"
+          "complete_album_count",
+          "new_release_types",
+          "studio_albums_lacking"
         ],
         "type": "object"
       },
@@ -1343,6 +1533,18 @@
           },
           "album_count": {
             "description": "Total albums for the artist.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "complete_album_count": {
+            "description": "Held albums with every counted track on disk.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held_album_count": {
+            "description": "Albums with a counted track on disk, monitored or not.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1378,12 +1580,19 @@
             "format": "int64",
             "type": "integer"
           },
+          "missing_albums": {
+            "description": "The monitored albums whose state is missing, title order.",
+            "items": {
+              "$ref": "#/components/schemas/MissingAlbumView"
+            },
+            "type": "array"
+          },
           "monitored": {
             "description": "Whether the search loop includes this artist.",
             "type": "boolean"
           },
           "monitored_album_count": {
-            "description": "Monitored albums for the artist — the numerator behind the Music header's\nmonitored-albums subtotal.",
+            "description": "Monitored albums for the artist.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -1429,6 +1638,9 @@
           "added_at",
           "album_count",
           "monitored_album_count",
+          "held_album_count",
+          "complete_album_count",
+          "missing_albums",
           "state"
         ],
         "type": "object"
@@ -1447,16 +1659,12 @@
               }
             ]
           },
-          "grabs_failed": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/GrabsFailedView",
-                "description": "Album grabs that failed in the last 30 days."
-              }
-            ]
+          "clients_not_answering": {
+            "description": "Enabled download clients that do not answer, by client id: cider could\nnot read their queue for a minute, or a Test got no answer.",
+            "items": {
+              "$ref": "#/components/schemas/SilentClientView"
+            },
+            "type": "array"
           },
           "grabs_stuck": {
             "oneOf": [
@@ -1470,7 +1678,7 @@
             ]
           },
           "hardlinks_unavailable": {
-            "description": "Root folders imports copy into from at least one download client, but\nthose whose copies the operator accepted.",
+            "description": "Root folders imports copy into from at least one download client, but\nthose whose copies the operator accepted and those in\n`root_folders_unusable`.",
             "items": {
               "$ref": "#/components/schemas/HardlinkUnavailableView"
             },
@@ -1498,6 +1706,13 @@
               }
             ]
           },
+          "root_folders_unusable": {
+            "description": "Root folders that are not there, or that cider may not list, enter or\nwrite to, in root-folder order.",
+            "items": {
+              "$ref": "#/components/schemas/UnusableRootFolderView"
+            },
+            "type": "array"
+          },
           "scan_waiting": {
             "oneOf": [
               {
@@ -1509,20 +1724,41 @@
               }
             ]
           },
+          "setup_gaps": {
+            "description": "What the installation lacks and cannot work without, but a setting\n`scan_waiting` already names.",
+            "items": {
+              "$ref": "#/components/schemas/SetupGapView"
+            },
+            "type": "array"
+          },
           "source_sitting_out": {
             "description": "Enabled indexers whose run of failures began six hours ago or more, while\nit holds, by indexer id; a source a rate limit slows down or a bot\nchallenge parks is never listed.",
             "items": {
               "$ref": "#/components/schemas/SittingOutSourceView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TitlesGotNothingView",
+                "description": "Titles whose downloads failed in the last 30 days and that got nothing on\nthat day or since."
+              }
+            ]
           }
         },
         "required": [
+          "clients_not_answering",
+          "root_folders_unusable",
+          "setup_gaps",
           "source_sitting_out",
           "review_pending",
           "scan_waiting",
           "grabs_stuck",
-          "grabs_failed",
+          "titles_got_nothing",
           "hardlinks_unavailable",
           "movies_missing",
           "albums_missing"
@@ -1744,25 +1980,15 @@
         ]
       },
       "AvailableLine": {
-        "description": "The request is complete.",
+        "description": "A completed movie that holds a file.",
         "properties": {
-          "seasons": {
-            "description": "Requested seasons holding every aired episode, for a series still in\nthe library; `null` otherwise.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "since": {
-            "description": "When it completed (RFC3339).",
+            "description": "When the request completed (RFC3339).",
             "type": "string"
           }
         },
         "required": [
-          "since",
-          "seasons"
+          "since"
         ],
         "type": "object"
       },
@@ -1816,6 +2042,13 @@
             "description": "Stable content-derived release identifier — the blocklist key.",
             "type": "string"
           },
+          "target_artist": {
+            "description": "The artist of the album the target names; `null` for any other target.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "target_id": {
             "description": "Library row id of that target, or `None` when there is no target.",
             "format": "int64",
@@ -1849,6 +2082,7 @@
         "required": [
           "id",
           "release_id",
+          "target_artist",
           "reason",
           "blocklisted_at",
           "kind"
@@ -1950,7 +2184,7 @@
         "description": "The browse settings as the UI reads them.",
         "properties": {
           "roots": {
-            "description": "The absolute base directories the picker may traverse.",
+            "description": "The absolute base directories the picker may traverse; with none, the\ntop folders cider can see, without the system's and its own data folder.",
             "items": {
               "type": "string"
             },
@@ -2008,14 +2242,14 @@
           },
           "state": {
             "$ref": "#/components/schemas/LibraryState",
-            "description": "Its library state, ignoring downloads in flight."
+            "description": "Its library state."
           },
           "title": {
             "description": "Its title.",
             "type": "string"
           },
           "track_count": {
-            "description": "Its tracks, not counting those off its standard edition.",
+            "description": "Its tracks, an optional one (not on the standard edition) not counted\nunless every track is one.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -2151,7 +2385,7 @@
           },
           "movie": {
             "$ref": "#/components/schemas/MovieView",
-            "description": "The movie. Its `state` ignores downloads in flight, and its\n`auto_unmonitored_at`, `next_search_at` and `search_tier` are `null`."
+            "description": "The movie. Its `best_quality_reached` is `false`, and its\n`next_search_at` and `search_tier` are `null`."
           },
           "release": {
             "$ref": "#/components/schemas/CalendarReleaseView",
@@ -2164,7 +2398,7 @@
               },
               {
                 "$ref": "#/components/schemas/SearchOpeningView",
-                "description": "When cider's search for the movie opens; `null` once cider holds the\nmovie's file, as it searches no further."
+                "description": "When cider's search for the movie opens; `null` once cider holds the\nmovie's file."
               }
             ]
           }
@@ -2602,6 +2836,13 @@
             },
             "type": "array"
           },
+          "downloads_dir": {
+            "description": "Where an slskd puts finished downloads, for a `soulseek` indexer alone:\nit is added as a download client too. Required unless a download client\nhas the same address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "description": "Whether the search loop includes this indexer.",
             "type": "boolean"
@@ -2853,6 +3094,17 @@
         ],
         "type": "object"
       },
+      "DayOutcomeView": {
+        "description": "How a day ended for a title.",
+        "enum": [
+          "imported",
+          "upgraded",
+          "looking",
+          "got_nothing",
+          "arrived_later"
+        ],
+        "type": "string"
+      },
       "DeclineRequestBody": {
         "description": "Body of `POST /api/admin/requests/{id}/decline`.",
         "properties": {
@@ -2867,8 +3119,12 @@
         "type": "object"
       },
       "DeleteFileOutcome": {
-        "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on — a manually imported file, or\na grab predating the typed link, has no originating release. That outcome is\nreported rather than swallowed behind a 204: the operator ticked a box, and\n\"the release is now blocked\" and \"there was no release to block\" are\ndifferent answers.",
+        "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on: a file no followed download\nbrought records no grab, so its release is unknown.",
         "properties": {
+          "barred_for_track": {
+            "description": "Whether the originating release was barred for the deleted file's track\nalone, with no blocklist entry: it was downloaded for that one track.",
+            "type": "boolean"
+          },
           "blocklist_unresolved": {
             "description": "Whether the caller asked to blocklist but no originating release could be\nresolved — the request succeeded, the opt-in did not apply.",
             "type": "boolean"
@@ -2880,6 +3136,7 @@
         },
         "required": [
           "blocklisted",
+          "barred_for_track",
           "blocklist_unresolved"
         ],
         "type": "object"
@@ -2954,7 +3211,7 @@
               },
               {
                 "$ref": "#/components/schemas/Health",
-                "description": "Last observed health, or `None` if never probed."
+                "description": "Its health, or `None` before cider first read it."
               }
             ]
           },
@@ -2963,19 +3220,27 @@
             "format": "int64",
             "type": "integer"
           },
+          "indexer_id": {
+            "description": "The indexer at the same slskd, which a new address or key of this\nclient reaches too; `null` for any other client.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "kind": {
             "description": "Backend discriminant (`qbittorrent`, `soulseek`, `sabnzbd` or `nzbget`).",
             "type": "string"
           },
           "last_error": {
-            "description": "Last error observed during a probe, or `None`.",
+            "description": "Why it is unhealthy, or `None`.",
             "type": [
               "string",
               "null"
             ]
           },
           "last_health_check_at": {
-            "description": "Last health-probe time, Unix seconds, or `None` if never probed.",
+            "description": "When its health last changed or was last tested, Unix seconds, or `None`\nbefore the first.",
             "format": "int64",
             "type": [
               "integer",
@@ -2992,6 +3257,14 @@
               "$ref": "#/components/schemas/PathMappingView"
             },
             "type": "array"
+          },
+          "unread_since": {
+            "description": "Since when cider cannot read its queue, Unix seconds; `null` while it\ncan.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "url": {
             "description": "Base URL of the client's Web API.",
@@ -3014,7 +3287,9 @@
           "has_password",
           "path_mappings",
           "enabled",
-          "created_at"
+          "created_at",
+          "unread_since",
+          "indexer_id"
         ],
         "type": "object"
       },
@@ -3040,7 +3315,7 @@
         "type": "object"
       },
       "DownloadingLine": {
-        "description": "A download of the title is in flight.",
+        "description": "A download of the movie, or of an episode of the requested seasons, is in\nflight.",
         "properties": {
           "progress": {
             "description": "The highest completion fraction of its downloads, in `0.0..=1.0`.",
@@ -3056,21 +3331,23 @@
       "DownloadsView": {
         "description": "The Downloads screen's server half.",
         "properties": {
-          "last_30_days": {
-            "$ref": "#/components/schemas/GrabTotalsView",
-            "description": "Grabs made for a library title that ended in the last 30 days."
-          },
           "stuck": {
             "description": "Open grabs whose bytes have not moved for over three days, oldest first.",
             "items": {
               "$ref": "#/components/schemas/StuckGrabView"
             },
             "type": "array"
+          },
+          "titles_got_nothing": {
+            "description": "How many titles got nothing: their downloads failed in the last 30 days and\nnothing of them arrived on that day or since.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "stuck",
-          "last_30_days"
+          "titles_got_nothing"
         ],
         "type": "object"
       },
@@ -3081,6 +3358,36 @@
           "wanted"
         ],
         "type": "string"
+      },
+      "EpisodeCopyView": {
+        "description": "What became of an episode's copy: gone, as good as cider will make it, or\nsought better. `null` and `false` on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+        "properties": {
+          "best_quality_reached": {
+            "description": "Whether the episode is unmonitored because cider stopped watching it on\nits own, and its best file meets its series' quality profile's cutoff as\nit stands now.",
+            "type": "boolean"
+          },
+          "removal": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EpisodeRemovalView",
+                "description": "The last removal of the episode's file, by hand, by cleanup or outside\ncider, while it holds none; `null` otherwise."
+              }
+            ]
+          },
+          "seeks_better_copy": {
+            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removal",
+          "best_quality_reached",
+          "seeks_better_copy"
+        ],
+        "type": "object"
       },
       "EpisodeFileView": {
         "description": "Read view of one imported episode file.",
@@ -3180,6 +3487,32 @@
         ],
         "type": "object"
       },
+      "EpisodeRemovalView": {
+        "description": "The removal of an episode's file.",
+        "properties": {
+          "after_watching": {
+            "description": "Whether cleanup removed it after the episode was watched.",
+            "type": "boolean"
+          },
+          "at": {
+            "description": "When the file was removed (RFC3339).",
+            "type": "string"
+          },
+          "quality": {
+            "description": "The removed file's quality tier, when it was known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "quality",
+          "after_watching"
+        ],
+        "type": "object"
+      },
       "EpisodeSeasonView": {
         "description": "The season an episode belongs to.",
         "properties": {
@@ -3207,114 +3540,151 @@
         "type": "object"
       },
       "EpisodeView": {
-        "description": "Read view of one episode.",
-        "properties": {
-          "absolute_number": {
-            "description": "Series-absolute episode number, when the provider tracks one.",
-            "format": "int32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodeCopyView"
           },
-          "aired_at": {
-            "description": "First-aired timestamp (RFC3339), when known.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the episode on its own because a grab's\nimport brought it to its quality profile's cutoff (RFC3339), while that\nis why it is unmonitored; `null` for a monitored episode, one cider\nnever unmonitored, one monitored again since, and one unmonitored before\nthis was recorded. `null` on the monitor-toggle response and\nin calendar entries, which do not read it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "has_file": {
-            "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
-            "type": "boolean"
-          },
-          "id": {
-            "description": "Surrogate primary key.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "monitored": {
-            "description": "Whether the search loop includes this episode.",
-            "type": "boolean"
-          },
-          "number": {
-            "description": "Episode number within its season.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "quality": {
-            "description": "The quality tier of the newest file backing the episode; `null` when it\nhas none or its quality is unknown, on the monitor-toggle response and in\ncalendar entries, which do not read it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "removed_after_watching": {
-            "oneOf": [
-              {
-                "type": "null"
+          {
+            "properties": {
+              "absolute_number": {
+                "description": "Series-absolute episode number, when the provider tracks one.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
-              {
-                "$ref": "#/components/schemas/RemovedAfterWatchingView",
-                "description": "When cleanup removed the episode's file after it was watched, while it\nhas no file since; `null` otherwise, on the monitor-toggle response and in\ncalendar entries, which do not read it."
+              "aired_at": {
+                "description": "First-aired timestamp (RFC3339), when known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "has_file": {
+                "description": "Whether at least one file is attached to the episode (the \"downloaded\"\nmarker the series-detail UI shows per episode).",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "Surrogate primary key.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "monitored": {
+                "description": "Whether the search loop includes this episode.",
+                "type": "boolean"
+              },
+              "number": {
+                "description": "Episode number within its season.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "quality": {
+                "description": "The quality tier of the newest file backing the episode; `null` when it\nhas none or its quality is unknown, on the monitor-toggle response and in\ncalendar entries, which do not read it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "season_id": {
+                "description": "Owning season.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "series_id": {
+                "description": "Owning series.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "size_bytes": {
+                "description": "Total size in bytes of the files backing the episode, when any are\nattached (the per-episode size the series-detail UI shows).",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "state": {
+                "$ref": "#/components/schemas/LibraryState",
+                "description": "The unified library state of this episode, own-row (computed\nignoring its `monitored` flag): file → available; else an in-flight grab →\ndownloading; else unaired → upcoming; else missing."
+              },
+              "title": {
+                "description": "Episode title, when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
-            ]
+            },
+            "required": [
+              "id",
+              "series_id",
+              "season_id",
+              "number",
+              "monitored",
+              "has_file",
+              "quality",
+              "state"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Read view of one episode."
+      },
+      "EpisodesLine": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodesReadyView",
+            "description": "The episodes of the requested seasons."
           },
-          "season_id": {
-            "description": "Owning season.",
-            "format": "int64",
+          {
+            "properties": {
+              "download_progress": {
+                "description": "The highest completion fraction, in `0.0..=1.0`, of the downloads in\nflight that cover an episode of the requested seasons; `null` when none\ndoes, or the downloads cannot be read.",
+                "format": "float",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "download_progress"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A series an episode of whose requested seasons has aired."
+      },
+      "EpisodesReadyView": {
+        "description": "How many episodes can be watched, of those that have aired.",
+        "properties": {
+          "aired": {
+            "description": "Episodes that have aired.",
+            "format": "int32",
+            "minimum": 0,
             "type": "integer"
           },
-          "seeks_better_copy": {
-            "description": "Whether cider searches for a copy better than the episode's files: it is\nmonitored and aired, its best file is below its profile's cutoff under a\nprofile with upgrades on, and no open grab or failure backoff holds it.\n`false` on the monitor-toggle response and in calendar entries.",
-            "type": "boolean"
-          },
-          "series_id": {
-            "description": "Owning series.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "size_bytes": {
-            "description": "Total size in bytes of the files backing the episode, when any are\nattached (the per-episode size the series-detail UI shows).",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "state": {
-            "$ref": "#/components/schemas/LibraryState",
-            "description": "The unified library state of this episode, own-row (computed\nignoring its `monitored` flag): file → available; else an in-flight grab →\ndownloading; else unaired → upcoming; else missing."
-          },
-          "title": {
-            "description": "Episode title, when present.",
+          "next_airs_at": {
+            "description": "When the next episode airs (RFC3339); `null` when none is dated to air\nlater.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "ready": {
+            "description": "Aired episodes holding a file.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
-          "id",
-          "series_id",
-          "season_id",
-          "number",
-          "monitored",
-          "auto_unmonitored_at",
-          "has_file",
-          "quality",
-          "state",
-          "removed_after_watching",
-          "seeks_better_copy"
+          "ready",
+          "aired",
+          "next_airs_at"
         ],
         "type": "object"
       },
@@ -3446,6 +3816,22 @@
           "file_count",
           "size_bytes",
           "formats"
+        ],
+        "type": "object"
+      },
+      "GetStudioAlbumsRequest": {
+        "additionalProperties": false,
+        "description": "Body for `POST /api/artists/{id}/studio-albums` — get the studio albums the\nartist lacks.",
+        "properties": {
+          "albums": {
+            "description": "How many albums the caller expects to get, as the artist's\n`studio_albums_lacking` names them. With any other number to get, nothing\nis monitored (`409`).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "albums"
         ],
         "type": "object"
       },
@@ -3671,50 +4057,6 @@
         ],
         "type": "object"
       },
-      "GrabTotalsView": {
-        "description": "Imported and failed grab totals.",
-        "properties": {
-          "failed": {
-            "description": "Failed.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "imported": {
-            "description": "Imported.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "imported",
-          "failed"
-        ],
-        "type": "object"
-      },
-      "GrabsFailedView": {
-        "description": "Album grabs that ended in the last 30 days.",
-        "properties": {
-          "albums_failed": {
-            "description": "Failed.",
-            "format": "int32",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "albums_imported": {
-            "description": "Imported.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "albums_failed",
-          "albums_imported"
-        ],
-        "type": "object"
-      },
       "GrabsStuckView": {
         "description": "Stuck grabs.",
         "properties": {
@@ -3796,7 +4138,7 @@
         "type": "string"
       },
       "HistoryLineView": {
-        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one UTC day.",
+        "description": "One line of an artist's or album's History: an album's events of one kind and\nrelease, or one file note, on one of the server's local days.",
         "properties": {
           "album_id": {
             "format": "int64",
@@ -3822,7 +4164,7 @@
             ]
           },
           "release_title": {
-            "description": "The release the line's events name; null when they name a file instead\n(an import, or a `note`) or nothing.",
+            "description": "The release the line's events name; null when they name a file instead\n(an import, an upgrade, or a `note`) or nothing.",
             "type": [
               "string",
               "null"
@@ -3848,13 +4190,17 @@
       "HomeView": {
         "description": "Everything Home shows.",
         "properties": {
+          "arrived": {
+            "$ref": "#/components/schemas/ArrivedView",
+            "description": "What cider's downloads brought in during the last 7 days."
+          },
           "attention": {
             "$ref": "#/components/schemas/AttentionView",
             "description": "The conditions that need the operator."
           },
           "library": {
             "$ref": "#/components/schemas/LibraryTotalsView",
-            "description": "The library's size."
+            "description": "What the library holds on disk."
           },
           "settings_health": {
             "$ref": "#/components/schemas/SettingsHealthView",
@@ -3863,6 +4209,7 @@
         },
         "required": [
           "attention",
+          "arrived",
           "library",
           "settings_health"
         ],
@@ -3892,6 +4239,19 @@
             "type": "object"
           }
         ]
+      },
+      "InCinemasLine": {
+        "description": "A movie out in cinemas alone.",
+        "properties": {
+          "since": {
+            "description": "Its cinema date (RFC3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "type": "object"
       },
       "IndexerFailureView": {
         "description": "One indexer a release search got no answer from: it failed or timed out,\nso the search's result lacks its releases.",
@@ -4005,6 +4365,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "download_client_id": {
+            "description": "The download client at the same slskd, which a new address or key of\nthis indexer reaches too; `None` for any other indexer.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "enabled": {
             "description": "Whether the search loop includes this indexer.",
             "type": "boolean"
@@ -4111,7 +4479,8 @@
           "imported_count",
           "avg_search_ms",
           "last_search_at",
-          "sit_out"
+          "sit_out",
+          "download_client_id"
         ],
         "type": "object"
       },
@@ -4213,7 +4582,7 @@
         "type": "object"
       },
       "LibraryFlags": {
-        "description": "The library-state a browse card / detail carries: the canonical `MediaState`\nplus the two per-caller booleans the UI needs for wording and affordances.",
+        "description": "Where a title of a browse card or title page stands. All of it reads the\nsame for every caller but `requested_by_me`.",
         "properties": {
           "download_progress": {
             "description": "The highest completion fraction, in `0.0..=1.0`, of the in-flight\ndownloads (queued, downloading, paused or relocating) of the open grabs\nof this title's library row, whatever the title's `state`; absent when\nnone is in flight.",
@@ -4221,6 +4590,17 @@
             "type": [
               "number",
               "null"
+            ]
+          },
+          "episodes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EpisodesReadyView",
+                "description": "How many of a series' regular episodes can be watched; `null` for a\nmovie and for a series the library does not hold."
+              }
             ]
           },
           "monitored": {
@@ -4244,7 +4624,29 @@
           "state",
           "monitored",
           "requested_by_me",
-          "requestable"
+          "requestable",
+          "episodes"
+        ],
+        "type": "object"
+      },
+      "LibraryHitView": {
+        "description": "One title the library has under the words searched for.",
+        "properties": {
+          "held": {
+            "description": "Whether something of it is on disk, as its list counts it.",
+            "type": "boolean"
+          },
+          "match": {
+            "$ref": "#/components/schemas/NameMatchView"
+          },
+          "title": {
+            "$ref": "#/components/schemas/LibraryTitleView"
+          }
+        },
+        "required": [
+          "match",
+          "held",
+          "title"
         ],
         "type": "object"
       },
@@ -4257,6 +4659,25 @@
         ],
         "type": "string"
       },
+      "LibraryRefView": {
+        "description": "The title of the library a provider's candidate stands for.",
+        "properties": {
+          "held": {
+            "description": "Whether something of it is on disk, as its list counts it.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Its id in the library.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "held"
+        ],
+        "type": "object"
+      },
       "LibraryState": {
         "description": "The unified per-title library state on the wire.\n\nThe cider-api projection of `cider_core::LibraryState`: cider-core carries no\n`utoipa` dependency, so the OpenAPI-facing enum lives here, schema-aliased to\n`LibraryState` so the generated component and its TypeScript union are named\nfor the domain type they mirror. Serializes to the identical snake_case wire\nvalues (`downloading` / `missing` / `upcoming` / `available`).",
         "enum": [
@@ -4267,34 +4688,127 @@
         ],
         "type": "string"
       },
+      "LibraryTitleView": {
+        "description": "A library title, served as its own list serves it.",
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MovieView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "movie"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SeriesView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "series"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArtistView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "artist"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AlbumListItemView"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "album"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        ]
+      },
       "LibraryTotalsView": {
-        "description": "The library's size.",
+        "description": "What the library holds on disk.",
         "properties": {
           "albums": {
-            "description": "Albums.",
+            "description": "Albums with a track on disk; an optional one counts only on an album\nthat has no other.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "artists": {
-            "description": "Artists.",
+            "description": "Artists with an album counted below.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "free_bytes": {
-            "description": "Free bytes, counted once per store: root folders on one device, or whose\nfilesystems report the same free bytes, share one; a root that cannot be\nread adds nothing.",
+            "description": "Free bytes, counted once per store: root folders on one device, or whose\nfilesystems report the same free bytes, share one; a root folder whose\n`state` is not `ready` adds nothing.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
+          "has_titles": {
+            "description": "Whether cider knows a movie, series or artist, on disk or not.",
+            "type": "boolean"
+          },
           "movies": {
-            "description": "Movies.",
+            "description": "Movies with a file.",
             "minimum": 0,
             "type": "integer"
           },
           "series": {
-            "description": "Series.",
+            "description": "Series with a file on an episode of a regular season.",
             "minimum": 0,
             "type": "integer"
           }
@@ -4304,6 +4818,7 @@
           "series",
           "artists",
           "albums",
+          "has_titles",
           "free_bytes"
         ],
         "type": "object"
@@ -4816,6 +5331,32 @@
         ],
         "type": "object"
       },
+      "MissingAlbumView": {
+        "description": "A monitored album whose state is `missing`.",
+        "properties": {
+          "id": {
+            "description": "Surrogate primary key.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "missing_tracks": {
+            "description": "How many of its wanted tracks have no file.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Album title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "missing_tracks"
+        ],
+        "type": "object"
+      },
       "MissingSearchProgress": {
         "description": "How far a search of every missing album has got: the artists it has\nsearched of those it walks, and their search-missing counts added up. The\nrun is over once `artists_done` reaches `artists_total`.",
         "properties": {
@@ -4882,6 +5423,24 @@
                 },
                 "type": "array"
               },
+              "next_release": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WaitingForReleaseLine",
+                    "description": "The movie's next release still ahead; `null` when all its known releases\nare out, and in the states `have` and `downloading`."
+                  }
+                ]
+              },
+              "only_in_cinemas_since": {
+                "description": "Since when the movie is out in cinemas alone, its cinema date\n(RFC3339); `null` otherwise, and in the states `have` and `downloading`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "original_title": {
                 "description": "Original-language title, when it differs.",
                 "type": [
@@ -4943,7 +5502,9 @@
               "tmdb_id",
               "title",
               "genres",
-              "cast"
+              "cast",
+              "only_in_cinemas_since",
+              "next_release"
             ],
             "type": "object"
           }
@@ -4953,6 +5514,17 @@
       "MovieCandidateView": {
         "description": "Read view of a metadata search candidate.",
         "properties": {
+          "library": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryRefView",
+                "description": "The library's movie of this TMDB id; `null` when it has none."
+              }
+            ]
+          },
           "overview": {
             "description": "Short synopsis, when present.",
             "type": [
@@ -4989,7 +5561,8 @@
         },
         "required": [
           "tmdb_id",
-          "title"
+          "title",
+          "library"
         ],
         "type": "object"
       },
@@ -5245,19 +5818,16 @@
             "description": "When the movie was added (RFC3339).",
             "type": "string"
           },
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the movie on its own because a grab's import\nbrought it to its quality profile's cutoff (RFC3339), while that is why\nit is unmonitored; `null` for a monitored movie, one cider never\nunmonitored, one monitored again since, and one unmonitored before this\nwas recorded. `null` on the add response.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "backdrop_url": {
             "description": "Backdrop artwork URL, when present.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "best_quality_reached": {
+            "description": "Whether the movie is unmonitored because cider stopped watching it on its\nown, and its best file meets its quality profile's cutoff as it stands\nnow; `false` on the add response and in the calendar.",
+            "type": "boolean"
           },
           "digital_release_at": {
             "description": "Digital release date (RFC3339), when known.",
@@ -5323,6 +5893,13 @@
           },
           "next_search_at": {
             "description": "When the automatic search next tries the movie (RFC3339), as its\nacquisition read gives it; `null` unless it is monitored and missing,\nor sought for a better copy with no grab open.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "only_in_cinemas_since": {
+            "description": "Since when the movie, while its state is missing, is out in cinemas\nalone (RFC3339); `null` otherwise.",
             "type": [
               "string",
               "null"
@@ -5447,7 +6024,7 @@
           "title",
           "genres",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "root_folder_id",
           "quality_profile_id",
           "added_at",
@@ -5455,6 +6032,7 @@
           "search_tier",
           "seeks_better_copy",
           "release_gate",
+          "only_in_cinemas_since",
           "last_outcome",
           "state"
         ],
@@ -5468,6 +6046,11 @@
             "minimum": 1,
             "type": "integer"
           },
+          "in_cinemas": {
+            "description": "Of them, the missing ones out in cinemas alone.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "waiting_for_release": {
             "description": "Of them, the upcoming ones: their release gate is still shut.",
             "minimum": 0,
@@ -5476,7 +6059,37 @@
         },
         "required": [
           "count",
+          "in_cinemas",
           "waiting_for_release"
+        ],
+        "type": "object"
+      },
+      "NameMatchView": {
+        "description": "How well a title's name matches the words searched for, the best first.",
+        "enum": [
+          "exact",
+          "starts",
+          "words"
+        ],
+        "type": "string"
+      },
+      "NewSeasonsView": {
+        "description": "What happens to a series' seasons that have not started.",
+        "properties": {
+          "monitored": {
+            "description": "Whether they download when they air.",
+            "type": "boolean"
+          },
+          "season_number": {
+            "description": "The first of them this holds for: a listed season, else the one after the\nlast listed.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "monitored",
+          "season_number"
         ],
         "type": "object"
       },
@@ -5506,6 +6119,28 @@
           "episode_number"
         ],
         "type": "object"
+      },
+      "OperatorEpisodesLine": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpisodesLine"
+          },
+          {
+            "properties": {
+              "complete_seasons": {
+                "description": "Requested seasons holding every aired episode.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "complete_seasons"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A series an episode of whose requested seasons has aired, as the operator\nreads it."
       },
       "OperatorIdentity": {
         "description": "The operator account behind the presented api key. Carries only the\naccount's id, name, and role.",
@@ -5660,6 +6295,80 @@
           }
         ]
       },
+      "PlexLinkView": {
+        "description": "Where a title opens in Plex.",
+        "oneOf": [
+          {
+            "properties": {
+              "app_url": {
+                "description": "The title in the Plex app of an iPhone or iPad.",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "listed"
+                ],
+                "type": "string"
+              },
+              "web_url": {
+                "description": "The title in Plex's web app.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "web_url",
+              "app_url",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Plex does not list the title yet: a file of it landed so lately that\nPlex may still scan for it, so ask again.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "not_listed_yet"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Plex does not list the title.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "not_listed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "No Plex is connected, or none of its libraries is chosen for the\ntitle's kind.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "not_connected"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PlexSectionKind": {
         "description": "The cider library a Plex section's media belongs to — which section field\nit can fill.",
         "enum": [
@@ -5789,6 +6498,27 @@
           {
             "allOf": [
               {
+                "$ref": "#/components/schemas/InCinemasLine"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "in_cinemas"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
                 "$ref": "#/components/schemas/WaitingToAirLine"
               },
               {
@@ -5845,13 +6575,13 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SeasonsLine"
+                "$ref": "#/components/schemas/EpisodesLine"
               },
               {
                 "properties": {
                   "kind": {
                     "enum": [
-                      "seasons"
+                      "episodes"
                     ],
                     "type": "string"
                   }
@@ -5883,6 +6613,21 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "description": "A completed request whose title left the library, or holds nothing of\nwhat was asked for with none of it wanted.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "gone"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -5999,8 +6744,7 @@
             ]
           },
           "status": {
-            "$ref": "#/components/schemas/ProbeStatus",
-            "description": "`\"healthy\"`, `\"unhealthy\"`, or for an indexer whose site answered with\na rate limit, `\"rate_limited\"`."
+            "$ref": "#/components/schemas/ProbeStatus"
           }
         },
         "required": [
@@ -6013,7 +6757,8 @@
         "enum": [
           "healthy",
           "unhealthy",
-          "rate_limited"
+          "rate_limited",
+          "local_network_refused"
         ],
         "type": "string"
       },
@@ -6661,26 +7406,13 @@
         ],
         "type": "object"
       },
-      "RemovedAfterWatchingView": {
-        "description": "A file cleanup removed after its episode was watched.",
-        "properties": {
-          "at": {
-            "description": "When cleanup removed the file (RFC3339).",
-            "type": "string"
-          },
-          "quality": {
-            "description": "The removed file's quality tier, when it was known.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "at",
-          "quality"
+      "RequestActionView": {
+        "description": "What a requester can do with a request of their own.",
+        "enum": [
+          "cancel",
+          "ask_again"
         ],
-        "type": "object"
+        "type": "string"
       },
       "RequestKindView": {
         "description": "What a request asks for on the wire.",
@@ -6724,6 +7456,27 @@
                   "kind": {
                     "enum": [
                       "waiting_for_release"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InCinemasLine"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "in_cinemas"
                     ],
                     "type": "string"
                   }
@@ -6794,13 +7547,13 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SeasonsLine"
+                "$ref": "#/components/schemas/OperatorEpisodesLine"
               },
               {
                 "properties": {
                   "kind": {
                     "enum": [
-                      "seasons"
+                      "episodes"
                     ],
                     "type": "string"
                   }
@@ -6832,6 +7585,21 @@
                 "type": "object"
               }
             ]
+          },
+          {
+            "description": "A completed request whose title left the library, or holds nothing of\nwhat was asked for with none of it wanted.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "gone"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -6848,6 +7616,17 @@
       "RequestView": {
         "description": "The wire view of one request — the caller's own request row projected for the\nportal UI.",
         "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RequestActionView",
+                "description": "What the caller can do with it now; `null` when nothing."
+              }
+            ]
+          },
           "created_at": {
             "description": "Creation time, Unix seconds.",
             "format": "int64",
@@ -6938,7 +7717,8 @@
           "title",
           "season_partial",
           "status",
-          "created_at"
+          "created_at",
+          "action"
         ],
         "type": "object"
       },
@@ -7390,6 +8170,15 @@
         ],
         "type": "object"
       },
+      "RootFolderStateView": {
+        "description": "What cider can do with a library folder.",
+        "enum": [
+          "ready",
+          "missing",
+          "refused"
+        ],
+        "type": "string"
+      },
       "RootFolderView": {
         "description": "Read view of a configured root folder.",
         "properties": {
@@ -7407,7 +8196,7 @@
             "type": "integer"
           },
           "free_bytes": {
-            "description": "Bytes free on its filesystem, or `None` when cider cannot read it.",
+            "description": "Bytes free on its filesystem, or `None` when cider cannot read it or\n`state` is not `ready`.",
             "format": "int64",
             "minimum": 0,
             "type": [
@@ -7449,6 +8238,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "state": {
+            "$ref": "#/components/schemas/RootFolderStateView",
+            "description": "What cider can do with it, read from the disk now."
+          },
           "title_count": {
             "description": "The movies, series or artists stored in it.",
             "format": "int64",
@@ -7464,6 +8257,7 @@
           "copies_accepted_at",
           "title_count",
           "size_bytes",
+          "state",
           "free_bytes",
           "hardlink",
           "hardlink_checked_at"
@@ -7544,6 +8338,36 @@
               "phase"
             ],
             "type": "object"
+          },
+          {
+            "description": "It was not there when the walk came to it, or came back to it.",
+            "properties": {
+              "phase": {
+                "enum": [
+                  "not_found"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It was there, but cider might not list or enter it.",
+            "properties": {
+              "phase": {
+                "enum": [
+                  "no_access"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -7551,7 +8375,7 @@
         "description": "One root folder's scan progress.",
         "properties": {
           "done": {
-            "description": "Match units the walk is past.",
+            "description": "Match units the walk is past, those it saw before the folder went away\nincluded.",
             "minimum": 0,
             "type": "integer"
           },
@@ -7564,7 +8388,7 @@
             "type": "string"
           },
           "total": {
-            "description": "Match units under it, or `None` before the walk first reached it.",
+            "description": "Match units under it when the walk last read it, or `None` when it never\ncould.",
             "minimum": 0,
             "type": [
               "integer",
@@ -7624,7 +8448,7 @@
             "type": "integer"
           },
           "roots": {
-            "description": "Each root folder's progress this run, in root-folder order; empty until\na scan runs in this process.",
+            "description": "Each root folder's progress this run, in root-folder order, without those\nremoved since; empty until the run's first tick.",
             "items": {
               "$ref": "#/components/schemas/ScanRootView"
             },
@@ -7656,7 +8480,7 @@
             ]
           },
           "waiting_on": {
-            "description": "What the run is waiting on: the provider that went silent, or every\nmissing setting plus whether the other root folders are still being\nscanned, have finished, or are waiting too. `None` when it is not\nwaiting.",
+            "description": "What the run is waiting on: the provider that went silent, or every\nmissing setting plus whether the other root folders are still being\nscanned, have nothing left to scan, or are waiting too. `None` when it is\nnot waiting.",
             "type": [
               "string",
               "null"
@@ -7754,7 +8578,7 @@
         "description": "Wire view of a `SearchMissingSummary` — the `POST .../search-missing`\nresponse body across all three media types.",
         "properties": {
           "considered": {
-            "description": "Monitored, file-less children examined.",
+            "description": "Wanted searches taken up, for a file or for a better copy. One per\nmovie, album, season pack or episode, so a season pack and the episodes\nit covers each count; one of a title not released yet counts without\nasking an indexer.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -8219,38 +9043,12 @@
         ],
         "type": "string"
       },
-      "SeasonCoverageView": {
-        "description": "What already covers one season of a series; any of it makes the season\nnot `requestable`.",
-        "properties": {
-          "downloaded": {
-            "description": "Whether every episode of this season is already imported.",
-            "type": "boolean"
-          },
-          "requested": {
-            "description": "Whether an active request (any user) already covers this season.",
-            "type": "boolean"
-          },
-          "wanted": {
-            "description": "Whether the library still wants an episode of this season: one\nmonitored with no file, aired or not.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "downloaded",
-          "requested",
-          "wanted"
-        ],
-        "type": "object"
-      },
       "SeasonDetailView": {
         "description": "Read view of one season paired with its episode counts (series detail).",
         "properties": {
-          "auto_unmonitored_at": {
-            "description": "When cider stopped watching the season on its own because every episode\nof the ended series' season reached its quality profile's cutoff\n(RFC3339), while that is why it is unmonitored; `null` for a monitored\nseason, one cider never unmonitored, one monitored again since, and one\nunmonitored before this was recorded.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "best_quality_reached": {
+            "description": "Whether the season is unmonitored because cider stopped watching it on\nits own, and every episode of it has a file meeting its series' quality\nprofile's cutoff as it stands now.",
+            "type": "boolean"
           },
           "downloaded_episodes": {
             "description": "Episodes with at least one attached file.",
@@ -8298,7 +9096,7 @@
           "series_id",
           "number",
           "monitored",
-          "auto_unmonitored_at",
+          "best_quality_reached",
           "total_episodes",
           "downloaded_episodes",
           "state",
@@ -8316,38 +9114,52 @@
         "type": "string"
       },
       "SeasonRequestState": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/SeasonCoverageView",
-            "description": "What already covers the season."
+        "description": "One season's request-gating state on a series detail.\n\nA season is selectable in the per-season request selector only when it is\n`requestable`.",
+        "properties": {
+          "episode_count": {
+            "description": "The season's episodes the metadata provider lists.",
+            "minimum": 0,
+            "type": "integer"
           },
-          {
-            "properties": {
-              "episode_count": {
-                "description": "The season's episodes the metadata provider lists.",
-                "minimum": 0,
-                "type": "integer"
+          "episodes": {
+            "oneOf": [
+              {
+                "type": "null"
               },
-              "number": {
-                "description": "The season number (`0` is the specials season).",
-                "format": "int32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "requestable": {
-                "description": "Whether a request may ask for this season: the series takes requests\nand nothing covers the season.",
-                "type": "boolean"
+              {
+                "$ref": "#/components/schemas/EpisodesReadyView",
+                "description": "How many of the season's episodes can be watched; `null` for a season\nthe library does not hold."
               }
-            },
-            "required": [
-              "number",
-              "episode_count",
-              "requestable"
-            ],
-            "type": "object"
+            ]
+          },
+          "number": {
+            "description": "The season number (`0` is the specials season).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requestable": {
+            "description": "Whether a request may ask for this season: the series takes requests,\nand the season is neither `requested`, `wanted` nor ready whole.",
+            "type": "boolean"
+          },
+          "requested": {
+            "description": "Whether an active request (any user) already covers this season.",
+            "type": "boolean"
+          },
+          "wanted": {
+            "description": "Whether the library still wants an episode of this season: one\nmonitored with no file, aired or not.",
+            "type": "boolean"
           }
+        },
+        "required": [
+          "number",
+          "episode_count",
+          "episodes",
+          "requested",
+          "wanted",
+          "requestable"
         ],
-        "description": "One season's request-gating state on a series detail.\n\nA season is selectable in the per-season request selector only when it is\n`requestable`."
+        "type": "object"
       },
       "SeasonView": {
         "description": "Read view of one season.",
@@ -8378,28 +9190,6 @@
           "series_id",
           "number",
           "monitored"
-        ],
-        "type": "object"
-      },
-      "SeasonsLine": {
-        "description": "A series with an aired requested season.",
-        "properties": {
-          "complete": {
-            "description": "Requested seasons holding every aired episode.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "requested": {
-            "description": "Seasons the request asks for.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "complete",
-          "requested"
         ],
         "type": "object"
       },
@@ -8575,6 +9365,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "whole_series_requestable": {
+                "description": "Whether a request may ask for the whole series: the series takes\nrequests and nothing covers one of its regular seasons, listed here or\nnot.",
+                "type": "boolean"
+              },
               "year": {
                 "description": "First-air year, when known.",
                 "format": "int32",
@@ -8590,6 +9384,7 @@
               "title",
               "genres",
               "season_states",
+              "whole_series_requestable",
               "cast",
               "status",
               "season_count",
@@ -8608,6 +9403,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "library": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryRefView",
+                "description": "The library's series of this TMDB id; `null` when it has none."
+              }
             ]
           },
           "original_title": {
@@ -8655,7 +9461,8 @@
           }
         },
         "required": [
-          "title"
+          "title",
+          "library"
         ],
         "type": "object"
       },
@@ -8695,13 +9502,10 @@
                 ]
               },
               "tvdb_id": {
-                "description": "TVDB identifier (the request / add key), when cross-referable.",
+                "description": "TVDB identifier (the request / add key).",
                 "format": "int32",
                 "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "integer"
               },
               "year": {
                 "description": "First-air year, when known.",
@@ -8714,16 +9518,28 @@
               }
             },
             "required": [
+              "tvdb_id",
               "title"
             ],
             "type": "object"
           }
         ],
-        "description": "A series browse card: the search / discovery row plus the caller's library\nstate. Carries the TVDB id (the request / add key) when known."
+        "description": "A series browse card: the search / discovery row plus the caller's library\nstate."
       },
       "SeriesDetailView": {
         "description": "Full series-detail view: the series, its seasons with counts, and recent\nhistory.",
         "properties": {
+          "new_seasons": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NewSeasonsView",
+                "description": "Whether the seasons that have not started download when they air; `null`\nfor an ended series."
+              }
+            ]
+          },
           "recent_history": {
             "description": "Recent episode history across the series, newest first.",
             "items": {
@@ -8745,6 +9561,7 @@
         },
         "required": [
           "series",
+          "new_seasons",
           "seasons",
           "recent_history"
         ],
@@ -8790,13 +9607,11 @@
         "properties": {
           "new_episodes": {
             "description": "Episodes newly inserted by this refresh.",
-            "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
           "new_seasons": {
             "description": "Seasons newly inserted by this refresh.",
-            "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
@@ -8825,6 +9640,15 @@
               "$ref": "#/components/schemas/SeriesAliasView"
             },
             "type": "array"
+          },
+          "announced_season": {
+            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, in the calendar, and on the\nadd, update, release-name and refresh responses.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "backdrop_url": {
             "description": "Backdrop artwork URL, when present.",
@@ -8865,7 +9689,7 @@
             "type": "integer"
           },
           "monitored": {
-            "description": "Whether the search loop includes this series.",
+            "description": "Whether cider follows this series: a season or an episode of it is\nmonitored, or it has not ended and its new seasons are.",
             "type": "boolean"
           },
           "network": {
@@ -8985,6 +9809,7 @@
           "total_episodes",
           "season_count",
           "missing_episodes",
+          "announced_season",
           "aliases",
           "added_at",
           "state"
@@ -9114,8 +9939,19 @@
         ],
         "type": "object"
       },
+      "SetupGapView": {
+        "description": "Something an installation lacks and cannot work without.",
+        "enum": [
+          "root_folder",
+          "tmdb_api_key",
+          "musicbrainz_user_agent",
+          "download_client",
+          "indexer"
+        ],
+        "type": "string"
+      },
       "SetupStatusView": {
-        "description": "Onboarding progress as the first-run wizard reads it.\n\nThe flags are computed live from the current tables; `completed_at` is the\npersisted latch. Wizard visibility derives from `completed_at` (done when\nset) with the flags driving per-step done/pending state.",
+        "description": "Onboarding progress as the first-run wizard and Home's welcome read it.\n\nThe flags are computed live from the current tables; `completed_at` is the\npersisted latch. Wizard visibility derives from `completed_at` (done when\nset) with the flags driving per-step done/pending state.",
         "properties": {
           "completed_at": {
             "description": "When the operator finished or dismissed the wizard, Unix seconds, or\n`None` while it has never been completed. One-way: once set it is never\ncleared, so an emptied library does not resurrect the wizard.",
@@ -9126,23 +9962,23 @@
             ]
           },
           "has_download_client": {
-            "description": "At least one download client is enabled and last probed healthy.",
+            "description": "At least one download client is enabled and healthy.",
             "type": "boolean"
           },
           "has_indexer": {
             "description": "At least one enabled indexer exists.",
             "type": "boolean"
           },
-          "has_metadata_provider": {
-            "description": "At least one metadata-provider key is configured.",
+          "has_musicbrainz_contact": {
+            "description": "A MusicBrainz contact is set, which music needs.",
             "type": "boolean"
           },
           "has_root_folder": {
             "description": "At least one root folder exists.",
             "type": "boolean"
           },
-          "has_titles": {
-            "description": "The library holds at least one title (a movie or a series).",
+          "has_tmdb_key": {
+            "description": "A TMDB API key is set, which movies and series need.",
             "type": "boolean"
           }
         },
@@ -9150,8 +9986,31 @@
           "has_root_folder",
           "has_download_client",
           "has_indexer",
-          "has_metadata_provider",
-          "has_titles"
+          "has_tmdb_key",
+          "has_musicbrainz_contact"
+        ],
+        "type": "object"
+      },
+      "SilentClientView": {
+        "description": "An enabled download client that does not answer.",
+        "properties": {
+          "client_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "description": "When the first unanswered read of its queue, or Test, was made, Unix\nseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "client_id",
+          "name",
+          "since"
         ],
         "type": "object"
       },
@@ -9333,6 +10192,21 @@
         ],
         "type": "object"
       },
+      "StudioAlbumsView": {
+        "description": "Result of getting an artist's studio albums.",
+        "properties": {
+          "albums": {
+            "description": "Albums the request monitored.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "albums"
+        ],
+        "type": "object"
+      },
       "SubscriberHealthView": {
         "description": "The recent delivery health of a subscriber.",
         "properties": {
@@ -9421,6 +10295,146 @@
         ],
         "type": "object"
       },
+      "TitleDayView": {
+        "description": "One library title on one of the server's local days.",
+        "properties": {
+          "artist": {
+            "description": "The album's artist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copies": {
+            "description": "The copies that failed: all of the day's when nothing arrived, else those\nbefore the last arrival.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "count": {
+            "description": "How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "day": {
+            "description": "The day, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "episodeId": {
+            "description": "The episode, when the day was about exactly one.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeNumber": {
+            "description": "The episode number, for one episode.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episodeTitle": {
+            "description": "The episode's title, for one episode that has a non-empty one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "The row's unique position; also the cursor that pages past it.",
+            "type": "string"
+          },
+          "mediaType": {
+            "$ref": "#/components/schemas/ActivityMediaView",
+            "description": "The library of the title."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DayOutcomeView"
+          },
+          "reasons": {
+            "description": "Why they failed, newest first; empty on a day something arrived.",
+            "items": {
+              "$ref": "#/components/schemas/TriedReasonView"
+            },
+            "type": "array"
+          },
+          "seasonNumber": {
+            "description": "The season, for one episode or several of one season.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "titleId": {
+            "description": "The movie, series or album id.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "day",
+          "mediaType",
+          "titleId",
+          "title",
+          "artist",
+          "episodeId",
+          "seasonNumber",
+          "episodeNumber",
+          "episodeTitle",
+          "outcome",
+          "count",
+          "copies",
+          "reasons"
+        ],
+        "type": "object"
+      },
+      "TitleDaysPage": {
+        "description": "One newest-first page of the activity timeline by title and day.",
+        "properties": {
+          "items": {
+            "description": "Up to `limit` rows, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/TitleDayView"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass back as `cursor` for the next, older page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "TitlesGotNothingView": {
+        "description": "Titles that got nothing.",
+        "properties": {
+          "count": {
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "TrackFileAggregateView": {
         "description": "Read view of the files backing an album — one roll-up, not per-file rows.",
         "properties": {
@@ -9460,6 +10474,10 @@
       "TrackFileView": {
         "description": "Read view of one imported track file on an album's per-file surface.\n\nThe row the file-delete UI addresses, carrying its owning track's number and\ntitle so a file lists under the right track without a second lookup.",
         "properties": {
+          "grabbed_alone": {
+            "description": "Whether cider downloaded the file for this one track, out of another\ntitle's release: a delete that blocklists its release then bars it for\nthis track alone.",
+            "type": "boolean"
+          },
           "id": {
             "description": "Surrogate primary key.",
             "format": "int64",
@@ -9509,7 +10527,8 @@
           "track_title",
           "path",
           "size_bytes",
-          "imported_at"
+          "imported_at",
+          "grabbed_alone"
         ],
         "type": "object"
       },
@@ -9622,6 +10641,25 @@
         ],
         "type": "object"
       },
+      "TriedReasonView": {
+        "description": "Copies of a title that failed for one reason.",
+        "properties": {
+          "copies": {
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "The reason (download-client text, sanitised on write).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "copies"
+        ],
+        "type": "object"
+      },
       "UnrecordedCause": {
         "description": "Why an album adoption left a file of its unit unrecorded.",
         "enum": [
@@ -9660,6 +10698,32 @@
           "file",
           "reason",
           "cause"
+        ],
+        "type": "object"
+      },
+      "UnusableRootFolderView": {
+        "description": "A root folder cider cannot use.",
+        "properties": {
+          "media_type": {
+            "$ref": "#/components/schemas/LibraryMediaView"
+          },
+          "path": {
+            "type": "string"
+          },
+          "root_folder_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RootFolderStateView",
+            "description": "What is wrong with it; never `ready`."
+          }
+        },
+        "required": [
+          "root_folder_id",
+          "path",
+          "media_type",
+          "state"
         ],
         "type": "object"
       },
@@ -10121,10 +11185,17 @@
         "type": "object"
       },
       "UpdateSeriesRequest": {
-        "description": "Body for `PATCH /api/series/{id}` — partial update of editable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
+        "description": "Body for `PATCH /api/series/{id}` — partial update of monitoring and\neditable placement.\n\nAn absent field leaves the column unchanged; a present field replaces it.\nIdentity (`tvdb_id`), metadata, and file-derived state are not editable here.",
         "properties": {
           "monitored": {
-            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. Top-level monitored is DERIVED from the seasons, so this\nis a BULK fan-out: it sets EVERY season and episode of the series to the\ngiven value in one transaction (the field name is kept for compatibility;\nits meaning is the fan-out).",
+            "description": "Set the series monitored (`true`) or unmonitored (`false`), or absent to\nleave unchanged. It sets every season and episode of the series, and\nwhether the seasons it gains later are monitored, to the given value.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "new_seasons": {
+            "description": "Whether the seasons that have not started download when they air, those\nthe series gains later included; absent to leave unchanged. A season that\nhas started is never changed. Turning it on first reads the series'\nmetadata again, and changes nothing when that fails.",
             "type": [
               "boolean",
               "null"
@@ -10356,7 +11427,7 @@
         "type": "object"
       },
       "WaitingForReleaseLine": {
-        "description": "A movie whose search waits for its release.",
+        "description": "The release a movie waits for.",
         "properties": {
           "on": {
             "description": "When that release comes out (RFC3339); `null` with `release`.",
@@ -10372,7 +11443,7 @@
               },
               {
                 "$ref": "#/components/schemas/AwaitedReleaseView",
-                "description": "The release that opens the search; `null` while no date is known."
+                "description": "Its next release; `null` while no release date is known."
               }
             ]
           }
@@ -10480,7 +11551,7 @@
       "name": "GPL-3.0-only"
     },
     "title": "cider",
-    "version": "0.70.0"
+    "version": "0.71.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10550,6 +11621,68 @@
           }
         ],
         "summary": "`GET /api/activity` — one newest-first page of the activity timeline.",
+        "tags": [
+          "activity"
+        ]
+      }
+    },
+    "/api/activity/days": {
+      "get": {
+        "operationId": "listActivityDays",
+        "parameters": [
+          {
+            "description": "A previous page's nextCursor; returns older rows",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, clamped to 1..=50 (default 25)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleDaysPage"
+                }
+              }
+            },
+            "description": "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed"
+          },
+          "400": {
+            "description": "A malformed cursor, or a show the read does not serve"
+          },
+          "401": {
+            "description": "The request is unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/activity/days` — what arrived or failed, one row per title and day.",
         "tags": [
           "activity"
         ]
@@ -10638,6 +11771,9 @@
           },
           "409": {
             "description": "Request is not pending"
+          },
+          "422": {
+            "description": "The metadata provider does not list a season asked for; the request stays pending"
           },
           "502": {
             "description": "Library or metadata provider failure"
@@ -10886,7 +12022,7 @@
     },
     "/api/albums/{album_id}/files/{file_id}": {
       "delete": {
-        "description": "404 when the file does not exist, when it holds a path other than the echoed\n`path` (the id now names another file), when its track does not belong\nto the addressed album (an unknown album likewise cannot match any track),\nor when it is removed or replaced while the delete runs. With\n`delete_from_disk=true` the on-disk file is removed first, only when it lies\nin a music root folder (409 with nothing removed otherwise; a file already\ngone counts as removed). The row delete, a `deleted` history row on the\nfile's track and any blocklist entry then commit together or not at all; the\ntrack / album / artist and their monitored state stay. A storage failure\ntherefore leaves the database unchanged, though with `delete_from_disk=true`\nthe file may already be gone from disk; retrying completes the delete.",
+        "description": "404 when the file does not exist, when it is not the echoed one (the id now\nnames another file), when its track does not belong\nto the addressed album (an unknown album likewise cannot match any track),\nor when it is removed or replaced while the delete runs. With\n`delete_from_disk=true` the on-disk file is removed first, only when it lies\nin a music root folder (409 with nothing removed otherwise; a file already\ngone counts as removed). The row delete, a `deleted` history row on the\nfile's track and any blocklist entry then commit together or not at all; the\ntrack / album / artist and their monitored state stay. A storage failure\ntherefore leaves the database unchanged, though with `delete_from_disk=true`\nthe file may already be gone from disk; retrying completes the delete.\n\n`get_another_copy=true` monitors the album in that same commit and then\nsearches its missing tracks on a task of its own, which the answer does not\nwait for. An optional track, which is never searched for, answers 409 with\nnothing deleted.",
         "operationId": "delete_album_file",
         "parameters": [
           {
@@ -10919,6 +12055,17 @@
             }
           },
           {
+            "description": "The `size_bytes` of the file the caller listed. Required: a copy that\nreplaced the file can take both its id and its path. A row of another\nsize answers 404 and nothing is deleted.",
+            "in": "query",
+            "name": "size_bytes",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "When `true`, also remove the file from disk; when absent or `false`,\nonly the database row is removed. Defaults to `false`.",
             "in": "query",
             "name": "delete_from_disk",
@@ -10928,9 +12075,18 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "in": "query",
+            "name": "get_another_copy",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -10949,13 +12105,16 @@
             "description": "Deleted"
           },
           "400": {
-            "description": "Missing or malformed query (path is required)"
+            "description": "Missing or malformed query (path and size_bytes are required)"
           },
           "404": {
             "description": "No such album or file"
           },
           "409": {
-            "description": "The file lies outside every reachable music root folder; nothing deleted"
+            "description": "The file lies outside every reachable music root folder, or another copy of an optional track was asked for; nothing deleted"
+          },
+          "503": {
+            "description": "Another copy was asked for and the music library is not configured; nothing deleted"
           }
         },
         "security": [
@@ -11199,6 +12358,9 @@
           },
           "503": {
             "description": "Music library disabled"
+          },
+          "504": {
+            "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -11274,6 +12436,9 @@
           },
           "503": {
             "description": "Music library disabled"
+          },
+          "504": {
+            "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -11282,6 +12447,50 @@
           }
         ],
         "summary": "`POST /api/albums/{id}/manual-import/{grab_id}` — import the mapped files of\nthe download onto the album's tracks.",
+        "tags": [
+          "albums"
+        ]
+      }
+    },
+    "/api/albums/{id}/plex-link": {
+      "get": {
+        "operationId": "album_plex_link",
+        "parameters": [
+          {
+            "description": "Album id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexLinkView"
+                }
+              }
+            },
+            "description": "Where it opens, or why it does not"
+          },
+          "404": {
+            "description": "No such album, or no track of it on disk"
+          },
+          "502": {
+            "description": "Plex failure"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/albums/{id}/plex-link` — where an album with a track on disk\nopens in Plex.",
         "tags": [
           "albums"
         ]
@@ -11480,7 +12689,7 @@
             "description": "Invalid id or placement"
           },
           "409": {
-            "description": "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"
+            "description": "Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added"
           },
           "422": {
             "description": "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"
@@ -11500,7 +12709,7 @@
             "api_key": []
           }
         ],
-        "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nalbums' tracklists and search it for missing on a task of its own, which the\nanswer does not wait for.",
+        "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nmonitored albums' tracklists and search it for missing on a task of its own,\nwhich the answer does not wait for.",
         "tags": [
           "artists"
         ]
@@ -12094,6 +13303,50 @@
         ]
       }
     },
+    "/api/artists/{id}/plex-link": {
+      "get": {
+        "operationId": "artist_plex_link",
+        "parameters": [
+          {
+            "description": "Artist id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexLinkView"
+                }
+              }
+            },
+            "description": "Where it opens, or why it does not"
+          },
+          "404": {
+            "description": "No such artist, or nothing by them on disk"
+          },
+          "502": {
+            "description": "Plex failure"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/artists/{id}/plex-link` — where an artist with an album on disk\nopens in Plex.",
+        "tags": [
+          "artists"
+        ]
+      }
+    },
     "/api/artists/{id}/search": {
       "post": {
         "operationId": "search_artist",
@@ -12184,6 +13437,67 @@
           }
         ],
         "summary": "`POST /api/artists/{id}/search-missing` — auto-grab the artist's wanted albums.",
+        "tags": [
+          "artists"
+        ]
+      }
+    },
+    "/api/artists/{id}/studio-albums": {
+      "post": {
+        "description": "The request names how many it expects to get; with any other number to get\nnothing is monitored or started. Otherwise they are monitored in one write,\nwhatever the artist's metadata profile allows, and counted in the answer;\nthen their tracklists are filled and the artist searched for missing on a\ntask of its own, which the answer does not wait for. With none to get nothing\nis started.",
+        "operationId": "get_studio_albums",
+        "parameters": [
+          {
+            "description": "Artist id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetStudioAlbumsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioAlbumsView"
+                }
+              }
+            },
+            "description": "How many albums were monitored"
+          },
+          "400": {
+            "description": "No number of albums or an unknown field"
+          },
+          "404": {
+            "description": "No such artist"
+          },
+          "409": {
+            "description": "The artist has another number of studio albums to get than the request names; nothing changed"
+          },
+          "503": {
+            "description": "Music library disabled"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`POST /api/artists/{id}/studio-albums` — get every studio album (type\n`Album`) the artist's discography lists that is not monitored and lacks a\ntrack list or a wanted track's file.",
         "tags": [
           "artists"
         ]
@@ -12328,6 +13642,9 @@
         "responses": {
           "201": {
             "description": "First admin created; session + CSRF cookies set"
+          },
+          "400": {
+            "description": "The username or the password is empty"
           },
           "403": {
             "description": "Bootstrap refused. When an admin already exists the JSON body carries the discriminator `code: \"admin_exists\"`; a missing or wrong one-time token returns the generic `code: \"forbidden\"` body with no discriminator."
@@ -12810,6 +14127,7 @@
         ]
       },
       "post": {
+        "description": "A `soulseek` one is created with the indexer of the same slskd, unless one\nhas its address already.",
         "operationId": "create_download_client",
         "requestBody": {
           "content": {
@@ -12831,6 +14149,9 @@
               }
             },
             "description": "Created download client"
+          },
+          "409": {
+            "description": "A soulseek download client has that address already; nothing was created"
           }
         },
         "security": [
@@ -12846,7 +14167,7 @@
     },
     "/api/download-clients/test": {
       "post": {
-        "description": "Probes a whole new client, or unsaved changes applied over a stored one.\nThe settings pass the same checks a save runs, and nothing is persisted:\nnot the settings, not the probe's health, and nothing on the client.",
+        "description": "Probes a whole new client, or unsaved changes applied over a stored one; a\nnew slskd as the source it is added as too. The settings pass the same\nchecks a save runs, and nothing is persisted: not the settings, not the\nprobe's health, and nothing on the client.",
         "operationId": "test_unsaved_download_client",
         "requestBody": {
           "content": {
@@ -12874,6 +14195,9 @@
           },
           "404": {
             "description": "No such download client (`existing` mode)"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was dialled"
           }
         },
         "security": [
@@ -12924,6 +14248,7 @@
         ]
       },
       "patch": {
+        "description": "A `soulseek` one's new address and key reach the indexer of the same slskd\ntoo.",
         "operationId": "update_download_client",
         "parameters": [
           {
@@ -12960,6 +14285,9 @@
           },
           "404": {
             "description": "No such download client"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was changed"
           }
         },
         "security": [
@@ -12998,7 +14326,7 @@
                 }
               }
             },
-            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled"
+            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled"
           },
           "404": {
             "description": "No such download client"
@@ -13142,7 +14470,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/downloads`: the stuck grabs and the last 30 days' grab totals.",
+        "summary": "`GET /api/downloads`: the stuck grabs and how many titles got nothing.",
         "tags": [
           "home"
         ]
@@ -13194,7 +14522,7 @@
         "operationId": "browse",
         "parameters": [
           {
-            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nconfigured browse roots themselves as the top-level entries.",
+            "description": "Absolute directory to list. Absent, empty, or exactly `/` returns the\nfolders the picker is confined to as the top-level entries: the saved\nbrowse roots, or with none saved the top folders cider can see but the\nsystem's. cider's own data folder and all below it is left out, however\nit is reached, but not a folder inside it mounted elsewhere by itself.",
             "in": "query",
             "name": "path",
             "required": false,
@@ -13218,10 +14546,10 @@
             "description": "Immediate sub-directory entries"
           },
           "400": {
-            "description": "Path is a file, not a directory"
+            "description": "Path is a file, or a folder cider may not open"
           },
           "403": {
-            "description": "Path is outside every configured browse root"
+            "description": "Path is outside every folder the picker lists, or in cider's own data folder"
           },
           "404": {
             "description": "Path inside a root does not exist"
@@ -13398,6 +14726,7 @@
         ]
       },
       "post": {
+        "description": "A `soulseek` one is created with the download client of the same slskd,\nunless one has its address already.",
         "operationId": "create_indexer",
         "requestBody": {
           "content": {
@@ -13419,6 +14748,9 @@
               }
             },
             "description": "Created indexer"
+          },
+          "409": {
+            "description": "A soulseek indexer has that address already; nothing was created"
           }
         },
         "security": [
@@ -13434,7 +14766,7 @@
     },
     "/api/indexers/test": {
       "post": {
-        "description": "Probes a whole new indexer, or unsaved changes applied over a stored one.\nThe settings pass the same checks a save runs, and nothing is persisted:\nnot the settings, and not the probe's health.",
+        "description": "Probes a whole new indexer, or unsaved changes applied over a stored one; a\nnew slskd as the download client it is added as too. The settings pass the\nsame checks a save runs, and nothing is persisted: not the settings, and not\nthe probe's health.",
         "operationId": "test_unsaved_indexer",
         "requestBody": {
           "content": {
@@ -13462,6 +14794,9 @@
           },
           "404": {
             "description": "No such indexer (`existing` mode)"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was dialled"
           }
         },
         "security": [
@@ -13509,6 +14844,7 @@
         ]
       },
       "patch": {
+        "description": "A `soulseek` one's new address and key reach the download client of the\nsame slskd too.",
         "operationId": "update_indexer",
         "parameters": [
           {
@@ -13545,6 +14881,9 @@
           },
           "404": {
             "description": "No such indexer"
+          },
+          "409": {
+            "description": "Another slskd has that address already; nothing was changed"
           }
         },
         "security": [
@@ -13582,7 +14921,7 @@
                 }
               }
             },
-            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports unhealthy without being dialled"
+            "description": "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled"
           },
           "404": {
             "description": "No such indexer"
@@ -14009,6 +15348,47 @@
         "summary": "Search another title for one pending review row: its candidates become the\nsearch's, and the row is answered as listed.",
         "tags": [
           "library_scan"
+        ]
+      }
+    },
+    "/api/library/search": {
+      "get": {
+        "description": "At most six movies, six series, six artists and six albums, the best match\nfirst; among equal ones movies, series, artists, then albums, those with\nsomething on disk first, then by name. Blank words match nothing, and a\nlibrary that is switched off adds nothing.",
+        "operationId": "search_library",
+        "parameters": [
+          {
+            "description": "The name, or part of it, to look for. Accents, case, punctuation and\napostrophes never count.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryHitView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The matching titles"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/library/search` — the library's titles whose name matches `q`.",
+        "tags": [
+          "library"
         ]
       }
     },
@@ -15004,7 +16384,7 @@
     },
     "/api/movies/{id}/files/{file_id}": {
       "delete": {
-        "description": "404 when the movie does not exist, when the file does not exist, when the\nfile exists but belongs to a different movie or holds a path other than the\nechoed `path` (the id now names another file), or when it is removed\nor replaced while the delete runs. With `delete_from_disk=true` the on-disk\nfile is removed first, only when it lies in a movies root folder (409 with\nnothing removed otherwise; a file already gone counts as removed); the row\ndelete, its `deleted` history row and any blocklist entry then commit\ntogether or not at all. A storage failure therefore leaves the database\nunchanged, though with `delete_from_disk=true` the file may already be gone\nfrom disk; retrying completes the delete.",
+        "description": "404 when the movie does not exist, when the file does not exist, when the\nfile exists but belongs to a different movie or is not the echoed one (the\nid now names another file), or when it is removed or replaced while the\ndelete runs. With `delete_from_disk=true` the on-disk file is removed first,\nonly when it lies in a movies root folder (409 with nothing removed\notherwise; a file already gone counts as removed); the row delete, its\n`deleted` history row and any blocklist entry then commit together or not at\nall. A storage failure therefore leaves the database unchanged, though with\n`delete_from_disk=true` the file may already be gone from disk; retrying\ncompletes the delete.\n\n`get_another_copy=true` monitors the movie in that same commit and then\nsearches it on a task of its own, which the answer does not wait for.",
         "operationId": "delete_movie_file",
         "parameters": [
           {
@@ -15037,6 +16417,17 @@
             }
           },
           {
+            "description": "The `size_bytes` of the file the caller listed. Required: a copy that\nreplaced the file can take both its id and its path. A row of another\nsize answers 404 and nothing is deleted.",
+            "in": "query",
+            "name": "size_bytes",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "When `true`, also remove the file from disk; when absent or `false`,\nonly the database row is removed. Defaults to `false`.",
             "in": "query",
             "name": "delete_from_disk",
@@ -15046,9 +16437,18 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "in": "query",
+            "name": "get_another_copy",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -15067,13 +16467,16 @@
             "description": "Deleted"
           },
           "400": {
-            "description": "Missing or malformed query (path is required)"
+            "description": "Missing or malformed query (path and size_bytes are required)"
           },
           "404": {
             "description": "No such movie or file"
           },
           "409": {
             "description": "The file lies outside every reachable movies root folder; nothing deleted"
+          },
+          "503": {
+            "description": "Another copy was asked for and the movie library is not configured; nothing deleted"
           }
         },
         "security": [
@@ -15188,6 +16591,50 @@
         ]
       }
     },
+    "/api/movies/{id}/plex-link": {
+      "get": {
+        "operationId": "movie_plex_link",
+        "parameters": [
+          {
+            "description": "Movie id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexLinkView"
+                }
+              }
+            },
+            "description": "Where it opens, or why it does not"
+          },
+          "404": {
+            "description": "No such movie, or no file of it"
+          },
+          "502": {
+            "description": "Plex failure"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/movies/{id}/plex-link` — where a movie on disk opens in Plex.",
+        "tags": [
+          "movies"
+        ]
+      }
+    },
     "/api/movies/{id}/refresh": {
       "post": {
         "operationId": "refresh_movie",
@@ -15278,7 +16725,7 @@
     },
     "/api/movies/{id}/search-missing": {
       "post": {
-        "description": "Searches and grabs as the background movie search does (not the interactive\nsearch, which returns a ranked picker), returning the run tally.",
+        "description": "Searches and grabs as the background movie search does, a better copy of a\nmovie holding a file below its profile's cutoff included (not the interactive\nsearch, which returns a ranked picker), returning the run tally.",
         "operationId": "search_movie_missing",
         "parameters": [
           {
@@ -15672,7 +17119,7 @@
                 }
               }
             },
-            "description": "Current queue of every download client that answered (empty when no download client is configured)"
+            "description": "The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured)"
           }
         },
         "security": [
@@ -15680,7 +17127,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/queue` — the enabled download clients' current queue.",
+        "summary": "`GET /api/queue` — the enabled download clients' queues, as last read.",
         "tags": [
           "queue"
         ]
@@ -15712,6 +17159,12 @@
         "responses": {
           "204": {
             "description": "Removed"
+          },
+          "422": {
+            "description": "The download finished and its files still wait for their import"
+          },
+          "504": {
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -15750,6 +17203,9 @@
           },
           "404": {
             "description": "No such queue item"
+          },
+          "504": {
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -15757,7 +17213,7 @@
             "api_key": []
           }
         ],
-        "summary": "`GET /api/queue/{id}` — one queue item by its client-side handle id.",
+        "summary": "`GET /api/queue/{id}` — one queue item by its client-side handle id, read\nfrom every enabled client.",
         "tags": [
           "queue"
         ]
@@ -15780,6 +17236,9 @@
         "responses": {
           "204": {
             "description": "Paused"
+          },
+          "504": {
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -15810,6 +17269,9 @@
         "responses": {
           "204": {
             "description": "Resumed"
+          },
+          "504": {
+            "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -15976,6 +17438,52 @@
         ]
       }
     },
+    "/api/request/browse/movies/{tmdb_id}/plex-link": {
+      "get": {
+        "operationId": "browse_movie_plex_link",
+        "parameters": [
+          {
+            "description": "TMDB movie id",
+            "in": "path",
+            "name": "tmdb_id",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexLinkView"
+                }
+              }
+            },
+            "description": "Where it opens, or why it does not"
+          },
+          "400": {
+            "description": "The id is not a TMDB id"
+          },
+          "401": {
+            "description": "No active request session"
+          },
+          "404": {
+            "description": "Nothing of it on disk"
+          },
+          "502": {
+            "description": "Plex failure"
+          }
+        },
+        "summary": "`GET /api/request/browse/movies/{tmdb_id}/plex-link` — where a movie on\ndisk opens in Plex.",
+        "tags": [
+          "request-portal"
+        ]
+      }
+    },
     "/api/request/browse/series": {
       "get": {
         "operationId": "browse_series",
@@ -16066,6 +17574,52 @@
         ]
       }
     },
+    "/api/request/browse/series/{tvdb_id}/plex-link": {
+      "get": {
+        "operationId": "browse_series_plex_link",
+        "parameters": [
+          {
+            "description": "TVDB series id",
+            "in": "path",
+            "name": "tvdb_id",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexLinkView"
+                }
+              }
+            },
+            "description": "Where it opens, or why it does not"
+          },
+          "400": {
+            "description": "The id is not a TVDB id"
+          },
+          "401": {
+            "description": "No active request session"
+          },
+          "404": {
+            "description": "No regular episode of it on disk"
+          },
+          "502": {
+            "description": "Plex failure"
+          }
+        },
+        "summary": "`GET /api/request/browse/series/{tvdb_id}/plex-link` — where a series with\nan episode on disk opens in Plex.",
+        "tags": [
+          "request-portal"
+        ]
+      }
+    },
     "/api/request/logout": {
       "post": {
         "description": "Session-authenticated + CSRF-guarded. Revokes the unified session row\nserver-side (so a replayed cookie 401s) and clears both cookies on the\nresponse.",
@@ -16134,7 +17688,7 @@
             "description": "No active request session"
           }
         },
-        "summary": "`GET /api/request/me/requests` — the caller's own requests, newest first.",
+        "summary": "`GET /api/request/me/requests` — the caller's own requests, newest first,\nof several for the same title and seasons only the newest.",
         "tags": [
           "request-portal"
         ]
@@ -16142,7 +17696,7 @@
     },
     "/api/request/me/requests/{id}": {
       "delete": {
-        "description": "`403` when the request belongs to another user (so a cross-user cancel is\nimpossible and a probe cannot mutate another user's row), `404` when absent,\n`409` naming the current status when the request is not `Pending` (an\napproved / declined / completed request cannot be cancelled this way). The\ndelete itself is guarded on status and owner, so an approval that lands\nafter the ownership check still wins.",
+        "description": "Until something it asks for has arrived: a title only this request added\nleaves the library, of any other title what the approval switched on goes\noff, and the downloads started for it leave their clients after the answer.",
         "operationId": "cancel_my_request",
         "parameters": [
           {
@@ -16158,22 +17712,22 @@
         ],
         "responses": {
           "204": {
-            "description": "Request cancelled"
+            "description": "Request taken back"
           },
           "401": {
             "description": "No active request session"
           },
           "403": {
-            "description": "Not the caller's request, or CSRF check failed"
+            "description": "CSRF check failed"
           },
           "404": {
-            "description": "No such request"
+            "description": "The caller has no such request"
           },
           "409": {
-            "description": "Request is not pending"
+            "description": "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed"
           }
         },
-        "summary": "`DELETE /api/request/me/requests/{id}` — cancel a pending own request.",
+        "summary": "`DELETE /api/request/me/requests/{id}` — take an own request back.",
         "tags": [
           "request-portal"
         ]
@@ -16270,7 +17824,7 @@
             "description": "The series, or a season asked for, is not open to request (held, downloading or already requested)"
           },
           "422": {
-            "description": "No such series"
+            "description": "No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending"
           },
           "502": {
             "description": "Metadata provider failure, or a library add failure on auto-approve"
@@ -16337,7 +17891,10 @@
             "description": "Created root folder"
           },
           "400": {
-            "description": "Non-absolute path or unknown media_type"
+            "description": "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"
+          },
+          "409": {
+            "description": "The folder is already added, by this path or another that leads to it; the message names the stored one and its library"
           }
         },
         "security": [
@@ -16345,7 +17902,7 @@
             "api_key": []
           }
         ],
-        "summary": "`POST /api/root-folders` — register a root folder.",
+        "summary": "`POST /api/root-folders` — register a root folder cider can list and write\nto.",
         "tags": [
           "root-folders"
         ]
@@ -16868,6 +18425,9 @@
           "404": {
             "description": "No such series"
           },
+          "502": {
+            "description": "Metadata provider failure while turning new seasons on; nothing changed"
+          },
           "503": {
             "description": "TV library disabled"
           }
@@ -16877,7 +18437,7 @@
             "api_key": []
           }
         ],
-        "summary": "`PATCH /api/series/{id}` — partial update of a series' editable placement.",
+        "summary": "`PATCH /api/series/{id}` — partial update of a series' monitoring and\neditable placement.",
         "tags": [
           "series"
         ]
@@ -17111,7 +18671,7 @@
     },
     "/api/series/{id}/episodes/{episode_id}/files/{file_id}": {
       "delete": {
-        "description": "404 when the series, episode, or file does not exist, when the episode\nbelongs to a different series, when the file holds a path other than the\nechoed `path` (the id now names another file), when it does not back\nthe addressed episode, or when it is removed or replaced while the delete\nruns. With `delete_from_disk=true` the on-disk file is removed first, only\nwhen it lies in a TV root folder (409 with nothing removed otherwise; a file\nalready gone counts as removed). The row delete (its episode links cascade\naway), a `deleted` history row for **every** episode the file backed — a\nmulti-episode file disappears for its siblings too, and their trails must\nsay why — and any blocklist entry then commit together or not at all. A\nstorage failure therefore leaves the database unchanged, though with\n`delete_from_disk=true` the file may already be gone from disk; retrying\ncompletes the delete.",
+        "description": "404 when the series, episode, or file does not exist, when the episode\nbelongs to a different series, when the file is not the echoed one (the id\nnow names another file), when it does not back\nthe addressed episode, or when it is removed or replaced while the delete\nruns. With `delete_from_disk=true` the on-disk file is removed first, only\nwhen it lies in a TV root folder (409 with nothing removed otherwise; a file\nalready gone counts as removed). The row delete (its episode links cascade\naway), a `deleted` history row for **every** episode the file backed — a\nmulti-episode file disappears for its siblings too, and their trails must\nsay why — and any blocklist entry then commit together or not at all. A\nstorage failure therefore leaves the database unchanged, though with\n`delete_from_disk=true` the file may already be gone from disk; retrying\ncompletes the delete.\n\n`get_another_copy=true` monitors every episode the file backed, never its\nseason, in that same commit and then searches the series' missing episodes on\na task of its own, which the answer does not wait for.",
         "operationId": "delete_episode_file",
         "parameters": [
           {
@@ -17154,6 +18714,17 @@
             }
           },
           {
+            "description": "The `size_bytes` of the file the caller listed. Required: a copy that\nreplaced the file can take both its id and its path. A row of another\nsize answers 404 and nothing is deleted.",
+            "in": "query",
+            "name": "size_bytes",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
             "description": "When `true`, also remove the file from disk; when absent or `false`,\nonly the database row is removed. Defaults to `false`.",
             "in": "query",
             "name": "delete_from_disk",
@@ -17163,9 +18734,18 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "in": "query",
+            "name": "get_another_copy",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -17184,13 +18764,16 @@
             "description": "Deleted"
           },
           "400": {
-            "description": "Missing or malformed query (path is required)"
+            "description": "Missing or malformed query (path and size_bytes are required)"
           },
           "404": {
             "description": "No such series, episode, or file"
           },
           "409": {
             "description": "The file lies outside every reachable TV root folder; nothing deleted"
+          },
+          "503": {
+            "description": "Another copy was asked for and the TV library is not configured; nothing deleted"
           }
         },
         "security": [
@@ -17206,7 +18789,7 @@
     },
     "/api/series/{id}/episodes/{episode_id}/grab": {
       "post": {
-        "description": "The grab targets the series (the import loop claims TV downloads by series);\nthe episode segment only selects which search the chosen release came from.",
+        "description": "The grab targets the series and names the episode as the one picked, so its\nimport always replaces the files that episode held before.",
         "operationId": "grab_episode",
         "parameters": [
           {
@@ -17250,6 +18833,9 @@
               }
             },
             "description": "Release grabbed"
+          },
+          "400": {
+            "description": "The episode is not of this series"
           },
           "404": {
             "description": "No such series"
@@ -17475,6 +19061,50 @@
           }
         ],
         "summary": "`GET /api/series/{id}/owned-files` — how many files, and how many bytes, a\ndelete of the series with `delete_files` would remove.",
+        "tags": [
+          "series"
+        ]
+      }
+    },
+    "/api/series/{id}/plex-link": {
+      "get": {
+        "operationId": "series_plex_link",
+        "parameters": [
+          {
+            "description": "Series id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexLinkView"
+                }
+              }
+            },
+            "description": "Where it opens, or why it does not"
+          },
+          "404": {
+            "description": "No such series, or no regular episode of it on disk"
+          },
+          "502": {
+            "description": "Plex failure"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "`GET /api/series/{id}/plex-link` — where a series with an episode on disk\nopens in Plex.",
         "tags": [
           "series"
         ]
@@ -17918,7 +19548,7 @@
             "description": "The created account"
           },
           "400": {
-            "description": "The role was not `admin` or `user`"
+            "description": "The role was not `admin` or `user`, or the username or the password is empty"
           },
           "409": {
             "description": "The username already exists"
@@ -18021,7 +19651,7 @@
             "description": "The updated account"
           },
           "400": {
-            "description": "The role was not `admin` or `user`"
+            "description": "The role was not `admin` or `user`, or the username or the password is empty"
           },
           "404": {
             "description": "No account with that id"

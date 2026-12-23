@@ -10,6 +10,7 @@ import { server } from "@/test/server";
 import { renderRestartingCard } from "@/test/restarting-card";
 import { JellyfinCard, type JellyfinCardProps } from "@/routes/admin/settings/JellyfinCard";
 import { apiError } from "@/test/fixtures";
+import { allowedRow, GUARD_SENTENCE, serveHomeSwitch } from "@/test/home-network";
 
 const CONNECTED: JellyfinSettingsView = {
   url: "http://192.0.2.10:8096",
@@ -286,6 +287,41 @@ describe("JellyfinCard", () => {
         /^wizard\.jellyfin-server$/,
       ),
     );
+  });
+
+  it("a save refused for the home network asks for it once, and saves once it is allowed", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve();
+    const home = serveHomeSwitch();
+    const saves: string[] = [];
+    server.use(
+      http.put("/api/jellyfin-settings", () =>
+        home.answer(() => {
+          saves.push("saved");
+          return HttpResponse.json(JELLYFIN_MOCKUP);
+        }),
+      ),
+    );
+    renderCard();
+
+    await user.click(await screen.findByRole("button", { name: "Connect Jellyfin" }));
+    await user.type(screen.getByRole("textbox", { name: "Server" }), "http://localhost:8096");
+    await user.type(screen.getByLabelText("Jellyfin API key"), "key-1");
+    await user.click(screen.getByRole("button", { name: "Save and restart" }));
+
+    expect(await screen.findByText("Allow your home network first.")).toBeInTheDocument();
+    expect(screen.getByText(/is the machine cider runs on\./)).toHaveTextContent(
+      "localhost is the machine cider runs on. cider may not reach it yet.",
+    );
+    expect(screen.queryByText(GUARD_SENTENCE)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Allow home network" }));
+
+    expect(await screen.findByText("cider is back")).toBeInTheDocument();
+    expect(home.puts).toEqual([allowedRow()]);
+    expect(saves).toEqual(["saved"]);
+    expect(screen.queryByText("Allow your home network first.")).toBeNull();
   });
 
   it("says a failed load failed, and Retry loads the row", async () => {

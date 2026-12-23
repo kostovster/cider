@@ -5,7 +5,7 @@
 //! drives lives here in the composition root, behind the object-safe
 //! [`SeriesLibrary`] port the API holds.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,9 +30,9 @@ use cider_search::{
     SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AliasWrite, EpisodeWithFile, GrabTarget, NewEpisode, NewSeason, NewSeasonWithEpisodes,
-    NewSeries, SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter, SeriesMetadataPatch,
-    SeriesUpdate, Storage,
+    AliasWrite, EpisodeWithFile, GrabTarget, GrabbedBy, NewEpisode, NewSeason,
+    NewSeasonWithEpisodes, NewSeries, SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesFilter,
+    SeriesListFacets, SeriesMetadataPatch, SeriesUpdate, Storage,
 };
 
 use super::TvCollaborators;
@@ -86,12 +86,14 @@ impl SeriesLibrary for TvCollaborators {
         // season/episode number, an FK violation, any DB error) rolls the whole
         // add back, so no orphan series row is left to block a retry on the
         // unique `tvdb_id` constraint.
-        let series = self
-            .storage()
-            .series()
-            .create_with_children(&new_series, &seasons)
-            .await?;
-        Ok(series)
+        let repo = self.storage().series();
+        match policy {
+            SeasonMonitor::None => repo.create_with_children(&new_series, &seasons).await,
+            SeasonMonitor::LatestOnly | SeasonMonitor::All => {
+                repo.create_with_new_seasons(&new_series, &seasons).await
+            }
+        }
+        .map_err(ImportError::from)
     }
 
     async fn list(&self, filter: &SeriesFilter) -> Result<Vec<SeriesWithCounts>, ImportError> {
@@ -122,22 +124,27 @@ impl SeriesLibrary for TvCollaborators {
                         downloaded: 0,
                         total: 0,
                     });
-                let (season_count, next_airing) = facets
-                    .get(&series.id)
-                    .map_or((0, None), |f| (f.season_count, f.next_airing));
+                let SeriesListFacets {
+                    season_count,
+                    next_airing,
+                    announced_season,
+                } = facets.get(&series.id).copied().unwrap_or_default();
                 SeriesWithCounts {
                     series,
                     downloaded_episodes: downloaded,
                     total_episodes: total,
                     season_count,
                     next_airing,
+                    announced_season,
                 }
             })
             .collect())
     }
 
     async fn detail(&self, id: i64) -> Result<Option<SeriesDetail>, ImportError> {
-        let Some(series) = self.storage().series().by_id(id).await? else {
+        let repo = self.storage().series();
+        let new_seasons = repo.monitors_new_seasons(id).await?;
+        let Some((series, monitors_new_seasons)) = repo.by_id(id).await?.zip(new_seasons) else {
             return Ok(None);
         };
         let seasons = self.storage().seasons().by_series(id).await?;
@@ -152,6 +159,7 @@ impl SeriesLibrary for TvCollaborators {
             .collect();
         Ok(Some(SeriesDetail {
             series,
+            monitors_new_seasons,
             seasons: seasons_with_counts,
             recent_history,
         }))
@@ -177,6 +185,14 @@ impl SeriesLibrary for TvCollaborators {
             reference::require_quality_profile(self.storage(), quality_profile_id, MediaType::Tv)
                 .await?;
         }
+        // Read with the switch still off, so that a season that came out unseen
+        // meanwhile arrives unmonitored, and one listed since tells that it has
+        // started.
+        if patch.new_seasons == Some(true)
+            && self.storage().series().monitors_new_seasons(id).await? == Some(false)
+        {
+            self.refresh_series(id, Timestamp::now()).await?;
+        }
         // A `monitored` PATCH is a BULK fan-out: top-level
         // monitored is derived, so setting it sets every season + episode of the
         // series in one transaction. Absent series → 404 (Ok(None)).
@@ -189,6 +205,12 @@ impl SeriesLibrary for TvCollaborators {
                 .is_none()
         {
             return Ok(None);
+        }
+        if let Some(new_seasons) = patch.new_seasons {
+            self.storage()
+                .series()
+                .set_new_seasons_monitored(id, new_seasons, Timestamp::now())
+                .await?;
         }
         // Placement columns (quality profile / root folder) go through the plain
         // PATCH, which returns the row with its now-derived monitored value. An
@@ -236,23 +258,24 @@ impl SeriesLibrary for TvCollaborators {
         series_id: i64,
         season_number: u16,
         monitored: bool,
-    ) -> Result<Option<Season>, ImportError> {
-        let Some(season) = self
+    ) -> Result<Season, ImportError> {
+        let season = self
             .storage()
             .seasons()
             .by_series_and_number(series_id, season_number)
             .await?
-        else {
-            return Ok(None);
-        };
+            .ok_or(ImportError::SeasonNotFound {
+                series_id,
+                number: season_number,
+            })?;
         self.storage()
             .seasons()
             .set_monitored_with_episodes(season.id, monitored)
             .await?;
-        Ok(Some(Season {
+        Ok(Season {
             monitored,
             ..season
-        }))
+        })
     }
 
     async fn set_episode_monitored(
@@ -332,12 +355,14 @@ impl SeriesLibrary for TvCollaborators {
     async fn grab(
         &self,
         series_id: i64,
+        episode_id: Option<i64>,
         release: &GrabRelease,
         now: Timestamp,
     ) -> Result<Option<String>, ImportError> {
         let Some(series) = self.storage().series().by_id(series_id).await? else {
             return Ok(None);
         };
+        self.require_episode_of(series_id, episode_id).await?;
         let title = GrabTarget {
             kind: GrabTargetKind::Series,
             id: series_id,
@@ -356,6 +381,7 @@ impl SeriesLibrary for TvCollaborators {
             &router,
             &series,
             release,
+            GrabbedBy::Operator { episode_id },
             now,
             coverage,
         )
@@ -457,44 +483,23 @@ impl TvCollaborators {
             .by_id(id)
             .await?
             .ok_or(ImportError::SeriesNotFound { id })?;
-        // Re-fetch the full record keyed on the stored TVDB id, overwrite the
-        // series' metadata columns, then reconcile any new seasons/episodes.
         let full = self
             .series()
             .get_series_full(series.tvdb_id, freshness)
             .await?;
         let patch = SeriesMetadataPatch::from(&full.detail);
+        // The refresh ignores the `monitored` placeholders, so none is set.
+        let children = season_groups(&full, SeasonMonitor::None);
         let refreshed = self
             .storage()
             .series()
-            .update_metadata(id, &patch, now)
+            .refresh(id, &patch, &children, now)
             .await?
             .ok_or(ImportError::SeriesNotFound { id })?;
-        // A newly-discovered season follows the show: if ANY existing season is
-        // monitored the show is being followed, so a new season arrives
-        // monitored; otherwise it arrives unmonitored. This reads the seasons,
-        // not the derived `series.monitored`: an episode switched on under a
-        // season left off makes the series monitored but is a pick,
-        // not a follow, and must not queue whole new seasons. Existing rows are
-        // never touched.
-        let follows_new_seasons = self
-            .storage()
-            .seasons()
-            .by_series(id)
-            .await?
-            .iter()
-            .any(|season| season.monitored);
-        // The reconcile ignores the `monitored` placeholders, so none is set.
-        let children = season_groups(&full, SeasonMonitor::None);
-        let counts = self
-            .storage()
-            .series()
-            .upsert_children(id, &children, follows_new_seasons)
-            .await?;
         Ok(SeriesRefresh {
-            series: refreshed,
-            new_seasons: counts.new_seasons,
-            new_episodes: counts.new_episodes,
+            series: refreshed.series,
+            new_seasons: refreshed.new_seasons,
+            new_episodes: refreshed.new_episodes,
         })
     }
 
@@ -505,6 +510,26 @@ impl TvCollaborators {
             .await?
             .map(|_series| ())
             .ok_or(ImportError::SeriesNotFound { id })
+    }
+
+    async fn require_episode_of(
+        &self,
+        series_id: i64,
+        episode_id: Option<i64>,
+    ) -> Result<(), ImportError> {
+        let Some(id) = episode_id else {
+            return Ok(());
+        };
+        self.storage()
+            .episodes()
+            .by_id(id)
+            .await?
+            .filter(|episode| episode.series_id == series_id)
+            .map(|_episode| ())
+            .ok_or_else(|| ImportError::InvalidReference {
+                kind: "episode",
+                detail: format!("series {series_id} has no episode {id}"),
+            })
     }
 
     async fn resolve_tvdb(&self, source: SeriesSource) -> Result<TvdbId, ImportError> {
@@ -590,13 +615,6 @@ fn new_series_from(
 // The surrogate `series_id` / `season_id` foreign keys are not known until the inserts run, so they are left as `0` placeholders the storage method overwrites with the ids it assigns.
 fn season_groups(full: &SeriesFull, policy: SeasonMonitor) -> Vec<NewSeasonWithEpisodes> {
     let monitored_seasons = monitored_season_numbers(full, policy);
-    let mut season_numbers: Vec<u16> = full
-        .episodes
-        .iter()
-        .map(|episode| episode.season_number)
-        .collect();
-    season_numbers.sort_unstable();
-    season_numbers.dedup();
     let mut seen = HashSet::new();
     let listed: Vec<&EpisodeDetail> = full
         .episodes
@@ -604,7 +622,7 @@ fn season_groups(full: &SeriesFull, policy: SeasonMonitor) -> Vec<NewSeasonWithE
         .filter(|episode| seen.insert((episode.season_number, episode.episode_number)))
         .collect();
 
-    season_numbers
+    full.season_numbers()
         .into_iter()
         .map(|number| {
             let monitored = monitored_seasons.contains(&number);
@@ -639,18 +657,10 @@ fn new_episode_from(episode: &EpisodeDetail, season_monitored: bool) -> NewEpiso
 }
 
 // Season `0` (specials) is eligible only when it genuinely holds the latest air date.
-fn monitored_season_numbers(
-    full: &SeriesFull,
-    policy: SeasonMonitor,
-) -> std::collections::HashSet<u16> {
-    let all_seasons: std::collections::HashSet<u16> = full
-        .episodes
-        .iter()
-        .map(|episode| episode.season_number)
-        .collect();
+fn monitored_season_numbers(full: &SeriesFull, policy: SeasonMonitor) -> BTreeSet<u16> {
     match policy {
-        SeasonMonitor::All => all_seasons,
-        SeasonMonitor::None => std::collections::HashSet::new(),
+        SeasonMonitor::All => full.season_numbers(),
+        SeasonMonitor::None => BTreeSet::new(),
         SeasonMonitor::LatestOnly => latest_season(full).into_iter().collect(),
     }
 }
@@ -1294,6 +1304,75 @@ mod test {
             collaborators.storage().close().await;
         }
 
+        // Season 1 has aired and season 2 is listed with no date, as an announced
+        // one is.
+        #[tokio::test]
+        async fn an_add_follows_new_seasons_unless_it_monitors_none() {
+            let tvdb = TvdbId::try_from(RESOLVED_TVDB).expect("tvdb");
+            let listed = |season_number, aired_at| EpisodeDetail {
+                season_number,
+                episode_number: 1,
+                absolute_number: None,
+                title: None,
+                aired_at,
+                overview: None,
+            };
+            let mut stored = Vec::new();
+            for (monitored, season_monitor) in [
+                (true, SeasonMonitor::LatestOnly),
+                (true, SeasonMonitor::All),
+                (true, SeasonMonitor::None),
+                (false, SeasonMonitor::All),
+            ] {
+                let fake = add_fake(true, 1).with_episodes(
+                    tvdb,
+                    vec![listed(1, Some(Timestamp::UNIX_EPOCH)), listed(2, None)],
+                );
+                let seeded = collaborators_over(fake).await;
+                let series = seeded
+                    .collaborators
+                    .add(
+                        &AddSeries {
+                            monitored,
+                            season_monitor,
+                            ..add_request(TMDB_ID, seeded.root_id, seeded.profile_id)
+                        },
+                        Timestamp::now(),
+                    )
+                    .await
+                    .expect("add");
+                let storage = seeded.collaborators.storage();
+                let seasons = storage
+                    .seasons()
+                    .by_series(series.id)
+                    .await
+                    .expect("seasons");
+                stored.push((
+                    storage
+                        .series()
+                        .monitors_new_seasons(series.id)
+                        .await
+                        .expect("the switch"),
+                    seasons
+                        .iter()
+                        .map(|season| season.monitored)
+                        .collect::<Vec<_>>(),
+                ));
+                storage.close().await;
+            }
+
+            assert_eq!(
+                vec![
+                    (Some(true), vec![true, true]),
+                    (Some(true), vec![true, true]),
+                    (Some(false), vec![false, false]),
+                    (Some(false), vec![false, false]),
+                ],
+                stored,
+                "the latest season that aired and the one still to come, all of them, or none",
+            );
+        }
+
         #[tokio::test]
         async fn add_by_tmdb_id_without_a_cross_ref_is_a_clear_error() {
             let (collaborators, root_id, profile_id, _dir) = collaborators(false).await;
@@ -1353,7 +1432,7 @@ mod test {
 
     mod refresh {
         #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-        use jiff::Timestamp;
+        use jiff::{SignedDuration, Timestamp};
 
         use super::{dialling_cache, tv_profile};
 
@@ -1361,20 +1440,23 @@ mod test {
 
         use tempfile::TempDir;
 
-        use cider_api::series_routes::port::SeriesLibrary;
+        use cider_api::series_routes::port::{SeriesLibrary, SeriesPatch};
         use cider_common::base_url::BaseUrl;
         use cider_core::{
-            EpisodeDetail, LanguageCode, MediaType, Series, SeriesDetail, SeriesStatus, TvdbId,
+            EpisodeDetail, LanguageCode, MediaType, QualityProfile, Series, SeriesDetail,
+            SeriesStatus, TvdbId,
         };
         use cider_events::{BusConfig, EventBus};
+        use cider_import::ImportError;
         use cider_metadata::SeriesMetadataProviderCore;
         use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
         use cider_storage::test_util::{TestStorage, storage};
         use cider_storage::{
             NewEpisode, NewQualityProfile, NewRootFolder, NewSeason, NewSeasonWithEpisodes,
-            NewSeries,
+            NewSeries, SeriesFilter, SeriesUpdate, Storage,
         };
-        use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
+        use cider_test_support::fake_script::FakeFailure;
+        use cider_test_support::fake_series_metadata::{FakeSeriesMetadataProvider, SeriesCall};
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1650,45 +1732,182 @@ mod test {
             collaborators.storage().close().await;
         }
 
-        // A show followed by season — season 1 is monitored — takes a newly
-        // discovered season monitored too.
+        async fn follow_by_the_switch_alone(storage: &Storage, series_id: i64) {
+            storage
+                .series()
+                .set_new_seasons_monitored(series_id, true, Timestamp::now())
+                .await
+                .expect("the switch goes on");
+            let season = storage
+                .seasons()
+                .by_series(series_id)
+                .await
+                .expect("seasons")[0]
+                .id;
+            storage
+                .seasons()
+                .set_monitored_with_episodes(season, false)
+                .await
+                .expect("season 1 goes off");
+        }
+
+        async fn followed_then_refreshed(
+            stored: SeriesStatus,
+            answer: RefreshStub,
+        ) -> (Option<bool>, Vec<(u16, bool)>) {
+            let (collaborators, series, _dir) = seed(answer).await;
+            follow_by_the_switch_alone(collaborators.storage(), series.id).await;
+            collaborators
+                .storage()
+                .series()
+                .update(
+                    series.id,
+                    &SeriesUpdate {
+                        status: Some(stored),
+                        ..SeriesUpdate::default()
+                    },
+                )
+                .await
+                .expect("the stored status");
+            collaborators
+                .refresh_series(series.id, Timestamp::now())
+                .await
+                .expect("refresh_series");
+            let followed = following(&collaborators, series.id).await;
+            collaborators.storage().close().await;
+            followed
+        }
+
         #[tokio::test]
-        async fn refresh_monitors_a_new_season_of_a_show_followed_by_season() {
+        async fn a_new_season_follows_the_switch_of_a_series_that_had_not_ended() {
+            for answered in [SeriesStatus::Continuing, SeriesStatus::Ended] {
+                assert_eq!(
+                    (Some(true), vec![(1, false), (2, true)]),
+                    followed_then_refreshed(
+                        SeriesStatus::Continuing,
+                        RefreshStub {
+                            status: answered,
+                            ..new_season_stub()
+                        },
+                    )
+                    .await,
+                    "the page promised the season, also when it is the last: {answered:?}",
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn a_season_listed_while_the_series_is_ended_arrives_unmonitored() {
+            assert_eq!(
+                (Some(true), vec![(1, false), (2, false)]),
+                followed_then_refreshed(
+                    SeriesStatus::Ended,
+                    RefreshStub {
+                        status: SeriesStatus::Ended,
+                        ..new_season_stub()
+                    },
+                )
+                .await,
+                "an ended series shows no switch, so it follows nothing",
+            );
+        }
+
+        #[tokio::test]
+        async fn a_series_back_from_ended_follows_its_seasons_yet_to_start() {
+            let since = seasons_since();
+            let listed_while_ended = RefreshStub {
+                status: SeriesStatus::Ended,
+                network: None,
+                original_language: None,
+                episodes: since
+                    .episodes
+                    .iter()
+                    .filter(|episode| episode.season_number <= 3)
+                    .map(|episode| EpisodeDetail {
+                        aired_at: None,
+                        ..episode.clone()
+                    })
+                    .collect(),
+            };
+            let (collaborators, series, _dir) = seed(listed_while_ended).await;
+            follow_by_the_switch_alone(collaborators.storage(), series.id).await;
+            collaborators
+                .refresh_series(series.id, Timestamp::now())
+                .await
+                .expect("seasons 2 and 3 are listed, the series still ended");
+            let back = TvCollaborators::from_parts(
+                collaborators.storage().clone(),
+                Arc::new(refresh_fake(since)),
+                Arc::new(
+                    EventBus::start(BusConfig::default(), Vec::new())
+                        .expect("event bus")
+                        .0,
+                ),
+                dialling_cache(),
+            );
+            let before = following(&back, series.id).await;
+
+            back.refresh_series(series.id, Timestamp::now())
+                .await
+                .expect("the series goes on");
+
+            assert_eq!(
+                [
+                    vec![(1, false), (2, false), (3, false)],
+                    vec![(1, false), (2, false), (3, true), (4, true)],
+                ],
+                [before.1, following(&back, series.id).await.1],
+                "season 2 aired meanwhile, so it stays off; seasons 3 and 4 have yet to start",
+            );
+            back.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn refresh_leaves_a_new_season_unmonitored_while_new_seasons_is_off() {
             let (collaborators, series, _dir) = seed(new_season_stub()).await;
 
             assert!(
-                new_season_monitored_after_refresh(&collaborators, series.id).await,
-                "a followed show's new season arrives monitored",
+                !new_season_monitored_after_refresh(&collaborators, series.id).await,
+                "season 1 is monitored, and the new season still arrives unmonitored",
             );
             collaborators.storage().close().await;
         }
 
-        // An episode switched on under a season left off makes the series
-        // monitored, but it is a pick, not a follow: a newly discovered
-        // season stays unmonitored rather than queueing a whole season.
         #[tokio::test]
-        async fn refresh_leaves_a_new_season_unmonitored_when_only_an_episode_is() {
-            let (collaborators, series, _dir) = seed(new_season_stub()).await;
-            let season_one = collaborators
-                .storage()
-                .seasons()
-                .by_series(series.id)
-                .await
-                .expect("seasons")
-                .into_iter()
-                .find(|season| season.number == 1)
-                .expect("season 1")
-                .id;
-            cider_test_support::fault::set_season_flag_alone(
-                collaborators.storage(),
-                season_one,
-                false,
-            )
-            .await;
+        async fn the_list_names_a_season_the_provider_dates_no_episode_of() {
+            let stub = RefreshStub {
+                status: SeriesStatus::Continuing,
+                network: None,
+                original_language: None,
+                episodes: vec![
+                    episode(1, 1),
+                    EpisodeDetail {
+                        aired_at: None,
+                        ..episode(2, 1)
+                    },
+                ],
+            };
+            let (collaborators, series, _dir) = seed(stub).await;
+            let announced = || async {
+                collaborators
+                    .list(&SeriesFilter::default())
+                    .await
+                    .expect("list")
+                    .into_iter()
+                    .map(|row| row.announced_season)
+                    .collect::<Vec<_>>()
+            };
 
-            assert!(
-                !new_season_monitored_after_refresh(&collaborators, series.id).await,
-                "an episode pick does not follow the show into a new season",
+            let before = announced().await;
+            collaborators
+                .refresh_series(series.id, Timestamp::now())
+                .await
+                .expect("refresh");
+
+            assert_eq!(
+                [vec![Some(1)], vec![Some(2)]],
+                [before, announced().await],
+                "the refresh dates season 1 and lists season 2 with no date",
             );
             collaborators.storage().close().await;
         }
@@ -1724,6 +1943,182 @@ mod test {
                     .expect("episodes")
                     .len(),
                 "exactly one episode remains despite the duplicate payload",
+            );
+            collaborators.storage().close().await;
+        }
+
+        // What the provider lists by the time the switch is flipped: season 1,
+        // the only one stored, season 2, which came out since, season 3, which
+        // starts tomorrow, and season 4 with no date.
+        fn seasons_since() -> RefreshStub {
+            let airing = |season, aired_at| EpisodeDetail {
+                aired_at,
+                ..episode(season, 1)
+            };
+            let tomorrow = Timestamp::now() + SignedDuration::from_hours(24);
+            RefreshStub {
+                status: SeriesStatus::Continuing,
+                network: None,
+                original_language: None,
+                episodes: vec![
+                    airing(1, Some(Timestamp::UNIX_EPOCH)),
+                    airing(2, Some(Timestamp::UNIX_EPOCH)),
+                    airing(3, Some(tomorrow)),
+                    airing(4, None),
+                ],
+            }
+        }
+
+        async fn set_new_seasons(
+            collaborators: &TvCollaborators,
+            series_id: i64,
+            on: bool,
+        ) -> Result<Option<Series>, ImportError> {
+            let patch = SeriesPatch {
+                new_seasons: Some(on),
+                ..SeriesPatch::default()
+            };
+            collaborators.update(series_id, &patch).await
+        }
+
+        async fn following(
+            collaborators: &TvCollaborators,
+            series_id: i64,
+        ) -> (Option<bool>, Vec<(u16, bool)>) {
+            let storage = collaborators.storage();
+            let seasons = storage
+                .seasons()
+                .by_series(series_id)
+                .await
+                .expect("seasons");
+            (
+                storage
+                    .series()
+                    .monitors_new_seasons(series_id)
+                    .await
+                    .expect("the switch"),
+                seasons
+                    .iter()
+                    .map(|season| (season.number, season.monitored))
+                    .collect(),
+            )
+        }
+
+        #[tokio::test]
+        async fn switching_on_never_fetches_a_season_that_aired_while_the_series_was_not_followed()
+        {
+            let (collaborators, series, _dir) = seed(seasons_since()).await;
+            let id = series.id;
+            collaborators
+                .storage()
+                .series()
+                .set_series_monitored(id, false)
+                .await
+                .expect("the series is not followed");
+
+            set_new_seasons(&collaborators, id, true)
+                .await
+                .expect("the switch goes on");
+            collaborators
+                .refresh_series(id, Timestamp::now())
+                .await
+                .expect("the next sync");
+
+            assert_eq!(
+                (
+                    Some(true),
+                    vec![(1, false), (2, false), (3, true), (4, true)]
+                ),
+                following(&collaborators, id).await,
+                "season 2 came out unseen, so it stays off; the ones yet to start go on",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn switching_on_changes_nothing_while_the_series_cannot_be_read() {
+            let provider = refresh_fake(seasons_since())
+                .failing(SeriesCall::Series, FakeFailure::Unreachable(String::new()));
+            let (collaborators, series, _dir) = seed_over(Arc::new(provider)).await;
+            let profile = collaborators
+                .storage()
+                .quality_profiles()
+                .create(&NewQualityProfile {
+                    profile: QualityProfile {
+                        name: "Another".to_owned(),
+                        ..tv_profile()
+                    },
+                    created_at: Timestamp::now(),
+                })
+                .await
+                .expect("another profile");
+            let patch = SeriesPatch {
+                monitored: Some(false),
+                new_seasons: Some(true),
+                quality_profile_id: Some(profile.id),
+                root_folder_id: None,
+            };
+
+            let refused = collaborators
+                .update(series.id, &patch)
+                .await
+                .expect_err("the read fails the switch");
+
+            assert!(
+                matches!(refused, ImportError::Metadata(_)),
+                "expected the provider's failure, got {refused:?}",
+            );
+            let stored = collaborators
+                .storage()
+                .series()
+                .by_id(series.id)
+                .await
+                .expect("by_id");
+            assert_eq!(
+                (Some(series.clone()), (Some(false), vec![(1, true)])),
+                (stored, following(&collaborators, series.id).await),
+                "a failed switch leaves the whole patch unwritten",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn only_switching_on_reads_the_series_again() {
+            let provider = refresh_fake(seasons_since());
+            let (collaborators, series, _dir) = seed_over(Arc::new(provider.clone())).await;
+            let mut reads = Vec::new();
+            for on in [true, true, false, false] {
+                set_new_seasons(&collaborators, series.id, on)
+                    .await
+                    .expect("the switch");
+                reads.push(provider.calls(SeriesCall::Series));
+            }
+
+            assert_eq!(
+                vec![1, 1, 1, 1],
+                reads,
+                "on again, off and off again read nothing"
+            );
+            assert_eq!(
+                (
+                    Some(false),
+                    vec![(1, true), (2, false), (3, false), (4, false)]
+                ),
+                following(&collaborators, series.id).await,
+                "off again, the ones yet to start go off and season 1 stays on",
+            );
+            collaborators.storage().close().await;
+        }
+
+        #[tokio::test]
+        async fn new_seasons_of_an_unknown_series_is_none() {
+            let (collaborators, _series, _dir) = seed(seasons_since()).await;
+            assert_eq!(
+                None,
+                set_new_seasons(&collaborators, 9_999, true)
+                    .await
+                    .expect("no such series"),
+                "a series the library lacks is none, not an error",
             );
             collaborators.storage().close().await;
         }
@@ -1786,8 +2181,8 @@ mod test {
         use cider_search::{AdapterCache, GrabRelease, IndexerFailureView, ReleaseSearchView};
         use cider_storage::test_util::{self, Placement, TestStorage, storage};
         use cider_storage::{
-            GrabTarget, NewEpisode, NewGrab, NewIndexer, NewQualityProfile, NewRootFolder,
-            NewSeason, NewSeries,
+            GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewIndexer, NewQualityProfile,
+            NewRootFolder, NewSeason, NewSeries, Storage,
         };
         use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
         use cider_test_support::mocks::{
@@ -2483,6 +2878,7 @@ mod test {
             collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "rid".to_owned(),
                         title: "X-Men.97.S02E01.1080p.WEB-DL.x264-FLUX".to_owned(),
@@ -2511,6 +2907,7 @@ mod test {
             collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "rid".to_owned(),
                         title: title.to_owned(),
@@ -2676,6 +3073,7 @@ mod test {
                 collaborators
                     .grab(
                         series_id,
+                        None,
                         &GrabRelease {
                             release_id: hash.to_owned(),
                             title: title.to_owned(),
@@ -2751,6 +3149,7 @@ mod test {
             let grabbed = collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "span-release".to_owned(),
                         title: "X-Men.97.S02-S03.1080p.WEB-DL.x264-FLUX".to_owned(),
@@ -2843,6 +3242,7 @@ mod test {
             collaborators
                 .grab(
                     series_id,
+                    None,
                     &GrabRelease {
                         release_id: "span".to_owned(),
                         title: SPAN_TITLE.to_owned(),
@@ -2973,6 +3373,141 @@ mod test {
             collaborators.storage().close().await;
         }
 
+        #[tokio::test]
+        async fn a_release_list_grab_is_recorded_as_picked_and_a_search_missing_grab_is_not() {
+            const MAGNET: &str = "magnet:?xt=urn:btih:xmendeadbeef";
+            let release = GrabRelease {
+                release_id: "rid".to_owned(),
+                title: ROUTED_EPISODE_TITLE.to_owned(),
+                download_url: MAGNET.to_owned(),
+                indexer: None,
+            };
+            let mut chosen = Vec::new();
+            for list in ["series", "episode", "none"] {
+                let indexer =
+                    cider_test_support::mocks::tv_newznab_mock(ROUTED_EPISODE_TITLE, MAGNET).await;
+                let (collaborators, series_id, _dir) = seed(&indexer, true).await;
+                let qbit = cider_test_support::mocks::qbittorrent_mock(
+                    "cider",
+                    ROUTED_EPISODE_TITLE,
+                    "/dl",
+                )
+                .await;
+                seed_client(
+                    collaborators.storage(),
+                    DownloadClientKind::Qbittorrent,
+                    &qbit.uri(),
+                )
+                .await;
+
+                let episode_id = first_episode(collaborators.storage(), series_id).await;
+                if list == "none" {
+                    collaborators
+                        .search_missing(series_id, Timestamp::now())
+                        .await
+                        .expect("search-missing runs");
+                } else {
+                    let of_the_episode = (list == "episode").then_some(episode_id);
+                    collaborators
+                        .grab(series_id, of_the_episode, &release, Timestamp::now())
+                        .await
+                        .expect("the pick is grabbed");
+                }
+
+                chosen.extend(
+                    collaborators
+                        .storage()
+                        .grab_history()
+                        .list()
+                        .await
+                        .expect("the grabs read")
+                        .into_iter()
+                        .map(|grab| match grab.by {
+                            GrabbedBy::Operator { episode_id: named } => {
+                                Some(named == Some(episode_id))
+                            }
+                            GrabbedBy::Cider => None,
+                        }),
+                );
+                collaborators.storage().close().await;
+            }
+
+            assert_eq!(
+                vec![Some(false), Some(true), None],
+                chosen,
+                "a pick is the operator's and names the episode whose release list it came from, \
+                 a grab cider's search made is not",
+            );
+        }
+
+        async fn first_episode(storage: &Storage, series_id: i64) -> i64 {
+            storage
+                .episodes()
+                .by_series(series_id)
+                .await
+                .expect("the episodes read")
+                .first()
+                .expect("the series has an episode")
+                .id
+        }
+
+        #[tokio::test]
+        async fn a_pick_for_an_episode_of_another_series_is_a_bad_reference_and_grabs_nothing() {
+            let indexer = MockServer::start().await;
+            let (collaborators, series_id, _dir) = seed(&indexer, true).await;
+            let storage = collaborators.storage();
+            let other = storage
+                .series()
+                .create(&test_util::new_series(
+                    79_126,
+                    "The Wire",
+                    test_util::Placement::on_seeded_profile(storage, MediaType::Tv, "/data/other")
+                        .await,
+                ))
+                .await
+                .expect("the other series");
+            let release = GrabRelease {
+                release_id: "rid".to_owned(),
+                title: ROUTED_EPISODE_TITLE.to_owned(),
+                download_url: "magnet:?xt=urn:btih:xmendeadbeef".to_owned(),
+                indexer: None,
+            };
+
+            let refused = [
+                collaborators
+                    .grab(
+                        other.id,
+                        Some(first_episode(storage, series_id).await),
+                        &release,
+                        Timestamp::now(),
+                    )
+                    .await,
+                collaborators
+                    .grab(series_id, Some(i64::MAX), &release, Timestamp::now())
+                    .await,
+            ];
+
+            assert!(
+                refused.iter().all(|answer| matches!(
+                    answer,
+                    Err(ImportError::InvalidReference {
+                        kind: "episode",
+                        ..
+                    })
+                )),
+                "neither another series' episode nor one that is gone is picked: {refused:?}",
+            );
+            assert!(
+                storage
+                    .grab_history()
+                    .list()
+                    .await
+                    .expect("the grabs read")
+                    .is_empty(),
+                "a refused pick records no grab",
+            );
+        }
+
         // A manual series grab no enabled download client can take answers the
         // one 400 every grab route gives, never a 502 download failure.
         #[tokio::test]
@@ -2994,7 +3529,7 @@ mod test {
             };
 
             let err = collaborators
-                .grab(series_id, &release, Timestamp::now())
+                .grab(series_id, None, &release, Timestamp::now())
                 .await
                 .expect_err("no enabled client accepts a magnet");
 
@@ -3036,6 +3571,7 @@ mod test {
                         kind: GrabTargetKind::Series,
                         id: series_id,
                     }),
+                    by: GrabbedBy::Cider,
                     status: GrabStatus::Grabbed,
                     grabbed_at: 1,
                 })
@@ -3049,7 +3585,7 @@ mod test {
             };
 
             let err = collaborators
-                .grab(series_id, &release, Timestamp::now())
+                .grab(series_id, None, &release, Timestamp::now())
                 .await
                 .expect_err("the copy is already downloading for the series");
 

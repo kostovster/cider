@@ -1,10 +1,10 @@
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Navigate, useParams } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Ellipsis, Plus, Trash2 } from "lucide-react";
 
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type {
   CreateRootFolderRequest,
   LibraryMediaView,
@@ -20,10 +20,10 @@ import {
   formatUnixDayMonth,
 } from "@/lib/format";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
-import { hardlinkChip, rootFolderChip } from "@/lib/status";
+import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
+import { useRootFoldersChanged } from "@/hooks/useRootFoldersChanged";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
@@ -65,6 +65,16 @@ import { settingsHref, settingsSection } from "@/routes/admin/settings/sections"
 
 const DEFAULT_MEDIA_TYPE: LibraryMediaView = "movies";
 
+const EXAMPLE_PATHS = {
+  movies: "/media/movies",
+  tv: "/media/tv",
+  music: "/media/music",
+} as const satisfies Record<LibraryMediaView, string>;
+
+// A refused path is answered with this many of the folders cider sees.
+const OFFERED_FOLDERS = 6;
+const BAD_REQUEST = 400;
+
 const LIBRARY_PATH = settingsSection("library").path;
 const ROOT_PAGE = `${LIBRARY_PATH}/root-folders`;
 
@@ -103,7 +113,7 @@ function clientReason(check: RootFolderHardlinkView): string {
 }
 
 function copies(folder: RootFolderView): boolean {
-  return folder.hardlink.some((check) => check.state === "copies");
+  return folder.state === "ready" && folder.hardlink.some((check) => check.state === "copies");
 }
 
 function costSentence(folder: RootFolderView): string {
@@ -131,23 +141,18 @@ function checkedText(at: number): string {
 }
 
 function useAcceptCopies() {
-  const queryClient = useQueryClient();
+  const rootFoldersChanged = useRootFoldersChanged();
   return useMutation({
     mutationFn: (folder: RootFolderView) => api.acceptRootFolderCopies(folder.id),
     onSuccess: (_, folder) => {
       toast.success(`Copies accepted for ${folder.path}`);
     },
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.rootFolders() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.home() }),
-      ]);
-    },
+    onSettled: rootFoldersChanged,
   });
 }
 
 function useDeleteRootFolder() {
-  const queryClient = useQueryClient();
+  const rootFoldersChanged = useRootFoldersChanged();
   const { confirm, dialog } = useConfirmDialog();
   // False after a cancel, or a Close on a refused delete.
   const remove = async (
@@ -171,7 +176,7 @@ function useDeleteRootFolder() {
       return false;
     } finally {
       // A refused delete may still mean the list moved on, so refresh however it ends.
-      await queryClient.invalidateQueries({ queryKey: queryKeys.rootFolders() });
+      await rootFoldersChanged();
     }
   };
   return { remove, dialog };
@@ -342,7 +347,6 @@ function DesktopRoots({
 /** Settings › Library's root folders: each with how imports land in it, and Add root folder. */
 export function RootFoldersGroup() {
   const layout = useLayout();
-  const queryClient = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const list = useQuery(queries.rootFolders());
@@ -393,17 +397,12 @@ export function RootFoldersGroup() {
           )
         }
       </QueryBand>
-      <AddRootFolderDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        // invalidateQueries never rejects; a failed refetch lands in list.error.
-        onAdded={() => void queryClient.invalidateQueries({ queryKey: queryKeys.rootFolders() })}
-      />
+      <AddRootFolderDialog open={addOpen} onOpenChange={setAddOpen} />
     </SettingsGroup>
   );
 }
 
-function KeyValue({ label, value }: { label: string; value: string }) {
+function KeyValue({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 text-body-m">
       <span className="text-muted-foreground">{label}</span>
@@ -416,17 +415,20 @@ const PHONE_GROUP_HEADING =
   "flex min-h-6 items-center justify-between gap-3 text-small text-muted-foreground";
 
 function RootFacts({ folder }: { folder: RootFolderView }) {
+  const unusable = rootStateChip(folder.state);
   return (
     <div className={SETTINGS_CARD}>
+      {unusable === null ? null : (
+        <KeyValue label="Folder" value={<StatusChip status={unusable} />} />
+      )}
       <KeyValue label="Media type" value={MEDIA[folder.media_type].label} />
       <KeyValue
         label="Stored here"
         value={`${storedHere(folder)} · ${formatBytes(folder.size_bytes)}`}
       />
-      <KeyValue
-        label="Free space"
-        value={folder.free_bytes === null ? "Unknown" : formatBytes(folder.free_bytes)}
-      />
+      {folder.free_bytes === null ? null : (
+        <KeyValue label="Free space" value={formatBytes(folder.free_bytes)} />
+      )}
     </div>
   );
 }
@@ -443,25 +445,21 @@ function RootImports({ folder }: { folder: RootFolderView }) {
         {at === null ? null : <span className="text-caption">Checked {checkedText(at)}</span>}
       </div>
       <div className={SETTINGS_CARD}>
-        {folder.hardlink.length === 0 ? (
-          <p className="px-4 py-3 text-small text-muted-foreground">Not checked yet.</p>
-        ) : (
-          folder.hardlink.map((check) => (
-            <div key={check.client} className="flex items-start justify-between gap-4 px-4 py-3">
-              <div className="min-w-0">
-                <p className="text-body-m font-medium">{check.client}</p>
-                <p className="text-small wrap-anywhere text-muted-foreground first-letter:uppercase">
-                  {clientReason(check)}
-                </p>
-              </div>
-              <StatusChip
-                status={hardlinkChip(check.state, { short: true })}
-                variant="line"
-                className="mt-0.5 shrink-0 text-small"
-              />
+        {folder.hardlink.map((check) => (
+          <div key={check.client} className="flex items-start justify-between gap-4 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-body-m font-medium">{check.client}</p>
+              <p className="text-small wrap-anywhere text-muted-foreground first-letter:uppercase">
+                {clientReason(check)}
+              </p>
             </div>
-          ))
-        )}
+            <StatusChip
+              status={hardlinkChip(check.state, { short: true })}
+              variant="line"
+              className="mt-0.5 shrink-0 text-small"
+            />
+          </div>
+        ))}
         {copies(folder) ? (
           <div className="flex flex-col gap-3 px-4 py-3">
             <p className="text-small text-muted-foreground">{costSentence(folder)}</p>
@@ -531,7 +529,9 @@ function RootPage({ folder }: { folder: RootFolderView }) {
     <div className="flex flex-col gap-4">
       <PageHeader title={folder.path} mono back={{ label: "Library", to: LIBRARY_PATH }} />
       <RootFacts folder={folder} />
-      <RootImports folder={folder} />
+      {folder.state === "ready" && folder.hardlink.length > 0 ? (
+        <RootImports folder={folder} />
+      ) : null}
       <RootDelete folder={folder} onDeleted={() => setDeleted(true)} />
     </div>
   );
@@ -566,28 +566,34 @@ export function RootFolderPage() {
 export function AddRootFolderDialog({
   open,
   onOpenChange,
-  onAdded,
   guardId = "library.root-folders",
+  media,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onAdded: () => void;
   guardId?: GuardId;
+  /** What the folder holds, when the caller has chosen it: the dialog then names it and does not ask. */
+  media?: LibraryMediaView | undefined;
 }) {
-  const [mediaType, setMediaType] = useState(DEFAULT_MEDIA_TYPE);
+  const rootFoldersChanged = useRootFoldersChanged();
+  const [picked, setPicked] = useState(DEFAULT_MEDIA_TYPE);
+  const mediaType = media ?? picked;
   const [path, setPath] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseAt, setBrowseAt] = useState<string>();
+  // The path field works without the picker, so a list that is empty or fails says nothing.
+  const folders = useQuery({ ...queries.browse(""), enabled: open }).data ?? [];
   const trimmedPath = path.trim();
   const pathIsRelative = trimmedPath.length > 0 && !trimmedPath.startsWith("/");
 
   const close = () => {
-    setMediaType(DEFAULT_MEDIA_TYPE);
+    setPicked(DEFAULT_MEDIA_TYPE);
     setPath("");
     create.reset();
     onOpenChange(false);
   };
   const guard = useGuardedClose({
-    isDirty: path !== "" || mediaType !== DEFAULT_MEDIA_TYPE,
+    isDirty: path !== "" || picked !== DEFAULT_MEDIA_TYPE,
     onClose: close,
     guardId,
     guardLabel: "Add root folder",
@@ -597,10 +603,23 @@ export function AddRootFolderDialog({
     mutationFn: (body: CreateRootFolderRequest) => api.createRootFolder(body),
     onSuccess: () => {
       toast.success("Root folder added");
-      onAdded();
+      // The refetch never rejects, and the dialog closes without waiting for it.
+      void rootFoldersChanged();
       close();
     },
   });
+  const offered =
+    create.error instanceof ApiError && create.error.status === BAD_REQUEST
+      ? folders.slice(0, OFFERED_FOLDERS)
+      : [];
+  const handlePath = (next: string) => {
+    setPath(next);
+    create.reset();
+  };
+  const handleBrowse = (at?: string) => {
+    setBrowseAt(at);
+    setBrowseOpen(true);
+  };
 
   return (
     <>
@@ -613,64 +632,100 @@ export function AddRootFolderDialog({
           }
         }}
       >
-        <DialogContent {...(create.isPending ? {} : guard.contentProps)}>
+        <DialogContent data-visual-scope {...(create.isPending ? {} : guard.contentProps)}>
           <DialogHeader>
-            <DialogTitle>Add root folder</DialogTitle>
-            <DialogDescription>
-              Browse to a directory inside an allowed root, or type an absolute path.
+            <DialogTitle>
+              {media === undefined ? "Add root folder" : `${MEDIA[media].label} folder`}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              {media === undefined
+                ? "Choose what the folder holds and where it is on the server."
+                : "Choose where the folder is on the server."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="root-media-type">Media type</Label>
-              <Select
-                value={mediaType}
-                onValueChange={(value) => {
-                  const media = libraryMediaOf(value);
-                  if (media !== null) {
-                    setMediaType(media);
-                  }
-                }}
-              >
-                <SelectTrigger id="root-media-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LIBRARY_MEDIA.map((media) => (
-                    <SelectItem key={media} value={media}>
-                      {MEDIA[media].label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {media === undefined ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="root-media-type">Media type</Label>
+                <Select
+                  value={picked}
+                  onValueChange={(value) => {
+                    const next = libraryMediaOf(value);
+                    if (next !== null) {
+                      setPicked(next);
+                    }
+                  }}
+                >
+                  <SelectTrigger id="root-media-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LIBRARY_MEDIA.map((library) => (
+                      <SelectItem key={library} value={library}>
+                        {MEDIA[library].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="root-path">Path</Label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   id="root-path"
                   value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                  placeholder="/mnt/media/movies"
+                  onChange={(e) => handlePath(e.target.value)}
+                  placeholder={EXAMPLE_PATHS[mediaType]}
+                  className="flex-1 basis-32 font-mono"
                 />
-                <Button type="button" variant="outline" onClick={() => setBrowseOpen(true)}>
-                  Browse
-                </Button>
+                {folders.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="max-lg:h-11"
+                    onClick={() => handleBrowse()}
+                  >
+                    Browse
+                  </Button>
+                ) : null}
               </div>
               {pathIsRelative ? (
                 <p className="text-sm text-destructive">Path must be absolute (start with /).</p>
               ) : null}
+              {create.isError ? (
+                <RowError error={create.error} fallback="The root folder could not be added." />
+              ) : null}
+              {offered.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="w-full text-small text-muted-foreground">cider sees</p>
+                  {offered.map((folder) => (
+                    <Button
+                      key={folder.path}
+                      type="button"
+                      variant="outline"
+                      className="h-11 max-w-full font-mono lg:h-8"
+                      onClick={() => handleBrowse(folder.path)}
+                    >
+                      <span className="truncate">{folder.path}</span>
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            {create.isError ? (
-              <RowError error={create.error} fallback="The root folder could not be added." />
-            ) : null}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={guard.requestClose} disabled={create.isPending}>
+            <Button
+              variant="outline"
+              className="max-lg:h-11"
+              onClick={guard.requestClose}
+              disabled={create.isPending}
+            >
               Cancel
             </Button>
             <Button
+              className="max-lg:h-11"
               onClick={() => create.mutate({ media_type: mediaType, path: trimmedPath })}
               disabled={create.isPending || trimmedPath.length === 0 || pathIsRelative}
             >
@@ -682,8 +737,8 @@ export function AddRootFolderDialog({
         <BrowsePicker
           open={browseOpen}
           onOpenChange={setBrowseOpen}
-          startPath={trimmedPath || ""}
-          onSelect={(picked) => setPath(picked)}
+          onSelect={handlePath}
+          {...(browseAt === undefined ? {} : { openAt: browseAt })}
         />
       </Dialog>
       {guard.discardDialog}

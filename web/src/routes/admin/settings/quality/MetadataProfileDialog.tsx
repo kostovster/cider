@@ -39,17 +39,11 @@ export interface MetadataProfileDialogProps {
   /** The profile to edit, as its form values; `null` creates one. */
   editing: { id: number; seeded: boolean; values: MetadataProfileValues } | null;
   onClose: () => void;
-  onCloseAutoFocus?: (e: Event) => void;
   /** Adds Delete to the footer; it closes the editor, then runs. */
   onDelete?: () => void;
 }
 
-export function MetadataProfileDialog({
-  editing,
-  onClose,
-  onCloseAutoFocus,
-  onDelete,
-}: MetadataProfileDialogProps) {
+export function MetadataProfileDialog({ editing, onClose, onDelete }: MetadataProfileDialogProps) {
   const form = useForm<MetadataProfileValues>({
     resolver: zodResolver(metadataProfileSchema),
     defaultValues: editing?.values ?? newMetadataProfileValues(),
@@ -96,7 +90,6 @@ export function MetadataProfileDialog({
       listKey={queryKeys.metadataProfiles()}
       submit={submit}
       onClose={onClose}
-      onCloseAutoFocus={onCloseAutoFocus}
       onDelete={onDelete}
     >
       <div className="flex flex-col gap-1.5">

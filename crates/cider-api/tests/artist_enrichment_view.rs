@@ -36,6 +36,7 @@ fn detail(artist: Artist) -> ArtistDetail {
         albums: Vec::new(),
         history: Vec::new(),
         album_facets: HashMap::new(),
+        studio_albums_lacking: 0,
     }
 }
 
@@ -45,6 +46,7 @@ fn detail_view_exposes_the_enrichment_fields_top_level() {
         detail(enriched_artist()),
         &std::collections::HashSet::new(),
         &AlbumNotes::default(),
+        Vec::new(),
         at(2_000),
     );
     let json = serde_json::to_value(&view).expect("serialise view");
@@ -77,6 +79,7 @@ fn detail_view_carries_absent_enrichment_as_null() {
         detail(artist),
         &std::collections::HashSet::new(),
         &AlbumNotes::default(),
+        Vec::new(),
         at(2_000),
     );
     let json = serde_json::to_value(&view).expect("serialise view");

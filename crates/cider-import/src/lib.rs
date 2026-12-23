@@ -38,6 +38,7 @@ pub mod settle;
 // The scan's reader of a title's sidecar ids; its path is the scan's name for them.
 pub mod sidecar;
 pub mod tv;
+mod weigh;
 
 pub use error::{CopyRefusal, ImportError};
 pub use fs::{FileOpError, HardlinkProbe, OrphanSweepReport, cleanup_orphan_tmps, probe_hardlink};
@@ -54,8 +55,8 @@ pub use ports::{GrabRequest, MovieSearchPort, SearchResult};
 pub use service::{AddMovie, MovieMetadataService, MoviePatch, MovieService};
 pub use tv::{HeldFileKept, SeriesGrab, TvImportOutcome, TvImportPipeline};
 
-/// The one turn every adoption, album rescan, album merge and import
-/// replacement takes.
+/// The one turn every adoption, album rescan, album merge, import replacement
+/// and take-back of a request takes.
 #[derive(Debug, Clone, Default)]
 pub struct AdoptionLock(Arc<Mutex<()>>);
 

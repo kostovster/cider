@@ -17,6 +17,9 @@
 
 use std::fmt;
 
+use cider_core::{
+    EpisodeHistoryKind, GrabStatus, GrabTargetKind, MovieHistoryKind, TrackHistoryKind,
+};
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::error::StorageError;
@@ -103,6 +106,16 @@ impl ActivityMedia {
     }
 }
 
+impl From<ActivityMedia> for GrabTargetKind {
+    fn from(media: ActivityMedia) -> Self {
+        match media {
+            ActivityMedia::Movie => Self::Movie,
+            ActivityMedia::Series => Self::Series,
+            ActivityMedia::Album => Self::Album,
+        }
+    }
+}
+
 // The source ranks the arms write, in tie-break order: 0 grab, 1 movie, 2
 // episode, 3 track, 4 activity event, 5 cleanup run, 6 failed grab.
 const SOURCE_RANKS: std::ops::RangeInclusive<i64> = 0..=6;
@@ -111,9 +124,9 @@ const SOURCE_RANKS: std::ops::RangeInclusive<i64> = 0..=6;
 /// form `<time>.<source>.<id>` is the opaque page cursor clients pass back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActivityCursor {
-    at: i64,
-    source: i64,
-    id: i64,
+    pub(super) at: i64,
+    pub(super) source: i64,
+    pub(super) id: i64,
 }
 
 impl ActivityCursor {
@@ -202,11 +215,50 @@ pub struct ActivityPage {
     pub next: Option<ActivityCursor>,
 }
 
+/// What cider's downloads brought into the library, each title once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrivals {
+    /// Newest arrival first.
+    pub movies: Vec<ArrivedMovie>,
+    /// Newest arrival first.
+    pub series: Vec<ArrivedSeries>,
+    pub albums: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArrivedMovie {
+    pub movie_id: i64,
+    pub title: String,
+    pub poster_url: Option<String>,
+    /// When it last arrived, Unix seconds.
+    pub arrived_at: i64,
+}
+
+/// A series with an episode that arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArrivedSeries {
+    pub series_id: i64,
+    pub title: String,
+    pub poster_url: Option<String>,
+    pub episodes: ArrivedEpisodes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArrivedEpisodes {
+    One {
+        episode_id: i64,
+        season_number: u16,
+        number: u16,
+    },
+    /// How many, at least two.
+    Several(u32),
+}
+
 // Every arm projects the same columns in this order: `at, source_rank, id,
 // kind, media_type, title_id, episode_id, title, artist, season_number,
 // episode_number, episode_title, item_count, release, reason`.
 // Every grab that failed for a download outcome (a `finished_at`, which a title delete's retirement leaves NULL) is also a `failed` entry.
-const UNION_SQL: &str = "\
+pub(super) const UNION_SQL: &str = "\
     WITH titled_grabs AS ( \
       SELECT gh.id, gh.grabbed_at, gh.finished_at, gh.status, gh.failure_reason, \
              CASE WHEN m.id IS NOT NULL THEN 'movie' \
@@ -295,7 +347,7 @@ const UNION_SQL: &str = "\
 
 /// The read-only activity timeline.
 pub struct ActivityRepo<'a> {
-    pool: &'a Pool,
+    pub(super) pool: &'a Pool,
 }
 
 impl<'a> ActivityRepo<'a> {
@@ -365,6 +417,133 @@ impl<'a> ActivityRepo<'a> {
         };
         Ok(ActivityPage { items, next })
     }
+
+    /// What arrived at or after `since` (Unix seconds): every movie, episode and
+    /// album a grab brought from then on that still holds a file a grab brought.
+    /// A copy picked by hand over a held one arrives when it is recorded as
+    /// imported; a file the library scan adopted, a better copy of any held file
+    /// and one deleted since are no arrivals.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn arrivals_since(&self, since: i64) -> Result<Arrivals, StorageError> {
+        Ok(Arrivals {
+            movies: self.movies_arrived(since).await?,
+            series: self.series_arrived(since).await?,
+            albums: self.albums_arrived(since).await?,
+        })
+    }
+
+    // The file held now tells what an import brought only until a better copy
+    // replaces it; from then on the grab whose span holds the import does, with
+    // no better copy in that span, since that one would be what the grab brought.
+    async fn movies_arrived(&self, since: i64) -> Result<Vec<ArrivedMovie>, StorageError> {
+        sqlx::query_as!(
+            ArrivedMovie,
+            r#"SELECT m.id AS "movie_id!: i64", m.title AS "title!: String",
+                      m.poster_url AS "poster_url?: String",
+                      MAX(mh.created_at) AS "arrived_at!: i64"
+                 FROM movie_history mh
+                 JOIN movies m ON m.id = mh.movie_id
+                WHERE mh.event = ?1 AND mh.created_at >= ?2
+                  AND EXISTS (SELECT 1 FROM movie_files f
+                               WHERE f.movie_id = m.id AND f.grab_id IS NOT NULL)
+                  AND (NOT EXISTS (SELECT 1 FROM movie_history better
+                                    WHERE better.movie_id = m.id AND better.event = ?3
+                                      AND better.id > mh.id)
+                       OR EXISTS (SELECT 1 FROM grab_history g
+                                   WHERE g.movie_id = m.id AND g.status = ?4
+                                     AND mh.created_at BETWEEN g.grabbed_at AND g.finished_at
+                                     AND NOT EXISTS (
+                                         SELECT 1 FROM movie_history better
+                                          WHERE better.movie_id = m.id AND better.event = ?3
+                                            AND better.id > mh.id
+                                            AND better.created_at <= g.finished_at)))
+                GROUP BY m.id
+                ORDER BY MAX(mh.created_at) DESC, m.id DESC"#,
+            MovieHistoryKind::Imported.as_str(),
+            since,
+            MovieHistoryKind::Upgraded.as_str(),
+            GrabStatus::Imported.as_str(),
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
+    async fn series_arrived(&self, since: i64) -> Result<Vec<ArrivedSeries>, StorageError> {
+        let rows = sqlx::query!(
+            r#"SELECT s.id AS "series_id!: i64", s.title AS "title!: String",
+                      s.poster_url AS "poster_url?: String",
+                      COUNT(DISTINCT e.id) AS "episodes!: u32",
+                      MAX(e.id) AS "episode_id!: i64",
+                      MAX(se.number) AS "season_number!: u16",
+                      MAX(e.number) AS "number!: u16"
+                 FROM episode_history eh
+                 JOIN episodes e ON e.id = eh.episode_id
+                 JOIN seasons se ON se.id = e.season_id
+                 JOIN series s ON s.id = e.series_id
+                WHERE eh.kind = ?1 AND eh.created_at >= ?2
+                  AND EXISTS (SELECT 1 FROM episode_file_episodes held
+                                JOIN episode_files f ON f.id = held.episode_file_id
+                               WHERE held.episode_id = e.id AND f.grab_id IS NOT NULL)
+                  AND (NOT EXISTS (SELECT 1 FROM episode_history better
+                                    WHERE better.episode_id = e.id AND better.kind = ?3
+                                      AND better.id > eh.id)
+                       OR EXISTS (SELECT 1 FROM episode_history grabbed
+                                    JOIN grab_history g ON g.id = grabbed.grab_id
+                                   WHERE grabbed.episode_id = e.id AND grabbed.kind = ?4
+                                     AND g.status = ?5
+                                     AND eh.created_at BETWEEN g.grabbed_at AND g.finished_at
+                                     AND NOT EXISTS (
+                                         SELECT 1 FROM episode_history better
+                                          WHERE better.episode_id = e.id AND better.kind = ?3
+                                            AND better.id > eh.id
+                                            AND better.created_at <= g.finished_at)))
+                GROUP BY s.id
+                ORDER BY MAX(eh.created_at) DESC, s.id DESC"#,
+            EpisodeHistoryKind::Imported.as_str(),
+            since,
+            EpisodeHistoryKind::Upgraded.as_str(),
+            EpisodeHistoryKind::Grabbed.as_str(),
+            GrabStatus::Imported.as_str(),
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ArrivedSeries {
+                series_id: row.series_id,
+                title: row.title,
+                poster_url: row.poster_url,
+                episodes: if row.episodes == 1 {
+                    ArrivedEpisodes::One {
+                        episode_id: row.episode_id,
+                        season_number: row.season_number,
+                        number: row.number,
+                    }
+                } else {
+                    ArrivedEpisodes::Several(row.episodes)
+                },
+            })
+            .collect())
+    }
+
+    async fn albums_arrived(&self, since: i64) -> Result<u32, StorageError> {
+        sqlx::query_scalar!(
+            r#"SELECT COUNT(DISTINCT t.album_id) AS "albums!: u32"
+                 FROM track_history th
+                 JOIN tracks t ON t.id = th.track_id
+                WHERE th.kind = ?1 AND th.created_at >= ?2
+                  AND EXISTS (SELECT 1 FROM track_files f
+                               WHERE f.track_id = t.id AND f.grab_id IS NOT NULL)"#,
+            TrackHistoryKind::Imported.as_str(),
+            since,
+        )
+        .fetch_one(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
 }
 
 fn record(row: &sqlx::sqlite::SqliteRow) -> Result<ActivityRecord, StorageError> {
@@ -400,7 +579,7 @@ fn record(row: &sqlx::sqlite::SqliteRow) -> Result<ActivityRecord, StorageError>
 }
 
 // A row the arms' literals make impossible, surfaced as a query error.
-fn malformed(what: &str) -> StorageError {
+pub(super) fn malformed(what: &str) -> StorageError {
     StorageError::Query {
         source: sqlx::Error::Decode(format!("unknown activity {what}").into()),
     }

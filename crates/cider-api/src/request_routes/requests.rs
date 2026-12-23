@@ -10,7 +10,7 @@
 //! so a body that tries to set a different requester is structurally ignored
 //! (there is no such field on the DTOs).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -21,6 +21,7 @@ use cider_common::error::CiderError;
 use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
+use cider_events::EventBus;
 use cider_requests::RequestService;
 use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,7 @@ use crate::ws::EventHub;
 
 use super::ops::{self, RequestOps, require_request_ops};
 use super::progress::{PortalProgressView, ProgressReads};
+use super::take_back;
 
 const ME_HISTORY_LIMIT: i64 = 200;
 
@@ -101,6 +103,16 @@ impl From<RequestTargetKind> for RequestKindView {
     }
 }
 
+/// What a requester can do with a request of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestActionView {
+    /// Take it back.
+    Cancel,
+    /// Make the same request again, since what it brought is gone.
+    AskAgain,
+}
+
 /// The wire view of one request — the caller's own request row projected for the
 /// portal UI.
 #[derive(Debug, Serialize, ToSchema)]
@@ -130,10 +142,33 @@ pub struct RequestView {
     /// What the title is doing now, for an approved or completed request;
     /// `null` otherwise, and when a read fails.
     pub progress: Option<PortalProgressView>,
+    /// What the caller can do with it now; `null` when nothing.
+    #[schema(required = true)]
+    pub action: Option<RequestActionView>,
 }
 
 impl RequestView {
-    fn new(request: Request, progress: Option<PortalProgressView>) -> Self {
+    async fn read(request: Request, reads: &ProgressReads<'_>) -> Self {
+        let progress = reads.of(&request).await.map(PortalProgressView::from);
+        let action = if matches!(progress, Some(PortalProgressView::Gone)) {
+            reads
+                .admits_again(&request)
+                .await
+                .then_some(RequestActionView::AskAgain)
+        } else {
+            reads
+                .can_be_taken_back(&request)
+                .await
+                .then_some(RequestActionView::Cancel)
+        };
+        Self::new(request, progress, action)
+    }
+
+    fn new(
+        request: Request,
+        progress: Option<PortalProgressView>,
+        action: Option<RequestActionView>,
+    ) -> Self {
         let target = TargetIds::from(request.target);
         let season_partial = season_numbers(request.partial);
         Self {
@@ -149,6 +184,7 @@ impl RequestView {
             created_at: request.created_at,
             decline_reason: request.decline_reason,
             progress,
+            action,
         }
     }
 }
@@ -208,9 +244,8 @@ pub(super) fn season_numbers(partial: Option<SeasonPartial>) -> Vec<u16> {
 )]
 pub async fn create_movie_request(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
-    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(event_bus): State<Arc<EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     body: AppJson<CreateMovieRequest>,
@@ -221,7 +256,6 @@ pub async fn create_movie_request(
     let target = RequestTarget::Movie { tmdb_id };
     create(
         &storage,
-        &clients,
         &hub,
         ops::request_service(&storage, &event_bus, ops),
         session.user_id,
@@ -245,16 +279,15 @@ pub async fn create_movie_request(
         (status = 401, description = "No active request session"),
         (status = 403, description = "CSRF check failed"),
         (status = 409, description = "The series, or a season asked for, is not open to request (held, downloading or already requested)"),
-        (status = 422, description = "No such series"),
+        (status = 422, description = "No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending"),
         (status = 502, description = "Metadata provider failure, or a library add failure on auto-approve"),
         (status = 503, description = "TV library disabled, or missing its root folder or quality profile on auto-approve")
     )
 )]
 pub async fn create_series_request(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
-    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(event_bus): State<Arc<EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     body: AppJson<CreateSeriesRequest>,
@@ -280,7 +313,6 @@ pub async fn create_series_request(
         });
     create(
         &storage,
-        &clients,
         &hub,
         ops::request_service(&storage, &event_bus, ops),
         session.user_id,
@@ -292,14 +324,13 @@ pub async fn create_series_request(
 
 async fn create(
     storage: &cider_storage::Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     service: RequestService<'_>,
     user_id: i64,
     target: RequestTarget,
     partial: Option<SeasonPartial>,
 ) -> Result<(StatusCode, Json<RequestView>), CiderError> {
-    let downloading = library_state::downloading_now(storage, clients, hub).await?;
+    let downloading = library_state::downloading_now(storage, hub).await?;
     let created = service
         .create_request(
             user_id,
@@ -309,18 +340,30 @@ async fn create(
             time::now_whole_second(),
         )
         .await?;
-    let progress = ProgressReads::read(storage, clients, hub, time::now_whole_second())
-        .await
-        .of(&created)
-        .await
-        .map(PortalProgressView::from);
+    let reads = ProgressReads::read(storage, hub, time::now_whole_second()).await;
     Ok((
         StatusCode::CREATED,
-        Json(RequestView::new(created, progress)),
+        Json(RequestView::read(created, &reads).await),
     ))
 }
 
-/// `GET /api/request/me/requests` — the caller's own requests, newest first.
+#[derive(PartialEq, Eq, Hash)]
+struct Asked {
+    title: RequestTarget,
+    seasons: Option<SeasonPartial>,
+}
+
+impl Asked {
+    fn by(request: &Request) -> Self {
+        Self {
+            title: request.target.by_own_id(),
+            seasons: request.partial.clone(),
+        }
+    }
+}
+
+/// `GET /api/request/me/requests` — the caller's own requests, newest first,
+/// of several for the same title and seasons only the newest.
 ///
 /// Scoped to the session user via `RequestRepo::history`, so another user's
 /// requests are never visible.
@@ -335,7 +378,6 @@ async fn create(
 )]
 pub async fn my_requests(
     State(storage): State<cider_storage::Storage>,
-    State(clients): State<AdapterCache>,
     State(hub): State<EventHub>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
 ) -> Result<Json<Vec<RequestView>>, CiderError> {
@@ -343,68 +385,49 @@ pub async fn my_requests(
         .requests()
         .history(session.user_id, ME_HISTORY_LIMIT)
         .await?;
-    let reads = ProgressReads::read(&storage, &clients, &hub, time::now_whole_second()).await;
+    let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
+    let mut listed = HashSet::new();
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
-        let progress = reads.of(&row).await.map(PortalProgressView::from);
-        views.push(RequestView::new(row, progress));
+        if listed.insert(Asked::by(&row)) {
+            views.push(RequestView::read(row, &reads).await);
+        }
     }
     Ok(Json(views))
 }
 
-/// `DELETE /api/request/me/requests/{id}` — cancel a pending own request.
+/// `DELETE /api/request/me/requests/{id}` — take an own request back.
 ///
-/// `403` when the request belongs to another user (so a cross-user cancel is
-/// impossible and a probe cannot mutate another user's row), `404` when absent,
-/// `409` naming the current status when the request is not `Pending` (an
-/// approved / declined / completed request cannot be cancelled this way). The
-/// delete itself is guarded on status and owner, so an approval that lands
-/// after the ownership check still wins.
+/// Until something it asks for has arrived: a title only this request added
+/// leaves the library, of any other title what the approval switched on goes
+/// off, and the downloads started for it leave their clients after the answer.
 #[utoipa::path(
     delete,
     path = "/api/request/me/requests/{id}",
     tag = "request-portal",
     params(("id" = i64, Path, description = "Request id")),
     responses(
-        (status = 204, description = "Request cancelled"),
+        (status = 204, description = "Request taken back"),
         (status = 401, description = "No active request session"),
-        (status = 403, description = "Not the caller's request, or CSRF check failed"),
-        (status = 404, description = "No such request"),
-        (status = 409, description = "Request is not pending")
+        (status = 403, description = "CSRF check failed"),
+        (status = 404, description = "The caller has no such request"),
+        (status = 409, description = "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed")
     )
 )]
 pub async fn cancel_my_request(
     State(storage): State<cider_storage::Storage>,
+    State(clients): State<AdapterCache>,
+    State(event_bus): State<Arc<EventBus>>,
+    State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
-    let request = storage
-        .requests()
-        .by_id(id)
-        .await?
-        .ok_or(CiderError::NotFound)?;
-    if request.requester_id != session.user_id {
-        return Err(CiderError::Forbidden);
-    }
-    // The status guard lives in the DELETE itself, so an approval that commits
-    // after the read above is not lost to the cancel.
-    if storage
-        .requests()
-        .delete_pending(id, session.user_id)
-        .await?
-    {
-        return Ok(StatusCode::NO_CONTENT);
-    }
-    let current = storage
-        .requests()
-        .by_id(id)
-        .await?
-        .filter(|current| current.requester_id == session.user_id)
-        .ok_or(CiderError::NotFound)?;
-    Err(CiderError::Conflict(format!(
-        "only a pending request can be cancelled; this one is {}",
-        current.status
-    )))
+    let ops = require_request_ops(ops.as_ref())?;
+    let taken_back = ops::request_service(&storage, &event_bus, ops)
+        .take_back(id, session.user_id)
+        .await?;
+    take_back::follow_up(storage, clients, taken_back);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -421,12 +444,13 @@ mod test {
         GrabStatus, GrabTargetKind, Request as CoreRequest, RequestStatus, RequestTarget, TmdbId,
         TvdbId,
     };
-    use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_search::{QueueItemView, QueueStateView};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{GrabTarget, NewGrab};
+    use cider_storage::{GrabTarget, GrabbedBy, NewGrab};
     use std::sync::Arc;
     use tower::ServiceExt;
 
+    use crate::client_queues::ClientQueue;
     use crate::request_routes::test_harness::{
         PORTAL_SENTENCE, SESSION_COOKIE, json_body, router_with_portal, router_with_request_ops,
         seed_approved_movie_waiting_for_cinemas, seed_library_movie, seed_user_session,
@@ -464,8 +488,9 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
-        let view = RequestView::new(request, None);
+        let view = RequestView::new(request, None, None);
         assert_eq!("Breaking Bad", view.title);
         assert_eq!(Some(2008), view.year);
         assert_eq!(
@@ -489,6 +514,7 @@ mod test {
             decided_at: None,
             decided_by: None,
             decline_reason: None,
+            turned_on_new_seasons: false,
         };
         let movie = RequestTarget::Movie {
             tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),
@@ -498,8 +524,8 @@ mod test {
             tmdb_id: None,
         };
         for (target, kind) in [(movie, "movie"), (series, "series")] {
-            let served =
-                serde_json::to_value(RequestView::new(request(target), None)).expect("serialize");
+            let served = serde_json::to_value(RequestView::new(request(target), None, None))
+                .expect("serialize");
             assert_eq!(serde_json::json!(kind), served["kind"]);
         }
     }
@@ -647,32 +673,36 @@ mod test {
                     kind: GrabTargetKind::Movie,
                     id: movie_id,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 2,
             })
             .await
             .expect("open grab");
-        hub.publish_queue(QueueSnapshot::Complete(vec![QueueItemView {
-            id: "h".to_owned(),
-            client_id: 1,
-            name: "Fight.Club.1999.1080p".to_owned(),
-            client: "qbittorrent".to_owned(),
-            category: "cider".to_owned(),
-            progress: 0.4,
-            state: QueueStateView::Downloading,
-            size_bytes: 1000,
-            downloaded_bytes: 400,
-            speed_bytes_per_sec: 0,
-            eta_secs: None,
-            save_path: "/dl".to_owned(),
-            movie_id: Some(movie_id),
-            series_id: None,
-            poster_url: None,
-            album_id: None,
-            artist_id: None,
-            title: None,
-            artist: None,
-        }]));
+        hub.publish_client_queue(
+            1,
+            ClientQueue::answering(vec![QueueItemView {
+                id: "h".to_owned(),
+                client_id: 1,
+                name: "Fight.Club.1999.1080p".to_owned(),
+                client: "qbittorrent".to_owned(),
+                category: "cider".to_owned(),
+                progress: 0.4,
+                state: QueueStateView::Downloading,
+                size_bytes: 1000,
+                downloaded_bytes: 400,
+                speed_bytes_per_sec: 0,
+                eta_secs: None,
+                save_path: "/dl".to_owned(),
+                movie_id: Some(movie_id),
+                series_id: None,
+                poster_url: None,
+                album_id: None,
+                artist_id: None,
+                title: None,
+                artist: None,
+            }]),
+        );
 
         let resp = app
             .oneshot(authed_mutation(
@@ -960,7 +990,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn cancel_another_users_request_is_403() {
+    async fn cancel_another_users_request_answers_as_an_unknown_id_does() {
         let (app, _key, storage, _dir) = router_with_portal().await;
         let (session_a, csrf_a, user_a) = seed_user_session(&storage, 7).await;
         let (session_b, csrf_b, _user_b) = seed_user_session(&storage, 8).await;
@@ -981,18 +1011,26 @@ mod test {
             .expect("history")[0]
             .id;
 
-        // B tries to cancel A's request → 403, and the row survives.
-        let resp = app
-            .oneshot(authed_mutation(
-                "DELETE",
-                &format!("/api/request/me/requests/{a_request}"),
-                &session_b,
-                &csrf_b,
-                None,
-            ))
-            .await
-            .expect("cross-user cancel");
-        assert_eq!(StatusCode::FORBIDDEN, resp.status());
+        let mut answers = Vec::new();
+        for id in [9_999, a_request] {
+            let response = app
+                .clone()
+                .oneshot(authed_mutation(
+                    "DELETE",
+                    &format!("/api/request/me/requests/{id}"),
+                    &session_b,
+                    &csrf_b,
+                    None,
+                ))
+                .await
+                .expect("a cancel");
+            answers.push((response.status(), json_body(response).await));
+        }
+        assert_eq!(
+            (StatusCode::NOT_FOUND, &answers[0]),
+            (answers[0].0, &answers[1]),
+            "a member who tries ids learns nothing of another's request",
+        );
         assert!(
             storage
                 .requests()
@@ -1000,7 +1038,7 @@ mod test {
                 .await
                 .expect("by_id")
                 .is_some(),
-            "A's request must survive B's forbidden cancel",
+            "A's request must survive B's cancel",
         );
         storage.close().await;
     }

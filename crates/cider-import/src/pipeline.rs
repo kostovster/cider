@@ -4,13 +4,16 @@
 //! performs no `std::fs` writes of its own (it only *reads* directory listings to
 //! locate files, which is not a mutation).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 
-use cider_core::{MediaType, Movie, MovieFile, QualityProfile, QualityTier, Resolution};
+use cider_core::{
+    GrabTargetKind, MediaType, Movie, MovieFile, QualityProfile, QualityTier, Resolution,
+};
 use cider_download::DownloadClient;
 use cider_events::{
     Event, EventBus, FilePayload, MediaImportConflict, MediaImported, MediaUpgraded,
@@ -18,18 +21,19 @@ use cider_events::{
 use cider_mediaserver::LibraryNotifier;
 use cider_parser::{ParsedRelease, parse, title_of};
 use cider_storage::{
-    CopySettled, MovieFailure, MovieTitleKey, NewMovieFile, NewMovieImport, RecordedMovieImport,
+    GrabTarget, MovieFailure, MovieTitleKey, NewMovieFile, NewMovieImport, RecordedMovieImport,
     Storage,
 };
 
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
-use crate::landing::{self, CollisionVerdict, DestinationRecord};
+use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
 use crate::naming::destination_path;
 use crate::place::{self, Destination, TitleFolder};
 use crate::reference;
 use crate::settle::{self, video};
+use crate::weigh::{Arrival, Held, Pick, Supersession, Weighed};
 
 const REFRESH_SITE: &str = "movie_import";
 
@@ -51,44 +55,23 @@ const PASSED_OVER_DETAIL_LIMIT: usize = 8;
 // The names come from inside a torrent, so their length is the uploader's choice.
 const PASSED_OVER_NAME_MAX_CHARS: usize = 80;
 
-// `replaced` are the held files the landing replaces and `previous_quality` the
-// best of their tiers; `beside` the held files it is kept with.
 // `monitors_movie` makes the transaction that records the file also monitor the
 // movie.
 struct Landing<'a> {
-    replaced: Vec<MovieFile>,
-    previous_quality: Option<QualityTier>,
-    beside: Vec<MovieFile>,
+    supersession: Supersession<MovieFile>,
     passed_over: &'a [String],
     grab_id: Option<i64>,
     monitors_movie: bool,
 }
 
-impl<'a> Landing<'a> {
-    const fn alone(passed_over: &'a [String], grab_id: Option<i64>) -> Self {
+impl Landing<'_> {
+    fn in_place_monitoring() -> Self {
         Self {
-            replaced: Vec::new(),
-            previous_quality: None,
-            beside: Vec::new(),
-            passed_over,
-            grab_id,
-            monitors_movie: false,
-        }
-    }
-
-    const fn in_place_monitoring() -> Self {
-        Self {
-            replaced: Vec::new(),
-            previous_quality: None,
-            beside: Vec::new(),
+            supersession: Supersession::beside(Vec::new()),
             passed_over: &[],
             grab_id: None,
             monitors_movie: true,
         }
-    }
-
-    fn settled(&self, destination: &Path) -> Vec<CopySettled> {
-        video::landing_events(destination, &self.replaced, &self.beside)
     }
 }
 
@@ -113,37 +96,6 @@ struct Recorded {
     previous_quality: Option<QualityTier>,
 }
 
-// The movie's files outside any extras folder, read on the adoption turn.
-struct Arrival {
-    quality: QualityTier,
-    profile: QualityProfile,
-    held: Vec<MovieFile>,
-}
-
-impl Arrival {
-    fn refusal(&self) -> Option<landing::RejectImport> {
-        landing::upgrade_decision(self.quality, video::held_tiers(&self.held), &self.profile)
-    }
-
-    fn beside_held(self, passed_over: &[String], grab_id: Option<i64>) -> Landing<'_> {
-        Landing {
-            beside: self.held,
-            ..Landing::alone(passed_over, grab_id)
-        }
-    }
-
-    // The copy the gate admitted replaces every held file the profile ranks.
-    fn replacing(self, passed_over: &[String], grab_id: Option<i64>) -> Landing<'_> {
-        let replacing = video::Replacing::of(self.held, &self.profile);
-        Landing {
-            previous_quality: replacing.previous_quality(&self.profile),
-            replaced: replacing.replaced,
-            beside: replacing.beside,
-            ..Landing::alone(passed_over, grab_id)
-        }
-    }
-}
-
 // A movie holding files lands in their folder, so an import never splits a
 // title the scan gathered.
 fn movie_destination(home: Option<TitleFolder>, scheme: &Path) -> Result<PathBuf, ImportError> {
@@ -154,13 +106,6 @@ fn movie_destination(home: Option<TitleFolder>, scheme: &Path) -> Result<PathBuf
         None if fs::path_within_limit(scheme) => Ok(scheme.to_path_buf()),
         None => Err(landing::too_long(scheme)),
     }
-}
-
-enum AtDestination {
-    Settled(ImportOutcome),
-    // An unrecorded file of the source's bytes holds the destination: the one
-    // an earlier pass placed and never recorded.
-    TakeOver,
 }
 
 // A multi-part rip (`…CD1.avi` / `…CD2.avi`) imports only its largest file, so without this the operator sees a successful import and half a film, with nothing in the history saying the other half was abandoned.
@@ -235,7 +180,8 @@ fn runtime_plausibility(
 /// Outcome of importing a single file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportOutcome {
-    /// A fresh file landed in the library.
+    /// A file landed in the library that is no upgrade: a fresh one, or an
+    /// operator's pick the upgrade gate would have refused.
     Imported {
         /// The stored movie-file row.
         file: MovieFile,
@@ -438,6 +384,11 @@ impl<'a> ImportPipeline<'a> {
         // The media servers are asked to rescan once the turn is over.
         let landed = {
             let _turn = self.adoptions.turn().await;
+            let title = GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie.id,
+            };
+            reference::require_awaited(self.storage, title, hint.grab_id).await?;
             self.land(&arriving, profile).await?
         };
         Ok(self.announce(&movie, landed).await)
@@ -446,9 +397,9 @@ impl<'a> ImportPipeline<'a> {
     // The movie's files are read on the turn, so the gate and the replacement
     // see what a settle that held it left. A destination that already exists
     // short-circuits before the upgrade gate: byte-identical content is an
-    // idempotent retry skip, different content is a conflict, so a re-run of
-    // the exact same completed download is a no-op, not a "not-an-upgrade"
-    // rejection.
+    // idempotent retry skip, different content is a conflict (unless a picked
+    // copy replaces that very file), so a re-run of the exact same completed
+    // download is a no-op, not a "not-an-upgrade" rejection.
     async fn land(
         &self,
         arriving: &Arriving<'_>,
@@ -463,29 +414,68 @@ impl<'a> ImportPipeline<'a> {
         let paths: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
         let home = place::home_of(MediaType::Movies, &paths, &roots);
         let destination = movie_destination(home, arriving.scheme)?;
-        let arrival = Arrival {
+        let leaves = BTreeSet::from([arriving.movie.id]);
+        let pick = Pick::read(self.storage, arriving.grab_id, leaves.clone()).await?;
+        let held: Vec<Held<MovieFile>> = held
+            .into_iter()
+            .map(|row| Held {
+                row,
+                leaves: leaves.clone(),
+            })
+            .collect();
+        let unfinished =
+            landing::unfinished(pick.as_ref(), &held, arriving.source, &destination).await?;
+        let Weighed {
+            refusal,
+            supersession,
+        } = Arrival {
             quality: arriving.quality,
-            profile,
+            profile: &profile,
             held,
+            leaves,
+            pick: pick.as_ref(),
+        }
+        .weigh();
+        let at_destination = landing::at_destination(
+            unfinished,
+            pick.as_ref(),
+            &supersession,
+            arriving.source,
+            &destination,
+            self.collision(arriving.movie, arriving.source, &destination, arriving.now),
+        )
+        .await?;
+        let landing = Landing {
+            supersession,
+            passed_over: arriving.passed_over,
+            grab_id: arriving.grab_id,
+            monitors_movie: false,
         };
-        let at_destination = if fs::exists(&destination).await? {
-            Some(
-                self.collision(arriving.movie, arriving.source, &destination, arriving.now)
-                    .await?,
+        match (at_destination, refusal) {
+            (AtDestination::Unfinished(recorded), _) => landing::finish(
+                self.storage,
+                MediaType::Movies,
+                arriving.source,
+                &destination,
+                recorded,
             )
-        } else {
-            None
-        };
-        match (at_destination, arrival.refusal()) {
-            (Some(AtDestination::Settled(outcome)), _) => Ok(Landed::Settled(outcome)),
-            (Some(AtDestination::TakeOver), refusal) => {
-                // A file a stopped pass placed that the gate now refuses is
-                // recorded beside the held files, replacing none.
-                let landing = match refusal {
-                    Some(_refusal) => arrival.beside_held(arriving.passed_over, arriving.grab_id),
-                    None => arrival.replacing(arriving.passed_over, arriving.grab_id),
-                };
-                self.record_landed(
+            .await
+            .map(|file| {
+                Landed::Recorded(Recorded {
+                    file,
+                    previous_quality: None,
+                })
+            }),
+            (AtDestination::ReplacedFile, _) => {
+                self.land_over(arriving, &destination, landing).await
+            }
+            (AtDestination::Collided(Collided::Settled(outcome)), _) => {
+                Ok(Landed::Settled(outcome))
+            }
+            // A file a stopped pass placed that is refused now is recorded
+            // beside the held files, replacing none.
+            (AtDestination::Collided(Collided::TakeOver), _) => self
+                .record_landed(
                     arriving.movie,
                     &destination,
                     arriving.quality,
@@ -493,11 +483,9 @@ impl<'a> ImportPipeline<'a> {
                     arriving.now,
                 )
                 .await
-                .map(Landed::Recorded)
-            }
-            (None, Some(decision)) => Err(decision.into_error(arriving.source)),
-            (None, None) => {
-                let landing = arrival.replacing(arriving.passed_over, arriving.grab_id);
+                .map(Landed::Recorded),
+            (AtDestination::Free, Some(decision)) => Err(decision.into_error(arriving.source)),
+            (AtDestination::Free, None) => {
                 self.land_file(
                     arriving.movie,
                     arriving.source,
@@ -560,8 +548,8 @@ impl<'a> ImportPipeline<'a> {
                 .map(Landed::Recorded),
             Err(FileOpError::DestinationExists { .. }) => {
                 match self.collision(movie, source, destination, now).await? {
-                    AtDestination::Settled(outcome) => Ok(Landed::Settled(outcome)),
-                    AtDestination::TakeOver => self
+                    Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
+                    Collided::TakeOver => self
                         .record_landed(movie, destination, quality, landing, now)
                         .await
                         .map(Landed::Recorded),
@@ -583,9 +571,52 @@ impl<'a> ImportPipeline<'a> {
         let persisted = self
             .persist_import(movie, destination, size_bytes, quality, &landing, now)
             .await?;
+        Ok(self.retire_replaced(landing, persisted, destination).await)
+    }
+
+    async fn land_over(
+        &self,
+        arriving: &Arriving<'_>,
+        destination: &Path,
+        landing: Landing<'_>,
+    ) -> Result<Landed, ImportError> {
+        let persisted = landing::land_over(
+            self.storage,
+            MediaType::Movies,
+            arriving.source,
+            destination,
+            |size_bytes| {
+                self.persist_import(
+                    arriving.movie,
+                    destination,
+                    size_bytes,
+                    arriving.quality,
+                    &landing,
+                    arriving.now,
+                )
+            },
+        )
+        .await?;
+        Ok(Landed::Recorded(
+            self.retire_replaced(landing, persisted, destination).await,
+        ))
+    }
+
+    async fn retire_replaced(
+        &self,
+        landing: Landing<'_>,
+        persisted: RecordedMovieImport,
+        destination: &Path,
+    ) -> Recorded {
         // A row removed while the upgrade copied (an operator delete keeping the
         // file) leaves its file alone: it is no longer the upgrade's.
-        for previous in &landing.replaced {
+        for previous in landing
+            .supersession
+            .superseded
+            .iter()
+            // The landed file already took this one's place on disk.
+            .filter(|previous| Path::new(&previous.path) != destination)
+        {
             if persisted.removed_replaced_ids.contains(&previous.id) {
                 landing::delete_superseded(
                     self.storage,
@@ -602,10 +633,10 @@ impl<'a> ImportPipeline<'a> {
                 );
             }
         }
-        Ok(Recorded {
+        Recorded {
             file: persisted.file,
-            previous_quality: landing.previous_quality,
-        })
+            previous_quality: landing.supersession.previous_quality,
+        }
     }
 
     // A destination is taken over only while no row of any title records it.
@@ -615,7 +646,7 @@ impl<'a> ImportPipeline<'a> {
         source: &Path,
         destination: &Path,
         now: Timestamp,
-    ) -> Result<AtDestination, ImportError> {
+    ) -> Result<Collided<ImportOutcome>, ImportError> {
         let path = destination.display().to_string();
         let record = match self.storage.movie_files().by_path(&path).await? {
             Some(file) if file.movie_id == movie.id => DestinationRecord::Ours,
@@ -627,10 +658,10 @@ impl<'a> ImportPipeline<'a> {
         };
         Ok(match record.judge(source, destination).await? {
             CollisionVerdict::AlreadyLanded => {
-                AtDestination::Settled(ImportOutcome::SkippedIdentical { path })
+                Collided::Settled(ImportOutcome::SkippedIdentical { path })
             }
-            CollisionVerdict::AdoptInPlace => AtDestination::TakeOver,
-            CollisionVerdict::Conflict => AtDestination::Settled(
+            CollisionVerdict::AdoptInPlace => Collided::TakeOver,
+            CollisionVerdict::Conflict => Collided::Settled(
                 self.record_conflict(movie, source, destination, now)
                     .await?,
             ),
@@ -753,7 +784,7 @@ impl<'a> ImportPipeline<'a> {
         landing: &Landing<'_>,
         now: Timestamp,
     ) -> Result<RecordedMovieImport, ImportError> {
-        let settled = landing.settled(destination);
+        let settled = landing.supersession.settled(destination);
         let import = NewMovieImport {
             file: NewMovieFile {
                 movie_id: movie.id,
@@ -763,7 +794,8 @@ impl<'a> ImportPipeline<'a> {
                 added_at: now,
                 grab_id: landing.grab_id,
             },
-            replaced: &landing.replaced,
+            replaced: &landing.supersession.superseded,
+            is_upgrade: landing.supersession.previous_quality.is_some(),
             detail: Some(import_detail(destination, landing.passed_over)),
             monitors_movie: landing.monitors_movie,
             settled: &settled,
@@ -1042,6 +1074,7 @@ mod test {
         runtime_plausibility, year_filter,
     };
     use crate::AdoptionLock;
+    use crate::weigh::Supersession;
 
     use crate::fs::is_same_file;
 
@@ -1544,9 +1577,11 @@ mod test {
                 &destination,
                 QualityTier::WebDl1080p,
                 Landing {
-                    replaced: vec![replaced],
-                    previous_quality: Some(QualityTier::WebDl720p),
-                    beside: Vec::new(),
+                    supersession: Supersession {
+                        superseded: vec![replaced],
+                        previous_quality: Some(QualityTier::WebDl720p),
+                        ..Supersession::beside(Vec::new())
+                    },
                     passed_over: &[],
                     grab_id: None,
                     monitors_movie: false,

@@ -2,7 +2,6 @@ import { http, HttpResponse } from "msw";
 
 import type {
   AcquisitionStatusView,
-  ActivityEntryView,
   AdminRequestView,
   AlbumDetailView,
   AlbumListItemView,
@@ -42,6 +41,7 @@ import type {
   SetupStatusView,
   SkippedSourceView,
   StuckGrabView,
+  TitleDayView,
   TrackFileAggregateView,
   TrackFileView,
   TrackView,
@@ -55,6 +55,8 @@ import type {
   SeriesBrowseDetailView,
   SeriesCardView,
 } from "@/lib/requestApi";
+import type { ArrivedSeries } from "@/lib/arrived";
+import { addDays, dayKey } from "@/lib/calendarDates";
 import type { components } from "@/types/api.gen";
 import type { ReviewCandidate } from "@/lib/scanReview";
 
@@ -78,8 +80,8 @@ export function makeSetupStatus(overrides: Partial<SetupStatusView> = {}): Setup
     has_root_folder: false,
     has_download_client: false,
     has_indexer: false,
-    has_metadata_provider: false,
-    has_titles: false,
+    has_tmdb_key: false,
+    has_musicbrainz_contact: false,
     completed_at: null,
     ...overrides,
   };
@@ -124,6 +126,7 @@ export const EMPTY_ROOT_FOLDER = {
   title_count: 0,
   size_bytes: 0,
   free_bytes: null,
+  state: "ready" as const,
   hardlink: [],
   hardlink_checked_at: null,
 };
@@ -153,11 +156,12 @@ export const QUALITY_PROFILE: QualityProfileView = {
 export function makeMovie(overrides: Partial<MovieView> = {}): MovieView {
   return {
     added_at: "2024-01-01T00:00:00Z",
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     genres: ["Science Fiction"],
     id: 1,
     monitored: true,
     next_search_at: null,
+    only_in_cinemas_since: null,
     quality: null,
     quality_profile_id: 1,
     release_gate: null,
@@ -276,7 +280,7 @@ export interface MoviePageMockup {
 
 const FLUX = "Wildwood.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX";
 const ETHEL = "Wildwood 2026 1080p WEB h264-ETHEL";
-const STALLED = "Stalled: no progress for 6 hours";
+const STALLED = "stalled: no download progress within the stall TTL";
 
 // R2-02 desktop at `now`: Wildwood, searched today at 10:12 with both releases it found blocklisted, next search 14:12, eight history events.
 export function makeWildwoodMockup(now: Date): MoviePageMockup {
@@ -309,7 +313,7 @@ export function makeWildwoodMockup(now: Date): MoviePageMockup {
     id,
     release_id: `rid-${id}`,
     release_title: release,
-    reason: "failed twice, stalled both times",
+    reason: STALLED,
     indexer: "The Pirate Bay",
     blocklisted_at: Math.floor(Date.parse(dayFrom(now, -10)) / 1000) - id,
   });
@@ -402,6 +406,9 @@ export function makeArtist(overrides: Partial<ArtistView> = {}): ArtistView {
     mb_id: "a74b1b7f-71a5-4011-9441-d0b5e4122711",
     album_count: 0,
     monitored_album_count: 0,
+    held_album_count: 0,
+    complete_album_count: 0,
+    missing_albums: [],
     state: "missing",
     ...overrides,
   };
@@ -410,7 +417,7 @@ export function makeArtist(overrides: Partial<ArtistView> = {}): ArtistView {
 export function makeAlbum(overrides: Partial<AlbumView> = {}): AlbumView {
   return {
     artist_id: 1,
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     edition_judged_at: null,
     id: 1,
     monitored: true,
@@ -491,6 +498,8 @@ export function makeArtistDetail(overrides: Partial<ArtistDetailView> = {}): Art
     bio_source_url: null,
     track_total: 0,
     complete_album_count: 0,
+    new_release_types: ["Album"],
+    studio_albums_lacking: 0,
     ...overrides,
   };
 }
@@ -514,6 +523,7 @@ export function makeSeriesView(overrides: Partial<SeriesView> = {}): SeriesView 
     total_episodes: 0,
     missing_episodes: 0,
     next_airing: null,
+    announced_season: null,
     state: "missing",
     ...overrides,
   };
@@ -522,12 +532,12 @@ export function makeSeriesView(overrides: Partial<SeriesView> = {}): SeriesView 
 export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeView {
   return {
     aired_at: "2024-01-19T00:00:00Z",
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     has_file: false,
     id: 1,
     monitored: true,
     number: 1,
-    removed_after_watching: null,
+    removal: null,
     quality: null,
     season_id: 1,
     seeks_better_copy: false,
@@ -541,7 +551,7 @@ export function makeEpisodeView(overrides: Partial<EpisodeView> = {}): EpisodeVi
 
 export function makeSeasonDetailView(overrides: Partial<SeasonDetailView> = {}): SeasonDetailView {
   return {
-    auto_unmonitored_at: null,
+    best_quality_reached: false,
     downloaded_episodes: 0,
     id: 1,
     monitored: true,
@@ -557,6 +567,7 @@ export function makeSeasonDetailView(overrides: Partial<SeasonDetailView> = {}):
 export function makeSeriesDetailView(overrides: Partial<SeriesDetailView> = {}): SeriesDetailView {
   return {
     series: makeSeriesView(),
+    new_seasons: { monitored: true, season_number: 2 },
     seasons: [makeSeasonDetailView()],
     recent_history: [],
     ...overrides,
@@ -635,8 +646,6 @@ export function makeCalendarAlbum(
     ...overrides,
   };
 }
-
-const DAY_MS = 86_400_000;
 
 export interface UpcomingMockup {
   // The last 7 days.
@@ -728,10 +737,13 @@ export function makeUpcomingMockup(now: Date): UpcomingMockup {
     });
   return {
     past: [
-      movie(21, "Wild Horse Nine", -5, {
-        release: "cinema",
-        search: { kind: "open" },
-      }),
+      movie(
+        21,
+        "Wild Horse Nine",
+        -5,
+        { release: "cinema", search: { kind: "open" } },
+        { state: "missing", only_in_cinemas_since: at(-5) },
+      ),
       episode(tulsaKing, {
         season: 4,
         number: 4,
@@ -802,7 +814,11 @@ export function makeUpcomingMockup(now: Date): UpcomingMockup {
         "Wildwood",
         27,
         { release: "digital", search: { kind: "open" } },
-        { state: "missing", last_search_at: localDay(now, { days: 0, hours: 6, minutes: 30 }) },
+        {
+          state: "missing",
+          only_in_cinemas_since: at(-12),
+          last_search_at: localDay(now, { days: 0, hours: 6, minutes: 30 }),
+        },
       ),
     ],
     after: [
@@ -854,6 +870,14 @@ export function makeMeResponse(overrides: Partial<MeResponse> = {}): MeResponse 
   };
 }
 
+export function makeEpisodesReady(
+  ready: number,
+  aired: number,
+  nextAirsAt: string | null = null,
+): Schemas["EpisodesReadyView"] {
+  return { ready, aired, next_airs_at: nextAirsAt };
+}
+
 export function makeMovieCard(overrides: Partial<MovieCardView> = {}): MovieCardView {
   return {
     tmdb_id: 693134,
@@ -861,6 +885,7 @@ export function makeMovieCard(overrides: Partial<MovieCardView> = {}): MovieCard
     year: 2024,
     overview: "Paul Atreides unites with the Fremen.",
     poster_url: "https://img.example/dune2.jpg",
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -877,6 +902,7 @@ export function makeSeriesCard(overrides: Partial<SeriesCardView> = {}): SeriesC
     year: 2022,
     overview: "Mark leads a team whose memories are surgically divided.",
     poster_url: "https://img.example/severance.jpg",
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -900,6 +926,9 @@ export function makeMovieBrowseDetail(
     trailer_key: null,
     cast: ["Timothée Chalamet", "Zendaya"],
     certification: "PG-13",
+    only_in_cinemas_since: null,
+    next_release: null,
+    episodes: null,
     state: "missing",
     monitored: false,
     requested_by_me: false,
@@ -911,7 +940,7 @@ export function makeMovieBrowseDetail(
 export function makeSeriesBrowseDetail(
   overrides: Partial<SeriesBrowseDetailView> = {},
 ): SeriesBrowseDetailView {
-  return {
+  const series = {
     tvdb_id: 371980,
     tmdb_id: 95396,
     title: "Severance",
@@ -925,7 +954,7 @@ export function makeSeriesBrowseDetail(
       {
         number: 1,
         episode_count: 10,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -933,7 +962,7 @@ export function makeSeriesBrowseDetail(
       {
         number: 2,
         episode_count: 10,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -945,15 +974,30 @@ export function makeSeriesBrowseDetail(
     status: "continuing",
     season_count: 2,
     episode_count: 18,
-    state: "missing",
+    episodes: null,
+    state: "missing" as const,
     monitored: false,
     requested_by_me: false,
     requestable: true,
     ...overrides,
   };
+  // As the server serves them: a series that takes no request has no open season.
+  const season_states = series.season_states.map((season) => ({
+    ...season,
+    requestable: season.requestable && series.requestable,
+  }));
+  return {
+    whole_series_requestable:
+      series.requestable &&
+      season_states.every(({ number, requestable }) => number === 0 || requestable),
+    ...series,
+    season_states,
+  };
 }
 
+// A request nothing has arrived for, unless `overrides` say it has.
 export function makeRequestView(overrides: Partial<RequestView> = {}): RequestView {
+  const { status = "pending" } = overrides;
   return {
     id: 1,
     kind: "movie",
@@ -966,6 +1010,7 @@ export function makeRequestView(overrides: Partial<RequestView> = {}): RequestVi
     season_partial: [],
     decline_reason: null,
     created_at: 1_700_000_000,
+    action: status === "pending" || status === "approved" ? "cancel" : null,
     ...overrides,
   };
 }
@@ -1287,27 +1332,71 @@ export function makeScanIdle(): Schemas["ScanStatusView"] {
 
 const TERABYTE = 1_000_000_000_000;
 
-// A Home with no condition, over the Home mockups' library.
+export function makeArrived(overrides: Partial<HomeView["arrived"]> = {}): HomeView["arrived"] {
+  return { movies: [], series: [], albums: 0, ...overrides };
+}
+
+// The drawn week: two movies, eleven episodes of four series and 30 albums.
+export function makeArrivedMockup(now: Date): HomeView["arrived"] {
+  const movie = (id: number, title: string) => ({
+    id,
+    title,
+    poster_url: null,
+    arrived_at: unixDaysFrom(now, -4),
+  });
+  const series = (id: number, title: string, episodes: ArrivedSeries["episodes"]) => ({
+    id,
+    title,
+    poster_url: null,
+    episodes,
+  });
+  return {
+    movies: [movie(42, "Dune"), movie(43, "Dune: Part Two")],
+    series: [
+      series(52, "The Promised Land", { kind: "several", count: 8 }),
+      series(13, "MobLand", { kind: "one", id: 13_210, season_number: 2, number: 10 }),
+      series(12, "Tulsa King", { kind: "one", id: 12_410, season_number: 4, number: 10 }),
+      series(47, "12 12 12", { kind: "one", id: 47_107, season_number: 1, number: 7 }),
+    ],
+    albums: 30,
+  };
+}
+
+// A Home with no condition and nothing new, over the Home mockups' library.
 export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
   return {
     attention: {
+      clients_not_answering: [],
+      root_folders_unusable: [],
+      setup_gaps: [],
       source_sitting_out: [],
       review_pending: null,
       scan_waiting: null,
       grabs_stuck: null,
-      grabs_failed: null,
       hardlinks_unavailable: [],
       movies_missing: null,
       albums_missing: null,
+      titles_got_nothing: null,
     },
-    library: { movies: 23, series: 43, artists: 409, albums: 2539, free_bytes: 11.3 * TERABYTE },
+    arrived: makeArrived(),
+    library: {
+      movies: 23,
+      series: 43,
+      artists: 409,
+      albums: 2539,
+      has_titles: true,
+      free_bytes: 11.3 * TERABYTE,
+    },
     settings_health: { failing_sources: 0, failing_clients: 0 },
     ...overrides,
   };
 }
 
-// Every condition but the scan at once: four Needs you rows and three Library lines.
+// Every condition but a silent client, the scan, a lost root folder and a setup gap at once: four Needs you rows and three Library lines.
 export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
+  clients_not_answering: [],
+  root_folders_unusable: [],
+  setup_gaps: [],
   source_sitting_out: [
     {
       indexer_id: 4,
@@ -1331,10 +1420,10 @@ export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
     kinds: ["album", "album", "album"],
     never_moved: true,
   },
-  grabs_failed: { albums_failed: 74, albums_imported: 53 },
   hardlinks_unavailable: [{ root_folder_id: 3, path: "/music", clients: ["qBittorrent"] }],
-  movies_missing: { count: 12, waiting_for_release: 8 },
+  movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
   albums_missing: { count: 194 },
+  titles_got_nothing: { count: 37 },
 };
 
 export function makeHomeMockup(): HomeView {
@@ -1343,17 +1432,6 @@ export function makeHomeMockup(): HomeView {
     settings_health: { failing_sources: 1, failing_clients: 0 },
   });
 }
-
-type MockupResult = Schemas["SearchResultView"];
-
-const NOTHING_FOUND: MockupResult = { reason: "no_results" };
-const BLOCKLISTED: MockupResult = { reason: "all_blocklisted", candidates: 4 };
-const GRAB_FAILED: MockupResult = { reason: "grab_error", candidates: 2, release_title: "Release" };
-const REJECTED: MockupResult = {
-  reason: "all_identity_rejected",
-  candidates: 3,
-  sample_titles: ["Other Album"],
-};
 
 // A drawn artist: album count, monitored albums, and missing albums among them.
 type MockupArtist = readonly [name: string, albums: number, monitored: number, missing: number];
@@ -1389,40 +1467,14 @@ const MOCKUP_ARTISTS: readonly MockupArtist[] = [
   ["Röyksopp", 9, 5, 5],
 ];
 
-// The drawn missing albums, each with its year, last outcome and days since its search.
-const MOCKUP_MISSING: Readonly<
-  Record<
-    string,
-    readonly (readonly [title: string, year: number, result: MockupResult, daysAgo: number])[]
-  >
-> = {
-  "Sun Ra": [
-    ["Space Is the Place", 1973, NOTHING_FOUND, 5],
-    ["Lanquidity", 1978, NOTHING_FOUND, 5],
-    ["Astro Black", 1972, BLOCKLISTED, 6],
-  ],
-  Blu: [
-    ["Good to Be Home", 2014, NOTHING_FOUND, 5],
-    ["Afrika", 2023, GRAB_FAILED, 7],
-    ["Bad News", 2023, NOTHING_FOUND, 5],
-  ],
-  "Johnny Clarke": [
-    ["None Shall Escape", 1974, NOTHING_FOUND, 6],
-    ["Authorized Version", 2001, REJECTED, 6],
-  ],
-  "Paco Moreno": [
-    ["Tom Selleck", 2020, NOTHING_FOUND, 5],
-    ["No Problemo", 2020, NOTHING_FOUND, 5],
-  ],
-  "Little Feat": [
-    ["Dixie Chicken", 1973, GRAB_FAILED, 8],
-    ["Feats Don't Fail Me Now", 1974, NOTHING_FOUND, 5],
-  ],
-  Röyksopp: [
-    ["Melody A.M.", 2001, BLOCKLISTED, 6],
-    ["The Understanding", 2005, NOTHING_FOUND, 5],
-    ["Junior", 2009, NOTHING_FOUND, 5],
-  ],
+// The drawn missing albums, by title.
+const MOCKUP_MISSING: Readonly<Record<string, readonly string[]>> = {
+  "Sun Ra": ["Astro Black", "Lanquidity", "Space Is the Place"],
+  Blu: ["Afrika", "Bad News", "Good to Be Home"],
+  "Johnny Clarke": ["Authorized Version", "None Shall Escape"],
+  "Paco Moreno": ["No Problemo", "Tom Selleck"],
+  "Little Feat": ["Dixie Chicken", "Feats Don't Fail Me Now"],
+  Röyksopp: ["Junior", "Melody A.M.", "The Understanding"],
 };
 
 const FILLER_WORDS = [
@@ -1454,7 +1506,7 @@ const FILLER_WORDS = [
 ] as const;
 const FILLER_KINDS = ["Ensemble", "Collective", "Quartet", "Trio", "Orchestra", "Club"] as const;
 
-// 409 artists: 280 monitored (106 of them missing an album), 129 unmonitored; 2,539
+// 409 artists: 280 monitored (106 of them missing an album), 129 not; 2,539
 // albums: 698 monitored, 194 of them missing.
 const FILLER_MISSING = 99;
 const FILLER_COMPLETE = 165;
@@ -1488,55 +1540,30 @@ function fillerArtists(): MockupArtist[] {
   ];
 }
 
-// The 02 music mockups' library: 409 artists (Missing 106, Monitored 280, Unmonitored 129) and 2,539 albums (Missing 194 across 106 artists, Monitored 698, Unmonitored 1,841), with the drawn artist rows and missing groups; searches dated before `now`.
-export function makeMusicMockup(now: Date): {
-  artists: ArtistView[];
-  albums: AlbumListItemView[];
-} {
-  const artists: ArtistView[] = [];
-  const albums: AlbumListItemView[] = [];
-  [...MOCKUP_ARTISTS, ...fillerArtists()].forEach(([name, count, monitored, missing], i) => {
+// The 02 music mockups' library: 409 artists (Missing 106, Monitored 280, Not monitored 129) and 2,539 albums (Missing 194 across 106 artists), with the drawn artist rows and missing groups. A monitored artist holds its monitored albums but the missing ones; one not monitored holds all but one of its albums, every fourth such artist one of them in part.
+export function makeMusicMockup(): ArtistView[] {
+  return [...MOCKUP_ARTISTS, ...fillerArtists()].map(([name, count, monitored, missing], i) => {
     const id = i + 1;
     const drawn = MOCKUP_MISSING[name] ?? [];
-    artists.push(
-      makeArtist({
-        id,
-        name,
-        sort_name: name.replace(/^The /, ""),
-        mb_id: null,
-        album_count: count,
-        monitored_album_count: monitored,
-        monitored: monitored > 0,
-        state: missing > 0 ? "missing" : "available",
-      }),
-    );
-    for (let j = 0; j < count; j += 1) {
-      const [title, year, result, daysAgo] = drawn[j] ?? [
-        `${name} LP ${j + 1}`,
-        1950 + ((id + j) % 20),
-        NOTHING_FOUND,
-        5,
-      ];
-      const isMissing = j < missing;
-      const searchedAt = new Date(now.getTime() - daysAgo * DAY_MS).toISOString();
-      albums.push(
-        makeAlbumListItem({
-          id: id * 100 + j,
-          artist_id: id,
-          artist_name: name,
-          title,
-          monitored: j < monitored,
-          released_at: `${year}-06-01T00:00:00Z`,
-          track_count: 10,
-          have_track_count: isMissing ? 0 : 10,
-          state: isMissing ? "missing" : "available",
-          last_search_at: isMissing ? searchedAt : null,
-          last_outcome: isMissing ? { since: searchedAt, season_pack: false, result } : null,
-        }),
-      );
-    }
+    const held = monitored > 0 ? monitored - missing : count - 1;
+    return makeArtist({
+      id,
+      name,
+      sort_name: name.replace(/^The /, ""),
+      mb_id: null,
+      album_count: count,
+      monitored_album_count: monitored,
+      held_album_count: held,
+      complete_album_count: monitored > 0 || i % 4 > 0 ? held : held - 1,
+      missing_albums: Array.from({ length: missing }, (_, j) => ({
+        id: id * 100 + j,
+        title: drawn[j] ?? `${name} LP ${j + 1}`,
+        missing_tracks: 1 + (j % 12),
+      })),
+      monitored: monitored > 0,
+      state: missing > 0 ? "missing" : "available",
+    });
   });
-  return { artists, albums };
 }
 
 export function makeQueueItem(overrides: Partial<QueueItemView> = {}): QueueItemView {
@@ -1575,22 +1602,22 @@ export function makeStuckGrab(overrides: Partial<StuckGrabView> = {}): StuckGrab
   };
 }
 
-export function makeActivityEntry(overrides: Partial<ActivityEntryView> = {}): ActivityEntryView {
+export function makeTitleDay(overrides: Partial<TitleDayView> = {}): TitleDayView {
   return {
     key: "1.1.1",
-    at: "2026-11-01T12:00:00Z",
-    kind: "imported",
+    day: "2026-11-01",
     mediaType: "movie",
     titleId: 1,
-    episodeId: null,
     title: "Title",
     artist: null,
+    episodeId: null,
     seasonNumber: null,
     episodeNumber: null,
     episodeTitle: null,
+    outcome: "imported",
     count: 1,
-    release: null,
-    reason: null,
+    copies: 0,
+    reasons: [],
     ...overrides,
   };
 }
@@ -1670,7 +1697,7 @@ export function makeSearchMissingView(
   };
 }
 
-// The R2-08 mockup's stuck grabs and 30-day totals, `now` being the day it was drawn.
+// The R2-08 mockup's stuck grabs, `now` being the day it was drawn, and the titles that got nothing.
 export function makeDownloadsMockup(now: Date): DownloadsView {
   return {
     stuck: STUCK_MOCKUP.map(({ id, artist, album, days }) =>
@@ -1683,91 +1710,94 @@ export function makeDownloadsMockup(now: Date): DownloadsView {
         grabbed_at: unixDaysFrom(now, -days),
       }),
     ),
-    last_30_days: { imported: 87, failed: 81 },
+    titles_got_nothing: 37,
   };
 }
 
-// The R2-08 mockup's History rows, newest first.
-export function makeHistoryMockup(now: Date): ActivityEntryView[] {
-  const at = (days: number) => new Date(now.getTime() + days * DAY_SECS * 1000).toISOString();
+const NO_SONG = "the download holds no copy of the wanted track";
+const REFUSED_BY_PEER =
+  "download client reported an error: no file transferred: 5 rejected by the peer";
+
+// The drawn History, newest first: every way a day ends, for each library.
+export function makeHistoryMockup(now: Date): TitleDayView[] {
+  const album = (artist: string, title: string, rest: Partial<TitleDayView>) =>
+    makeTitleDay({ mediaType: "album", artist, title, ...rest });
+  const on = (days: number) => dayKey(addDays(now, days));
   return [
-    makeActivityEntry({
-      key: "h1",
-      at: at(0),
-      kind: "imported",
-      mediaType: "series",
-      titleId: 31,
-      episodeId: 311,
-      title: "VisionQuest",
-      seasonNumber: 1,
-      episodeNumber: 7,
-    }),
-    makeActivityEntry({
+    album("CASCADE", "MONSTER'S CAMP", { key: "h1", day: on(0), titleId: 31, count: 12 }),
+    album("La Fine Équipe", "Just a Lil’ Beat, Vol. 1", {
       key: "h2",
-      at: at(-3),
-      kind: "failed",
-      mediaType: "album",
+      day: on(0),
       titleId: 32,
-      title: "Space Is the Place",
-      artist: "Sun Ra",
-      reason: "A file in the Soulseek batch failed to transfer",
+      count: 16,
     }),
-    makeActivityEntry({
+    album("Mr. Scruff", "Mr. Scruff", {
       key: "h3",
-      at: at(-4),
-      kind: "imported",
-      mediaType: "album",
+      day: on(0),
       titleId: 33,
-      title: "Icarus",
-      artist: "Syncopix",
+      outcome: "looking",
+      count: 0,
+      copies: 2,
+      reasons: [
+        { reason: NO_SONG, copies: 1 },
+        { reason: "completed download imported no new files across repeated ticks", copies: 1 },
+      ],
     }),
-    makeActivityEntry({
+    album("La Fine Équipe", "Moral D'Acier", {
       key: "h4",
-      at: at(-5),
-      kind: "failed",
-      mediaType: "album",
+      day: on(0),
       titleId: 34,
-      title: "Afrika",
-      artist: "Blu",
-      reason: "Stalled with no progress",
+      outcome: "looking",
+      count: 0,
+      copies: 1,
+      reasons: [{ reason: REFUSED_BY_PEER, copies: 1 }],
     }),
-    makeActivityEntry({
+    album("Nightmares on Wax", "The EXP Tapes 86–97: Volume 7", {
       key: "h5",
-      at: at(-6),
-      kind: "imported",
+      day: on(-1),
       titleId: 35,
-      title: "The Odyssey",
+      copies: 1,
     }),
-    makeActivityEntry({
+    makeTitleDay({
       key: "h6",
-      at: at(-6),
-      kind: "imported",
-      mediaType: "album",
-      titleId: 36,
-      title: "Venom",
-      artist: "Restless Leg Syndrome",
-    }),
-    makeActivityEntry({
-      key: "h7",
-      at: at(-6),
-      kind: "failed",
-      mediaType: "album",
-      titleId: 37,
-      title: "Dixie Chicken",
-      artist: "Little Feat",
-      reason: "Downloaded files matched no track of the album",
-    }),
-    makeActivityEntry({
-      key: "h8",
-      at: at(-7),
-      kind: "imported",
+      day: on(-1),
       mediaType: "series",
-      titleId: 38,
-      episodeId: 381,
+      titleId: 36,
+      episodeId: 361,
       title: "Tulsa King",
       seasonNumber: 4,
       episodeNumber: 4,
       episodeTitle: "Square One",
+    }),
+    makeTitleDay({
+      key: "h7",
+      day: on(-2),
+      mediaType: "series",
+      titleId: 37,
+      title: "The Promised Land",
+      count: 8,
+    }),
+    makeTitleDay({ key: "h8", day: on(-3), titleId: 38, title: "Dune", outcome: "upgraded" }),
+    album("Furney", "Every Word", {
+      key: "h9",
+      day: on(-3),
+      titleId: 39,
+      outcome: "arrived_later",
+      count: 0,
+      copies: 2,
+      reasons: [
+        { reason: "download client reported an error: no file transferred", copies: 1 },
+        { reason: NO_SONG, copies: 1 },
+      ],
+    }),
+    album("Blu", "Afrika", {
+      key: "h10",
+      day: on(-4),
+      titleId: 40,
+      outcome: "got_nothing",
+      count: 0,
+      copies: 3,
+      reasons: [{ reason: "stalled: no download progress within the stall TTL", copies: 3 }],
     }),
   ];
 }
@@ -1917,6 +1947,7 @@ export const NO_INDEXER_USE = {
   avg_search_ms: null,
   last_search_at: null,
   sit_out: null,
+  download_client_id: null,
 } as const;
 
 // R2-05's indexer: the one that answered the season search.
@@ -2034,7 +2065,7 @@ const SERIES_ROWS: readonly MockupSeriesRow[] = [
   ["Avatar: The Last Airbender", "Netflix", 2, 16, 16, 0, null, "continuing"],
 ];
 
-// Beyond the drawn rows, so the lenses count All 43, Monitored 16 and Unmonitored 27.
+// Beyond the drawn rows, so the lenses count All 43, Monitored 16 and Not monitored 27.
 const MORE_MONITORED_SERIES = ["Severance", "Slow Horses", "The Bear", "Shrinking"] as const;
 const UNMONITORED_SERIES = [
   "Abbott Elementary",
@@ -2169,10 +2200,14 @@ function mobLandSeason2(now: Date): EpisodeView[] {
       has_file: filed,
       size_bytes: filed ? Math.round(gb * GB) : null,
       quality: filed ? "WebDl1080p" : null,
-      auto_unmonitored_at: filed ? localDay(now, { days: days + 1 }) : null,
-      removed_after_watching:
+      best_quality_reached: filed,
+      removal:
         number <= 4
-          ? { at: localDay(now, { days: days + 3 }), quality: number === 4 ? "WebDl1080p" : null }
+          ? {
+              at: localDay(now, { days: days + 3 }),
+              quality: number === 4 ? "WebDl1080p" : null,
+              after_watching: true,
+            }
           : null,
       state: filed ? "available" : days > 0 ? "upcoming" : "missing",
     });
@@ -2219,6 +2254,7 @@ export function makeMobLandMockup(now: Date = new Date()): {
       },
       state: "missing",
     }),
+    new_seasons: { monitored: true, season_number: 3 },
     seasons: [
       makeSeasonDetailView({
         id: 1,
@@ -2285,14 +2321,15 @@ export function makeOdysseyCandidates(): {
   movies: MovieCandidateView[];
   series: SeriesCandidateView[];
 } {
+  const { id, tmdb_id } = makeOdysseyMovie();
   return {
     movies: [
-      { title: "2001: A Space Odyssey", tmdb_id: 62, year: 1968, poster_url: null },
-      { title: "The Odyssey", tmdb_id: 1_084_242, year: 2026, poster_url: null },
+      { title: "2001: A Space Odyssey", tmdb_id: 62, year: 1968, poster_url: null, library: null },
+      { title: "The Odyssey", tmdb_id, year: 2026, poster_url: null, library: { id, held: true } },
     ],
     series: [
-      { title: "The Odyssey", tmdb_id: 8_312, year: 1997, poster_url: null },
-      { title: "Odyssey 5", tmdb_id: 4_589, year: 2002, poster_url: null },
+      { title: "The Odyssey", tmdb_id: 8_312, year: 1997, poster_url: null, library: null },
+      { title: "Odyssey 5", tmdb_id: 4_589, year: 2002, poster_url: null, library: null },
     ],
   };
 }
@@ -2468,7 +2505,12 @@ export function makeRequestsMockup(now: Date): RequestsMockup {
         title: "Andor",
         year: 2022,
         requester_id: 4,
-        progress: { kind: "seasons", complete: 1, requested: 2 },
+        progress: {
+          kind: "episodes",
+          ...makeEpisodesReady(12, 24),
+          download_progress: null,
+          complete_seasons: 1,
+        },
       }),
       approved(6, 4, {
         title: "Wild Horse Nine",
@@ -2488,7 +2530,15 @@ export function makeRequestsMockup(now: Date): RequestsMockup {
         created_at: unixDaysFrom(now, -days - 5),
         decided_at: unixDaysFrom(now, -days),
         library_id: 200 + i,
-        progress: { kind: "available", since: iso(-days), seasons },
+        progress:
+          seasons === null
+            ? { kind: "available", since: iso(-days) }
+            : {
+                kind: "episodes",
+                ...makeEpisodesReady(8 * seasons, 8 * seasons),
+                download_progress: null,
+                complete_seasons: seasons,
+              },
       }),
     ),
     declined: [
@@ -2667,6 +2717,7 @@ export function makeAlbumPageMockup(now: Date): {
             size_bytes: bytes,
             quality: "Mp3_320",
             imported_at: imported,
+            grabbed_alone: false,
           },
         ],
   );
@@ -2725,8 +2776,22 @@ export function makePortalTrendingSeries(): SeriesCardView[] {
   const series = (overrides: Partial<SeriesCardView>) =>
     makeSeriesCard({ poster_url: null, requestable: false, ...overrides });
   return [
-    series({ tvdb_id: 201, tmdb_id: 301, title: "MobLand", year: 2025, state: "partial" }),
-    series({ tvdb_id: 202, tmdb_id: 302, title: "Alien: Earth", year: 2025, state: "have" }),
+    series({
+      tvdb_id: 201,
+      tmdb_id: 301,
+      title: "MobLand",
+      year: 2025,
+      state: "partial",
+      episodes: makeEpisodesReady(8, 9),
+    }),
+    series({
+      tvdb_id: 202,
+      tmdb_id: 302,
+      title: "Alien: Earth",
+      year: 2025,
+      state: "have",
+      episodes: makeEpisodesReady(8, 8),
+    }),
     series({ tvdb_id: 203, tmdb_id: 303, title: "The Altruists", year: 2026, state: "requested" }),
     series({
       tvdb_id: 204,
@@ -2752,7 +2817,14 @@ export function makePortalTrendingSeries(): SeriesCardView[] {
       state: "downloading",
       download_progress: 0.18,
     }),
-    series({ tvdb_id: 207, tmdb_id: 307, title: "Tulsa King", year: 2022, state: "have" }),
+    series({
+      tvdb_id: 207,
+      tmdb_id: 307,
+      title: "Tulsa King",
+      year: 2022,
+      state: "have",
+      episodes: makeEpisodesReady(29, 29),
+    }),
     series({ tvdb_id: 208, tmdb_id: 308, title: "Neuromancer", year: 2026, state: "requested" }),
   ];
 }
@@ -2779,7 +2851,7 @@ export function makeRookieDetail(
       {
         number: 0,
         episode_count: 4,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -2787,7 +2859,7 @@ export function makeRookieDetail(
       ...ROOKIE_EPISODES.map((episodes, index) => ({
         number: index + 1,
         episode_count: episodes,
-        downloaded: false,
+        episodes: null,
         requested: false,
         wanted: false,
         requestable: true,
@@ -2831,7 +2903,7 @@ export function makePortalRequests(): RequestView[] {
       tmdb_id: 103,
       status: "completed",
       created_at: 1_761_000_000,
-      progress: { kind: "available", since: "2026-11-02T10:00:00Z", seasons: null },
+      progress: { kind: "available", since: "2026-11-02T10:00:00Z" },
     }),
     request({
       id: 15,
@@ -2842,7 +2914,7 @@ export function makePortalRequests(): RequestView[] {
       tvdb_id: 209,
       status: "completed",
       created_at: 1_760_000_000,
-      progress: { kind: "available", since: "2026-10-14T10:00:00Z", seasons: 2 },
+      progress: { kind: "episodes", ...makeEpisodesReady(16, 16), download_progress: null },
     }),
   ];
 }

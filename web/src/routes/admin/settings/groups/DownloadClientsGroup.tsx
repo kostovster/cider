@@ -1,5 +1,5 @@
 import { useId, useRef, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { ChevronDown, Download, Plus, Power, PowerOff, RadioTower, Trash2 } from "lucide-react";
 
@@ -8,14 +8,14 @@ import type { DownloadClientView } from "@/lib/api";
 import {
   CLIENT_PROTOCOLS,
   clientFacts,
+  clientSince,
   hostOf,
   isSoulseek,
   isUnhealthy,
   type ClientProtocol,
 } from "@/lib/connections";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
-import { DISABLED, healthChip } from "@/lib/status";
+import { clientChip } from "@/lib/status";
 import {
   DOWNLOAD_CLIENT_FORMS,
   type DownloadClientKind,
@@ -38,8 +38,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
-import { useConnectionTests, useMenuTriggers } from "./connection-test";
+import { useConnectionTests } from "./connection-test";
 
 function ProtocolItems({
   protocol,
@@ -108,21 +109,19 @@ function clientDetail(client: DownloadClientView): ReactNode {
 }
 
 /**
- * Settings › Downloading › Download clients: one row per client with its health,
- * where it is and when it was last checked; Edit opens its fields in place, and
- * a menu holds Test, Disable or Enable, and Delete. Add client offers each
+ * Settings › Downloading › Download clients: one row per client with how it
+ * answers, where it is and since when it is silent; Edit opens its fields in
+ * place, and a menu holds Test, Disable or Enable, and Delete. Add client offers each
  * client by protocol, those already added marked, and opens the new client's
  * pane at the card's foot.
  */
 export function DownloadClientsGroup() {
   const layout = useLayout();
-  const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirmDialog();
-  const menuTriggers = useMenuTriggers();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const clients = useQuery(queries.downloadClients());
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.downloadClients() });
+  const refresh = useConnectionsChanged();
   const editor = useDownloadClientEditor({
     guardId: "downloading.download-clients",
     listed: clients.data,
@@ -151,7 +150,6 @@ export function DownloadClientsGroup() {
           action: async () => {
             await api.updateDownloadClient(client.id, { enabled: false });
           },
-          returnFocus: () => menuTriggers.get(client.id),
         }),
       `Couldn't disable ${client.name}.`,
     );
@@ -165,7 +163,7 @@ export function DownloadClientsGroup() {
           description: "cider stops sending downloads to this client. This can't be undone.",
           confirmLabel: "Delete",
           action: () => api.deleteDownloadClient(client.id),
-          returnFocus: (deleted) => (deleted ? addButton.current : menuTriggers.get(client.id)),
+          returnFocus: (deleted) => (deleted ? addButton.current : null),
         }),
       `Couldn't delete ${client.name}.`,
     );
@@ -218,14 +216,15 @@ export function DownloadClientsGroup() {
                   key={client.id}
                   icon={isSoulseek(client) ? RadioTower : Download}
                   name={client.name}
-                  chip={client.enabled ? healthChip(client.health) : DISABLED}
+                  chip={clientChip(client)}
                   reason={client.enabled && isUnhealthy(client) ? client.last_error : null}
                   detail={clientDetail(client)}
-                  phoneDetail={isSoulseek(client) ? "Soulseek" : hostOf(client.url)}
+                  phoneDetail={
+                    clientSince(client) ?? (isSoulseek(client) ? "Soulseek" : hostOf(client.url))
+                  }
                   // Fire-and-forget is safe: the test shows every outcome itself.
                   onTest={() => void tests.test(client)}
                   testPending={tests.isTesting(client.id)}
-                  menuTriggerRef={menuTriggers.ref(client.id)}
                   open={open}
                   onEdit={open ? editor.requestClose : () => editor.open({ stored: client })}
                   pane={<DownloadClientPane editor={editor} />}

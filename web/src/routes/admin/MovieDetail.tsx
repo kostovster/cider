@@ -10,9 +10,9 @@ import {
   EyeOff,
   Film,
   History as HistoryIcon,
-  ListFilter,
   Pencil,
   RefreshCw,
+  Search,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,30 +24,31 @@ import {
   type MovieView,
   type QualityProfileView,
 } from "@/lib/api";
+import { failureLabel } from "@/lib/failure-reasons";
+import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, fileName } from "@/lib/format";
 import { runtimeLabel, searchStartsNote } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
 import { downloadProgressByMovie } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { movieReleasesSubject } from "@/lib/releaseHeading";
+import { movieReleasesSubject, pickReplaces } from "@/lib/releaseHeading";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
+import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
-  HEADER_ACTION,
   HEADER_ICON,
-  HeaderButton,
-  PHONE_HEADER_ACTION,
   PHONE_HEADER_ICON,
-  SearchMissingButton,
+  PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
 import { MovieEditDialog } from "@/components/blocks/movie-edit-dialog";
+import { PlexAndReleases } from "@/components/blocks/plex-button";
 import { QueryBand, type BandQuery } from "@/components/blocks/query-band";
 import { ReleasePickerDialog } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -62,6 +63,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
   About,
+  BlockedReleasesRow,
   BlocklistedBand,
   Details,
   FileBand,
@@ -165,9 +167,10 @@ function MovieHeader({
 }) {
   const { items } = useQueueContext();
   const progress = downloadProgressByMovie(items ?? []).get(movie.id);
-  const state = movieSentence({ movie, acquisition, progress });
+  const history = useMovieHistory(movie.id);
+  const lostFile = history.data?.some((row) => row.event === "deleted") ?? false;
+  const state = movieSentence({ movie, acquisition, progress, lostFile });
   const gate = movie.release_gate;
-  const row = { actions, waiting: gate !== null };
   const cadenceSecs = facts.settings.data?.rss_min_recheck_secs;
   return (
     <>
@@ -180,8 +183,8 @@ function MovieHeader({
           phone: <span className="text-body-m font-medium">{state.sentence}</span>,
           detail: state.detail,
         }}
-        actions={<MovieActionRow {...row} phone={false} />}
-        phoneActions={<MovieActionRow {...row} phone />}
+        actions={<MovieActionRow actions={actions} phone={false} />}
+        phoneActions={<MovieActionRow actions={actions} phone />}
         note={
           gate === null ? null : searchStartsNote(gate, { monitored: movie.monitored, cadenceSecs })
         }
@@ -207,6 +210,7 @@ function MovieSections({
   details: BandQuery<MovieFacts>;
 }) {
   const phone = useLayout() === "phone";
+  const held = movie.last_imported_at != null;
   const facets = (
     <>
       <SectionHeading title="Release dates" spacing="video" />
@@ -221,11 +225,14 @@ function MovieSections({
         <SectionHeading title="File" spacing="video" />
         <FileBand movie={movie} />
         <QueryBand query={acquisition} fallbackMessage="Couldn't read what holds the movie back.">
-          {(status) => <BlocklistedBand movieId={movie.id} status={status} />}
+          {(status) => (held ? null : <BlocklistedBand movieId={movie.id} status={status} />)}
         </QueryBand>
         {phone ? facets : null}
         <SectionHeading title="History" spacing="video" />
         <MovieHistory movieId={movie.id} />
+        {held && acquisition.data ? (
+          <BlockedReleasesRow movie={movie} blocked={acquisition.data.blocklisted_total} />
+        ) : null}
         {movie.overview ? (
           <>
             <SectionHeading title="About" spacing="video" />
@@ -241,7 +248,12 @@ function MovieSections({
 function useMovieMutations(movie: MovieView) {
   const queryClient = useQueryClient();
   const reread = () => void invalidateLibrary(queryClient, "movies");
-  const search = useSearchMissing({ kind: "movie", id: movie.id });
+  const search = useSearchMissing({
+    kind: "movie",
+    id: movie.id,
+    title: movie.title,
+    seeks: movie.state === "available" ? "better_copy" : "file",
+  });
   const monitor = useMutation({
     mutationFn: () => api.updateMovie(movie.id, { monitored: !movie.monitored }),
     onSuccess: reread,
@@ -261,10 +273,11 @@ function useDeleteMovie(movie: MovieView) {
   const handleDelete = async () => {
     await deleteTitle({
       name: movie.title,
-      noun: "movie",
+      kind: "movie",
+      id: movie.id,
       leaving: `${movie.title} and its history leave cider.`,
       remove: (fromDisk) => api.deleteMovie(movie.id, fromDisk),
-      leave: { to: "/admin/movies", titleKey: queryKeys.movie(movie.id), media: "movies" },
+      leaveFor: "/admin/movies",
     });
   };
   return { handleDelete, dialog };
@@ -272,11 +285,19 @@ function useDeleteMovie(movie: MovieView) {
 
 function useMovieActions(movie: MovieView) {
   const mutations = useMovieMutations(movie);
+  const plexListing = usePlexLink({
+    kind: "movie",
+    id: movie.id,
+    onDisk: movie.last_imported_at != null,
+  });
   const { handleDelete, dialog } = useDeleteMovie(movie);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   return {
     ...mutations,
+    plexListing,
+    // Served only while the search seeks the movie, for a file or for a better copy.
+    searchable: movie.next_search_at !== null,
     monitored: movie.monitored,
     handleDelete,
     handleEdit: () => setEditing(true),
@@ -289,6 +310,7 @@ function useMovieActions(movie: MovieView) {
           target={picking ? { kind: "movie", id: movie.id } : null}
           subject={movieReleasesSubject(movie)}
           profileId={movie.quality_profile_id}
+          replaces={movie.last_imported_at == null ? undefined : pickReplaces(movie.quality)}
           onClose={() => setPicking(false)}
         />
       </>
@@ -298,20 +320,26 @@ function useMovieActions(movie: MovieView) {
 
 type MovieActions = ReturnType<typeof useMovieActions>;
 
-interface ActionRowProps {
-  actions: MovieActions;
-  waiting: boolean;
-}
-
-function MovieMenu({ actions, className }: { actions: MovieActions; className: string }) {
+function MovieMenu({ actions, phone }: { actions: MovieActions; phone: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className={className} aria-label="More movie actions">
+        <Button
+          variant="outline"
+          size="icon"
+          className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
+          aria-label="More movie actions"
+        >
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {phone && actions.searchable ? (
+          <DropdownMenuItem onSelect={actions.handleFindReleases}>
+            <FindReleasesIcon />
+            {FIND_RELEASES}
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={actions.handleEdit}>
           <Pencil />
           Edit
@@ -340,29 +368,27 @@ function MovieMenu({ actions, className }: { actions: MovieActions; className: s
   );
 }
 
-function SearchNowButton({ className, actions, waiting }: ActionRowProps & { className: string }) {
-  return (
-    <SearchMissingButton
-      className={className}
-      label="Search now"
-      busy={actions.search.isPending}
-      disabled={waiting}
-      onSearch={() => actions.search.mutate()}
-    />
-  );
-}
-
-function MovieActionRow({ phone, ...props }: ActionRowProps & { phone: boolean }) {
+function MovieActionRow({ actions, phone }: { actions: MovieActions; phone: boolean }) {
+  const { searchable, search, plexListing, handleFindReleases } = actions;
   return (
     <>
-      <SearchNowButton {...props} className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION} />
-      <HeaderButton
+      {searchable ? (
+        <PrimaryAction
+          phone={phone}
+          icon={Search}
+          label="Search now"
+          busy={search.isPending}
+          onAct={() => search.mutate()}
+        />
+      ) : null}
+      <PlexAndReleases
         phone={phone}
-        icon={ListFilter}
-        label="Find releases"
-        onClick={props.actions.handleFindReleases}
+        kind="movie"
+        listing={plexListing}
+        leads={!searchable}
+        onFind={handleFindReleases}
       />
-      <MovieMenu actions={props.actions} className={phone ? PHONE_HEADER_ICON : HEADER_ICON} />
+      <MovieMenu actions={actions} phone={phone} />
     </>
   );
 }
@@ -412,16 +438,20 @@ function historyEntry(row: MovieHistoryView): HistoryEntry {
         : event.names === "file"
           ? fileName(detail)
           : detail,
-    detail: event.names === "reason" ? detail : null,
+    detail: event.names === "reason" && detail !== null ? failureLabel(detail) : null,
     at: row.created_at,
   };
 }
 
-function MovieHistory({ movieId }: { movieId: number }) {
-  const history = useQuery({
+function useMovieHistory(movieId: number) {
+  return useQuery({
     queryKey: queryKeys.movieHistory(movieId),
     queryFn: ({ signal }) => api.movieHistory(movieId, signal),
   });
+}
+
+function MovieHistory({ movieId }: { movieId: number }) {
+  const history = useMovieHistory(movieId);
   return (
     <QueryBand
       query={history}

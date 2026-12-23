@@ -451,15 +451,16 @@ fn log_unheard_failure(err: &ImportError) {
     );
 }
 
-/// Flip every open grab on the `(download_client_id, external_id)` pair to `imported`,
-/// await `fully_landed` either way, then remove the download with its files only when
-/// both hold. Answers whether the flip committed; a failed flip is logged.
+/// End every open grab on `client`'s download `external_id`, imported for `title`: as
+/// `imported`, one of another title as `failed`. Await `fully_landed` either way, then
+/// remove the download with its files only when both hold. Answers whether the flip
+/// committed; a failed flip is logged.
 pub async fn finalize_imported<F>(
     storage: &Storage,
     loop_kind: &str,
     client: &dyn DownloadClient,
-    download_client_id: i64,
     external_id: &str,
+    title: Option<GrabTarget>,
     now: Timestamp,
     fully_landed: F,
 ) -> bool
@@ -468,7 +469,7 @@ where
 {
     let flipped = storage
         .grab_history()
-        .mark_imported_by_client_handle(download_client_id, external_id, now.as_second())
+        .mark_imported_by_client_handle(client.id().row(), external_id, title, now.as_second())
         .await;
     if let Err(err) = &flipped {
         tracing::warn!(
@@ -597,9 +598,8 @@ pub fn map_search_error(err: SearchServiceError) -> ImportError {
         },
         SearchServiceError::Fetch(detail) => ImportError::ReleaseFetch { detail },
         SearchServiceError::ReleaseGone(detail) => ImportError::ReleaseGone { detail },
-        SearchServiceError::NoDownloadClient => ImportError::Download(DownloadError::Rejected {
-            reason: SearchServiceError::NoDownloadClient.to_string(),
-        }),
+        SearchServiceError::NoDownloadClient => ImportError::NoDownloadClient,
+        SearchServiceError::StillGrabbed => ImportError::StillGrabbed,
         configuration @ (SearchServiceError::Invalid(_)
         | SearchServiceError::IndexerBuild(_)
         | SearchServiceError::ParseIndexerUrl(_)
@@ -655,7 +655,7 @@ pub mod test {
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-    // Pinned because it is what the operator reads in the 400 and on the row's health pill, and the health loop dedupes on it verbatim.
+    // Pinned because it is what the operator reads in the 400 and on the client's row.
     const PRIVATE_HOST_REASON: &str = "download-client url host must not be a loopback or private \
                                        address unless Allow local-network addresses is turned \
                                        on in Settings → Network";
@@ -1738,13 +1738,32 @@ pub mod test {
     fn a_grab_the_connect_time_guard_refuses_is_egress_blocked() {
         let err = map_push_error(PushError::Push(SearchServiceError::from(
             cider_download::DownloadError::Unreachable {
-                source: cider_http::Error::EgressRefused("download-client url: private".to_owned()),
+                source: cider_http::Error::EgressRefused(cider_http::test_util::egress_refused(
+                    "download-client url: private",
+                )),
             },
         )));
         assert!(
             matches!(&err, ImportError::EgressBlocked { detail }
                 if detail == "download-client url: private"),
             "a guard-refused grab is an egress block, got {err:?}",
+        );
+    }
+
+    #[test]
+    fn a_kept_download_and_a_missing_client_are_told_from_a_client_s_refusal() {
+        let mapped = [
+            SearchServiceError::StillGrabbed,
+            SearchServiceError::NoDownloadClient,
+        ]
+        .map(map_search_error);
+
+        assert!(
+            matches!(
+                mapped,
+                [ImportError::StillGrabbed, ImportError::NoDownloadClient]
+            ),
+            "each cause keeps its own variant, got {mapped:?}",
         );
     }
 

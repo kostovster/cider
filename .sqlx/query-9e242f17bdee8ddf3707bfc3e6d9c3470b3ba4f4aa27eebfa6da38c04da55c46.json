@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT episode_id FROM episode_file_episodes WHERE episode_file_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "episode_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_file_episodes",
+            "name": "episode_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9e242f17bdee8ddf3707bfc3e6d9c3470b3ba4f4aa27eebfa6da38c04da55c46"
+}

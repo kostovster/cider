@@ -200,6 +200,18 @@ describe("shadow tokens", () => {
   });
 });
 
+describe("opening and closing animations", () => {
+  it("move and fade without a filter, which crashes WebKit's page", async () => {
+    const built = await compileUtilities(["animate-in", "animate-out"]);
+    for (const name of ["enter", "exit"]) {
+      // The last block of a name is the one a browser plays.
+      const played = built.split(`@keyframes ${name} {`).at(-1)?.split("\n}")[0] ?? "";
+      expect(played, name).toContain(`var(--tw-${name}-scale`);
+      expect(played, name).not.toMatch(/filter|blur/);
+    }
+  });
+});
+
 describe("dark variant", () => {
   it("applies a dark: utility under the .dark class, never the system colour scheme", async () => {
     const built = await compileUtilities(["dark:bg-destructive"]);
@@ -251,6 +263,21 @@ describe("notice colours", () => {
       );
     },
   );
+});
+
+function bodyOf(selector: string): string {
+  return leafBlocks(css).find(({ path }) => path.join(" ") === selector)?.body ?? "";
+}
+
+describe("what stands at the screen's foot", () => {
+  it("sets the notices in the app's own face, over sonner's", () => {
+    expect(bodyOf(":root [data-sonner-toaster]")).toContain("font-family: var(--font-sans);");
+  });
+
+  it("keeps a control the keyboard reaches clear of the tab bar, which stops growing", () => {
+    expect(bodyOf("html")).toContain("scroll-padding-bottom: var(--toast-bottom);");
+    expect(css).toContain("--tab-bar-height: min(3.5rem, 68px);");
+  });
 });
 
 // The retired names: the amber identity, sand and warm-neutral ramps, the old aliases, the

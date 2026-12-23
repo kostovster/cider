@@ -3,7 +3,7 @@
 use cider_core::{GrabStatus, GrabTargetKind};
 
 use crate::repo::blocklist::{BlocklistEntry, NewBlocklistEntry};
-use crate::repo::grab_history::{GrabRecord, GrabTarget, NewGrab};
+use crate::repo::grab_history::{GrabRecord, GrabTarget, GrabbedBy, NewGrab};
 use crate::storage::Storage;
 
 use super::seed_title;
@@ -38,6 +38,7 @@ pub async fn seed(storage: &Storage, targets: &[GrabTarget]) -> GrabRows {
                     external_id: Some(format!("hash-{label}-{name}")),
                     target: None,
                     media_target: Some(*target),
+                    by: GrabbedBy::Cider,
                     status: if matches!(status, GrabStatus::Failed) {
                         GrabStatus::Grabbed
                     } else {
@@ -101,6 +102,7 @@ pub fn after_delete(rows: GrabRows, doomed: &[GrabTarget]) -> GrabRows {
                     BlocklistEntry {
                         target: None,
                         target_title: None,
+                        target_artist: None,
                         ..entry
                     }
                 } else {

@@ -355,6 +355,32 @@ async fn a_third_party_failure_logs_one_warn_line_and_no_error() {
 }
 
 #[tokio::test]
+async fn an_operator_s_own_server_is_logged_by_its_name() {
+    let capture = capture();
+    let app: Router = Router::new()
+        .route(
+            "/own-server",
+            axum::routing::get(|| async {
+                ThirdPartyFailure::of_service("Plex", "MARK_own_server did not answer")
+            }),
+        )
+        .layer(middleware::logging());
+
+    let status = send(&app, request("/own-server")).await;
+
+    assert_eq!(StatusCode::BAD_GATEWAY, status);
+    assert!(
+        capture.has_line_with(&[
+            "WARN",
+            "upstream=Plex",
+            "error=MARK_own_server did not answer",
+        ]),
+        "captured:\n{}",
+        capture.text(),
+    );
+}
+
+#[tokio::test]
 async fn a_configuration_503_stays_out_of_the_default_view() {
     let capture = capture();
     let app: Router = Router::new()

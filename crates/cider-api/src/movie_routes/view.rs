@@ -10,6 +10,7 @@ use cider_storage::{StoredSearchOutcome, TrackedMovie};
 
 use crate::acquisition_routes::movie::MovieSchedule;
 use crate::acquisition_routes::view::{LastSearchOutcomeView, ReleaseGateView, SearchTierView};
+use crate::library_ref::LibraryRefView;
 use crate::library_state::LibraryStateView;
 
 /// Read view of a tracked movie.
@@ -39,13 +40,10 @@ pub struct MovieView {
     pub backdrop_url: Option<String>,
     /// Whether the search loop includes this movie.
     pub monitored: bool,
-    /// When cider stopped watching the movie on its own because a grab's import
-    /// brought it to its quality profile's cutoff (RFC3339), while that is why
-    /// it is unmonitored; `null` for a monitored movie, one cider never
-    /// unmonitored, one monitored again since, and one unmonitored before this
-    /// was recorded. `null` on the add response.
-    #[schema(required = true)]
-    pub auto_unmonitored_at: Option<String>,
+    /// Whether the movie is unmonitored because cider stopped watching it on its
+    /// own, and its best file meets its quality profile's cutoff as it stands
+    /// now; `false` on the add response and in the calendar.
+    pub best_quality_reached: bool,
     /// Root folder the movie's files live under.
     pub root_folder_id: i64,
     /// Quality profile the grab/upgrade decision uses.
@@ -77,6 +75,10 @@ pub struct MovieView {
     /// yet; `null` once it is.
     #[schema(required = true)]
     pub release_gate: Option<ReleaseGateView>,
+    /// Since when the movie, while its state is missing, is out in cinemas
+    /// alone (RFC3339); `null` otherwise.
+    #[schema(required = true)]
+    pub only_in_cinemas_since: Option<String>,
     /// How the movie's last search ended; `null` when none is recorded, on the
     /// add response and in the calendar.
     #[schema(required = true)]
@@ -109,7 +111,7 @@ impl MovieView {
         now: Timestamp,
     ) -> Self {
         let Searches {
-            auto_unmonitored_at,
+            best_quality_reached,
             schedule:
                 MovieSchedule {
                     next_search,
@@ -118,6 +120,12 @@ impl MovieView {
             last_outcome,
         } = searches;
         let release_gate = ReleaseGateView::of(&movie, now);
+        let only_in_cinemas_since = match state {
+            LibraryStateView::Missing => movie.release_dates().only_in_cinemas_since(now),
+            LibraryStateView::Available
+            | LibraryStateView::Downloading
+            | LibraryStateView::Upcoming => None,
+        };
         Self {
             id: movie.id,
             tmdb_id: movie.tmdb_id.get(),
@@ -131,7 +139,7 @@ impl MovieView {
             poster_url: movie.poster_url.map(|u| u.to_string()),
             backdrop_url: movie.backdrop_url.map(|u| u.to_string()),
             monitored: movie.monitored,
-            auto_unmonitored_at: auto_unmonitored_at.map(rfc3339::print),
+            best_quality_reached,
             root_folder_id: movie.root_folder_id,
             quality_profile_id: movie.quality_profile_id,
             in_cinemas_at: movie.in_cinemas_at.map(rfc3339::print),
@@ -143,6 +151,7 @@ impl MovieView {
             search_tier: next_search.map(|next| next.tier.into()),
             seeks_better_copy,
             release_gate,
+            only_in_cinemas_since: only_in_cinemas_since.map(rfc3339::print),
             last_outcome: last_outcome.map(LastSearchOutcomeView::from),
             last_imported_at: last_imported_at.map(rfc3339::print),
             size_bytes,
@@ -247,16 +256,20 @@ pub struct MovieCandidateView {
     pub overview: Option<String>,
     /// Poster artwork URL, when present.
     pub poster_url: Option<String>,
+    /// The library's movie of this TMDB id; `null` when it has none.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
 }
 
-impl From<MovieCandidate> for MovieCandidateView {
-    fn from(candidate: MovieCandidate) -> Self {
+impl MovieCandidateView {
+    pub(crate) fn new(candidate: MovieCandidate, library: Option<LibraryRefView>) -> Self {
         Self {
             tmdb_id: candidate.tmdb_id.get(),
             title: candidate.title,
             year: candidate.year,
             overview: candidate.overview,
             poster_url: candidate.poster_url.map(|u| u.to_string()),
+            library,
         }
     }
 }
@@ -315,8 +328,8 @@ impl From<MovieDetail> for MovieDetailView {
 /// What a movie's reads say about its searches, for its view.
 #[derive(Debug, Default)]
 pub(crate) struct Searches {
-    /// When cider unmonitored it on its own, while that is why it is unmonitored.
-    pub auto_unmonitored_at: Option<Timestamp>,
+    /// Whether cider stopped watching it at its cutoff and that still holds.
+    pub best_quality_reached: bool,
     /// What its acquisition read says of its automatic search.
     pub schedule: MovieSchedule,
     /// How its last search ended.
@@ -374,7 +387,10 @@ mod test {
         // The `from_movie` (write) path carries no file aggregates and no note.
         assert_eq!(None, view.size_bytes);
         assert_eq!(None, view.quality);
-        assert_eq!(None, view.auto_unmonitored_at);
+        assert!(
+            !view.best_quality_reached,
+            "a write answers without reading it"
+        );
         assert_eq!(None, view.last_outcome);
     }
 

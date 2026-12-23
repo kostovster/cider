@@ -4,7 +4,7 @@
 //! Every handler drives the [`MovieLibrary`] port; the API never names
 //! the metadata / download / plex adapter crates.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
@@ -22,6 +22,7 @@ use crate::acquisition_routes::movie as acquisition;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{LibraryStateView, downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
 use crate::movie_routes::port::MovieLibrary;
@@ -40,7 +41,9 @@ use crate::movie_routes::view::{
 pub const MOVIES_DISABLED: &str =
     "movie library disabled: set a TMDB API key in Settings → Media servers";
 
-fn require(library: Option<Arc<dyn MovieLibrary>>) -> Result<Arc<dyn MovieLibrary>, CiderError> {
+pub(super) fn require(
+    library: Option<Arc<dyn MovieLibrary>>,
+) -> Result<Arc<dyn MovieLibrary>, CiderError> {
     library.ok_or(CiderError::Unavailable(MOVIES_DISABLED))
 }
 
@@ -74,10 +77,10 @@ pub(crate) fn movie_library_state(
     cider_core::movie_state(has_file, is_downloading, gate_satisfied).into()
 }
 
-async fn auto_unmonitored_at<'movie, I>(
+async fn best_quality_reached<'movie, I>(
     storage: &Storage,
     movies: I,
-) -> Result<HashMap<i64, Timestamp>, CiderError>
+) -> Result<HashSet<i64>, CiderError>
 where
     I: IntoIterator<Item = &'movie TrackedMovie>,
 {
@@ -87,8 +90,8 @@ where
         .map(|tracked| tracked.movie.id)
         .collect();
     storage
-        .activity_events()
-        .auto_unmonitored_at(ActivitySubjectKind::Movie, &unmonitored)
+        .cutoff()
+        .best_quality_reached(ActivitySubjectKind::Movie, &unmonitored)
         .await
         .map_err(CiderError::from)
 }
@@ -106,55 +109,66 @@ pub async fn list_movies(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<MovieListParams>,
 ) -> Result<Json<Vec<MovieView>>, CiderError> {
     let library = require(library)?;
     let params = params.into_inner();
     let filter = cider_storage::MovieFilter::from(params);
     let movies = library.list(&filter).await.map_err(map_import_error)?;
-    let now = time::now_whole_second();
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_targets(&storage, &handles).await?;
-    let notes = auto_unmonitored_at(&storage, &movies).await?;
-    let mut schedules = acquisition::schedules(&storage, &movies, &downloading, now).await?;
+    movie_views(&storage, movies, &downloading, time::now_whole_second())
+        .await
+        .map(Json)
+}
+
+/// Each of `movies` as the movies list serves it, in their order;
+/// `downloading` holds the in-flight grab targets.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn movie_views(
+    storage: &Storage,
+    movies: Vec<TrackedMovie>,
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    now: Timestamp,
+) -> Result<Vec<MovieView>, CiderError> {
+    let ids: Vec<i64> = movies.iter().map(|tracked| tracked.movie.id).collect();
+    let finished = best_quality_reached(storage, &movies).await?;
+    let mut schedules = acquisition::schedules(storage, &movies, downloading, now).await?;
     let mut outcomes = storage
         .activity_events()
-        .search_outcomes(ActivitySubjectKind::Movie)
+        .search_outcomes(ActivitySubjectKind::Movie, &ids)
         .await?;
-    Ok(Json(
-        movies
-            .into_iter()
-            .map(|tracked| {
-                let state = movie_library_state(&tracked, &downloading, now);
-                let id = tracked.movie.id;
-                let searches = Searches {
-                    auto_unmonitored_at: notes.get(&id).copied(),
-                    schedule: schedules.remove(&id).unwrap_or_default(),
-                    last_outcome: outcomes.remove(&id),
-                };
-                MovieView::from_tracked(tracked, state, searches, now)
-            })
-            .collect(),
-    ))
+    Ok(movies
+        .into_iter()
+        .map(|tracked| {
+            let state = movie_library_state(&tracked, downloading, now);
+            let id = tracked.movie.id;
+            let searches = Searches {
+                best_quality_reached: finished.contains(&id),
+                schedule: schedules.remove(&id).unwrap_or_default(),
+                last_outcome: outcomes.remove(&id),
+            };
+            MovieView::from_tracked(tracked, state, searches, now)
+        })
+        .collect())
 }
 
 async fn tracked_view(
     storage: &Storage,
-    clients: &cider_search::AdapterCache,
     hub: &EventHub,
     tracked: TrackedMovie,
 ) -> Result<MovieView, CiderError> {
     let now = time::now_whole_second();
-    let handles = in_flight_handles(storage, clients, hub).await;
+    let handles = in_flight_handles(storage, hub).await?;
     let downloading = downloading_targets(storage, &handles).await?;
     let state = movie_library_state(&tracked, &downloading, now);
     let id = tracked.movie.id;
     let searches = Searches {
-        auto_unmonitored_at: auto_unmonitored_at(storage, [&tracked])
+        best_quality_reached: best_quality_reached(storage, [&tracked])
             .await?
-            .get(&id)
-            .copied(),
+            .contains(&id),
         schedule: acquisition::schedules(storage, [&tracked], &downloading, now)
             .await?
             .remove(&id)
@@ -181,6 +195,7 @@ async fn tracked_view(
 )]
 pub async fn lookup_movies(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<LookupParams>,
 ) -> Result<Json<Vec<MovieCandidateView>>, CiderError> {
     let library = require(library)?;
@@ -189,10 +204,18 @@ pub async fn lookup_movies(
         .lookup(&params.query, params.year)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<TmdbId> = candidates
+        .iter()
+        .map(|candidate| candidate.tmdb_id)
+        .collect();
+    let held = library_ref::movies(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(MovieCandidateView::from)
+            .map(|candidate| {
+                let library = held.get(&candidate.tmdb_id).copied();
+                MovieCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }
@@ -263,7 +286,6 @@ pub async fn get_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<MovieView>, CiderError> {
     let tracked = require(library)?
@@ -271,9 +293,7 @@ pub async fn get_movie(
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
-    tracked_view(&storage, &clients, &hub, tracked)
-        .await
-        .map(Json)
+    tracked_view(&storage, &hub, tracked).await.map(Json)
 }
 
 /// `POST /api/movies` — add a movie from a TMDB id, then search it for missing
@@ -306,7 +326,7 @@ pub async fn add_movie(
         movie.id,
     ));
     let id = movie.id;
-    search_missing::start_after_add(MediaType::Movies, id, async move {
+    search_missing::start_after_add(hub, MediaType::Movies, id, async move {
         library.search_missing(id, now).await
     });
     // A freshly-added movie is file-less and not yet grabbed: the gate alone
@@ -342,7 +362,6 @@ pub async fn update_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
     body: AppJson<UpdateMovieRequest>,
 ) -> Result<Json<MovieView>, CiderError> {
@@ -363,9 +382,7 @@ pub async fn update_movie(
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
-    tracked_view(&storage, &clients, &hub, tracked)
-        .await
-        .map(Json)
+    tracked_view(&storage, &hub, tracked).await.map(Json)
 }
 
 /// `DELETE /api/movies/{id}` — remove a movie and its files / history rows.
@@ -451,7 +468,6 @@ pub async fn refresh_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<MovieView>, CiderError> {
     let library = require(library)?;
@@ -465,14 +481,13 @@ pub async fn refresh_movie(
         .await
         .map_err(map_import_error)?
         .ok_or(CiderError::NotFound)?;
-    tracked_view(&storage, &clients, &hub, tracked)
-        .await
-        .map(Json)
+    tracked_view(&storage, &hub, tracked).await.map(Json)
 }
 
 /// `POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.
 ///
-/// Searches and grabs as the background movie search does (not the interactive
+/// Searches and grabs as the background movie search does, a better copy of a
+/// movie holding a file below its profile's cutoff included (not the interactive
 /// search, which returns a ranked picker), returning the run tally.
 #[utoipa::path(
     post,

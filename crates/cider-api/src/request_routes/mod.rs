@@ -14,6 +14,7 @@ pub mod handlers;
 pub mod ops;
 mod progress;
 pub mod requests;
+mod take_back;
 
 #[cfg(test)]
 pub mod test_fake;
@@ -25,13 +26,15 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::{delete, get, post};
 
 use crate::auth_routes::{require_csrf, require_session};
+use crate::plex_links;
 use crate::state::ApiState;
 
 pub use browse::{BrowseError, BrowseProvider};
 pub use ops::{RequestOps, require_request_ops};
 pub use progress::{
-    AvailableLine, DownloadingLine, PortalProgressView, RequestProgressView, SearchEndView,
-    SeasonsLine, WaitingForReleaseLine, WaitingToAirLine,
+    AvailableLine, DownloadingLine, EpisodesLine, EpisodesReadyView, InCinemasLine,
+    OperatorEpisodesLine, PortalProgressView, RequestProgressView, SearchEndView,
+    WaitingForReleaseLine, WaitingToAirLine,
 };
 
 const ROUTE_LOGOUT: &str = "/api/request/logout";
@@ -44,6 +47,8 @@ const ROUTE_BROWSE_MOVIES: &str = "/api/request/browse/movies";
 const ROUTE_BROWSE_SERIES: &str = "/api/request/browse/series";
 const ROUTE_BROWSE_MOVIE_DETAIL: &str = "/api/request/browse/movies/{tmdb_id}";
 const ROUTE_BROWSE_SERIES_DETAIL: &str = "/api/request/browse/series/{tvdb_id}";
+const ROUTE_BROWSE_MOVIE_PLEX_LINK: &str = "/api/request/browse/movies/{tmdb_id}/plex-link";
+const ROUTE_BROWSE_SERIES_PLEX_LINK: &str = "/api/request/browse/series/{tvdb_id}/plex-link";
 
 /// Build the request-portal sub-router, merged onto the outer (public) router by
 /// [`build_router`](crate::router::build_router).
@@ -73,6 +78,14 @@ pub fn build_request_router(state: &ApiState) -> Router<ApiState> {
         .route(
             ROUTE_BROWSE_SERIES_DETAIL,
             get(browse::browse_series_detail),
+        )
+        .route(
+            ROUTE_BROWSE_MOVIE_PLEX_LINK,
+            get(plex_links::browse_movie_plex_link),
+        )
+        .route(
+            ROUTE_BROWSE_SERIES_PLEX_LINK,
+            get(plex_links::browse_series_plex_link),
         );
 
     mutating

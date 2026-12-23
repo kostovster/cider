@@ -1,180 +1,131 @@
-/**
- * BrowsePicker. A filesystem/root-folder picker for
- * path fields. Opens a dialog, browses the server filesystem one directory at a
- * time via `api.browseDir`, and calls `onSelect` with the chosen absolute path.
- */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ChevronRight, CornerLeftUp, Folder } from "lucide-react";
 
-import { api, errorMessage } from "@/lib/api";
-import { queryKeys } from "@/lib/queryKeys";
+import { errorMessage } from "@/lib/api";
+import { queries } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ErrorState } from "@/components/primitives/error-state";
 import { FormSkeleton } from "@/components/primitives/skeletons";
-import { cn } from "@/lib/utils";
+
+// The path that lists the folders cider sees.
+const LIST = "";
+
+const ROW =
+  "flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-body hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:min-h-9";
+
+function parentOf(path: string): string {
+  return path.slice(0, path.lastIndexOf("/"));
+}
 
 export interface BrowsePickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Absolute path to start browsing from; empty opens at the configured roots. */
-  startPath?: string;
+  /** The folder to open in; the folders cider sees by default. */
+  openAt?: string;
   onSelect: (path: string) => void;
-  title?: string;
 }
 
-function parentPath(path: string): string | null {
-  if (path === "/" || path === "") {
-    return null;
-  }
-  const trimmed = path.replace(/\/+$/, "");
-  const idx = trimmed.lastIndexOf("/");
-  if (idx <= 0) {
-    return "/";
-  }
-  return trimmed.slice(0, idx);
+/** A dialog that walks the server's folders, one tap a step, and hands the open one to `onSelect`. */
+export function BrowsePicker({ open, onOpenChange, ...picker }: BrowsePickerProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-visual-scope className="gap-0">
+        <DialogHeader>
+          <DialogTitle>Choose a folder</DialogTitle>
+          <DialogDescription className="sr-only">
+            Open a folder on the server, then use it.
+          </DialogDescription>
+        </DialogHeader>
+        <Picker {...picker} onClose={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  );
 }
 
-function splitLeaf(path: string): { prefix: string; leaf: string } {
-  const trimmed = path.replace(/\/+$/, "");
-  const idx = trimmed.lastIndexOf("/");
-  if (idx < 0 || trimmed === "") {
-    return { prefix: "", leaf: path };
-  }
-  return { prefix: trimmed.slice(0, idx + 1), leaf: trimmed.slice(idx + 1) };
-}
-
-export function BrowsePicker({
-  open,
-  onOpenChange,
-  startPath = "",
+function Picker({
+  openAt,
   onSelect,
-  title = "Choose root folder",
-}: BrowsePickerProps) {
-  const [path, setPath] = useState(startPath);
-  const [selected, setSelected] = useState(startPath);
-  const entries = useQuery({
-    queryKey: queryKeys.browse(path),
-    queryFn: ({ signal }) => api.browseDir(path, signal),
-    enabled: open,
-  });
-
-  useEffect(() => {
-    setSelected(path);
-  }, [path]);
-
-  const parent = parentPath(path);
-  const { prefix: pathPrefix, leaf: pathLeaf } = splitLeaf(path);
-  const handleCommit = () => {
-    onSelect(selected);
-    onOpenChange(false);
+  onClose,
+}: Pick<BrowsePickerProps, "openAt" | "onSelect"> & { onClose: () => void }) {
+  const [walkedTo, setWalkedTo] = useState(openAt);
+  const roots = useQuery(queries.browse(LIST));
+  const [only, ...others] = roots.data ?? [];
+  const path = walkedTo ?? (only !== undefined && others.length === 0 ? only.path : LIST);
+  const entries = useQuery(queries.browse(path));
+  const handleUp = () => {
+    const listed = roots.data?.some((root) => root.path === path);
+    setWalkedTo(listed ? LIST : parentOf(path));
+  };
+  const handleUse = () => {
+    onSelect(path);
+    onClose();
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        showCloseButton={false}
-        className="gap-0 overflow-hidden rounded-lg p-0 sm:max-w-[460px]"
+    <>
+      <p
+        className={cn(
+          "-mx-6 truncate border-b border-border px-6 py-2.5 text-small",
+          path === LIST ? "text-muted-foreground" : "font-mono",
+        )}
+        title={path}
       >
-        <div className="flex items-center justify-between border-b border-border px-[18px] py-[14px]">
-          <DialogTitle className="text-sm leading-none font-semibold">{title}</DialogTitle>
-          <button
-            type="button"
-            aria-label="Close"
-            className="rounded-xs text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            onClick={() => onOpenChange(false)}
-          >
-            ✕
-          </button>
-        </div>
-        <p
-          className="truncate border-b border-border px-[18px] py-[10px] font-mono text-xs"
-          title={path}
-        >
-          <span className="text-muted-foreground">{pathPrefix}</span>
-          <span className="text-foreground">{pathLeaf}</span>
-        </p>
-        <div className="max-h-72 overflow-y-auto p-1.5">
-          {entries.isLoading ? (
-            <FormSkeleton fields={3} className="p-2" />
-          ) : entries.error ? (
-            <ErrorState
-              message={errorMessage(entries.error, "Failed to list this folder.")}
-              // refetch never rejects; a failure renders this error state again.
-              onRetry={() => void entries.refetch()}
-            />
-          ) : (
-            <div className="flex flex-col">
-              {parent !== null ? (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-[11px] rounded-md px-3 py-[9px] text-left text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                  onClick={() => setPath(parent)}
-                >
-                  <span aria-hidden className="opacity-60">
-                    ↰
-                  </span>
-                  ..
-                </button>
-              ) : null}
-              <ul role="listbox" aria-label="Folders" className="flex flex-col">
-                {entries.data?.map((entry) => {
-                  const isSelected = entry.path === selected;
-                  return (
-                    <li key={entry.path} className="contents">
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        className={cn(
-                          "flex w-full items-center gap-[11px] rounded-md px-3 py-[9px] text-left text-[13px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                          isSelected
-                            ? "bg-link/15 text-foreground"
-                            : "text-foreground hover:bg-accent",
-                        )}
-                        onClick={() => setSelected(entry.path)}
-                        onDoubleClick={() => setPath(entry.path)}
-                        onKeyDown={(event) => {
-                          if (event.key === "ArrowRight") {
-                            event.preventDefault();
-                            setPath(entry.path);
-                          } else if (event.key === "ArrowLeft" && parent !== null) {
-                            event.preventDefault();
-                            setPath(parent);
-                          }
-                        }}
-                      >
-                        <span
-                          aria-hidden
-                          className={isSelected ? "text-link" : "text-muted-foreground"}
-                        >
-                          ▸
-                        </span>
-                        <span className="truncate">{entry.name}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              {entries.data?.length === 0 ? (
-                <p className="px-3 py-[9px] text-[13px] text-muted-foreground">No subfolders.</p>
-              ) : null}
-            </div>
+        {path === LIST ? "Folders cider sees" : path}
+      </p>
+      <div className="-mx-6 max-h-72 overflow-y-auto px-3 py-1.5">
+        <ul aria-label="Folders" className="flex flex-col">
+          {path === LIST ? null : (
+            <li>
+              <button
+                type="button"
+                className={cn(ROW, "text-muted-foreground hover:text-foreground")}
+                onClick={handleUp}
+              >
+                <CornerLeftUp aria-hidden className="size-4 shrink-0" />
+                Up one folder
+              </button>
+            </li>
           )}
-        </div>
-        <div className="flex justify-end gap-2.5 border-t border-border px-[18px] py-[14px]">
-          <Button
-            variant="outline"
-            className="px-[14px] py-[7px]"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button className="px-4 py-[7px]" onClick={handleCommit}>
-            Use this folder
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+          {entries.data?.map((entry) => (
+            <li key={entry.path}>
+              <button type="button" className={ROW} onClick={() => setWalkedTo(entry.path)}>
+                <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              </button>
+            </li>
+          ))}
+        </ul>
+        {entries.isLoading ? <FormSkeleton fields={3} className="p-2" /> : null}
+        {entries.error ? (
+          <ErrorState
+            message={errorMessage(entries.error, "Failed to list this folder.")}
+            // refetch never rejects; a failure renders this error state again.
+            onRetry={() => void entries.refetch()}
+          />
+        ) : null}
+        {entries.data?.length === 0 && path !== LIST ? (
+          <p className="px-3 py-2 text-body text-muted-foreground">No folders in here.</p>
+        ) : null}
+      </div>
+      <DialogFooter>
+        <Button variant="outline" className="max-lg:h-11" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button className="max-lg:h-11" disabled={path === LIST} onClick={handleUse}>
+          Use this folder
+        </Button>
+      </DialogFooter>
+    </>
   );
 }

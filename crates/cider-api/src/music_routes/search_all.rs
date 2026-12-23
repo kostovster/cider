@@ -1,18 +1,21 @@
 //! `POST /api/albums/search-missing` — search every missing album in one run on
 //! its own task, reporting its progress as `missing_search.progress` frames.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use cider_common::error::CiderError;
+use cider_core::LibraryState;
 use cider_storage::Storage;
 use tracing::Instrument as _;
 
 use crate::config_routes::time;
-use crate::music_routes::handlers::require;
+use crate::music_routes::handlers::{self, require};
 use crate::music_routes::port::ArtistLibrary;
+use crate::music_routes::shelf;
 use crate::search_missing::{MissingSearchProgress, SearchMissingSummary};
 use crate::ws::EventHub;
 
@@ -35,7 +38,7 @@ pub async fn search_all_missing(
     State(hub): State<EventHub>,
 ) -> Result<(StatusCode, Json<MissingSearchProgress>), CiderError> {
     let library = require(library)?;
-    let artists = walk(&storage).await?;
+    let artists = walk(&storage, &hub).await?;
     let progress = MissingSearchProgress::start(artists.len());
     if hub.try_start_missing_search(progress) {
         if !progress.is_finished() {
@@ -49,18 +52,23 @@ pub async fn search_all_missing(
     }
 }
 
-async fn walk(storage: &Storage) -> Result<Vec<i64>, CiderError> {
-    let artists = storage.artists().list().await?;
-    let ids: Vec<i64> = artists.iter().map(|artist| artist.id).collect();
-    let rollups = storage
-        .albums()
-        .album_rollup_for_artists(&ids, time::now_whole_second().as_second())
-        .await?;
-    let mut missing: Vec<(u32, String, i64)> = artists
+async fn walk(storage: &Storage, hub: &EventHub) -> Result<Vec<i64>, CiderError> {
+    let downloading = handlers::downloading_music(storage, hub).await?;
+    let mut counts: HashMap<i64, usize> = HashMap::new();
+    for shelved in shelf::monitored(storage, &downloading.albums, time::now_whole_second()).await? {
+        if shelved.state == LibraryState::Missing {
+            *counts.entry(shelved.album.artist_id).or_default() += 1;
+        }
+    }
+    let mut missing: Vec<(usize, String, i64)> = storage
+        .artists()
+        .list()
+        .await?
         .into_iter()
         .filter_map(|artist| {
-            let count = rollups.get(&artist.id)?.albums_missing_released_tracks;
-            (0 < count).then_some((count, artist.name, artist.id))
+            counts
+                .get(&artist.id)
+                .map(|count| (*count, artist.name, artist.id))
         })
         .collect();
     missing.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT g.id AS \"grab_id!: i64\", g.download_client AS \"download_client!: i64\",\n                      g.external_id AS \"external_id!: String\"\n               FROM grab_history g\n               JOIN download_clients c ON c.id = g.download_client AND c.enabled\n               WHERE g.status = ?1 AND g.external_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "grab_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "download_client!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "download_client"
+          }
+        }
+      },
+      {
+        "name": "external_id!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grab_history",
+            "name": "external_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "2488248f6ad23ec0de0954fc15fc96acb7e000a452c04858930f7b63e480bc0c"
+}

@@ -10,13 +10,40 @@
 -- 3. Read the newest migration it holds:
 --      sqlite3 data/cider.db "SELECT max(version) FROM _sqlx_migrations"
 --    Each -- NNNN line below heads the steps that undo migration NNNN. When the
---    newest one is below 131, delete every step above its line and keep BEGIN.
---    When it is above 131, this file does not cover it.
+--    newest one is below 135, delete every step above its line and keep BEGIN.
+--    When it is above 135, this file does not cover it.
+--    To stop at a newer release than v0.50.0, delete as well every step from the
+--    line of the newest migration that release knows down to COMMIT, which stays,
+--    and start that release below: v0.70.0 knows 0131, so for it
+--      sed '/^-- 0131$/,/^COMMIT;$/{/^COMMIT;$/!d;}'
+--    leaves the steps of 0135 to 0132.
 -- 4. Run it, all or nothing:
 --      sqlite3 -bail data/cider.db < examples/sql/soft-rollback-to-v0.50.0.sql
--- 5. Start the v0.50.0 image.
+-- 5. Start the v0.50.0 image, or the release you stopped at.
 PRAGMA foreign_keys=OFF;
 BEGIN;
+-- 0135
+DROP TABLE request_monitoring;
+CREATE TABLE requests_reusing_ids (id INTEGER PRIMARY KEY, request_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target_kind TEXT NOT NULL, target_tmdb_id INTEGER, target_tvdb_id INTEGER, status TEXT NOT NULL, season_partial TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL, decline_reason TEXT, target_title TEXT NOT NULL DEFAULT '', target_year INTEGER, target_poster_url TEXT, turned_on_new_seasons INTEGER NOT NULL DEFAULT 0 CHECK (turned_on_new_seasons IN (0, 1))) STRICT;
+INSERT INTO requests_reusing_ids SELECT id, request_user_id, target_kind, target_tmdb_id, target_tvdb_id, status, season_partial, created_at, decided_at, decided_by, decline_reason, target_title, target_year, target_poster_url, turned_on_new_seasons FROM requests;
+DROP TABLE requests;
+ALTER TABLE requests_reusing_ids RENAME TO requests;
+CREATE INDEX idx_requests_user_created ON requests (request_user_id, created_at);
+CREATE INDEX idx_requests_status_created ON requests (status, created_at);
+DELETE FROM _sqlx_migrations WHERE version = 135;
+-- 0134
+ALTER TABLE requests DROP COLUMN turned_on_new_seasons;
+ALTER TABLE series DROP COLUMN monitors_new_seasons;
+DELETE FROM _sqlx_migrations WHERE version = 134;
+-- 0133
+UPDATE download_clients SET health = NULL, last_error = NULL WHERE unread_since IS NOT NULL;
+ALTER TABLE download_clients DROP COLUMN unread_since;
+DELETE FROM _sqlx_migrations WHERE version = 133;
+-- 0132
+DROP INDEX idx_grab_history_picked_episode;
+ALTER TABLE grab_history DROP COLUMN picked_episode_id;
+ALTER TABLE grab_history DROP COLUMN picked_by_hand;
+DELETE FROM _sqlx_migrations WHERE version = 132;
 -- 0131
 ALTER TABLE cleanup_settings DROP COLUMN watch_quorum_rule;
 DELETE FROM _sqlx_migrations WHERE version = 131;

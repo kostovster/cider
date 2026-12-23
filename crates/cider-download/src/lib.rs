@@ -8,6 +8,7 @@
 
 mod client;
 mod confine;
+mod endpoint;
 mod factory;
 mod finished_output;
 mod http_client;
@@ -25,10 +26,11 @@ pub use cider_core::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind}
 #[cfg(feature = "test-util")]
 pub use client::TransferOutcome;
 pub use client::{
-    CIDER_CATEGORY, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError,
-    DownloadHandle, EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState,
-    ReleaseUrl, TransferFailures, WantedFiles,
+    CIDER_CATEGORY, Connection, CopyFault, DownloadClient, DownloadClientExt, DownloadClientId,
+    DownloadError, DownloadHandle, EnqueueRequest, FileSelection, NetworkSession, QueueItem,
+    QueueState, ReleaseUrl, TransferFailures, WantedFiles, WrongService,
 };
+pub use endpoint::ClientEndpoint;
 pub use factory::{CategoryWrites, DownloadClientConfig, build};
 pub use finished_output::{FinishedOutput, KeptFiles, ProtectedPaths};
 pub use path_mapping::{PathMapping, PathMappings};

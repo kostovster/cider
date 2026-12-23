@@ -15,6 +15,7 @@ use thiserror::Error;
 use crate::redact;
 
 pub(crate) const CODE_BAD_REQUEST: &str = "bad_request";
+pub(crate) const CODE_LOCAL_NETWORK_REFUSED: &str = "local_network_refused";
 pub(crate) const CODE_UNAUTHORIZED: &str = "unauthorized";
 pub(crate) const CODE_FORBIDDEN: &str = "forbidden";
 pub(crate) const CODE_NOT_FOUND: &str = "not_found";
@@ -23,6 +24,7 @@ pub(crate) const CODE_CONFLICT: &str = "conflict";
 pub(crate) const CODE_UNPROCESSABLE: &str = "unprocessable";
 pub(crate) const CODE_RATE_LIMITED: &str = "rate_limited";
 pub(crate) const CODE_UPSTREAM: &str = "upstream";
+pub(crate) const CODE_NO_ANSWER: &str = "no_answer";
 pub(crate) const CODE_UNAVAILABLE: &str = "unavailable";
 pub(crate) const CODE_TIMED_OUT: &str = "timeout";
 pub(crate) const CODE_INTERNAL: &str = "internal";
@@ -49,6 +51,11 @@ pub enum CiderError {
     /// 400 — caller sent malformed input.
     #[error("bad request: {0}")]
     BadRequest(String),
+
+    /// 400 — the address is on this machine or the home network, and only the
+    /// operator's local-network switch keeps cider from it.
+    #[error("local network refused: {0}")]
+    LocalNetworkRefused(String),
 
     /// 401 — caller is not authenticated.
     #[error("unauthorized")]
@@ -81,6 +88,11 @@ pub enum CiderError {
     /// 502 — an upstream dependency returned an error or unparseable response.
     #[error("upstream: {0}")]
     Upstream(String),
+
+    /// 504 — a service of the operator's the request needs did not answer in
+    /// time. The sentence names it and reaches the wire verbatim.
+    #[error("no answer: {0}")]
+    NoAnswer(String),
 
     /// 503 — a configuration refusal: the surface is disabled until the
     /// operator configures it. The message is a constant operator sentence
@@ -117,7 +129,7 @@ impl CiderError {
     #[must_use]
     pub const fn status(&self) -> StatusCode {
         match self {
-            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::BadRequest(_) | Self::LocalNetworkRefused(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
@@ -126,6 +138,7 @@ impl CiderError {
             Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
+            Self::NoAnswer(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Unavailable(_) | Self::TimedOut => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) | Self::StoredData { .. } => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -136,6 +149,7 @@ impl CiderError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => CODE_BAD_REQUEST,
+            Self::LocalNetworkRefused(_) => CODE_LOCAL_NETWORK_REFUSED,
             Self::Unauthorized => CODE_UNAUTHORIZED,
             Self::Forbidden => CODE_FORBIDDEN,
             Self::NotFound => CODE_NOT_FOUND,
@@ -144,6 +158,7 @@ impl CiderError {
             Self::Unprocessable(_) => CODE_UNPROCESSABLE,
             Self::RateLimited => CODE_RATE_LIMITED,
             Self::Upstream(_) => CODE_UPSTREAM,
+            Self::NoAnswer(_) => CODE_NO_ANSWER,
             Self::Unavailable(_) => CODE_UNAVAILABLE,
             Self::TimedOut => CODE_TIMED_OUT,
             Self::Internal(_) | Self::StoredData { .. } => CODE_INTERNAL,
@@ -158,9 +173,11 @@ impl CiderError {
     #[must_use]
     pub fn public_message(&self) -> String {
         match self {
-            Self::BadRequest(message) | Self::Conflict(message) | Self::Unprocessable(message) => {
-                message.clone()
-            }
+            Self::BadRequest(message)
+            | Self::LocalNetworkRefused(message)
+            | Self::Conflict(message)
+            | Self::Unprocessable(message)
+            | Self::NoAnswer(message) => message.clone(),
             Self::Unavailable(message) => (*message).to_owned(),
             Self::Internal(_) | Self::StoredData { .. } => INTERNAL_PUBLIC_MESSAGE.to_owned(),
             Self::Upstream(_) => UPSTREAM_PUBLIC_MESSAGE.to_owned(),
@@ -229,7 +246,7 @@ impl IntoResponse for CiderError {
 /// count it as a failure.
 #[derive(Debug)]
 pub struct ThirdPartyFailure {
-    origin: String,
+    upstream: String,
     error: String,
 }
 
@@ -239,7 +256,17 @@ impl ThirdPartyFailure {
     #[must_use]
     pub fn new(url: &str, error: impl Into<String>) -> Self {
         Self {
-            origin: redact::redact_url_to_origin(url),
+            upstream: redact::redact_url_to_origin(url),
+            error: error.into(),
+        }
+    }
+
+    /// The failure of a server the operator runs, named by what it is and
+    /// never by its address.
+    #[must_use]
+    pub fn of_service(name: &'static str, error: impl Into<String>) -> Self {
+        Self {
+            upstream: name.to_owned(),
             error: error.into(),
         }
     }
@@ -255,7 +282,7 @@ pub(crate) struct NotCiderFailure;
 impl IntoResponse for ThirdPartyFailure {
     fn into_response(self) -> Response {
         tracing::warn!(
-            upstream = %self.origin,
+            upstream = %self.upstream,
             error = %redact::log_excerpt(&self.error),
             "upstream request failed"
         );
@@ -273,9 +300,9 @@ impl IntoResponse for ThirdPartyFailure {
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
-        CODE_BAD_REQUEST, CODE_INTERNAL, CODE_METHOD_NOT_ALLOWED, CODE_NOT_FOUND,
-        CODE_RATE_LIMITED, CODE_UPSTREAM, CiderError, ErrorBody, INTERNAL_PUBLIC_MESSAGE,
-        NotCiderFailure, ThirdPartyFailure, UPSTREAM_PUBLIC_MESSAGE,
+        CODE_BAD_REQUEST, CODE_INTERNAL, CODE_LOCAL_NETWORK_REFUSED, CODE_METHOD_NOT_ALLOWED,
+        CODE_NOT_FOUND, CODE_RATE_LIMITED, CODE_UPSTREAM, CiderError, ErrorBody,
+        INTERNAL_PUBLIC_MESSAGE, NotCiderFailure, ThirdPartyFailure, UPSTREAM_PUBLIC_MESSAGE,
     };
     use axum::http::StatusCode;
     use axum::response::IntoResponse as _;
@@ -285,6 +312,10 @@ mod test {
         assert_eq!(
             StatusCode::BAD_REQUEST,
             CiderError::BadRequest("x".into()).status()
+        );
+        assert_eq!(
+            StatusCode::BAD_REQUEST,
+            CiderError::LocalNetworkRefused("x".into()).status()
         );
         assert_eq!(StatusCode::UNAUTHORIZED, CiderError::Unauthorized.status());
         assert_eq!(StatusCode::FORBIDDEN, CiderError::Forbidden.status());
@@ -310,6 +341,10 @@ mod test {
             CiderError::Upstream("u".into()).status()
         );
         assert_eq!(
+            StatusCode::GATEWAY_TIMEOUT,
+            CiderError::NoAnswer("n".into()).status()
+        );
+        assert_eq!(
             StatusCode::SERVICE_UNAVAILABLE,
             CiderError::Unavailable("svc").status(),
         );
@@ -326,6 +361,10 @@ mod test {
     #[test]
     fn code_is_machine_readable_snake_case() {
         assert_eq!(CODE_BAD_REQUEST, CiderError::BadRequest("x".into()).code());
+        assert_eq!(
+            CODE_LOCAL_NETWORK_REFUSED,
+            CiderError::LocalNetworkRefused("x".into()).code()
+        );
         assert_eq!(CODE_NOT_FOUND, CiderError::NotFound.code());
         assert_eq!(CODE_METHOD_NOT_ALLOWED, CiderError::MethodNotAllowed.code());
         assert_eq!(CODE_RATE_LIMITED, CiderError::RateLimited.code());
@@ -420,6 +459,10 @@ mod test {
             (
                 CiderError::BadRequest("missing field 'x'".into()),
                 "bad request: missing field 'x'",
+            ),
+            (
+                CiderError::LocalNetworkRefused("the address is private".into()),
+                "local network refused: the address is private",
             ),
             (
                 CiderError::Conflict("name already taken".into()),

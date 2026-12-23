@@ -5,9 +5,11 @@ import {
   ATTENTION_ORDER,
   libraryLines,
   needsYou,
+  sectionHealth,
   settingsHealth,
   type AttentionItem,
 } from "@/lib/attention";
+import { formatDayMonth } from "@/lib/format";
 import { HOME_MOCKUP_ATTENTION, makeHomeView } from "@/test/fixtures";
 
 type Attention = HomeView["attention"];
@@ -76,14 +78,33 @@ function source(
   };
 }
 
+const GONE_ROOT: Attention["root_folders_unusable"][number] = {
+  root_folder_id: 1,
+  path: "/library/movies",
+  media_type: "movies",
+  state: "missing",
+};
+
+const SILENT_CLIENT: Attention["clients_not_answering"][number] = {
+  client_id: 1,
+  name: "qBittorrent",
+  since: today(7, 56),
+};
+
 const EVERY_CONDITION: Attention = {
   ...HOME_MOCKUP_ATTENTION,
+  clients_not_answering: [SILENT_CLIENT],
+  root_folders_unusable: [GONE_ROOT],
+  setup_gaps: ["indexer"],
   scan_waiting: SCAN,
 };
 
 describe("needsYou", () => {
-  it("lists the five conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
+  it("lists the eight conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
     expect(rows(EVERY_CONDITION).map((item) => item.kind)).toEqual([
+      "clients_not_answering",
+      "root_folders_unusable",
+      "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -95,8 +116,8 @@ describe("needsYou", () => {
   it("leaves the backlog to the Library panel", () => {
     expect(
       rows({
-        grabs_failed: { albums_failed: 74, albums_imported: 53 },
-        movies_missing: { count: 12, waiting_for_release: 8 },
+        titles_got_nothing: { count: 37 },
+        movies_missing: { count: 12, in_cinemas: 5, waiting_for_release: 3 },
         albums_missing: { count: 194 },
       }),
     ).toEqual([]);
@@ -109,11 +130,104 @@ describe("needsYou", () => {
         source_sitting_out: [source("auth_refused", { name: "RuTracker" })],
         grabs_stuck: { count: 3, clients: ["slskd"], kinds: [], never_moved: false },
       }).map((item) => item.summary),
-    ).toEqual(["library scan", "RuTracker login", "5 folders", "3 stuck grabs", "1 root copying"]);
+    ).toEqual([
+      "qBittorrent not answering",
+      "Movies folder",
+      "indexer",
+      "library scan",
+      "RuTracker login",
+      "5 folders",
+      "3 stuck grabs",
+      "1 root copying",
+    ]);
+  });
+
+  it("gives each setup gap a row of its own, with no status, leading to where it is set", () => {
+    const gaps = rows({
+      setup_gaps: [
+        "root_folder",
+        "tmdb_api_key",
+        "musicbrainz_user_agent",
+        "download_client",
+        "indexer",
+      ],
+    });
+    expect(gaps.map((item) => item.status)).toEqual([null, null, null, null, null]);
+    expect(
+      gaps.map((item) => [item.title, item.detail, item.action, item.to, item.summary]),
+    ).toEqual([
+      [
+        "No library folder",
+        "cider has nowhere to put files",
+        "Add",
+        "/admin/settings/library#root-folders",
+        "library folder",
+      ],
+      [
+        "No TMDB key",
+        "Movies and series are off",
+        "Add TMDB key",
+        "/admin/settings/plex#metadata",
+        "TMDB key",
+      ],
+      [
+        "No MusicBrainz email",
+        "Music is off",
+        "Add MusicBrainz email",
+        "/admin/settings/plex#metadata",
+        "MusicBrainz email",
+      ],
+      [
+        "No download client",
+        "Nothing can be downloaded",
+        "Add",
+        "/admin/settings/downloading#download-clients",
+        "download client",
+      ],
+      ["No indexer", "Nothing can be found", "Add", "/admin/settings/sources#indexers", "indexer"],
+    ]);
   });
 
   it("lists nothing when no condition holds", () => {
     expect(rows({})).toEqual([]);
+  });
+
+  it("gives each silent client a row of its own, leading to the download clients", () => {
+    const silent = rows({
+      clients_not_answering: [
+        SILENT_CLIENT,
+        { client_id: 3, name: "SABnzbd", since: today(-1, 42) },
+      ],
+    });
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    expect(
+      silent.map((item) => [
+        item.key,
+        item.title,
+        item.status?.tone,
+        line(item),
+        item.action,
+        item.to,
+      ]),
+    ).toEqual([
+      [
+        "clients_not_answering:1",
+        "qBittorrent",
+        "failed",
+        "Not answering · since 07:56",
+        "Open",
+        "/admin/settings/downloading#download-clients",
+      ],
+      [
+        "clients_not_answering:3",
+        "SABnzbd",
+        "failed",
+        `Not answering · since ${formatDayMonth(yesterday.toISOString())} 23:42`,
+        "Open",
+        "/admin/settings/downloading#download-clients",
+      ],
+    ]);
   });
 
   it.each(["rate_limited", "challenged"] as const)(
@@ -241,6 +355,33 @@ describe("needsYou", () => {
     ]);
   });
 
+  it("gives each root folder cider cannot use a row of its own, in red", () => {
+    const folders = rows({
+      root_folders_unusable: [
+        GONE_ROOT,
+        { root_folder_id: 2, path: "/library/tv", media_type: "tv", state: "refused" },
+      ],
+    });
+    expect(
+      folders.map((item) => [item.title, item.status?.tone, line(item), item.action, item.to]),
+    ).toEqual([
+      [
+        "/library/movies",
+        "failed",
+        "Not found · Movies folder",
+        "Open",
+        "/admin/settings/library#root-folders",
+      ],
+      [
+        "/library/tv",
+        "failed",
+        "No access · Series folder",
+        "Open",
+        "/admin/settings/library#root-folders",
+      ],
+    ]);
+  });
+
   it("counts the roots imports copy into", () => {
     const item = only({
       hardlinks_unavailable: [
@@ -265,33 +406,38 @@ describe("libraryLines", () => {
         kind: "movies_missing",
         to: "/admin/movies?lens=missing",
         lead: "12 movies wanted",
-        rest: null,
-        detail: "8 wait for a home release",
+        detail: "5 in cinemas · 3 not out yet",
       },
       {
         kind: "albums_missing",
         to: "/admin/artists?lens=missing",
         lead: "194 albums missing tracks",
-        rest: null,
         detail: "cider keeps searching",
       },
       {
-        kind: "grabs_failed",
+        kind: "titles_got_nothing",
         to: "/admin/downloads?history=failed#history",
-        lead: "53 imported",
-        rest: "74 failed",
+        lead: "37 titles got nothing",
         detail: "Last 30 days",
       },
     ]);
   });
 
+  it("says one title in the singular", () => {
+    const [titles] = libraryLines(homeWith({ titles_got_nothing: { count: 1 } }));
+    expect(titles?.lead).toBe("1 title got nothing");
+  });
+
   it.each([
-    [0, "None waits for a home release"],
-    [1, "1 waits for a home release"],
-    [12, "12 wait for a home release"],
-  ])("says how many of 12 wanted movies wait for a home release (%i)", (waiting, detail) => {
+    [5, 3, "5 in cinemas · 3 not out yet"],
+    [5, 0, "5 in cinemas"],
+    [0, 3, "3 not out yet"],
+    [0, 0, "cider keeps searching"],
+  ])("says what of 12 wanted movies cannot be found yet (%i, %i)", (inCinemas, notOut, detail) => {
     const [movies] = libraryLines(
-      homeWith({ movies_missing: { count: 12, waiting_for_release: waiting } }),
+      homeWith({
+        movies_missing: { count: 12, in_cinemas: inCinemas, waiting_for_release: notOut },
+      }),
     );
     expect(movies?.detail).toBe(detail);
   });
@@ -305,6 +451,9 @@ describe("libraryLines", () => {
 describe("ATTENTION_ORDER", () => {
   it("puts what the operator acts on before the backlog", () => {
     expect(ATTENTION_ORDER).toEqual([
+      "clients_not_answering",
+      "root_folders_unusable",
+      "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
       "review_pending",
@@ -312,7 +461,7 @@ describe("ATTENTION_ORDER", () => {
       "hardlinks_unavailable",
       "movies_missing",
       "albums_missing",
-      "grabs_failed",
+      "titles_got_nothing",
     ]);
   });
 });
@@ -332,5 +481,13 @@ describe("settingsHealth", () => {
 
   it("is absent while nothing is wrong", () => {
     expect(settingsHealth(makeHomeView())).toBeNull();
+  });
+
+  it("is absent while a root folder is gone, which marks the Library section alone", () => {
+    const home = homeWith({
+      root_folders_unusable: [GONE_ROOT],
+      hardlinks_unavailable: [{ root_folder_id: 1, path: "/music", clients: ["qBittorrent"] }],
+    });
+    expect([settingsHealth(home), sectionHealth(home)]).toEqual([null, { library: "failed" }]);
   });
 });

@@ -18,16 +18,17 @@
 //! through the same lookups, and closes with `1008` (policy) once it no longer
 //! admits an admin, or `1011` (internal error) when the recheck itself fails.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::collections::BTreeSet;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::http::HeaderMap;
 use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use axum::response::{IntoResponse, Response};
-use cider_core::MediaType;
-use cider_search::{QueueItemView, QueueSnapshot};
+use cider_core::{MediaType, RootFolder, RootFolderKey};
+use cider_search::QueueItemView;
 use cider_storage::Storage;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,8 @@ use utoipa::ToSchema;
 use cider_common::error::CiderError;
 
 use crate::auth::{self, Credential, Resolved};
+use crate::client_queues::{ClientQueue, ClientQueues};
+use crate::folder::FolderJudge;
 use crate::search_missing::MissingSearchProgress;
 use crate::state::ApiKeyVerifier;
 
@@ -45,13 +48,6 @@ const WS_SUBPROTOCOL: &str = "cider.v1";
 
 // A slow client that falls this many messages behind is lagged and resynced from the next snapshot (queue state is fully self-describing, so a dropped intermediate frame is harmless).
 const QUEUE_BROADCAST_CAPACITY: usize = 32;
-
-// `cider-api` cannot depend on the binary crate that owns the poll loop, so the interval is restated here as the basis for [`QUEUE_CACHE_MAX_STALENESS`]. If the poll cadence changes, this must change with it.
-const QUEUE_POLL_INTERVAL: Duration = Duration::from_secs(2);
-
-// Two poll intervals: a snapshot written one interval ago is still fresh, while
-// one the poll stopped refreshing falls back to a live read.
-const QUEUE_CACHE_MAX_STALENESS: Duration = Duration::from_secs(2 * QUEUE_POLL_INTERVAL.as_secs());
 
 // The queue poll pushes a frame every two seconds; rechecking per frame would cost each socket two indexed reads that often, while 30 s bounds the exposure at a fifteenth of the load.
 const CREDENTIAL_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -75,9 +71,9 @@ pub enum ServerEvent {
     /// dotted event name the SPA expects).
     #[serde(rename = "queue.update")]
     QueueUpdate(Vec<QueueItemView>),
-    /// A library row was added, removed or gained a file. The SPA refreshes
-    /// any open view of the named library so the change appears without a
-    /// manual reload. Serializes as `{"type":"library.update","payload":…}`.
+    /// A library row was added or removed, or what its page shows changed. The
+    /// SPA refreshes any open view of the named library so the change appears
+    /// without a manual reload. Serializes as `{"type":"library.update","payload":…}`.
     #[serde(rename = "library.update")]
     LibraryUpdate(LibraryChange),
     /// Live first-run library-scan progress. Serializes as
@@ -197,6 +193,10 @@ pub enum RootWalk {
     },
     /// The walk has been through every unit.
     Finished,
+    /// It was not there when the walk came to it, or came back to it.
+    NotFound,
+    /// It was there, but cider might not list or enter it.
+    NoAccess,
 }
 
 /// One root folder's scan progress.
@@ -208,11 +208,22 @@ pub struct ScanRootView {
     pub media_type: LibraryMediaView,
     /// Where its walk stands.
     pub walk: RootWalk,
-    /// Match units the walk is past.
+    /// Match units the walk is past, those it saw before the folder went away
+    /// included.
     pub done: usize,
-    /// Match units under it, or `None` before the walk first reached it.
+    /// Match units under it when the walk last read it, or `None` when it never
+    /// could.
     #[schema(required = true)]
     pub total: Option<usize>,
+}
+
+/// A scan run's progress in the root folder it names, whatever id that has.
+#[derive(Debug, Clone)]
+pub struct ScanRootProgress {
+    /// The root folder.
+    pub folder: RootFolderKey,
+    /// Its progress as it is served.
+    pub view: ScanRootView,
 }
 
 /// Whether imports from one download client into one root folder hard-link.
@@ -259,7 +270,7 @@ pub enum LibraryAction {
     Added,
     /// A row was deleted.
     Removed,
-    /// A file was recorded under the row.
+    /// What the row's page shows changed.
     Changed,
 }
 
@@ -287,21 +298,19 @@ impl LibraryChange {
     }
 }
 
-// A cached queue snapshot stamped with the [`Instant`] it was written, so REST consumers can reject one that has gone stale.
-type StampedQueue = (Instant, QueueSnapshot);
-
 /// In-process fan-out hub for [`ServerEvent`]s.
 ///
 /// Cheap to clone (the inner channel + a shared lock).
 #[derive(Clone)]
 pub struct EventHub {
     sender: broadcast::Sender<ServerEvent>,
-    latest_queue: Arc<std::sync::Mutex<Option<StampedQueue>>>,
+    client_queues: Arc<std::sync::Mutex<ClientQueues>>,
     scan_deferral: Arc<std::sync::Mutex<ScanDeferral>>,
     scan_roots: Arc<std::sync::Mutex<RunRoots>>,
     hardlinks: Arc<std::sync::Mutex<HardlinkRound>>,
     hardlink_probe: Arc<tokio::sync::Notify>,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
+    folders: FolderJudge,
 }
 
 /// Live wait state of the running scan: how long it has been waiting, and on
@@ -316,7 +325,7 @@ pub struct ScanDeferral {
     pub deferred: i64,
     /// What the run is waiting on — the provider that went silent, or every
     /// missing setting plus whether the other roots are still scanning, have
-    /// finished, or are waiting too. `None` when it is not waiting.
+    /// nothing left to scan, or are waiting too. `None` when it is not waiting.
     pub waiting_on: Option<String>,
 }
 
@@ -333,29 +342,45 @@ impl EventHub {
         let (sender, _receiver) = broadcast::channel(QUEUE_BROADCAST_CAPACITY);
         Self {
             sender,
-            latest_queue: Arc::new(std::sync::Mutex::new(None)),
+            client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
             scan_deferral: Arc::new(std::sync::Mutex::new(ScanDeferral::default())),
             scan_roots: Arc::new(std::sync::Mutex::new(RunRoots::default())),
             hardlinks: Arc::new(std::sync::Mutex::new(HardlinkRound::default())),
             hardlink_probe: Arc::new(tokio::sync::Notify::new()),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
+            folders: FolderJudge::default(),
         }
     }
 
-    /// Publish a queue snapshot: cache it for late joiners and broadcast its
-    /// items to every current subscriber. A send with no live receivers is not
-    /// an error — the snapshot is still cached for the next connection.
-    pub fn publish_queue(&self, snapshot: QueueSnapshot) {
-        let items = snapshot.items().to_vec();
-        let stamped = (Instant::now(), snapshot);
-        match self.latest_queue.lock() {
-            Ok(mut guard) => *guard = Some(stamped),
-            Err(poisoned) => *poisoned.into_inner() = Some(stamped),
-        }
-        let _ = self.sender.send(ServerEvent::QueueUpdate(items));
+    /// Keep how the last read of `client`'s queue ended and broadcast the
+    /// downloads of every client that answers. A client that stays unread
+    /// sends no frame.
+    pub fn publish_client_queue(&self, client: i64, queue: ClientQueue) {
+        self.publish_queues(|queues| queues.note(client, queue));
     }
 
-    /// Broadcast a library add/remove to every current subscriber.
+    /// Forget every client not in `enabled`, its downloads with it.
+    pub fn keep_clients(&self, enabled: &BTreeSet<i64>) {
+        self.publish_queues(|queues| queues.keep(enabled));
+    }
+
+    // Broadcasts the downloads once `change` says they changed.
+    fn publish_queues<Change>(&self, change: Change)
+    where
+        Change: FnOnce(&mut ClientQueues) -> bool,
+    {
+        let mut queues = self
+            .client_queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let items = change(&mut queues).then(|| queues.items().unwrap_or_default());
+        drop(queues);
+        if let Some(items) = items {
+            let _ = self.sender.send(ServerEvent::QueueUpdate(items));
+        }
+    }
+
+    /// Broadcast a change of the library to every current subscriber.
     ///
     /// Not cached: a late joiner loads lists over REST, so only live sockets
     /// need the nudge. A send with no receivers is a no-op, not an error.
@@ -390,7 +415,7 @@ impl EventHub {
 
     /// Record each root folder's progress in the scan run that started at
     /// `run_started_at`, replacing what was there.
-    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootView>) {
+    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
         let kept = RunRoots {
             run_started_at,
             roots,
@@ -401,30 +426,39 @@ impl EventHub {
         }
     }
 
-    /// Each root folder's scan progress, as the scan last recorded it; empty
-    /// until a scan runs in this process.
+    /// The progress the scan run that started at `run_started_at` recorded for
+    /// those of `folders` it knew, in their order; empty when the last record
+    /// belongs to another run.
     #[must_use]
-    pub fn scan_roots(&self) -> Vec<ScanRootView> {
-        self.run_roots().roots
-    }
-
-    /// The root folders' progress the scan run that started at `run_started_at`
-    /// recorded; empty when the last record belongs to another run.
-    #[must_use]
-    pub fn scan_roots_of_run(&self, run_started_at: Option<i64>) -> Vec<ScanRootView> {
-        let kept = self.run_roots();
+    pub fn scan_roots(
+        &self,
+        run_started_at: Option<i64>,
+        folders: &[RootFolder],
+    ) -> Vec<ScanRootView> {
+        let kept = match self.scan_roots.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
         if kept.run_started_at == run_started_at {
-            kept.roots
+            folders
+                .iter()
+                .filter_map(|folder| {
+                    let named = folder.key();
+                    kept.roots
+                        .iter()
+                        .find(|root| root.folder == named)
+                        .map(|root| root.view.clone())
+                })
+                .collect()
         } else {
             Vec::new()
         }
     }
 
-    fn run_roots(&self) -> RunRoots {
-        match self.scan_roots.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+    /// The judge of the library folders every surface shares.
+    #[must_use]
+    pub const fn folders(&self) -> &FolderJudge {
+        &self.folders
     }
 
     /// Record a round of hard-link checks, run now, replacing what was there.
@@ -509,29 +543,13 @@ impl EventHub {
         self.sender.subscribe()
     }
 
-    /// The most recent cached queue snapshot, if any poll has completed.
-    ///
-    /// Returns the snapshot regardless of age.
+    /// How the last read of each enabled download client ended.
     #[must_use]
-    pub fn latest_queue(&self) -> Option<Vec<QueueItemView>> {
-        let stamped = match self.latest_queue.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        stamped.map(|(_, snapshot)| snapshot.into_items())
-    }
-
-    /// The cached queue snapshot while it is at most two poll intervals old, else
-    /// `None`.
-    #[must_use]
-    pub fn latest_queue_fresh(&self) -> Option<QueueSnapshot> {
-        let stamped = match self.latest_queue.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        stamped.and_then(|(written_at, snapshot)| {
-            (written_at.elapsed() <= QUEUE_CACHE_MAX_STALENESS).then_some(snapshot)
-        })
+    pub fn client_queues(&self) -> ClientQueues {
+        self.client_queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -612,10 +630,11 @@ impl Recheck {
     }
 }
 
-// What a socket is sent on connecting: the latest queue snapshot, then a
+// What a socket is sent on connecting: the downloads as last read, then a
 // running search of every missing album's latest progress.
 fn joining_frames(hub: &EventHub) -> Vec<ServerEvent> {
-    hub.latest_queue()
+    hub.client_queues()
+        .items()
         .map(ServerEvent::QueueUpdate)
         .into_iter()
         .chain(hub.missing_search().map(ServerEvent::MissingSearchProgress))
@@ -687,26 +706,26 @@ async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), (
 #[derive(Debug, Clone, Default)]
 struct RunRoots {
     run_started_at: Option<i64>,
-    roots: Vec<ScanRootView>,
+    roots: Vec<ScanRootProgress>,
 }
 
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use std::time::{Duration, Instant};
+    use std::collections::BTreeSet;
 
     use super::{
         EventHub, LibraryAction, LibraryChange, LibraryMediaView, MissingSearchProgress,
-        QUEUE_CACHE_MAX_STALENESS, ScanProgressPayload, ServerEvent, extract_subprotocol_key,
-        joining_frames,
+        ScanProgressPayload, ServerEvent, extract_subprotocol_key, joining_frames,
     };
     use axum::http::HeaderMap;
     use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
     use cider_core::MediaType;
-    use cider_search::{QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_search::{QueueItemView, QueueStateView};
     use jiff::Timestamp;
     use serde_json::Value;
 
+    use crate::client_queues::ClientQueue;
     use crate::search_missing::SearchMissingSummary;
 
     #[test]
@@ -729,14 +748,6 @@ mod test {
             round_trips,
             "each library comes back as itself and is served as the string storage keeps",
         );
-    }
-
-    fn backdate(hub: &EventHub, age: Duration) {
-        let written_at = Instant::now().checked_sub(age).expect("backdated instant");
-        let mut guard = hub.latest_queue.lock().expect("lock");
-        if let Some((stamp, _)) = guard.as_mut() {
-            *stamp = written_at;
-        }
     }
 
     fn headers_with_protocol(value: &str) -> HeaderMap {
@@ -811,59 +822,46 @@ mod test {
     }
 
     #[test]
-    fn publish_caches_latest_for_late_joiners() {
+    fn a_socket_opened_later_is_sent_the_downloads_as_last_read() {
         let hub = EventHub::new();
-        assert!(hub.latest_queue().is_none());
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
-        let cached = hub.latest_queue().expect("snapshot cached");
-        assert_eq!(1, cached.len());
-        assert_eq!("abc", cached[0].id);
-    }
+        let before = joining_frames(&hub);
+        hub.publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
 
-    #[test]
-    fn latest_queue_fresh_is_none_on_cold_cache() {
-        let hub = EventHub::new();
-        assert!(hub.latest_queue_fresh().is_none());
-    }
-
-    #[test]
-    fn latest_queue_fresh_serves_a_just_written_snapshot() {
-        let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
-        let cached = hub
-            .latest_queue_fresh()
-            .expect("fresh snapshot")
-            .into_items();
-        assert_eq!("abc", cached[0].id);
-    }
-
-    #[test]
-    fn latest_queue_fresh_serves_within_the_staleness_bound() {
-        let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
-        backdate(&hub, QUEUE_CACHE_MAX_STALENESS / 2);
-        assert!(hub.latest_queue_fresh().is_some());
-    }
-
-    #[test]
-    fn latest_queue_fresh_is_none_past_the_staleness_bound() {
-        let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
-        backdate(&hub, QUEUE_CACHE_MAX_STALENESS + Duration::from_secs(1));
-        assert!(hub.latest_queue_fresh().is_none());
-        assert!(
-            hub.latest_queue().is_some(),
-            "the ws push path still sees the stale snapshot"
+        assert_eq!(
+            (
+                Vec::new(),
+                vec![ServerEvent::QueueUpdate(vec![sample_item()])]
+            ),
+            (before, joining_frames(&hub)),
         );
     }
 
-    #[tokio::test]
-    async fn subscriber_receives_published_event() {
+    #[test]
+    fn each_frame_holds_every_answering_client_s_downloads_until_one_fails_or_leaves() {
         let hub = EventHub::new();
-        let mut rx = hub.subscribe();
-        hub.publish_queue(QueueSnapshot::Complete(vec![sample_item()]));
-        let event = rx.recv().await.expect("event");
-        assert_eq!(ServerEvent::QueueUpdate(vec![sample_item()]), event);
+        let mut frames = hub.subscribe();
+        let other = QueueItemView {
+            id: "other".to_owned(),
+            client_id: 2,
+            ..sample_item()
+        };
+
+        hub.publish_client_queue(2, ClientQueue::answering(vec![other]));
+        hub.publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
+        hub.publish_client_queue(2, ClientQueue::Unread);
+        hub.publish_client_queue(2, ClientQueue::Unread);
+        hub.keep_clients(&BTreeSet::from([1, 2]));
+        hub.keep_clients(&BTreeSet::from([2]));
+
+        let mut sent = Vec::new();
+        while let Ok(ServerEvent::QueueUpdate(items)) = frames.try_recv() {
+            sent.push(items.into_iter().map(|item| item.id).collect::<Vec<_>>());
+        }
+        assert_eq!(
+            vec![vec!["other"], vec!["abc", "other"], vec!["abc"], vec![]],
+            sent,
+            "a client that stays unread, or stays enabled, sends no frame",
+        );
     }
 
     #[test]
@@ -992,7 +990,7 @@ mod test {
     fn publish_scan_progress_does_not_touch_the_queue_cache() {
         let hub = EventHub::new();
         hub.publish_scan_progress(sample_progress());
-        assert!(hub.latest_queue().is_none());
+        assert_eq!(None, hub.client_queues().items());
     }
 
     #[test]
@@ -1023,14 +1021,12 @@ mod test {
 
     #[test]
     fn publish_library_does_not_touch_the_queue_cache() {
-        // The queue snapshot cache serves REST freshness reads; a library
-        // notice must not fabricate or clobber a queue snapshot.
         let hub = EventHub::new();
         hub.publish_library(LibraryChange::new(
             cider_core::MediaType::Music,
             LibraryAction::Added,
             1,
         ));
-        assert!(hub.latest_queue().is_none());
+        assert_eq!(None, hub.client_queues().items());
     }
 }

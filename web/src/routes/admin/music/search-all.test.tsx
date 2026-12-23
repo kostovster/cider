@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw";
 import type { MissingSearchProgress } from "@/lib/api";
 import { apiError, makeSearchMissingView } from "@/test/fixtures";
 import { server } from "@/test/server";
-import { mockupArtists, renderMusicInShell, serveMusicLists, stubDesktop } from "@/test/music";
+import { mockupArtists, renderMusicInShell, serveArtists, stubDesktop } from "@/test/music";
 
 const MISSING_ROUTE = "/admin/artists?lens=missing";
 
@@ -29,7 +29,7 @@ function progress(
 function renderMissing(start: () => Response | Promise<Response>) {
   const sockets: { send: (data: string) => void }[] = [];
   // Ten missing albums, one of them by The 2 Bears.
-  const lists = serveMusicLists(mockupArtists("The 2 Bears", "Johnny Clarke"));
+  const loads = serveArtists(mockupArtists("The 2 Bears", "Johnny Clarke"));
   server.use(http.post("/api/albums/search-missing", start));
   renderMusicInShell(MISSING_ROUTE, (client) => sockets.push(client));
   return {
@@ -39,8 +39,12 @@ function renderMissing(start: () => Response | Promise<Response>) {
         sockets[0]?.send(JSON.stringify({ type: "missing_search.progress", payload: frame })),
       );
     },
-    albumReads: () => lists.albums,
+    loads: () => loads.length,
   };
+}
+
+async function noticeType(text: string): Promise<string | null | undefined> {
+  return (await screen.findByText(text)).closest("li")?.getAttribute("data-type");
 }
 
 describe("Search all", () => {
@@ -61,12 +65,23 @@ describe("Search all", () => {
     await run.send(progress(2, 2, { considered: 5, grabbed: 3, unreached: 1 }));
 
     expect(
-      await screen.findByText(
+      await noticeType(
         "Searched 2 artists: grabbed 3 albums, 1 album left for the background search",
       ),
-    ).toBeInTheDocument();
+    ).toBe("success");
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeEnabled();
-    await waitFor(() => expect(run.albumReads()).toBe(2));
+    await waitFor(() => expect(run.loads()).toBe(2));
+  });
+
+  it("ends in a plain notice when the run grabbed nothing", async () => {
+    stubDesktop();
+    const run = renderMissing(() => HttpResponse.json(progress(0, 2), { status: 202 }));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Search all 10" }));
+    await screen.findByRole("button", { name: "Searching 0 of 2 artists" });
+    await run.send(progress(2, 2, { considered: 5 }));
+
+    expect(await noticeType("Searched 2 artists: grabbed 0 albums")).not.toBe("success");
   });
 
   it("names the searches that failed beside the run, not in a toast", async () => {
@@ -149,17 +164,17 @@ describe("Search all", () => {
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search artists" }), "zzzz");
 
-    expect(await screen.findByText("No matches")).toBeInTheDocument();
+    expect(await screen.findByText("No artist matches “zzzz”")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeInTheDocument();
   });
 
-  it("confirms a start with nothing missing at once", async () => {
+  it("says in a plain notice at once that a start found nothing missing", async () => {
     stubDesktop();
     renderMissing(() => HttpResponse.json(progress(0, 0), { status: 202 }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Search all 10" }));
 
-    expect(await screen.findByText("Nothing missing to search")).toBeInTheDocument();
+    expect(await noticeType("Nothing missing to search")).not.toBe("success");
     expect(screen.getByRole("button", { name: "Search all 10" })).toBeEnabled();
   });
 

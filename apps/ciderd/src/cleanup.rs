@@ -45,6 +45,8 @@ use jiff::{Timestamp, Zoned};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::Instrument as _;
 
+use crate::library_publisher;
+
 const HISTORY_PAGE_SIZE: u64 = 200;
 // A server with more history is truncated LOUDLY (warn + counted) rather than silently.
 const MAX_HISTORY_PAGES: u64 = 250;
@@ -828,7 +830,7 @@ impl From<&EpisodeHistory> for FileEvent {
     }
 }
 
-// `Imported`, unlike `Upgraded`, means the item held no file, so a grab-driven import lands a fresh copy even where the deletion before it went unrecorded.
+// `Imported`, unlike `Upgraded`, means the item held no file or the operator's pick replaced one it was no upgrade of, so a grab-driven import lands a fresh copy even where the deletion before it went unrecorded.
 fn presence_start(events: &[FileEvent]) -> Option<i64> {
     let first_grab = events
         .iter()
@@ -921,6 +923,7 @@ async fn execute_plan(
     // once even though every backed episode's plan carries it, and a file a
     // failed episode did not remove keeps every later sibling sharing it.
     let mut removed: BTreeMap<i64, bool> = BTreeMap::new();
+    let mut cleaned: BTreeSet<i64> = BTreeSet::new();
     for episode in &plan.episodes {
         if let Err(err) = clean_episode(storage, episode, &mut removed).await {
             tracing::warn!(
@@ -934,8 +937,11 @@ async fn execute_plan(
                 removed.entry(file.file_id).or_insert(false);
             }
             executed.keep(Kept::Episode(episode.episode_id));
+        } else {
+            cleaned.insert(episode.series_id);
         }
     }
+    library_publisher::publish_changed(library, MediaType::Tv, &cleaned);
     executed
 }
 
@@ -2307,10 +2313,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_mode_tells_open_lists_nothing_of_a_refused_movie_delete() {
+    async fn execute_mode_tells_open_pages_once_of_the_series_it_took_files_from() {
+        let TestStorage { storage, dir } = storage().await;
+        let (series, ..) = seed_series(&storage, &dir).await;
+        let server = MockServer::start().await;
+        mount_plex(&server, watched_by_quorum()).await;
+        let library = RecordingLibrary::default();
+
+        run_once(
+            &storage,
+            &event_bus(),
+            &library,
+            &plex_for(&server),
+            &policy(false),
+        )
+        .await;
+
+        assert_eq!(
+            vec![LibraryChange::new(
+                MediaType::Tv,
+                LibraryChangeAction::Changed,
+                series
+            )],
+            library.told(),
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn execute_mode_tells_open_lists_nothing_of_a_refused_delete() {
         let TestStorage { storage, dir } = storage().await;
         let outside = TempDir::new().expect("outside dir");
         seed_movie_with_file_in(&storage, &dir, &outside).await;
+        seed_series_with_file_in(&storage, &dir, &outside).await;
         let server = MockServer::start().await;
         mount_plex(&server, watched_by_quorum()).await;
         let library = RecordingLibrary::default();
@@ -2327,7 +2362,7 @@ mod tests {
         assert_eq!(
             Vec::<LibraryChange>::new(),
             library.told(),
-            "a movie whose delete is refused stays and is reported nowhere",
+            "a movie or an episode whose delete is refused stays and is reported nowhere",
         );
         storage.close().await;
     }
@@ -4909,7 +4944,7 @@ mod tests {
             ),
             (
                 PlexError::EgressRefused {
-                    reason: SAID.to_owned(),
+                    source: http_test_util::egress_refused(SAID),
                 },
                 RunFailure::PlexUnread,
             ),

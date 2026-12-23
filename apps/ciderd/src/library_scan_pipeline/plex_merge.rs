@@ -1,12 +1,10 @@
-use cider_core::MediaType;
-use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, HeldAlbum, PlexClient};
+use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, PlexClient};
 use cider_storage::{Storage, StorageError};
 use jiff::{SignedDuration, Timestamp};
 
-const MERGE_SITE: &str = "split_album_merge";
+use crate::plex_links::{self, PLEX_SCAN_TIME};
 
-// Plex scans the album's folder at its own pace after the refresh.
-const SETTLE_DELAY: SignedDuration = SignedDuration::from_mins(10);
+const MERGE_SITE: &str = "split_album_merge";
 
 const MOVE_WINDOW: SignedDuration = SignedDuration::from_hours(7 * 24);
 
@@ -27,28 +25,14 @@ pub async fn merge_moved_albums(
     };
     let moved = storage
         .activity_events()
-        .albums_last_moved_between(now - MOVE_WINDOW, now - SETTLE_DELAY)
+        .albums_last_moved_between(now - MOVE_WINDOW, now - PLEX_SCAN_TIME)
         .await?;
     if !moved.is_empty() {
-        let albums = held_albums(storage, &moved).await?;
+        let albums = plex_links::held_albums(storage, &moved).await?;
         plex.merge_split_albums(&albums, DEFAULT_REFRESH_TIMEOUT, MERGE_SITE)
             .await;
     }
     Ok(())
-}
-
-async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, StorageError> {
-    let roots = storage.root_folders().paths_for(MediaType::Music).await?;
-    let mut titles = storage.albums().titles_for(ids).await?;
-    let mut albums = Vec::with_capacity(ids.len());
-    for id in ids {
-        // An album deleted since the read takes its events with it.
-        if let Some(album) = titles.remove(id) {
-            let files = storage.track_files().own_file_paths(*id).await?;
-            albums.push(HeldAlbum::new(album.title, album.artist, &files, &roots));
-        }
-    }
-    Ok(albums)
 }
 
 #[cfg(test)]
@@ -72,19 +56,19 @@ mod test {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{MOVE_WINDOW, SETTLE_DELAY, merge_moved_albums};
+    use super::{MOVE_WINDOW, PLEX_SCAN_TIME, merge_moved_albums};
 
     const ROOT: &str = "/music";
     const MUSIC_SECTION: &str = "7";
 
     #[tokio::test]
-    async fn an_album_moved_less_than_the_settle_delay_ago_is_not_checked_yet() {
+    async fn an_album_moved_less_than_a_plex_scan_ago_is_not_checked_yet() {
         let TestStorage { storage, dir: _db } = storage().await;
         let now = Timestamp::now();
         let artist = artist(&storage).await;
         for (title, moved_ago) in [
-            ("Animals", SETTLE_DELAY + SignedDuration::from_mins(1)),
-            ("Meddle", SETTLE_DELAY - SignedDuration::from_mins(1)),
+            ("Animals", PLEX_SCAN_TIME + SignedDuration::from_mins(1)),
+            ("Meddle", PLEX_SCAN_TIME - SignedDuration::from_mins(1)),
             ("Ummagumma", MOVE_WINDOW + SignedDuration::from_mins(1)),
         ] {
             let album = album(&storage, artist, title).await;

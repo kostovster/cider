@@ -1,6 +1,8 @@
 import type { components } from "@/types/api.gen";
 
+import type { PlexLinkView } from "@/lib/plexLink";
 import { csrfHeaders } from "@/lib/session";
+import { TITLE_SEGMENTS, type TitleKind } from "@/lib/titlePath";
 
 type Schemas = components["schemas"];
 
@@ -16,11 +18,15 @@ export type AttentionView = Schemas["AttentionView"];
 export type MissingSetting = Schemas["MissingSetting"];
 export type SittingOutSourceView = Schemas["SittingOutSourceView"];
 export type LibraryMediaView = Schemas["LibraryMediaView"];
+/** One title the library has under the words searched for, as its own list serves it. */
+export type LibraryHitView = Schemas["LibraryHitView"];
 export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
-export type ActivityEntryView = Schemas["ActivityEntryView"];
-export type ActivityKindView = Schemas["ActivityKindView"];
-type ActivityPage = Schemas["ActivityPage"];
+export type TitleDayView = Schemas["TitleDayView"];
+export type DayOutcomeView = Schemas["DayOutcomeView"];
+type TitleDaysPage = Schemas["TitleDaysPage"];
+/** Which days the history by title lists: every day when absent. */
+export type DayShow = "imported" | "failed" | undefined;
 
 /** One operator-inspectable download-blocklist entry. */
 export type BlocklistEntryView = Schemas["BlocklistEntryView"];
@@ -34,7 +40,6 @@ export type ReleaseSearchView = Schemas["ReleaseSearchView"];
 export type IndexerFailureView = Schemas["IndexerFailureView"];
 export type SkippedSourceView = Schemas["SkippedSourceView"];
 export type SourceCauseView = Schemas["SourceCauseView"];
-type GrabBody = Schemas["GrabBody"];
 type GrabAck = Schemas["GrabAck"];
 export type QueueItemView = Schemas["QueueItemView"];
 export type QueueStateView = Schemas["QueueStateView"];
@@ -97,6 +102,7 @@ export type AddMovieRequest = Schemas["AddMovieRequest"];
 type UpdateMovieRequest = Schemas["UpdateMovieRequest"];
 export type RootFolderView = Schemas["RootFolderView"];
 export type HardlinkStateView = Schemas["HardlinkStateView"];
+export type RootFolderStateView = Schemas["RootFolderStateView"];
 export type RootFolderHardlinkView = Schemas["RootFolderHardlinkView"];
 export type CreateRootFolderRequest = Schemas["CreateRootFolderRequest"];
 export type QualityProfileView = Schemas["QualityProfileView"];
@@ -131,6 +137,7 @@ export type AlbumView = Schemas["AlbumView"];
 export type AlbumListItemView = Schemas["AlbumListItemView"];
 export type AlbumDetailView = Schemas["AlbumDetailView"];
 export type AlbumRescanView = Schemas["AlbumRescanView"];
+type StudioAlbumsView = Schemas["StudioAlbumsView"];
 export type ManualImportDownloadView = Schemas["ManualImportDownloadView"];
 export type ManualImportFileView = Schemas["ManualImportFileView"];
 export type ManualImportRequest = Schemas["ManualImportRequest"];
@@ -147,6 +154,7 @@ export type HistoryLineView = Schemas["HistoryLineView"];
 export type FileNote = Schemas["FileNote"];
 export type AddArtistRequest = Schemas["AddArtistRequest"];
 export type AddArtistAlbumRequest = Schemas["AddArtistAlbumRequest"];
+export type GetStudioAlbumsRequest = Schemas["GetStudioAlbumsRequest"];
 export type UpdateArtistRequest = Schemas["UpdateArtistRequest"];
 export type MetadataProfileView = Schemas["MetadataProfileView"];
 export type MetadataProfileRequest = Schemas["MetadataProfileRequest"];
@@ -183,33 +191,21 @@ export interface MovieListFilters {
   quality_profile_id?: number | undefined;
   year_min?: number | undefined;
   year_max?: number | undefined;
-  title?: string | undefined;
 }
 
-/** Query filters for `GET /api/series`. Sort is applied client-side; free-text is `q`. */
+/** Query filters for `GET /api/series`. Sort is applied client-side. */
 export interface SeriesListFilters {
   monitored?: boolean | undefined;
   root_folder_id?: number | undefined;
   quality_profile_id?: number | undefined;
   status?: string | undefined;
-  q?: string | undefined;
 }
 
-/** Query filters for `GET /api/artists`. Sort is applied client-side; free-text is `q`. */
+/** Query filters for `GET /api/artists`. Sort is applied client-side. */
 export interface ArtistListFilters {
   monitored?: boolean | undefined;
   metadata_profile?: number | undefined;
   root_folder?: number | undefined;
-  q?: string | undefined;
-}
-
-/**
- * Query filters for `GET /api/albums`. Sort + monitored lens are client-side;
- * free-text is `q`, and `limit` caps the result at the first albums by title.
- */
-export interface AlbumListFilters {
-  q?: string | undefined;
-  limit?: number | undefined;
 }
 
 /** Inclusive-start / exclusive-end window for `GET /api/calendar`, plus the monitored gate. */
@@ -263,12 +259,28 @@ interface RequestOptions {
 const NO_CONTENT = 204;
 const UNAUTHORIZED = 401;
 const NOT_FOUND = 404;
+const CONFLICT = 409;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
+const LOCAL_NETWORK_REFUSED_CODE = "local_network_refused";
+const UPSTREAM_CODE = "upstream";
 
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === NOT_FOUND;
+}
+
+/** Whether `error` is the API's 409: what was asked no longer fits what the server holds. */
+export function isConflict(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === CONFLICT;
+}
+
+/**
+ * Whether `error` is the API's `upstream` envelope: a service cider asked failed. Its message
+ * never names the service, so the caller says which one it was.
+ */
+export function isUpstreamFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.code === UPSTREAM_CODE;
 }
 
 /**
@@ -281,6 +293,11 @@ export function isLibraryOff(error: unknown): boolean {
     error.status === SERVICE_UNAVAILABLE &&
     error.code === UNAVAILABLE_CODE
   );
+}
+
+/** Whether `error` says that only the local-network switch keeps cider from the address. */
+export function isLocalNetworkRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.code === LOCAL_NETWORK_REFUSED_CODE;
 }
 
 type UnauthorizedHandler = () => void;
@@ -403,18 +420,27 @@ function del<T>(path: string, query?: Record<string, QueryValue>): Promise<T> {
   return request<T>(path, { method: "DELETE", query });
 }
 
-function fileDeleteQuery(
-  path: string,
-  fromDisk: boolean,
-  blocklist: boolean,
-): Record<string, QueryValue> {
-  return { path, delete_from_disk: fromDisk, blocklist_release: blocklist };
-}
+/**
+ * What the delete of one file is for: taking it from the library, or getting another
+ * copy, which also takes it off the disk and blocks its release.
+ */
+export type FileDeletePurpose =
+  | { readonly kind: "delete"; readonly fromDisk: boolean; readonly blocklist: boolean }
+  | { readonly kind: "get_another" };
 
-export interface SearchParams {
-  query: string;
-  category?: string;
-  indexers?: string;
+type ListedFile = Pick<MovieFileView, "id" | "path" | "size_bytes">;
+
+// `path` and `size_bytes` echo the listed file: file ids are reused, and a copy that
+// replaces a file can take its path too, so the server deletes only the row that still
+// holds both and answers 404 otherwise.
+function fileDeleteQuery(file: ListedFile, purpose: FileDeletePurpose): Record<string, QueryValue> {
+  return {
+    path: file.path,
+    size_bytes: file.size_bytes,
+    ...(purpose.kind === "get_another"
+      ? { get_another_copy: true }
+      : { delete_from_disk: purpose.fromDisk, blocklist_release: purpose.blocklist }),
+  };
 }
 
 export type ReviewPage = Schemas["ReviewPage"];
@@ -474,23 +500,12 @@ export const api = {
   getDownloads(signal?: AbortSignal): Promise<DownloadsView> {
     return get<DownloadsView>("/api/downloads", signal);
   },
-  /** One newest-first page of the activity timeline, narrowed to `kinds` (every kind when empty). */
-  listActivity(
-    params: { cursor?: string | undefined; limit?: number; kinds: readonly ActivityKindView[] },
+  /** One newest-first page of the history by title and day, narrowed to `show`; every day without it. */
+  listTitleDays(
+    params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,
-  ): Promise<ActivityPage> {
-    return get<ActivityPage>("/api/activity", signal, {
-      cursor: params.cursor,
-      limit: params.limit,
-      kind: params.kinds.join(","),
-    });
-  },
-
-  search(params: SearchParams, signal?: AbortSignal): Promise<ReleaseSearchView> {
-    return get<ReleaseSearchView>("/api/search", signal, { ...params });
-  },
-  grab(body: GrabBody): Promise<GrabAck> {
-    return post<GrabAck>("/api/grab", body);
+  ): Promise<TitleDaysPage> {
+    return get<TitleDaysPage>("/api/activity/days", signal, params);
   },
 
   pauseQueueItem(id: string): Promise<void> {
@@ -554,6 +569,15 @@ export const api = {
     return get<SubscriberView[]>("/api/webhooks", signal);
   },
 
+  /** The library's own titles named by `query`, best match first, a few of each kind. */
+  searchLibrary(query: string, signal?: AbortSignal): Promise<LibraryHitView[]> {
+    return get<LibraryHitView[]>("/api/library/search", signal, { q: query });
+  },
+
+  plexLink(kind: TitleKind, id: number, signal?: AbortSignal): Promise<PlexLinkView> {
+    return get<PlexLinkView>(`/api/${TITLE_SEGMENTS[kind]}/${id}/plex-link`, signal);
+  },
+
   listMovies(filters: MovieListFilters = {}, signal?: AbortSignal): Promise<MovieView[]> {
     return get<MovieView[]>("/api/movies", signal, { ...filters });
   },
@@ -590,18 +614,14 @@ export const api = {
   listMovieFiles(id: number, signal?: AbortSignal): Promise<MovieFileView[]> {
     return get<MovieFileView[]>(`/api/movies/${id}/files`, signal);
   },
-  // `path` echoes the listed file's path: file ids are reused, so the server
-  // deletes only the row that still holds it and answers 404 otherwise.
   deleteMovieFile(
     id: number,
-    fileId: number,
-    path: string,
-    deleteFromDisk: boolean,
-    blocklistRelease: boolean,
+    file: ListedFile,
+    purpose: FileDeletePurpose,
   ): Promise<DeleteFileOutcome> {
     return del<DeleteFileOutcome>(
-      `/api/movies/${id}/files/${fileId}`,
-      fileDeleteQuery(path, deleteFromDisk, blocklistRelease),
+      `/api/movies/${id}/files/${file.id}`,
+      fileDeleteQuery(file, purpose),
     );
   },
   lookupMovies(query: string, year?: number, signal?: AbortSignal): Promise<MovieCandidateView[]> {
@@ -625,6 +645,9 @@ export const api = {
   },
   listEpisodes(id: number, signal?: AbortSignal): Promise<EpisodeView[]> {
     return get<EpisodeView[]>(`/api/series/${id}/episodes`, signal);
+  },
+  setNewSeasonsMonitored(id: number, monitored: boolean): Promise<SeriesView> {
+    return patch<SeriesView>(`/api/series/${id}`, { new_seasons: monitored });
   },
   setSeasonMonitored(id: number, number: number, monitored: boolean): Promise<SeasonView> {
     return patch<SeasonView>(`/api/series/${id}/seasons/${number}`, { monitored });
@@ -669,18 +692,15 @@ export const api = {
   ): Promise<EpisodeFileView[]> {
     return get<EpisodeFileView[]>(`/api/series/${id}/episodes/${episodeId}/files`, signal);
   },
-  // `path` echoes the listed file's path, as for `deleteMovieFile`.
   deleteEpisodeFile(
     id: number,
     episodeId: number,
-    fileId: number,
-    path: string,
-    deleteFromDisk: boolean,
-    blocklistRelease: boolean,
+    file: ListedFile,
+    purpose: FileDeletePurpose,
   ): Promise<DeleteFileOutcome> {
     return del<DeleteFileOutcome>(
-      `/api/series/${id}/episodes/${episodeId}/files/${fileId}`,
-      fileDeleteQuery(path, deleteFromDisk, blocklistRelease),
+      `/api/series/${id}/episodes/${episodeId}/files/${file.id}`,
+      fileDeleteQuery(file, purpose),
     );
   },
   lookupSeries(query: string, year?: number, signal?: AbortSignal): Promise<SeriesCandidateView[]> {
@@ -695,6 +715,9 @@ export const api = {
   },
   addArtistAlbum(id: number, body: AddArtistAlbumRequest): Promise<AlbumView> {
     return post<AlbumView>(`/api/artists/${id}/albums`, body);
+  },
+  getStudioAlbums(artistId: number, body: GetStudioAlbumsRequest): Promise<StudioAlbumsView> {
+    return post<StudioAlbumsView>(`/api/artists/${artistId}/studio-albums`, body);
   },
   getArtist(id: number, signal?: AbortSignal): Promise<ArtistDetailView> {
     return get<ArtistDetailView>(`/api/artists/${id}`, signal);
@@ -728,9 +751,6 @@ export const api = {
     return patch<void>(`/api/artists/${id}/albums/${albumId}/tracks/${trackId}`, {
       monitored,
     } satisfies SetTrackMonitoredRequest);
-  },
-  listAlbums(filters: AlbumListFilters = {}, signal?: AbortSignal): Promise<AlbumListItemView[]> {
-    return get<AlbumListItemView[]>("/api/albums", signal, { ...filters });
   },
   searchMissingAlbum(id: number): Promise<SearchMissingView> {
     return post<SearchMissingView>(`/api/albums/${id}/search-missing`);
@@ -774,17 +794,14 @@ export const api = {
   listAlbumFiles(albumId: number, signal?: AbortSignal): Promise<TrackFileView[]> {
     return get<TrackFileView[]>(`/api/albums/${albumId}/files`, signal);
   },
-  // `path` echoes the listed file's path, as for `deleteMovieFile`.
   deleteAlbumFile(
     albumId: number,
-    fileId: number,
-    path: string,
-    deleteFromDisk: boolean,
-    blocklistRelease: boolean,
+    file: ListedFile,
+    purpose: FileDeletePurpose,
   ): Promise<DeleteFileOutcome> {
     return del<DeleteFileOutcome>(
-      `/api/albums/${albumId}/files/${fileId}`,
-      fileDeleteQuery(path, deleteFromDisk, blocklistRelease),
+      `/api/albums/${albumId}/files/${file.id}`,
+      fileDeleteQuery(file, purpose),
     );
   },
   lookupArtists(query: string, signal?: AbortSignal): Promise<ArtistCandidateView[]> {

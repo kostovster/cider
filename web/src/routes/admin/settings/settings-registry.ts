@@ -4,6 +4,7 @@
  * Settings group reads only this list, so a setting nobody can find is one
  * missing here. `SettingsGroup` accepts only an anchor listed here.
  */
+import { foldName, nameQuery, type NameQuery } from "@/lib/names";
 import {
   settingsSection,
   type AnchorOf,
@@ -307,33 +308,39 @@ export function settingsPageLabel(e: SettingsEntry): string {
 
 const MIN_SETTINGS_QUERY = 2;
 
-function rank(e: SettingsEntry, needle: string): number | null {
-  const label = e.label.toLowerCase();
+interface TypedWords {
+  readonly query: NameQuery;
+  readonly needle: string;
+}
+
+function rank(e: SettingsEntry, { query, needle }: TypedWords): number | null {
+  const label = foldName(e.label);
   if (label.startsWith(needle)) {
     return 0;
   }
-  if (label.split(/[\s-]+/).some((word) => word.startsWith(needle))) {
+  if (label.split(" ").some((word) => word.startsWith(needle))) {
     return 1;
   }
   if (label.includes(needle)) {
     return 2;
   }
-  const others = [...e.keywords, settingsPageLabel(e)];
-  return others.some((text) => text.toLowerCase().includes(needle)) ? 3 : null;
+  const words = [e.label, ...e.keywords, settingsPageLabel(e)].join(" ");
+  return query.match({ title: words }) === null ? null : 3;
 }
 
 /**
- * Case-insensitive over the label, the keywords and the page label, ranked label
- * prefix, label word prefix, label substring, then any other match; ties keep
- * registry order.
+ * The settings `typed` names in their label, keywords and page label together, compared as
+ * names are (`nameQuery`), ranked label prefix, label word prefix, label substring, then any
+ * other match; ties keep registry order.
  */
-export function searchSettings(query: string, limit = Infinity): SettingsEntry[] {
-  const needle = query.trim().toLowerCase();
-  if (needle.length < MIN_SETTINGS_QUERY) {
+export function searchSettings(typed: string, limit = Infinity): SettingsEntry[] {
+  const needle = foldName(typed);
+  const query = nameQuery(typed);
+  if (query === null || needle.length < MIN_SETTINGS_QUERY) {
     return [];
   }
   return SETTINGS_REGISTRY.flatMap((entry) => {
-    const r = rank(entry, needle);
+    const r = rank(entry, { query, needle });
     return r === null ? [] : [{ entry, r }];
   })
     .sort((a, b) => a.r - b.r)

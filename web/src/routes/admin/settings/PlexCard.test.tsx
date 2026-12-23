@@ -15,6 +15,7 @@ import { renderWithProviders } from "@/test/render";
 import { renderRestartingCard } from "@/test/restarting-card";
 import { PlexCard, type PlexCardProps } from "@/routes/admin/settings/PlexCard";
 import { apiError } from "@/test/fixtures";
+import { GUARD_SENTENCE, serveHomeSwitch } from "@/test/home-network";
 
 const UNSET: PlexSettingsView = { has_token: false, url: null, updated_at: null };
 const REFUSED = "Plex did not accept this token. Sign in to Plex and copy a fresh token.";
@@ -144,6 +145,41 @@ describe("PlexCard", () => {
     expect(calls.probes[1]).toMatchObject({ url: "http://192.0.2.20:32400" });
     expect(calls.listings[1]).toMatchObject({ url: "http://192.0.2.20:32400" });
     expect(calls.puts).toEqual([]);
+  });
+
+  it("takes a new server's one library of each kind, and none where it has two", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve({
+      settings: UNSET,
+      sections: () =>
+        HttpResponse.json([...PLEX_SECTIONS_MOCKUP, { key: "4", title: "Anime", kind: "series" }]),
+    });
+    renderCard();
+
+    await user.type(await screen.findByLabelText("Server"), "http://192.0.2.10:32400");
+    await user.click(screen.getByRole("button", { name: "Test" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Movies" })).toHaveTextContent("Movies"),
+    );
+    expect(screen.getByRole("combobox", { name: "Music" })).toHaveTextContent("Music");
+    expect(screen.getByRole("combobox", { name: "Series" })).toHaveTextContent("Don't refresh");
+  });
+
+  it("never changes a saved server's libraries on its Test", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const calls = serve({ settings: { ...PLEX_MOCKUP, movies_section: null } });
+    renderCard();
+    await within(await status()).findByText("Connected");
+
+    await user.click(screen.getByRole("button", { name: "Test" }));
+
+    await waitFor(() => expect(calls.listings).toHaveLength(2));
+    await within(await status()).findByText("Connected");
+    expect(screen.getByRole("combobox", { name: "Movies" })).toHaveTextContent("Don't refresh");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
   });
 
   it("says why the libraries could not be listed, under them", async () => {
@@ -517,6 +553,64 @@ describe("PlexCard", () => {
         /^plex\.plex-server$/,
       ),
     );
+  });
+
+  it("a Test refused for the home network asks for it, and tests again once it is allowed", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serve({ settings: UNSET });
+    const home = serveHomeSwitch();
+    server.use(
+      http.post("/api/plex-settings/test", () =>
+        home.answer(() => HttpResponse.json({ status: "healthy" })),
+      ),
+    );
+    renderCard();
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Server" }),
+      "http://192.168.1.20:32400",
+    );
+    await user.click(screen.getByRole("button", { name: "Test" }));
+
+    expect(await screen.findByText(/is on your home network\./)).toHaveTextContent(
+      "192.168.1.20 is on your home network. cider may not reach it yet.",
+    );
+    expect(screen.queryByText(GUARD_SENTENCE)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Allow home network" }));
+
+    expect(await within(await status()).findByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow home network" })).toBeNull();
+  });
+
+  it("a save refused for the home network is saved once it is allowed", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const calls = serve({ settings: UNSET });
+    const home = serveHomeSwitch();
+    server.use(
+      http.put("/api/plex-settings", async ({ request }) => {
+        const body = (await request.json()) as Body;
+        return home.answer(() => {
+          calls.puts.push(body);
+          return HttpResponse.json(PLEX_MOCKUP);
+        });
+      }),
+    );
+    renderCard();
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Server" }),
+      "http://192.168.1.20:32400",
+    );
+    await user.click(screen.getByRole("button", { name: "Save and restart" }));
+    await user.click(await screen.findByRole("button", { name: "Allow home network" }));
+
+    expect(await screen.findByText("cider is back")).toBeInTheDocument();
+    expect(calls.puts).toHaveLength(1);
+    expect(calls.puts[0]).toMatchObject({ url: "http://192.168.1.20:32400" });
+    expect(screen.queryByRole("button", { name: "Allow home network" })).toBeNull();
   });
 
   it("says a failed load failed, and Retry loads the form", async () => {

@@ -84,6 +84,7 @@ mod test {
 
     use super::{MIGRATOR, run};
     use crate::pool::Pool;
+    use crate::repo::RequestRepo;
     use sqlx::Error as SqlxError;
     use sqlx::Row as _;
     use tempfile::TempDir;
@@ -3511,6 +3512,10 @@ mod test {
             .expect("applied migrations")
     }
 
+    fn shipped_versions() -> Vec<i64> {
+        MIGRATOR.iter().map(|migration| migration.version).collect()
+    }
+
     const PRE_MATCHER_VERSION: i64 = 78;
 
     // The reason the music import loop writes on an unmatched blocklist entry.
@@ -5132,8 +5137,7 @@ mod test {
             "a settle event lands"
         );
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117 and 0116 steps, its first seventy-two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..72]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(116)).await;
         let rolled_back = (
             applied_versions(&pool).await.contains(&116),
             schema_objects(&pool).await,
@@ -5170,8 +5174,7 @@ mod test {
         let searched = last_searched(&pool).await;
         run(&pool).await.expect("0113 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114 and 0113 steps, its first ninety-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..95]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(113)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -5299,8 +5302,7 @@ mod test {
         let children = movie_children(&pool).await;
         run(&pool).await.expect("0114 and 0115 apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115 and 0114 steps, its first eighty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..86]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(114)).await;
         let availability: Vec<String> =
             sqlx::query_scalar("SELECT availability_min FROM movies ORDER BY id")
                 .fetch_all(pool.read())
@@ -5467,8 +5469,14 @@ mod test {
             .take_while(|line| *line != "COMMIT;")
     }
 
-    fn soft_rollback_steps() -> Vec<&'static str> {
+    // The recipe's statements that undo migration `oldest` and every newer one.
+    fn soft_rollback_through(oldest: u32) -> Vec<&'static str> {
         soft_rollback_lines()
+            .take_while(|line| {
+                line.strip_prefix("-- ")
+                    .and_then(|heading| heading.parse::<u32>().ok())
+                    .is_none_or(|version| oldest <= version)
+            })
             .filter(|line| !line.starts_with("--"))
             .collect()
     }
@@ -5589,17 +5597,16 @@ mod test {
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = music_last_resort_pool(&dir).await;
         let pre_last_resort_schema = schema_objects(&pool).await;
-        run(&pool).await.expect("0100 to 0131 apply");
+        run(&pool).await.expect("0100 to the newest apply");
         let profiles = profile_rows(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102, 0101 and 0100 steps, all one hundred and thirty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()).await;
+        run_soft_rollback(&pool, &soft_rollback_through(100)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
             profile_rows(&pool).await,
         );
-        run(&pool).await.expect("0100 to 0131 apply again");
+        run(&pool).await.expect("0100 to the newest apply again");
 
         assert_eq!(
             (
@@ -5619,7 +5626,6 @@ mod test {
 
     #[tokio::test]
     async fn the_rollback_recipe_starts_at_the_heading_of_the_newest_migration_applied() {
-        const NEWEST_IN_THE_RECIPE: i64 = 131;
         let dir = TempDir::new().expect("a temp dir is created");
         let pool = Pool::open(dir.path().join("c.db"))
             .await
@@ -5627,7 +5633,10 @@ mod test {
         apply_through_version(&pool, PRE_MUSIC_LAST_RESORT_VERSION).await;
         let v0_50_0 = (applied_versions(&pool).await, schema_objects(&pool).await);
 
-        for newest in PRE_MUSIC_LAST_RESORT_VERSION + 1..=NEWEST_IN_THE_RECIPE {
+        for newest in shipped_versions()
+            .into_iter()
+            .filter(|version| PRE_MUSIC_LAST_RESORT_VERSION < *version)
+        {
             let heading = format!("-- {newest:04}");
             apply_through_version(&pool, newest).await;
             let steps: Vec<&'static str> = soft_rollback_lines()
@@ -5743,8 +5752,7 @@ mod test {
         .await
         .expect("every review row takes a refusal");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103, 0102 and 0101 steps, its first one hundred and thirty-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..135]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(101)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -5840,8 +5848,7 @@ mod test {
         let before = item_rows(&pool).await;
         run(&pool).await.expect("0102 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104, 0103 and 0102 steps, its first one hundred and thirty-two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..132]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(102)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -5877,8 +5884,7 @@ mod test {
         let pre_drop_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0103 and 0104 apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105, 0104 and 0103 steps, its first one hundred and twenty-nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..129]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(103)).await;
         let seed: Vec<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT id, default_token_expiry_secs, updated_at FROM calendar_settings",
         )
@@ -6044,8 +6050,7 @@ mod test {
         .await
         .expect("remember a deleted release group");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106, 0105 and 0104 steps, its first one hundred and twenty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..126]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(104)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6210,8 +6215,7 @@ mod test {
         let pre_seasons_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0105 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107, 0106 and 0105 steps, its first one hundred and twenty-two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..122]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(105)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6318,8 +6322,7 @@ mod test {
         run(&pool).await.expect("0106 applies");
         let noted = deleted_release_titles(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108, 0107 and 0106 steps, its first one hundred and twenty-one.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..121]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(106)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6418,8 +6421,7 @@ mod test {
         let grabs = grab_indexer_rows(&pool).await;
         run(&pool).await.expect("0107 and 0108 apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109, 0108 and 0107 steps, its first one hundred and twenty.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..120]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(107)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6495,8 +6497,7 @@ mod test {
             .await
             .expect("a root folder's copies are accepted");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110, 0109 and 0108 steps, its first one hundred and eighteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..118]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(108)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6565,8 +6566,7 @@ mod test {
         let pre_drop_schema = schema_objects(&pool).await;
         run(&pool).await.expect("0109 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111, 0110 and 0109 steps, its first one hundred and sixteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..116]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(109)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6767,8 +6767,7 @@ mod test {
         let pairs = target_pairs(&pool).await;
         run(&pool).await.expect("0110 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112, 0111 and 0110 steps, its first one hundred and thirteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..113]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(110)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -6922,8 +6921,7 @@ mod test {
         let kept = (review_rows(&pool).await, refusal_pairs(&pool).await);
         run(&pool).await.expect("0111 applies");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113, 0112 and 0111 steps, its first ninety-nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..99]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(111)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7005,8 +7003,7 @@ mod test {
             .await
             .expect("every row is judged");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116, 0115, 0114, 0113 and 0112 steps, its first ninety-seven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..97]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(112)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7096,8 +7093,7 @@ mod test {
             .expect("an indexer is throttled");
         run(&pool).await.expect("0116 to the newest apply");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118, 0117, 0116 and 0115 steps, its first seventy-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..76]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(115)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7205,8 +7201,7 @@ mod test {
             .expect("the group is merged");
         let groups = deleted_groups(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119, 0118 and 0117 steps, its first forty-eight.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..48]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(117)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7316,8 +7311,7 @@ mod test {
         run(&pool).await.expect("0118 applies");
         let reopened = review_states(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120, 0119 and 0118 steps, its first forty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..46]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(118)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7491,8 +7485,7 @@ mod test {
             .await
             .expect("the refusal names a track");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..45]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(119)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7535,8 +7528,7 @@ mod test {
         cover(&pool, 2, 2).await;
         let rollback_started = unix_now();
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121, 0120 and 0119 steps, its first forty-five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..45]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(119)).await;
         let grabs: Vec<(i64, String, Option<String>, Option<i64>)> = sqlx::query_as(
             "SELECT id, status, failure_reason, finished_at FROM grab_history ORDER BY id",
         )
@@ -7684,8 +7676,7 @@ mod test {
         let cleared = review_states(&pool).await;
         let groups = deleted_groups(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122, 0121 and 0120 steps, its first thirty-nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..39]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(120)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -7864,8 +7855,7 @@ mod test {
                 .expect("an outcome 0121 admits is recorded");
         }
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123, 0122 and 0121 steps, its first thirty-six.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..36]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(121)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8348,8 +8338,7 @@ mod test {
             .await
             .expect("a form login");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124, 0123 and 0122 steps, its first twenty-seven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..27]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(122)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8459,8 +8448,7 @@ mod test {
             .expect("a search outcome is stored");
         }
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125, 0124 and 0123 steps, its first twenty-one.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..21]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(123)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8592,8 +8580,7 @@ mod test {
         run(&pool).await.expect("0124 applies");
         seed(&pool, &SEED_TWO_SERIES).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126, 0125 and 0124 steps, its first seventeen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..17]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(124)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8762,8 +8749,7 @@ mod test {
         let albums_only = default_profile_id(&pool).await;
         let flags = album_flags(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127, 0126 and 0125 steps, its first fifteen.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..15]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(125)).await;
         let row: (String, String, String) = sqlx::query_as(
             "SELECT name, kind, allowed_release_types FROM metadata_profiles WHERE id = ?1",
         )
@@ -8856,8 +8842,7 @@ mod test {
         run(&pool).await.expect("0126 applies");
         let bare = movie_qualities(&pool).await;
 
-        // The rollback recipe's 0131, 0130, 0129, 0128, 0127 and 0126 steps, its first eleven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..11]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(126)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -8933,8 +8918,7 @@ mod test {
             .await
             .expect("the failed grab asks for a retry");
 
-        // The rollback recipe's 0131, 0130, 0129, 0128 and 0127 steps, its first nine.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..9]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(127)).await;
         let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
         run(&pool).await.expect("0127 applies again");
 
@@ -9026,8 +9010,7 @@ mod test {
             .await
             .expect("the re-check marks the bootleg left out");
 
-        // The rollback recipe's 0131, 0130, 0129 and 0128 steps, its first seven.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..7]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(128)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -9186,8 +9169,7 @@ mod test {
         let filled = file_qualities(&pool).await;
         let filled_versions = applied_versions(&pool).await;
 
-        // The rollback recipe's 0131, 0130 and 0129 steps, its first five.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..5]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(129)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -9195,16 +9177,15 @@ mod test {
         );
         run(&pool).await.expect("0129 applies again");
 
-        let through_0131: Vec<i64> = (1..=PRE_ADOPTED_QUALITY_VERSION + 3).collect();
         assert_eq!(
             (
-                through_0131.clone(),
+                shipped_versions(),
                 (
                     (1..=PRE_ADOPTED_QUALITY_VERSION).collect::<Vec<_>>(),
                     pre_fill_schema,
                     filled.clone(),
                 ),
-                (through_0131, filled),
+                (shipped_versions(), filled),
             ),
             (
                 filled_versions,
@@ -9305,8 +9286,7 @@ mod test {
         run(&pool).await.expect("0130 applies");
         seed(&pool, &SEED_THEIR_FOLDERS).await;
 
-        // The rollback recipe's 0131 and 0130 steps, its first four.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..4]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(130)).await;
         let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
         let kept = expectations(&pool).await;
         run(&pool).await.expect("0130 applies again");
@@ -9416,8 +9396,7 @@ mod test {
             .expect("the operator chooses any two");
         let policy = cleanup_policy(&pool).await;
 
-        // The rollback recipe's 0131 steps, its first two.
-        run_soft_rollback(&pool, &soft_rollback_steps()[..2]).await;
+        run_soft_rollback(&pool, &soft_rollback_through(131)).await;
         let rolled_back = (
             applied_versions(&pool).await,
             schema_objects(&pool).await,
@@ -9430,6 +9409,597 @@ mod test {
             (rolled_back, quorum_rule(&pool).await),
             "the rollback leaves the versions and schema 0130 left and the whole policy, and a \
              redeploy reads at least half again",
+        );
+        pool.close().await;
+    }
+
+    const PRE_PICKED_BY_HAND_VERSION: i64 = 131;
+
+    async fn picked_by_hand(pool: &Pool) -> Vec<(i64, i64)> {
+        sqlx::query_as("SELECT id, picked_by_hand FROM grab_history ORDER BY id")
+            .fetch_all(pool.read())
+            .await
+            .expect("the grabs read")
+    }
+
+    #[tokio::test]
+    async fn s2_0132_an_older_grab_is_not_picked_by_hand() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        apply_through_version(&pool, PRE_PICKED_BY_HAND_VERSION).await;
+        seed(&pool, &SEED_AN_OPEN_AND_A_FAILED_GRAB).await;
+
+        run(&pool).await.expect("0132 applies");
+        let third_value = sqlx::query("UPDATE grab_history SET picked_by_hand = 2")
+            .execute(pool.write())
+            .await;
+        let an_episode_of_no_pick = sqlx::query("UPDATE grab_history SET picked_episode_id = 1")
+            .execute(pool.write())
+            .await;
+
+        assert_eq!(
+            (vec![(1, 0), (2, 0)], true, true),
+            (
+                picked_by_hand(&pool).await,
+                third_value.is_err(),
+                an_episode_of_no_pick.is_err_and(|err| err.to_string().contains("CHECK")),
+            ),
+            "a grab stored before the upgrade, one still downloading included, keeps the rule it \
+             was grabbed under; the mark takes only a yes or a no, and only a pick names an episode",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn s2_0132_soft_rollback_keeps_every_grab_and_drops_who_picked_it() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        apply_through_version(&pool, PRE_PICKED_BY_HAND_VERSION).await;
+        let pre_pick_schema = schema_objects(&pool).await;
+        seed(&pool, &SEED_AN_OPEN_AND_A_FAILED_GRAB).await;
+        run(&pool).await.expect("0132 applies");
+        sqlx::query("UPDATE grab_history SET picked_by_hand = 1 WHERE id = 1")
+            .execute(pool.write())
+            .await
+            .expect("the operator picked the open grab");
+
+        run_soft_rollback(&pool, &soft_rollback_through(132)).await;
+        let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
+        run(&pool).await.expect("0132 applies again");
+
+        assert_eq!(
+            (
+                (
+                    (1..=PRE_PICKED_BY_HAND_VERSION).collect::<Vec<_>>(),
+                    pre_pick_schema,
+                ),
+                vec![(1, 0), (2, 0)],
+            ),
+            (rolled_back, picked_by_hand(&pool).await),
+            "the rollback leaves versions 1 to 131, the 0131 schema and both grabs, and after a \
+             redeploy neither reads as picked",
+        );
+        pool.close().await;
+    }
+
+    fn new_seasons_version() -> i64 {
+        MIGRATOR
+            .iter()
+            .find(|migration| migration.description == "series new seasons")
+            .expect("the migration of the New seasons switch")
+            .version
+    }
+
+    // A series with its regular seasons monitored, one with a lone episode
+    // monitored under a season that is not, and one with nothing monitored.
+    async fn new_seasons_pool(dir: &TempDir) -> Pool {
+        let pool = whole_series_request_pool(dir).await;
+        apply_through_version(&pool, new_seasons_version() - 1).await;
+        sqlx::query(
+            "UPDATE episodes SET monitored = 1
+             WHERE id = (SELECT max(episodes.id) FROM episodes
+                         JOIN series ON series.id = episodes.series_id
+                         WHERE series.tvdb_id = 318970)",
+        )
+        .execute(pool.write())
+        .await
+        .expect("a lone episode is monitored");
+        pool
+    }
+
+    async fn new_seasons_switches(pool: &Pool) -> Vec<(i64, i64)> {
+        sqlx::query_as("SELECT tvdb_id, monitors_new_seasons FROM series ORDER BY tvdb_id")
+            .fetch_all(pool.read())
+            .await
+            .expect("the switches read")
+    }
+
+    async fn requests_that_turned_it_on(pool: &Pool) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM requests WHERE turned_on_new_seasons <> 0")
+            .fetch_one(pool.read())
+            .await
+            .expect("the requests read")
+    }
+
+    #[tokio::test]
+    async fn new_seasons_start_on_exactly_where_a_season_is_monitored() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = new_seasons_pool(&dir).await;
+        let before = season_monitoring(&pool).await;
+
+        run(&pool).await.expect("the migration applies");
+        let third_value = sqlx::query("UPDATE series SET monitors_new_seasons = 2")
+            .execute(pool.write())
+            .await;
+
+        assert_eq!(
+            (
+                vec![(81189, 1), (305_288, 0), (318_970, 0)],
+                before,
+                0,
+                true
+            ),
+            (
+                new_seasons_switches(&pool).await,
+                season_monitoring(&pool).await,
+                requests_that_turned_it_on(&pool).await,
+                third_value.is_err(),
+            ),
+            "the switch starts on for the one series with a monitored season, a lone monitored \
+             episode is no follow, no season or episode changes, no stored request turned it on, \
+             and it takes only a yes or a no",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_soft_rollback_of_the_new_seasons_switch_keeps_every_series_and_request() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = new_seasons_pool(&dir).await;
+        let before = (
+            applied_versions(&pool).await,
+            schema_objects(&pool).await,
+            season_monitoring(&pool).await,
+        );
+        run(&pool).await.expect("the migration applies");
+        sqlx::query("UPDATE series SET monitors_new_seasons = 1")
+            .execute(pool.write())
+            .await
+            .expect("every switch is turned on");
+
+        let version = u32::try_from(new_seasons_version()).expect("a small version");
+        run_soft_rollback(&pool, &soft_rollback_through(version)).await;
+        let rolled_back = (
+            applied_versions(&pool).await,
+            schema_objects(&pool).await,
+            season_monitoring(&pool).await,
+        );
+        run(&pool).await.expect("the migration applies again");
+
+        assert_eq!(
+            (before, vec![(81189, 1), (305_288, 0), (318_970, 0)]),
+            (rolled_back, new_seasons_switches(&pool).await),
+            "the rollback leaves the versions, the schema and every flag as they were, and a \
+             redeploy starts each switch from its seasons again",
+        );
+        pool.close().await;
+    }
+
+    fn request_monitoring_version() -> i64 {
+        MIGRATOR
+            .iter()
+            .find(|migration| migration.description == "request approval monitoring")
+            .expect("the migration of what an approval changed")
+            .version
+    }
+
+    // Two approved requests whose titles are as old as their decisions, a movie
+    // and a series, and two whose titles were there before.
+    async fn approved_requests_pool(dir: &TempDir) -> Pool {
+        let pool = whole_series_request_pool(dir).await;
+        apply_through_version(&pool, request_monitoring_version() - 1).await;
+        seed(
+            &pool,
+            &[
+                "UPDATE requests SET decided_at = 100",
+                "UPDATE activity_event SET at = 102",
+                "UPDATE series SET added_at = 100 WHERE tvdb_id = 81189",
+                "UPDATE series SET monitors_new_seasons = 1",
+                "UPDATE seasons SET monitored = 1
+                  WHERE series_id = (SELECT id FROM series WHERE tvdb_id = 318970)",
+                "INSERT INTO movies
+                     (tmdb_id, title, genres, monitored, quality_profile_id, root_folder_id, added_at)
+                 SELECT ids.tmdb_id, 'A movie', '[]', 1, series.quality_profile_id,
+                        series.root_folder_id, ids.added_at
+                   FROM series, (SELECT 550 AS tmdb_id, 100 AS added_at UNION ALL SELECT 551, 1) ids
+                  WHERE series.tvdb_id = 81189",
+                "INSERT INTO requests
+                     (request_user_id, target_kind, target_tmdb_id, status, created_at,
+                      decided_at, target_title)
+                 SELECT request_user_id, 'movie', ids.tmdb_id, 'approved', 1, 100, 'title'
+                   FROM requests, (SELECT 550 AS tmdb_id UNION ALL SELECT 551) ids
+                  WHERE requests.target_tvdb_id = 81189",
+            ],
+        )
+        .await;
+        pool
+    }
+
+    type ApprovalRow = (i64, bool, bool, i64, i64, i64);
+
+    // Per request: its external id, whether it added its title and turned New
+    // seasons on, and how many movies, seasons and episodes it switched on.
+    async fn approvals(pool: &Pool) -> Vec<ApprovalRow> {
+        sqlx::query_as(
+            "SELECT coalesce(target_tmdb_id, target_tvdb_id) AS target,
+                    coalesce(added_movie_id, added_series_id) IS NOT NULL,
+                    turned_on_new_seasons,
+                    count(movie_id), count(season_id), count(episode_id)
+               FROM requests
+               LEFT JOIN request_monitoring
+                 ON request_id = requests.id
+              GROUP BY requests.id ORDER BY target",
+        )
+        .fetch_all(pool.read())
+        .await
+        .expect("the approvals read")
+    }
+
+    // Each request's id, requester, external id, status and decision time.
+    async fn stored_requests(pool: &Pool) -> Vec<(i64, i64, i64, String, Option<i64>)> {
+        sqlx::query_as(
+            "SELECT id, request_user_id, coalesce(target_tmdb_id, target_tvdb_id), status,
+                    decided_at
+               FROM requests ORDER BY id",
+        )
+        .fetch_all(pool.read())
+        .await
+        .expect("the requests read")
+    }
+
+    const APPROVALS_AT_THE_UPGRADE: [ApprovalRow; 5] = [
+        (550, true, false, 1, 0, 0),
+        (551, false, false, 0, 0, 0),
+        (81189, true, true, 0, 1, 1),
+        (305_288, false, false, 0, 0, 0),
+        (318_970, false, false, 0, 0, 0),
+    ];
+
+    #[tokio::test]
+    async fn an_approved_request_starts_with_the_title_it_added_and_what_it_switched_on() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        let (before, _events) = season_monitoring(&pool).await;
+
+        run(&pool).await.expect("the migration applies");
+
+        let (after, _events) = season_monitoring(&pool).await;
+        assert_eq!(
+            (APPROVALS_AT_THE_UPGRADE.to_vec(), before),
+            (approvals(&pool).await, after),
+            "a title older than the decision was there before, a season monitored before the \
+             decision is not the request's, and no flag changes",
+        );
+        pool.close().await;
+    }
+
+    // Off and on again long after the decision: a movie and a season that arrived
+    // monitored, and one the approval had switched on.
+    #[tokio::test]
+    async fn what_the_operator_switched_on_before_the_upgrade_is_no_approvals() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        seed(
+            &pool,
+            &[
+                "UPDATE movies SET monitored = 0 WHERE tmdb_id = 550",
+                "UPDATE movies SET monitored = 1 WHERE tmdb_id = 550",
+                "UPDATE seasons SET monitored = 0
+                  WHERE series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+                "UPDATE seasons SET monitored = 1 WHERE number <> 0
+                    AND series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+            ],
+        )
+        .await;
+        run(&pool).await.expect("the migration applies");
+        let recorded = approvals(&pool).await;
+
+        for request in sqlx::query_as::<_, (i64, i64)>(
+            "SELECT id, request_user_id FROM requests WHERE target_tmdb_id = 550 OR target_tvdb_id = 81189",
+        )
+        .fetch_all(pool.read())
+        .await
+        .expect("the requests")
+        {
+            RequestRepo::new(&pool)
+                .take_back(request.0, request.1)
+                .await
+                .expect("the request is taken back");
+        }
+
+        let kept: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM movies WHERE tmdb_id = 550 AND monitored = 1),
+                    (SELECT count(*) FROM seasons JOIN series ON series.id = seasons.series_id
+                      WHERE series.tvdb_id = 81189 AND seasons.monitored = 1)",
+        )
+        .fetch_one(pool.read())
+        .await
+        .expect("the flags");
+        assert_eq!(
+            ((550, true, false, 0, 0, 0), (1, 2)),
+            (recorded[0], kept),
+            "taking the request back leaves what the operator switched on",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_request_for_chosen_seasons_that_added_its_series_takes_it_back_out() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        seed(
+            &pool,
+            &[
+                "UPDATE requests SET season_partial = '[2]' WHERE target_tvdb_id = 81189",
+                "UPDATE seasons SET monitored = 0 WHERE number = 1
+                    AND series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+                "UPDATE episodes SET monitored = 0
+                  WHERE season_id = (SELECT seasons.id FROM seasons
+                                       JOIN series ON series.id = seasons.series_id
+                                      WHERE series.tvdb_id = 81189 AND seasons.number = 1)",
+            ],
+        )
+        .await;
+
+        run(&pool).await.expect("the migration applies");
+        let recorded = approvals(&pool).await[2];
+        let (id, requester): (i64, i64) =
+            sqlx::query_as("SELECT id, request_user_id FROM requests WHERE target_tvdb_id = 81189")
+                .fetch_one(pool.read())
+                .await
+                .expect("the request");
+        RequestRepo::new(&pool)
+            .take_back(id, requester)
+            .await
+            .expect("the request is taken back");
+
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM series WHERE tvdb_id = 81189")
+            .fetch_one(pool.read())
+            .await
+            .expect("the series count");
+        assert_eq!(
+            ((81189, true, true, 0, 1, 1), 0),
+            (recorded, left),
+            "New seasons is the approval's too, so nothing keeps the series in the library",
+        );
+        pool.close().await;
+    }
+
+    // Season 1 was on beside the one asked for, or season 2 itself was switched
+    // on again after the approval.
+    #[tokio::test]
+    async fn a_season_somebody_else_monitors_keeps_new_seasons_from_a_request_for_chosen_ones() {
+        for theirs in [
+            vec![],
+            vec![
+                "UPDATE seasons SET monitored = 0
+                  WHERE series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+                "UPDATE seasons SET monitored = 1 WHERE number = 2
+                    AND series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+            ],
+        ] {
+            let dir = TempDir::new().expect("a temp dir is created");
+            let pool = approved_requests_pool(&dir).await;
+            seed(
+                &pool,
+                &["UPDATE requests SET season_partial = '[2]' WHERE target_tvdb_id = 81189"],
+            )
+            .await;
+            seed(&pool, &theirs).await;
+
+            run(&pool).await.expect("the migration applies");
+            let turned_on = approvals(&pool).await[2].2;
+            let (id, requester): (i64, i64) = sqlx::query_as(
+                "SELECT id, request_user_id FROM requests WHERE target_tvdb_id = 81189",
+            )
+            .fetch_one(pool.read())
+            .await
+            .expect("the request");
+            RequestRepo::new(&pool)
+                .take_back(id, requester)
+                .await
+                .expect("the request is taken back");
+
+            let follows: Option<bool> =
+                sqlx::query_scalar("SELECT monitors_new_seasons FROM series WHERE tvdb_id = 81189")
+                    .fetch_optional(pool.read())
+                    .await
+                    .expect("the switch reads");
+            assert_eq!(
+                (false, Some(true)),
+                (turned_on, follows),
+                "the switch is not the request's to take along: {theirs:?}",
+            );
+            pool.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn every_request_keeps_its_id_and_no_later_one_is_given_the_id_of_another() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        let kept = "SELECT id, coalesce(target_tmdb_id, target_tvdb_id) FROM requests ORDER BY id";
+        let before: Vec<(i64, i64)> = sqlx::query_as(kept)
+            .fetch_all(pool.read())
+            .await
+            .expect("the requests");
+        let newest = before.last().expect("a request").0;
+
+        run(&pool).await.expect("the migration applies");
+        let after: Vec<(i64, i64)> = sqlx::query_as(kept)
+            .fetch_all(pool.read())
+            .await
+            .expect("the requests");
+        sqlx::query("DELETE FROM requests WHERE id = ?1")
+            .bind(newest)
+            .execute(pool.write())
+            .await
+            .expect("the newest request goes");
+        let next: i64 = sqlx::query_scalar(
+            "INSERT INTO requests (request_user_id, target_kind, target_tmdb_id, status, created_at)
+             SELECT id, 'movie', 552, 'pending', 1 FROM users LIMIT 1 RETURNING id",
+        )
+        .fetch_one(pool.write())
+        .await
+        .expect("a new request");
+
+        assert_eq!((before, newest + 1), (after, next));
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_soft_rollback_of_what_an_approval_changed_keeps_every_request() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = approved_requests_pool(&dir).await;
+        let before = (
+            applied_versions(&pool).await,
+            schema_objects(&pool).await,
+            season_monitoring(&pool).await.0,
+            stored_requests(&pool).await,
+        );
+        run(&pool).await.expect("the migration applies");
+
+        let version = u32::try_from(request_monitoring_version()).expect("a small version");
+        run_soft_rollback(&pool, &soft_rollback_through(version)).await;
+        let rolled_back = (
+            applied_versions(&pool).await,
+            schema_objects(&pool).await,
+            season_monitoring(&pool).await.0,
+            stored_requests(&pool).await,
+        );
+        run(&pool).await.expect("the migration applies again");
+
+        assert_eq!(
+            (before, APPROVALS_AT_THE_UPGRADE.to_vec()),
+            (rolled_back, approvals(&pool).await),
+            "the rollback leaves the versions, the schema, every flag and every request under its \
+             id as they were, and a redeploy reads the same approvals again",
+        );
+        pool.close().await;
+    }
+
+    fn unread_since_version() -> i64 {
+        MIGRATOR
+            .iter()
+            .find(|migration| migration.description == "download client unread since")
+            .expect("the migration ships")
+            .version
+    }
+
+    const SEED_CLIENTS_OF_EVERY_VERDICT: [&str; 1] = [
+        "INSERT INTO download_clients
+             (id, name, kind, url, auth_kind, enabled, created_at, last_health_check_at, health,
+              last_error)
+         VALUES
+             (1, 'private', 'qbittorrent', 'http://192.168.1.10:8080', 'subnet', 1, 1, 9,
+              'unhealthy', 'download-client url host must not be a loopback or private address unless Allow local-network addresses is turned on in Settings → Network'),
+             (2, 'private once', 'qbittorrent', 'http://192.168.1.10:8080', 'subnet', 0, 1, 9,
+              'unhealthy', 'download-client url host must not be a loopback or private address unless Allow local-network addresses is turned on in Settings → Network & security'),
+             (3, 'refused', 'qbittorrent', 'https://a.example', 'subnet', 1, 1, 9, 'unhealthy',
+              'download client unreachable: connection refused'),
+             (4, 'role', 'soulseek', 'https://b.example', 'api_key', 1, 1, 9, 'unhealthy',
+              'slskd refused to reconnect to the Soulseek network'),
+             (5, 'healthy', 'sabnzbd', 'https://c.example', 'api_key', 1, 1, 9, 'healthy', NULL),
+             (6, 'new', 'nzbget', 'https://d.example', 'password', 1, 1, NULL, NULL, NULL)",
+    ];
+
+    async fn verdicts(pool: &Pool) -> Vec<(i64, Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT id, health, last_error FROM download_clients ORDER BY id")
+            .fetch_all(pool.read())
+            .await
+            .expect("the clients read")
+    }
+
+    #[tokio::test]
+    async fn unread_since_starts_empty_and_only_a_refused_address_loses_its_verdict() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        apply_through_version(&pool, unread_since_version() - 1).await;
+        seed(&pool, &SEED_CLIENTS_OF_EVERY_VERDICT).await;
+        let before = verdicts(&pool).await;
+
+        run(&pool).await.expect("the migration applies");
+
+        let since: Vec<Option<i64>> =
+            sqlx::query_scalar("SELECT unread_since FROM download_clients")
+                .fetch_all(pool.read())
+                .await
+                .expect("the starts read");
+        let expected: Vec<_> = before
+            .into_iter()
+            .map(|(id, health, error)| match id {
+                1 | 2 => (id, None, None),
+                _ => (id, health, error),
+            })
+            .collect();
+        assert_eq!(
+            (vec![None; 6], expected),
+            (since, verdicts(&pool).await),
+            "a client refused for its address is judged anew, in either wording; every verdict \
+             a Test or slskd's own refusal gave stays",
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn the_unread_since_rollback_clears_what_only_a_test_would_clear_there() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = Pool::open(dir.path().join("c.db"))
+            .await
+            .expect("the database opens");
+        let version = unread_since_version();
+        apply_through_version(&pool, version - 1).await;
+        let earlier_schema = schema_objects(&pool).await;
+        seed(&pool, &SEED_CLIENTS_OF_EVERY_VERDICT).await;
+        run(&pool).await.expect("the migration applies");
+        sqlx::query(
+            "UPDATE download_clients
+                SET health = 'unhealthy', last_error = 'timed out', unread_since = 100
+              WHERE id = 5",
+        )
+        .execute(pool.write())
+        .await
+        .expect("a client stops answering");
+        let before = verdicts(&pool).await;
+
+        let oldest = u32::try_from(version).expect("a version is small");
+        run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+        let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
+        let kept = verdicts(&pool).await;
+        run(&pool).await.expect("the migration applies again");
+
+        let expected: Vec<_> = before
+            .into_iter()
+            .map(|(id, health, error)| match id {
+                5 => (id, None, None),
+                _ => (id, health, error),
+            })
+            .collect();
+        assert_eq!(
+            (
+                ((1..version).collect::<Vec<_>>(), earlier_schema),
+                expected,
+                shipped_versions(),
+            ),
+            (rolled_back, kept, applied_versions(&pool).await),
+            "the rollback leaves the schema before it and every other verdict, and a redeploy \
+             applies the migration again",
         );
         pool.close().await;
     }

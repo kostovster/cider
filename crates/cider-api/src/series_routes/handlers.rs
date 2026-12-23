@@ -14,10 +14,12 @@ use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{
-    GrabTargetKind, LibraryState, MediaType, MonitoredChild, SeasonAirDates, episode_state, rollup,
+    GrabTargetKind, LibraryState, MediaType, MonitoredChild, NewSeasons, SeasonAirDates,
+    SeasonStart, SeriesStatus, TmdbId, episode_state, rollup,
 };
 use cider_search::ReleaseSearchView;
 use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
+use jiff::Timestamp;
 
 use crate::acquisition_routes::episode;
 use crate::calendar_routes::items;
@@ -25,12 +27,15 @@ use crate::calendar_routes::view::CalendarItemView;
 use crate::config_routes::time::{self, parse_rfc3339};
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::{
-    LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
+    self, LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
 };
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
-use crate::series_routes::port::{SearchScope, SeriesLibrary};
+use crate::series_routes::port::{
+    SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary, SeriesWithCounts,
+};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::series_routes::request::{
@@ -38,8 +43,8 @@ use crate::series_routes::request::{
     SetMonitoredRequest, SetSeriesAliasesRequest, UpdateSeriesRequest,
 };
 use crate::series_routes::view::{
-    EpisodeHistoryView, EpisodeView, SeasonView, SeriesCandidateView, SeriesCounts,
-    SeriesDetailView, SeriesRefreshView, SeriesView,
+    EpisodeCopyView, EpisodeHistoryView, EpisodeRemovalView, EpisodeView, SeasonReads, SeasonView,
+    SeriesCandidateView, SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView, ToCome,
 };
 
 // Equivalent to `rollup`ing the series' monitored episodes, computed from the one aggregate pass instead of per-episode.
@@ -64,7 +69,9 @@ fn series_list_state(
 pub const SERIES_DISABLED: &str =
     "tv library disabled: set a TMDB API key in Settings → Media servers";
 
-fn require(library: Option<Arc<dyn SeriesLibrary>>) -> Result<Arc<dyn SeriesLibrary>, CiderError> {
+pub(super) fn require(
+    library: Option<Arc<dyn SeriesLibrary>>,
+) -> Result<Arc<dyn SeriesLibrary>, CiderError> {
     library.ok_or(CiderError::Unavailable(SERIES_DISABLED))
 }
 
@@ -82,17 +89,18 @@ pub struct GrabAck {
     pub external_id: Option<String>,
 }
 
-// The route's scope segment (series / season / episode) only selects which search the operator grabbed from; the recorded grab always targets the series.
+// The recorded grab always targets the series; `episode_id` is the episode whose release list the operator grabbed from.
 async fn grab_for_series(
     library: Option<Arc<dyn SeriesLibrary>>,
     series_id: i64,
+    episode_id: Option<i64>,
     body: GrabSeriesRequest,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
     let library = require(library)?;
     grab::validate_download_url(&body.download_url)?;
     let release = body.into_release();
     library
-        .grab(series_id, &release, time::now_whole_second())
+        .grab(series_id, episode_id, &release, time::now_whole_second())
         .await
         .map_err(map_import_error)?
         .map(|external_id| {
@@ -122,51 +130,68 @@ pub async fn list_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<SeriesListParams>,
 ) -> Result<Json<Vec<SeriesView>>, CiderError> {
     let params = params.into_inner();
     let library = require(library)?;
     let filter = cider_storage::SeriesFilter::from(params);
     let series = library.list(&filter).await.map_err(map_import_error)?;
-    let now = time::now_whole_second();
-    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_targets(&storage, &handles).await?;
-    let mut downloading_episodes = HashSet::new();
-    for &(kind, series_id) in &downloading {
-        if kind == GrabTargetKind::Series {
-            downloading_episodes
-                .extend(downloading_episode_ids(&storage, &handles, series_id).await?);
-        }
-    }
+    series_views(
+        &storage,
+        series,
+        &handles,
+        &downloading,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `series` as the series list serves it, in their order; `handles`
+/// holds the downloads in flight and `downloading` the targets they are for.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn series_views(
+    storage: &Storage,
+    series: Vec<SeriesWithCounts>,
+    handles: &HashMap<String, f32>,
+    downloading: &HashSet<(GrabTargetKind, i64)>,
+    now: Timestamp,
+) -> Result<Vec<SeriesView>, CiderError> {
+    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
+    let downloading_episodes =
+        library_state::downloading_episodes(storage, handles, downloading, &ids).await?;
     let counts = storage
         .episodes()
         .monitored_counts_for_series(&ids, &downloading_episodes, now.as_second())
         .await?;
-    Ok(Json(
-        series
-            .into_iter()
-            .map(|row| {
-                let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
-                let state = series_list_state(counts.get(&row.series.id), is_downloading);
-                let missing_episodes = counts
-                    .get(&row.series.id)
-                    .map_or(0, |c| c.aired_missing_count);
-                SeriesView::with_counts(
-                    row.series,
-                    SeriesCounts {
-                        downloaded_episodes: row.downloaded_episodes,
-                        total_episodes: row.total_episodes,
-                        season_count: row.season_count,
-                        missing_episodes,
-                    },
-                    row.next_airing,
-                    state,
-                )
-            })
-            .collect(),
-    ))
+    Ok(series
+        .into_iter()
+        .map(|row| {
+            let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
+            let state = series_list_state(counts.get(&row.series.id), is_downloading);
+            let missing_episodes = counts
+                .get(&row.series.id)
+                .map_or(0, |c| c.aired_missing_count);
+            SeriesView::with_counts(
+                row.series,
+                SeriesCounts {
+                    downloaded_episodes: row.downloaded_episodes,
+                    total_episodes: row.total_episodes,
+                    season_count: row.season_count,
+                    missing_episodes,
+                },
+                ToCome {
+                    next_airing: row.next_airing,
+                    announced_season: row.announced_season,
+                },
+                state,
+            )
+        })
+        .collect())
 }
 
 /// `GET /api/series/lookup` — search TMDB for series candidates to add.
@@ -184,6 +209,7 @@ pub async fn list_series(
 )]
 pub async fn lookup_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<SeriesLookupParams>,
 ) -> Result<Json<Vec<SeriesCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -192,10 +218,18 @@ pub async fn lookup_series(
         .lookup(&params.query, params.year)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<TmdbId> = candidates
+        .iter()
+        .filter_map(|candidate| candidate.tmdb_id)
+        .collect();
+    let held = library_ref::series(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(SeriesCandidateView::from)
+            .map(|candidate| {
+                let library = candidate.tmdb_id.and_then(|id| held.get(&id).copied());
+                SeriesCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }
@@ -217,7 +251,6 @@ pub async fn get_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<SeriesDetailView>, CiderError> {
     let library = require(library)?;
@@ -227,7 +260,7 @@ pub async fn get_series(
     // Per-episode own-row states → per-season and series-wide rollups (over
     // monitored episodes), with the in-flight-grab overlay per episode.
     let episodes = storage.episodes().by_series_with_file_presence(id).await?;
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_episode_ids(&storage, &handles, id).await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
@@ -253,12 +286,15 @@ pub async fn get_series(
         .await?
         .get(&id)
         .map_or(0, |counts| counts.aired_missing_count);
-    let next_airing = storage
+    let to_come = storage
         .episodes()
         .list_facets_for_series(&[id], now.as_second())
         .await?
         .get(&id)
-        .and_then(|facets| facets.next_airing);
+        .map_or_else(ToCome::default, |facets| ToCome {
+            next_airing: facets.next_airing,
+            announced_season: facets.announced_season,
+        });
     let empty_cycles = storage.seasons().empty_search_cycles(id).await?;
     let pack_fallbacks: HashSet<i64> = season_children
         .iter()
@@ -273,7 +309,7 @@ pub async fn get_series(
         })
         .map(|(season_id, _)| *season_id)
         .collect();
-    let season_states: HashMap<i64, LibraryStateView> = season_children
+    let states: HashMap<i64, LibraryStateView> = season_children
         .into_iter()
         .map(|(season_id, children)| (season_id, rollup(children).into()))
         .collect();
@@ -284,19 +320,43 @@ pub async fn get_series(
         .filter(|season| !season.season.monitored)
         .map(|season| season.season.id)
         .collect();
-    let season_notes = storage
-        .activity_events()
-        .auto_unmonitored_at(ActivitySubjectKind::Season, &unmonitored_seasons)
+    let best_quality_reached = storage
+        .cutoff()
+        .best_quality_reached(ActivitySubjectKind::Season, &unmonitored_seasons)
         .await?;
+    let new_seasons = new_seasons_of(&detail, &air_dates, now);
     Ok(Json(SeriesDetailView::assemble(
         detail,
         series_state,
         missing_episodes,
-        next_airing,
-        &season_states,
-        &season_notes,
-        &pack_fallbacks,
+        to_come,
+        new_seasons,
+        &SeasonReads {
+            states,
+            best_quality_reached,
+            pack_fallbacks,
+        },
     )))
+}
+
+fn new_seasons_of(
+    detail: &SeriesDetail,
+    air_dates: &SeasonAirDates,
+    now: Timestamp,
+) -> Option<NewSeasons> {
+    (!matches!(detail.series.status, SeriesStatus::Ended)).then(|| {
+        NewSeasons::of(
+            detail.monitors_new_seasons,
+            detail
+                .seasons
+                .iter()
+                .map(|SeasonWithCounts { season, .. }| SeasonStart {
+                    number: season.number,
+                    monitored: season.monitored,
+                    started: air_dates.airing(season.id, None).has_aired(now),
+                }),
+        )
+    })
 }
 
 /// `POST /api/series` — add a series by its TMDB id, then search it for missing
@@ -330,7 +390,7 @@ pub async fn add_series(
         series.id,
     ));
     let id = series.id;
-    search_missing::start_after_add(MediaType::Tv, id, async move {
+    search_missing::start_after_add(hub, MediaType::Tv, id, async move {
         library.search_missing(id, now).await
     });
     Ok((StatusCode::CREATED, Json(SeriesView::from(series))))
@@ -365,7 +425,8 @@ pub async fn refresh_series(
     Ok(Json(SeriesRefreshView::from(refresh)))
 }
 
-/// `PATCH /api/series/{id}` — partial update of a series' editable placement.
+/// `PATCH /api/series/{id}` — partial update of a series' monitoring and
+/// editable placement.
 #[utoipa::path(
     patch,
     path = "/api/series/{id}",
@@ -376,6 +437,7 @@ pub async fn refresh_series(
         (status = 200, description = "Updated series", body = SeriesView),
         (status = 400, description = "Invalid reference"),
         (status = 404, description = "No such series"),
+        (status = 502, description = "Metadata provider failure while turning new seasons on; nothing changed"),
         (status = 503, description = "TV library disabled")
     ),
     security(("api_key" = []))
@@ -415,6 +477,7 @@ pub async fn update_series(
 )]
 pub async fn set_series_aliases(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(hub): State<EventHub>,
     Path(id): Path<i64>,
     body: AppJson<SetSeriesAliasesRequest>,
 ) -> Result<Json<SeriesView>, CiderError> {
@@ -428,7 +491,7 @@ pub async fn set_series_aliases(
         AliasWrite::Saved { series, widened } => {
             if widened {
                 let now = time::now_whole_second();
-                search_missing::start_after_add(MediaType::Tv, id, async move {
+                search_missing::start_after_add(hub, MediaType::Tv, id, async move {
                     library.search_missing(id, now).await
                 });
             }
@@ -504,9 +567,8 @@ pub async fn set_season_monitored(
     library
         .set_season_monitored(id, number, monitored)
         .await
-        .map_err(map_import_error)?
         .map(|season| Json(SeasonView::from(season)))
-        .ok_or(CiderError::NotFound)
+        .map_err(map_import_error)
 }
 
 /// `PATCH /api/series/{id}/episodes/{episode_id}` — set an episode's monitored
@@ -541,16 +603,15 @@ pub async fn set_episode_monitored(
     else {
         return Err(CiderError::NotFound);
     };
-    // The monitor toggle answers just the episode it flipped, without file
-    // presence or the activity log: `has_file` is `false`, `size_bytes` and the
-    // auto-unmonitor note are `None`, and the state is computed from that same
-    // file-less view (its airing vs now). The per-episode list endpoint carries
-    // the real download marker, size, note, and live state.
+    // The monitor toggle answers just the episode it flipped, without its files or
+    // its history: `has_file` is `false`, `size_bytes` is `None`, and the state is
+    // computed from that same file-less view (its airing vs now). The per-episode
+    // list endpoint carries what the episode holds and its live state.
     let siblings = library.episodes(id).await.map_err(map_import_error)?;
     let air_dates = SeasonAirDates::from_episodes(siblings.iter().map(|row| &row.episode));
     let airing = air_dates.airing(episode.season_id, episode.aired_at);
     let state = episode_state(false, false, airing, time::now_whole_second()).into();
-    Ok(Json(EpisodeView::new(episode, false, None, state, None)))
+    Ok(Json(EpisodeView::new(episode, false, None, state)))
 }
 
 /// `GET /api/series/{id}/episodes` — list a series' episodes.
@@ -574,33 +635,29 @@ pub async fn list_episodes(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<EpisodeView>>, CiderError> {
     let episodes = require(library)?
         .episodes(id)
         .await
         .map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &clients, &hub).await;
+    let handles = in_flight_handles(&storage, &hub).await?;
     let downloading = downloading_episode_ids(&storage, &handles, id).await?;
     let unmonitored: Vec<i64> = episodes
         .iter()
         .filter(|row| !row.episode.monitored)
         .map(|row| row.episode.id)
         .collect();
-    let notes = storage
-        .activity_events()
-        .auto_unmonitored_at(ActivitySubjectKind::Episode, &unmonitored)
+    let best_quality_reached = storage
+        .cutoff()
+        .best_quality_reached(ActivitySubjectKind::Episode, &unmonitored)
         .await?;
     let file_less: Vec<i64> = episodes
         .iter()
         .filter(|row| !row.has_file)
         .map(|row| row.episode.id)
         .collect();
-    let mut removals = storage
-        .episode_history()
-        .removed_after_watching(&file_less)
-        .await?;
+    let mut removals = storage.episode_history().last_removals(&file_less).await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
     let seeking = episode::seeking_better_copies(&storage, id, &episodes, now).await?;
@@ -615,10 +672,14 @@ pub async fn list_episodes(
                     now,
                 )
                 .into();
-                let seeks_better_copy = seeking.contains(&row.episode.id);
-                let note = notes.get(&row.episode.id).copied();
-                let removal = removals.remove(&row.episode.id);
-                EpisodeView::from_with_file(row, state, note, removal, seeks_better_copy)
+                let copy = EpisodeCopyView {
+                    removal: removals
+                        .remove(&row.episode.id)
+                        .map(EpisodeRemovalView::from),
+                    best_quality_reached: best_quality_reached.contains(&row.episode.id),
+                    seeks_better_copy: seeking.contains(&row.episode.id),
+                };
+                EpisodeView::from_with_file(row, state, copy)
             })
             .collect(),
     ))
@@ -758,7 +819,7 @@ pub async fn grab_series(
     Path(id): Path<i64>,
     body: AppJson<GrabSeriesRequest>,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
-    grab_for_series(library, id, body.into_inner()).await
+    grab_for_series(library, id, None, body.into_inner()).await
 }
 
 /// `POST /api/series/{id}/seasons/{number}/grab` — grab a chosen release.
@@ -788,13 +849,13 @@ pub async fn grab_season(
     Path((id, _number)): Path<(i64, u16)>,
     body: AppJson<GrabSeriesRequest>,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
-    grab_for_series(library, id, body.into_inner()).await
+    grab_for_series(library, id, None, body.into_inner()).await
 }
 
 /// `POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.
 ///
-/// The grab targets the series (the import loop claims TV downloads by series);
-/// the episode segment only selects which search the chosen release came from.
+/// The grab targets the series and names the episode as the one picked, so its
+/// import always replaces the files that episode held before.
 #[utoipa::path(
     post,
     path = "/api/series/{id}/episodes/{episode_id}/grab",
@@ -806,6 +867,7 @@ pub async fn grab_season(
     request_body = GrabSeriesRequest,
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
+        (status = 400, description = "The episode is not of this series"),
         (status = 404, description = "No such series"),
         (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
@@ -815,10 +877,10 @@ pub async fn grab_season(
 )]
 pub async fn grab_episode(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
-    Path((id, _episode_id)): Path<(i64, i64)>,
+    Path((id, episode_id)): Path<(i64, i64)>,
     body: AppJson<GrabSeriesRequest>,
 ) -> Result<(StatusCode, Json<GrabAck>), CiderError> {
-    grab_for_series(library, id, body.into_inner()).await
+    grab_for_series(library, id, Some(episode_id), body.into_inner()).await
 }
 
 /// `GET /api/series/{id}/history` — a series' complete episode history, newest
@@ -865,6 +927,7 @@ pub async fn series_history(
 pub async fn calendar(
     State(storage): State<Storage>,
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
+    State(hub): State<EventHub>,
     params: AppQuery<CalendarParams>,
 ) -> Result<Json<Vec<CalendarItemView>>, CiderError> {
     let params = params.into_inner();
@@ -872,11 +935,12 @@ pub async fn calendar(
     let end = parse_rfc3339("end", &params.end)?;
     let items =
         items::in_window(&storage, library.as_deref(), start..end, params.monitored).await?;
+    let downloading = items::Downloading::among(&items, &storage, &hub).await?;
     let now = time::now_whole_second();
     Ok(Json(
         items
             .into_iter()
-            .map(|item| CalendarItemView::new(item, now))
+            .map(|item| CalendarItemView::new(item, &downloading, now))
             .collect(),
     ))
 }

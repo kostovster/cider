@@ -72,7 +72,8 @@ function FormItem({ className, ...props }: React.ComponentProps<"div">) {
 
   return (
     <FormItemContext.Provider value={{ id }}>
-      <div data-slot="form-item" className={cn("grid gap-2", className)} {...props} />
+      {/* [kit-shadcn] Customized: `grid-cols-1`, so a select's long value never widens the form. */}
+      <div data-slot="form-item" className={cn("grid grid-cols-1 gap-2", className)} {...props} />
     </FormItemContext.Provider>
   );
 }

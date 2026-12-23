@@ -2,7 +2,9 @@
 //! file the grab selected. A grab with a coverage row is an item grab, and
 //! stays one when its track is deleted.
 
-use cider_core::GrabStatus;
+use std::collections::HashSet;
+
+use cider_core::{FailureReason, GrabStatus};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite, SqliteConnection};
 
@@ -11,10 +13,6 @@ use super::grab_history::{self, GrabRecord, NewGrab};
 use super::title_delete::{RetiredGrab, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
-
-/// The `failure_reason` a track delete records on an open item grab it leaves
-/// covering no track.
-pub const TRACK_DELETED_REASON: &str = "the track it was grabbed for was deleted";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewGrabTrack<'a> {
@@ -124,6 +122,23 @@ impl<'a> GrabTrackRepo<'a> {
         .await
         .map_err(StorageError::from)
     }
+
+    /// Which of `grab_ids` are item grabs.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn item_grabs_among(&self, grab_ids: &[i64]) -> Result<HashSet<i64>, StorageError> {
+        let grab_ids = serde_json::to_string(grab_ids)?;
+        sqlx::query_scalar!(
+            "SELECT DISTINCT grab_id FROM grab_tracks
+              WHERE grab_id IN (SELECT value FROM json_each(?1))",
+            grab_ids,
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map(|grabs| grabs.into_iter().collect())
+        .map_err(StorageError::from)
+    }
 }
 
 async fn insert_with<'executor, E>(
@@ -165,6 +180,7 @@ pub(super) async fn retire_uncovered(
     at: Timestamp,
 ) -> Result<RetiredOpenGrabs, StorageError> {
     let at = convert::datetime_to_unix(at);
+    let reason = FailureReason::TrackDeleted.to_string();
     let retired = sqlx::query_as!(
         RetiredGrab,
         r#"UPDATE grab_history SET status = ?1, failure_reason = ?2, finished_at = ?3
@@ -174,7 +190,7 @@ pub(super) async fn retire_uncovered(
                                WHERE c.grab_id = grab_history.id AND c.track_id IS NOT NULL)
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         GrabStatus::Failed.as_str(),
-        TRACK_DELETED_REASON,
+        reason,
         at,
         GrabStatus::Grabbed.as_str(),
     )

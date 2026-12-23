@@ -1,11 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { queryKeys } from "@/lib/queryKeys";
 import { server } from "@/test/server";
-import { renderWithProviders } from "@/test/render";
-import { makeJellyfinSettings, makeSetupStatus } from "@/test/fixtures";
+import { renderWithProviders, testQueryClient } from "@/test/render";
+import {
+  EMPTY_ROOT_FOLDER,
+  makeHomeView,
+  makeJellyfinSettings,
+  makeScanIdle,
+  makeSetupStatus,
+} from "@/test/fixtures";
+import { makeLibraryScanRunning } from "@/test/library";
 import { SetupWizardGate } from "@/components/blocks/setup-wizard";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 import { DownloadClientEditor } from "@/components/blocks/download-client-editor";
@@ -15,28 +23,107 @@ import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";
 import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 import { AddRootFolderDialog } from "@/routes/admin/settings/groups/RootFoldersGroup";
-import { useUiStore } from "@/store";
-import type { ScanStatusView } from "@/lib/api";
+import type {
+  DownloadClientView,
+  RootFolderView,
+  ScanStatusView,
+  SetupStatusView,
+} from "@/lib/api";
 
-const IDLE_SCAN = {
+const NEVER_SCANNED: ScanStatusView = {
+  ...makeScanIdle(),
   state: "idle",
   total_seen: 0,
   confident: 0,
   needs_review: 0,
-  no_match: 0,
   started_at: null,
   finished_at: null,
-  error: null,
-  updated_at: null,
-  deferred: 0,
-  waiting_on: null,
-  roots: [],
-} satisfies ScanStatusView;
+};
 
-// Every wizard renders the scan step, which reads the scan status.
-beforeEach(() => {
-  server.use(http.get("/api/library/scan", () => HttpResponse.json(IDLE_SCAN)));
-});
+const SCANNED: ScanStatusView = {
+  ...makeScanIdle(),
+  started_at: 1_700_000_000,
+  finished_at: 1_700_000_500,
+};
+
+const WITHOUT_SCAN: Partial<SetupStatusView> = {
+  has_root_folder: true,
+  has_download_client: true,
+  has_indexer: true,
+  has_tmdb_key: true,
+};
+
+const MOVIES: RootFolderView = {
+  ...EMPTY_ROOT_FOLDER,
+  id: 1,
+  media_type: "movies",
+  path: "/media/movies",
+  created_at: 1_700_000_000,
+};
+
+const CLIENT: DownloadClientView = {
+  auth_kind: "subnet",
+  created_at: 1_700_000_000,
+  enabled: true,
+  has_password: false,
+  id: 1,
+  kind: "qbittorrent",
+  name: "qBittorrent",
+  path_mappings: [],
+  unread_since: null,
+  indexer_id: null,
+  url: "http://192.168.1.20:8080",
+  username: null,
+};
+
+function serveWizard({
+  setup = {},
+  scan = NEVER_SCANNED,
+  folders = [],
+  clients = [],
+  home = makeHomeView(),
+}: {
+  setup?: Partial<SetupStatusView>;
+  scan?: ScanStatusView;
+  folders?: RootFolderView[];
+  clients?: DownloadClientView[];
+  home?: ReturnType<typeof makeHomeView>;
+} = {}): void {
+  server.use(
+    http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus(setup))),
+    http.get("/api/library/scan", () => HttpResponse.json(scan)),
+    http.get("/api/home", () => HttpResponse.json(home)),
+    http.get("/api/root-folders", () => HttpResponse.json(folders)),
+    http.get("/api/download-clients", () => HttpResponse.json(clients)),
+    http.get("/api/fs/browse", () => HttpResponse.json([])),
+  );
+}
+
+function renderWizard(queryClient = testQueryClient()) {
+  return renderWithProviders(
+    <SetupWizardGate phoneActions={<a href="/admin/settings">Settings</a>}>
+      <div>home content</div>
+    </SetupWizardGate>,
+    ["/admin"],
+    { queryClient },
+  );
+}
+
+async function step(title: string): Promise<HTMLElement> {
+  const heading = await screen.findByRole("heading", { level: 2, name: title });
+  const card = heading.closest("li");
+  if (card === null) {
+    throw new Error(`no step holds ${title}`);
+  }
+  return card;
+}
+
+function primaries(): (string | null)[] {
+  return screen
+    .getAllByRole("button")
+    .filter((button) => button.getAttribute("data-variant") === "default")
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+}
 
 // The discard prompt Radix opens on Escape finishes mounting after user-event's
 // act() scope ends, so the key goes through fireEvent inside an async act().
@@ -46,180 +133,306 @@ async function pressEscape(): Promise<void> {
   });
 }
 
-function renderWizard() {
-  return renderWithProviders(
-    <SetupWizardGate>
-      <div>home content</div>
-    </SetupWizardGate>,
-    ["/admin"],
-  );
+async function gone(name: string): Promise<void> {
+  await waitFor(() => expect(screen.queryByRole("dialog", { name })).toBeNull());
 }
 
-describe("SetupWizardGate", () => {
-  beforeEach(() => {
-    useUiStore.setState({ addTitleModal: null });
-  });
-  afterEach(() => {
-    useUiStore.setState({ addTitleModal: null });
-  });
-
-  it("renders every prerequisite step from the setup status", async () => {
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
+describe("the setup wizard", () => {
+  it("draws its five steps in the order they depend on each other, in place of Home", async () => {
+    serveWizard();
     renderWizard();
 
-    expect(await screen.findByText("Welcome to cider")).toBeInTheDocument();
-    expect(screen.getByText("Add a root folder")).toBeInTheDocument();
-    expect(screen.getByText("Connect a download client")).toBeInTheDocument();
-    expect(screen.getByText("Add an indexer")).toBeInTheDocument();
-    expect(screen.getByText("Add your first title")).toBeInTheDocument();
-    // The wizard takes over the route — the home content is not rendered.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Welcome to cider" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Five steps to a working library.")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .map((item) => within(item).getByRole("heading", { level: 2 }).textContent),
+    ).toEqual([
+      "Titles and artwork",
+      "Your folders",
+      "What you already have",
+      "Download client",
+      "Sources",
+    ]);
     expect(screen.queryByText("home content")).toBeNull();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
   });
 
-  it("names all four download clients in the download-client step", async () => {
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
+  it("says before the scan runs what it deletes, and holds it until a folder is added", async () => {
+    serveWizard();
     renderWizard();
 
-    const step = (await screen.findByText("Connect a download client")).closest(
-      "li",
-    ) as HTMLElement;
-    expect(
-      within(step).getByText(
-        "Add qBittorrent, SABnzbd, NZBGet or slskd so cider can fetch releases.",
-      ),
-    ).toBeInTheDocument();
+    const scan = await step("What you already have");
+    expect(within(scan).getByText(/deletes the other for good\.$/)).toBeInTheDocument();
+    expect(await within(scan).findByRole("button", { name: "Scan my library" })).toBeDisabled();
   });
 
-  it("marks a satisfied prerequisite's step done from its flag", async () => {
-    server.use(
-      http.get("/api/setup/status", () =>
-        HttpResponse.json(makeSetupStatus({ has_root_folder: true })),
-      ),
-    );
+  it.each([
+    ["nothing", {}, ["Add key and email"]],
+    ["a key", { has_tmdb_key: true }, ["Add Movies folder"]],
+    [
+      "a key and a folder",
+      { has_musicbrainz_contact: true, has_root_folder: true },
+      ["Scan my library"],
+    ],
+    ["all but the scan", WITHOUT_SCAN, ["Finish setup"]],
+  ])("has one primary button with %s set", async (_case, setup, expected) => {
+    serveWizard({ setup });
     renderWizard();
 
-    const step = (await screen.findByText("Add a root folder")).closest("li") as HTMLElement;
-    expect(within(step).getByText("Done")).toBeInTheDocument();
-    expect(within(step).getByLabelText("completed")).toBeInTheDocument();
-
-    const pending = screen.getByText("Add an indexer").closest("li") as HTMLElement;
-    expect(within(pending).queryByText("Done")).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: "Scan my library" });
+    expect(primaries()).toEqual(expected);
   });
 
-  it("keeps every step CTA operable regardless of prior-step state", async () => {
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
+  it("marks a step done beside its title, and leaves the others operable", async () => {
+    serveWizard({ setup: { has_tmdb_key: true, has_indexer: true } });
     renderWizard();
 
-    await screen.findByText("Welcome to cider");
-    // Non-blocking: a later step never disables its CTA even while earlier
-    // prerequisites are pending.
+    expect(within(await step("Titles and artwork")).getByText("Done")).toBeInTheDocument();
+    expect(within(await step("Sources")).getByText("Done")).toBeInTheDocument();
+    expect(within(await step("Download client")).queryByText("Done")).toBeNull();
     expect(screen.getByRole("button", { name: "Add download client" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Add indexer" })).toBeEnabled();
   });
 
-  it("opens the reused root-folder editor from its step CTA", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Add root folder" }));
-    expect(
-      await screen.findByText(/Browse to a directory inside an allowed root/i),
-    ).toBeInTheDocument();
-  });
-
-  it("opens the shared Add Title modal via the store, not a URL", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: /add a movie/i }));
-    expect(useUiStore.getState().addTitleModal).toEqual({
-      step: "search",
-      kind: "movie",
-      query: "",
-    });
-  });
-
-  it("latches completion and closes the wizard on Finish", async () => {
+  it("skips until the four steps a library needs are done, then finishes, latching either way", async () => {
     const user = userEvent.setup();
     let puts = 0;
+    serveWizard();
     server.use(
-      http.get("/api/setup/status", () =>
-        HttpResponse.json(
-          makeSetupStatus({
-            has_root_folder: true,
-            has_download_client: true,
-            has_indexer: true,
-            has_titles: true,
-          }),
-        ),
-      ),
       http.put("/api/setup/status", () => {
         puts += 1;
-        return HttpResponse.json(
-          makeSetupStatus({
-            has_root_folder: true,
-            has_download_client: true,
-            has_indexer: true,
-            has_titles: true,
-            completed_at: 1_700_000_000,
-          }),
-        );
+        return HttpResponse.json(makeSetupStatus({ completed_at: 1_700_000_000 }));
       }),
     );
-    renderWizard();
+    const { unmount } = renderWizard();
 
-    await user.click(await screen.findByRole("button", { name: "Finish setup" }));
-
+    const skip = await screen.findByRole("button", { name: "Skip for now" });
+    expect(screen.queryByRole("button", { name: "Finish setup" })).toBeNull();
+    await user.click(skip);
     expect(await screen.findByText("home content")).toBeInTheDocument();
-    expect(screen.queryByText("Welcome to cider")).toBeNull();
-    await waitFor(() => expect(puts).toBe(1));
-  });
+    unmount();
 
-  it("latches completion and closes the wizard on explicit dismiss", async () => {
-    const user = userEvent.setup();
-    let puts = 0;
+    serveWizard({ setup: WITHOUT_SCAN });
     server.use(
-      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
       http.put("/api/setup/status", () => {
         puts += 1;
         return HttpResponse.json(makeSetupStatus({ completed_at: 1_700_000_000 }));
       }),
     );
     renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Skip for now" }));
+    const finish = await screen.findByRole("button", { name: "Finish setup" });
+    expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
+    await user.click(finish);
 
     expect(await screen.findByText("home content")).toBeInTheDocument();
-    expect(screen.queryByText("Welcome to cider")).toBeNull();
-    await waitFor(() => expect(puts).toBe(1));
+    expect(puts).toBe(2);
   });
 
   it("does not render once completion is latched", async () => {
-    server.use(
-      http.get("/api/setup/status", () =>
-        HttpResponse.json(makeSetupStatus({ completed_at: 1_700_000_000 })),
-      ),
-    );
+    serveWizard({ setup: { completed_at: 1_700_000_000 } });
     renderWizard();
 
     expect(await screen.findByText("home content")).toBeInTheDocument();
     expect(screen.queryByText("Welcome to cider")).toBeNull();
   });
 
-  it("does not render for a non-admin / pre-bootstrap state (status route denied)", async () => {
+  it("does not render for a reader the setup status refuses", async () => {
     server.use(http.get("/api/setup/status", () => new HttpResponse(null, { status: 403 })));
     renderWizard();
 
     expect(await screen.findByText("home content")).toBeInTheDocument();
     expect(screen.queryByText("Welcome to cider")).toBeNull();
   });
+
+  it("stays while cider restarts and the setup status cannot be read again", async () => {
+    let reads = 0;
+    serveWizard();
+    server.use(
+      http.get("/api/setup/status", () => {
+        reads += 1;
+        return reads === 1
+          ? HttpResponse.json(makeSetupStatus())
+          : new HttpResponse(null, { status: 502 });
+      }),
+    );
+    const queryClient = testQueryClient();
+    renderWizard(queryClient);
+    await screen.findByText("Welcome to cider");
+
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus() }));
+
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    expect(screen.getByText("Welcome to cider")).toBeInTheDocument();
+    expect(screen.queryByText("home content")).toBeNull();
+  });
+});
+
+describe("the wizard's folders", () => {
+  it("has a row for each library, the added one with its path", async () => {
+    serveWizard({ setup: { has_root_folder: true }, folders: [MOVIES] });
+    renderWizard();
+
+    const folders = await step("Your folders");
+    expect(await within(folders).findByText("/media/movies")).toBeInTheDocument();
+    expect(within(folders).getByText("Added")).toBeInTheDocument();
+    expect(within(folders).queryByRole("button", { name: "Add Movies folder" })).toBeNull();
+    expect(within(folders).getByRole("button", { name: "Add Series folder" })).toBeEnabled();
+    expect(within(folders).getByRole("button", { name: "Add Music folder" })).toBeEnabled();
+  });
+
+  it("adds a library's folder without asking which library, and marks its row", async () => {
+    const user = userEvent.setup();
+    const folders: RootFolderView[] = [];
+    let body: unknown;
+    serveWizard();
+    server.use(
+      http.get("/api/setup/status", () =>
+        HttpResponse.json(makeSetupStatus({ has_root_folder: folders.length > 0 })),
+      ),
+      http.get("/api/root-folders", () => HttpResponse.json(folders)),
+      http.post("/api/root-folders", async ({ request }) => {
+        body = await request.json();
+        folders.push({ ...MOVIES, media_type: "tv", path: "/media/tv" });
+        return HttpResponse.json(folders[0], { status: 201 });
+      }),
+    );
+    renderWizard();
+
+    await user.click(await screen.findByRole("button", { name: "Add Series folder" }));
+    const dialog = await screen.findByRole("dialog", { name: "Series folder" });
+    expect(within(dialog).queryByRole("combobox")).toBeNull();
+    await user.type(within(dialog).getByLabelText("Path"), "/media/tv");
+    await user.click(within(dialog).getByRole("button", { name: "Add" }));
+
+    await gone("Series folder");
+    expect(body).toEqual({ media_type: "tv", path: "/media/tv" });
+    const step2 = await step("Your folders");
+    expect(await within(step2).findByText("Done")).toBeInTheDocument();
+    expect(within(step2).getByText("/media/tv")).toBeInTheDocument();
+  });
+});
+
+describe("the wizard's scan", () => {
+  it("is done with Settings' own view of the last scan, Review quiet beside it", async () => {
+    serveWizard({
+      setup: { has_root_folder: true },
+      scan: SCANNED,
+      home: makeHomeView({
+        attention: {
+          ...makeHomeView().attention,
+          review_pending: { count: 1, labels: ["Home"], this_scan: 1, decided_since_scan: 0 },
+        },
+      }),
+    });
+    renderWizard();
+
+    const scan = await step("What you already have");
+    expect(await within(scan).findByText("Done")).toBeInTheDocument();
+    expect(await within(scan).findByText("1 folder waits for review")).toBeInTheDocument();
+    expect(within(scan).getByRole("link", { name: "Review 1 folder" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
+    expect(within(scan).getByRole("button", { name: "Scan again" })).toHaveAttribute(
+      "data-variant",
+      "outline",
+    );
+  });
+
+  it("is not done while the finished scan did not find a folder, and names it", async () => {
+    serveWizard({
+      setup: { has_root_folder: true },
+      scan: {
+        ...SCANNED,
+        roots: [
+          {
+            path: "/media/movies",
+            media_type: "movies",
+            walk: { phase: "not_found" },
+            done: 0,
+            total: 0,
+          },
+        ],
+      },
+    });
+    renderWizard();
+
+    const scan = await step("What you already have");
+    expect(await within(scan).findByText(/\/media\/movies/)).toBeInTheDocument();
+    expect(within(scan).queryByText("Done")).toBeNull();
+  });
+
+  it("opens the keys' dialog here for a setting the scan waits for", async () => {
+    const user = userEvent.setup();
+    serveWizard({ setup: { has_root_folder: true }, scan: makeLibraryScanRunning(new Date()) });
+    server.use(http.get("/api/metadata-settings", () => HttpResponse.json(METADATA_SETTINGS)));
+    renderWizard();
+
+    const key = await screen.findByRole("button", { name: "Add TMDB key" });
+    expect(primaries(), "the scan waits for the key, not for its own step").toEqual([
+      "Add key and email",
+    ]);
+    await user.click(key);
+
+    expect(await screen.findByRole("dialog", { name: "Titles and artwork" })).toBeInTheDocument();
+  });
+
+  it("hands the primary button to the next step while it runs", async () => {
+    serveWizard({
+      setup: { has_tmdb_key: true, has_root_folder: true },
+      scan: makeLibraryScanRunning(new Date()),
+    });
+    renderWizard();
+
+    await screen.findByText(/^Scanning since/);
+    expect(primaries()).toEqual(["Add download client"]);
+  });
+
+  it("finishes while a scan runs", async () => {
+    const user = userEvent.setup();
+    serveWizard({ setup: WITHOUT_SCAN, scan: makeLibraryScanRunning(new Date()) });
+    server.use(
+      http.put("/api/setup/status", () =>
+        HttpResponse.json(makeSetupStatus({ completed_at: 1_700_000_000 })),
+      ),
+    );
+    renderWizard();
+
+    await user.click(await screen.findByRole("button", { name: "Finish setup" }));
+
+    expect(await screen.findByText("home content")).toBeInTheDocument();
+  });
+});
+
+describe("the wizard's download client", () => {
+  it("says why a client that is added does not count yet", async () => {
+    serveWizard({
+      clients: [
+        CLIENT,
+        { ...CLIENT, id: 2, name: "SABnzbd", health: "unhealthy", unread_since: 1_700_000_000 },
+        { ...CLIENT, id: 3, name: "NZBGet", enabled: false },
+      ],
+    });
+    renderWizard();
+
+    const client = await step("Download client");
+    expect((await within(client).findByText("qBittorrent")).parentElement).toHaveTextContent(
+      "qBittorrentChecking",
+    );
+    expect(within(client).getByText("SABnzbd").parentElement).toHaveTextContent(
+      "SABnzbdNot answering",
+    );
+    expect(within(client).queryByText("NZBGet")).toBeNull();
+    expect(within(client).queryByText("Done")).toBeNull();
+  });
 });
 
 const METADATA_SETTINGS = {
   has_tmdb_api_key: false,
-  musicbrainz_user_agent: "cider/1.0",
+  musicbrainz_user_agent: null,
   tmdb_region: "US",
   updated_at: 1_700_000_000,
 };
@@ -233,206 +446,160 @@ const PLEX_SETTINGS = {
   updated_at: 1_700_000_000,
 };
 
-describe("SetupWizardGate — connect step", () => {
+function held(): { wait: Promise<void>; release: () => void } {
+  let release: () => void = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+describe("the wizard's settings dialogs", () => {
   beforeEach(() => {
+    serveWizard();
     server.use(
       http.get("/api/metadata-settings", () => HttpResponse.json(METADATA_SETTINGS)),
       http.get("/api/plex-settings", () => HttpResponse.json(PLEX_SETTINGS)),
       http.get("/api/jellyfin-settings", () => HttpResponse.json(makeJellyfinSettings())),
-      http.post("/api/metadata-settings/test", () => HttpResponse.json({ status: "healthy" })),
-      http.post("/api/jellyfin-settings/test", () => HttpResponse.json({ status: "healthy" })),
     );
   });
 
-  it("renders the metadata-provider step before the first-title step (its search prerequisite)", async () => {
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
+  async function openDialog(user: ReturnType<typeof userEvent.setup>, button: string) {
+    await user.click(await screen.findByRole("button", { name: button }));
+    return screen.findByRole("dialog");
+  }
 
-    await screen.findByText("Welcome to cider");
-    const steps = screen.getAllByRole("listitem");
-    expect(steps).toHaveLength(6);
-    const metadataIndex = steps.findIndex((step) =>
-      within(step as HTMLElement).queryByText("Connect metadata providers"),
-    );
-    const titleIndex = steps.findIndex((step) =>
-      within(step as HTMLElement).queryByText("Add your first title"),
-    );
-    expect(metadataIndex).toBeGreaterThanOrEqual(0);
-    expect(metadataIndex).toBeLessThan(titleIndex);
-    expect(
-      within(steps[metadataIndex] as HTMLElement).getByText(
-        /or a MusicBrainz contact email \(under Advanced\) for music\./,
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("marks the connect step done from the has_metadata_provider flag", async () => {
+  it("asks for the key and the email at once, and closes with the step done once saved", async () => {
+    const user = userEvent.setup();
+    let saved: unknown;
     server.use(
       http.get("/api/setup/status", () =>
-        HttpResponse.json(makeSetupStatus({ has_metadata_provider: true })),
-      ),
-    );
-    renderWizard();
-
-    const step = (await screen.findByText("Connect metadata providers")).closest(
-      "li",
-    ) as HTMLElement;
-    expect(within(step).getByText("Done")).toBeInTheDocument();
-  });
-
-  it("opens a dialog reusing the Metadata + Plex cards with their Test probes", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
-    for (const name of ["Metadata", "Plex", "Jellyfin"]) {
-      expect(await within(dialog).findByRole("region", { name })).toBeInTheDocument();
-    }
-    // The reused cards bring their live /test probes.
-    expect(within(dialog).getByRole("button", { name: "Test" })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: /^TMDB/ }));
-    expect(within(dialog).getByRole("button", { name: "Test TMDB" })).toBeInTheDocument();
-  });
-
-  it("flips the connect step done on a saved metadata key alone — Plex left untouched (optional)", async () => {
-    const user = userEvent.setup();
-    let hasMetadata = false;
-    let plexPuts = 0;
-    server.use(
-      http.get("/api/setup/status", () =>
-        HttpResponse.json(makeSetupStatus({ has_metadata_provider: hasMetadata })),
+        HttpResponse.json(makeSetupStatus({ has_tmdb_key: saved !== undefined })),
       ),
       http.put("/api/metadata-settings", async ({ request }) => {
-        await request.json();
-        hasMetadata = true;
-        return HttpResponse.json(METADATA_SETTINGS);
-      }),
-      http.put("/api/plex-settings", () => {
-        plexPuts += 1;
-        return HttpResponse.json(PLEX_SETTINGS);
-      }),
-    );
-    renderWizard();
-
-    const step = (await screen.findByText("Connect metadata providers")).closest(
-      "li",
-    ) as HTMLElement;
-    expect(within(step).queryByText("Done")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Connect providers" }));
-
-    await user.click(await screen.findByRole("button", { name: /^TMDB/ }));
-    const tmdb = await screen.findByLabelText("TMDB API key");
-    await user.type(tmdb, "fresh-tmdb-key");
-    const metadataForm = tmdb.closest("form") as HTMLElement;
-    await user.click(within(metadataForm).getByRole("button", { name: "Save and restart" }));
-
-    await waitFor(() => expect(within(step).getByText("Done")).toBeInTheDocument());
-    expect(plexPuts).toBe(0);
-  });
-
-  it("asks before Esc drops unsaved provider edits, and closes once they are discarded", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    await user.type(await screen.findByLabelText("Plex token"), "typed-token");
-    await pressEscape();
-
-    await user.click(await screen.findByRole("button", { name: "Keep editing" }));
-    expect(screen.getByLabelText("Plex token")).toHaveValue("typed-token");
-
-    await pressEscape();
-    await user.click(await screen.findByRole("button", { name: "Discard" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Connect providers" })).not.toBeInTheDocument(),
-    );
-  });
-
-  it("holds the dialog open through Esc while a provider save is in flight", async () => {
-    const user = userEvent.setup();
-    let release: () => void = () => {};
-    const saved = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    server.use(
-      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
-      http.put("/api/metadata-settings", async () => {
-        await saved;
+        saved = await request.json();
         return HttpResponse.json(METADATA_SETTINGS);
       }),
     );
     renderWizard();
 
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
-    await user.click(await within(dialog).findByRole("button", { name: /^TMDB/ }));
-    const tmdb = await within(dialog).findByLabelText("TMDB API key");
-    await user.type(tmdb, "fresh-tmdb-key");
-    const metadataForm = tmdb.closest("form") as HTMLElement;
-    await user.click(within(metadataForm).getByRole("button", { name: "Save and restart" }));
-    await within(metadataForm).findByText("Saving…");
-
-    await pressEscape();
-
-    expect(screen.queryByRole("dialog", { name: "Discard changes?" })).not.toBeInTheDocument();
-    expect(dialog).toBeInTheDocument();
-
-    release();
-    await screen.findByText("Saved. Restarting cider…");
-    await waitFor(() => expect(screen.queryByText("Saved. Restarting cider…")).toBeNull());
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Connect providers" })).not.toBeInTheDocument(),
+    const dialog = await openDialog(user, "Add key and email");
+    expect(dialog).toHaveAccessibleName("Titles and artwork");
+    expect(await within(dialog).findByLabelText("Contact email")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Get a free key" })).toHaveAttribute(
+      "href",
+      "https://www.themoviedb.org/settings/api",
     );
+    await user.type(within(dialog).getByLabelText("TMDB API key"), "fresh-tmdb-key");
+    await user.click(within(dialog).getByRole("button", { name: "Save and restart" }));
+
+    await gone("Titles and artwork");
+    expect(saved).toMatchObject({ tmdb_api_key: "fresh-tmdb-key" });
+    expect(await within(await step("Titles and artwork")).findByText("Done")).toBeInTheDocument();
   });
 
-  it("holds the dialog open through Esc while a Plex save is in flight", async () => {
+  it("holds Plex and Jellyfin in a dialog of their own, optional and with no Done", async () => {
     const user = userEvent.setup();
-    let release: () => void = () => {};
-    const saved = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    server.use(
-      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
-      http.put("/api/plex-settings", async () => {
-        await saved;
-        return HttpResponse.json({ ...PLEX_SETTINGS, has_token: true });
-      }),
-    );
     renderWizard();
 
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
-    const token = await within(dialog).findByLabelText("Plex token");
-    await user.type(token, "fresh-plex-token");
-    const plexForm = token.closest("form") as HTMLElement;
-    await user.click(within(plexForm).getByRole("button", { name: "Save and restart" }));
-    await within(plexForm).findByText("Saving…");
-
-    await pressEscape();
-
-    expect(screen.queryByRole("dialog", { name: "Discard changes?" })).not.toBeInTheDocument();
-    expect(dialog).toBeInTheDocument();
-
-    release();
-    await screen.findByText("Saved. Restarting cider…");
-    await waitFor(() => expect(screen.queryByText("Saved. Restarting cider…")).toBeNull());
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Connect providers" })).not.toBeInTheDocument(),
-    );
+    expect(
+      await screen.findByText("Optional. cider refreshes it after each import."),
+    ).toBeInTheDocument();
+    const dialog = await openDialog(user, "Connect");
+    expect(dialog).toHaveAccessibleName("Plex or Jellyfin");
+    expect(await within(dialog).findByRole("region", { name: "Plex" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("region", { name: "Jellyfin" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("region", { name: "Metadata" })).toBeNull();
   });
 
-  it("locks the other provider cards while a save restarts cider", async () => {
+  const EDITS = [
+    {
+      name: "Titles and artwork",
+      button: "Add key and email",
+      card: null,
+      field: "TMDB API key",
+      put: "/api/metadata-settings",
+      answer: METADATA_SETTINGS,
+    },
+    {
+      name: "Plex or Jellyfin",
+      button: "Connect",
+      card: null,
+      field: "Plex token",
+      put: "/api/plex-settings",
+      answer: { ...PLEX_SETTINGS, has_token: true },
+    },
+    {
+      name: "Plex or Jellyfin",
+      button: "Connect",
+      card: /^Jellyfin/,
+      field: "Jellyfin API key",
+      put: "/api/jellyfin-settings",
+      answer: makeJellyfinSettings({ has_api_key: true }),
+    },
+  ];
+
+  it.each(EDITS)(
+    "asks before Esc drops a typed $field, and closes once it is discarded",
+    async ({ name, button, card, field }) => {
+      const user = userEvent.setup();
+      renderWizard();
+      const dialog = await openDialog(user, button);
+      if (card !== null) {
+        await user.click(await within(dialog).findByRole("button", { name: card }));
+      }
+      await user.type(await within(dialog).findByLabelText(field), "typed");
+      await pressEscape();
+
+      await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+      expect(screen.getByLabelText(field)).toHaveValue("typed");
+
+      await pressEscape();
+      await user.click(await screen.findByRole("button", { name: "Discard" }));
+      await gone(name);
+    },
+  );
+
+  it.each(EDITS)(
+    "stays open through Esc while a $field save is in flight",
+    async ({ button, card, field, put, answer }) => {
+      const user = userEvent.setup();
+      const save = held();
+      server.use(
+        http.put(put, async () => {
+          await save.wait;
+          return HttpResponse.json(answer);
+        }),
+      );
+      renderWizard();
+      const dialog = await openDialog(user, button);
+      if (card !== null) {
+        await user.click(await within(dialog).findByRole("button", { name: card }));
+      }
+      const input = await within(dialog).findByLabelText(field);
+      await user.type(input, "typed");
+      const form = input.closest("form");
+      if (form === null) {
+        throw new Error("the field is in a form");
+      }
+      await user.click(within(form).getByRole("button", { name: "Save and restart" }));
+      await within(form).findByText("Saving…");
+
+      await pressEscape();
+
+      expect(screen.queryByRole("dialog", { name: "Discard changes?" })).not.toBeInTheDocument();
+      expect(dialog).toBeInTheDocument();
+      save.release();
+      await screen.findByText("Saved. Restarting cider…");
+      await waitFor(() => expect(screen.queryByText("Saved. Restarting cider…")).toBeNull());
+    },
+  );
+
+  it("locks the other server's card while a save restarts cider", async () => {
     const user = userEvent.setup();
     let back = false;
     let polls = 0;
     server.use(
-      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
       http.put("/api/plex-settings", () =>
         HttpResponse.json({ ...PLEX_SETTINGS, has_token: true }),
       ),
@@ -446,40 +613,21 @@ describe("SetupWizardGate — connect step", () => {
     );
     renderWizard();
 
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
-    const token = await within(dialog).findByLabelText("Plex token");
-    await user.type(token, "fresh-plex-token");
-    const plexForm = token.closest("form") as HTMLElement;
-    const metadata = within(dialog).getByRole("region", { name: "Metadata" });
-    await user.click(within(plexForm).getByRole("button", { name: "Save and restart" }));
+    const dialog = await openDialog(user, "Connect");
+    await user.type(await within(dialog).findByLabelText("Plex token"), "fresh-plex-token");
+    const jellyfin = within(dialog).getByRole("region", { name: "Jellyfin" });
+    await user.click(within(dialog).getByRole("button", { name: "Save and restart" }));
     await screen.findByText("Saved. Restarting cider…");
 
-    expect(metadata.closest("[inert]")).not.toBeNull();
+    expect(jellyfin.closest("[inert]")).not.toBeNull();
 
     back = true;
     await waitFor(() => expect(screen.queryByText("Saved. Restarting cider…")).toBeNull());
-    expect(metadata.closest("[inert]")).toBeNull();
-  });
-
-  it("closes on Esc at once while the provider cards are clean", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    await screen.findByLabelText("Plex token");
-    await user.keyboard("{Escape}");
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Connect providers" })).not.toBeInTheDocument(),
-    );
-    expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument();
+    expect(jellyfin.closest("[inert]")).toBeNull();
   });
 
   it("mounts beside the settings page's cards and editors without claiming their guard ids", async () => {
     const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
     renderWithProviders(
       <>
         <SetupWizardGate>
@@ -490,148 +638,28 @@ describe("SetupWizardGate — connect step", () => {
           <PlexCard />
           <JellyfinCard />
         </RestartWaitProvider>
-        <IndexerEditor
-          open={false}
-          onOpenChange={() => {}}
-          onSaved={() => {}}
-          guardId="sources.indexers"
-        />
+        <IndexerEditor open={false} onOpenChange={() => {}} guardId="sources.indexers" />
         <DownloadClientEditor
           open={false}
           onOpenChange={() => {}}
-          onSaved={() => {}}
           guardId="downloading.download-clients"
         />
-        <AddRootFolderDialog open={false} onOpenChange={() => {}} onAdded={() => {}} />
+        <AddRootFolderDialog open={false} onOpenChange={() => {}} />
       </>,
       ["/admin"],
     );
 
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
+    await user.click((await screen.findAllByRole("button", { name: "Connect" }))[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "Plex or Jellyfin" });
     expect(await within(dialog).findByRole("region", { name: "Plex" })).toBeInTheDocument();
-  });
-
-  it("the connect dialog shows the Plex and Jellyfin cards", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    const step = (await screen.findByText("Connect metadata providers")).closest(
-      "li",
-    ) as HTMLElement;
-    expect(within(step).getByText(/Plex or Jellyfin is optional\./)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
-    expect(within(dialog).getByText(/Plex or Jellyfin is optional\./)).toBeInTheDocument();
-    const plex = await within(dialog).findByRole("region", { name: "Plex" });
-    const jellyfin = await within(dialog).findByRole("region", { name: "Jellyfin" });
-    expect(plex.compareDocumentPosition(jellyfin) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    await user.click(within(dialog).getByRole("button", { name: /^Jellyfin/ }));
-    expect(await within(dialog).findByLabelText("Jellyfin API key")).toBeInTheDocument();
-  });
-
-  it("the dialog stays open while a Jellyfin save is in flight", async () => {
-    const user = userEvent.setup();
-    let release: () => void = () => {};
-    const saved = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    server.use(
-      http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())),
-      http.put("/api/jellyfin-settings", async () => {
-        await saved;
-        return HttpResponse.json(makeJellyfinSettings({ has_api_key: true }));
-      }),
-    );
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect providers" });
-    await user.click(await within(dialog).findByRole("button", { name: /^Jellyfin/ }));
-    const apiKey = await within(dialog).findByLabelText("Jellyfin API key");
-    await user.type(apiKey, "fresh-jellyfin-key");
-    const jellyfinForm = apiKey.closest("form") as HTMLElement;
-    await user.click(within(jellyfinForm).getByRole("button", { name: "Save and restart" }));
-    await within(jellyfinForm).findByText("Saving…");
-
-    await pressEscape();
-
-    expect(screen.queryByRole("dialog", { name: "Discard changes?" })).not.toBeInTheDocument();
-    expect(dialog).toBeInTheDocument();
-
-    release();
-    await screen.findByText("Saved. Restarting cider…");
-    await waitFor(() => expect(screen.queryByText("Saved. Restarting cider…")).toBeNull());
-    await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Connect providers" })).not.toBeInTheDocument(),
-    );
-  });
-
-  it("closing with a dirty Jellyfin form prompts to discard", async () => {
-    const user = userEvent.setup();
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
-    renderWizard();
-
-    await user.click(await screen.findByRole("button", { name: "Connect providers" }));
-    await user.click(await screen.findByRole("button", { name: /^Jellyfin/ }));
-    await user.type(await screen.findByLabelText("Jellyfin API key"), "typed-key");
-    await pressEscape();
-
-    await user.click(await screen.findByRole("button", { name: "Keep editing" }));
-    expect(screen.getByLabelText("Jellyfin API key")).toHaveValue("typed-key");
-
-    await pressEscape();
-    await user.click(await screen.findByRole("button", { name: "Discard" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Connect providers" })).not.toBeInTheDocument(),
-    );
-  });
-
-  it("saving Jellyfin does not complete the metadata step", async () => {
-    const user = userEvent.setup();
-    let statusReads = 0;
-    server.use(
-      http.get("/api/setup/status", () => {
-        statusReads += 1;
-        return HttpResponse.json(makeSetupStatus());
-      }),
-      http.put("/api/jellyfin-settings", () =>
-        HttpResponse.json(
-          makeJellyfinSettings({ url: "http://192.168.1.10:8096", has_api_key: true }),
-        ),
-      ),
-    );
-    renderWizard();
-
-    const step = (await screen.findByText("Connect metadata providers")).closest(
-      "li",
-    ) as HTMLElement;
-    await user.click(screen.getByRole("button", { name: "Connect providers" }));
-    await user.click(await screen.findByRole("button", { name: /^Jellyfin/ }));
-    const apiKey = await screen.findByLabelText("Jellyfin API key");
-    await user.type(apiKey, "fresh-jellyfin-key");
-    const jellyfinForm = apiKey.closest("form") as HTMLElement;
-    const readsBeforeSave = statusReads;
-    await user.click(within(jellyfinForm).getByRole("button", { name: "Save and restart" }));
-    await waitFor(() => expect(within(jellyfinForm).queryByText("Unsaved changes")).toBeNull());
-
-    // The save re-reads the setup status; done-ness stays has_metadata_provider.
-    await waitFor(() => expect(statusReads).toBeGreaterThan(readsBeforeSave));
-    expect(within(step).queryByText("Done")).not.toBeInTheDocument();
   });
 });
 
-describe("SetupWizardGate palette A contrast", () => {
+describe("the wizard's palette A contrast", () => {
   it("keeps a pending step's number at AA on its tint", async () => {
-    server.use(http.get("/api/setup/status", () => HttpResponse.json(makeSetupStatus())));
+    serveWizard();
     renderWizard();
-    const step = (await screen.findByText("Add a root folder")).closest("li");
-    const badge = step?.querySelector("span[aria-hidden]")?.parentElement;
+    const badge = (await step("Your folders")).querySelector("span[aria-hidden]");
     expectText("pending step number", classesOf(badge), surfaceOf(badge));
   });
 });

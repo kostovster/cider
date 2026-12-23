@@ -4,7 +4,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::error::CiderError;
 use cider_core::{GrabTargetKind, SearchedItem, Sought};
-use cider_search::AdapterCache;
 use cider_storage::{
     ActivitySubject, AlbumFileCounts, GrabRecord, JudgedRelease, MatcherVersion, RetryScope,
     Storage,
@@ -31,10 +30,9 @@ use crate::ws::EventHub;
 pub async fn album_acquisition(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<AcquisitionStatusView>, CiderError> {
-    album_status(&storage, &clients, &hub, id, time::now_whole_second())
+    album_status(&storage, &hub, id, time::now_whole_second())
         .await
         .map(Json)
 }
@@ -42,7 +40,6 @@ pub async fn album_acquisition(
 // Its wanted tracks are the ones the music loop counts ([`cider_storage::TrackRepo::wanted_by_album`]); every other file-less track is optional.
 async fn album_status(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     id: i64,
     now: Timestamp,
@@ -85,7 +82,7 @@ async fn album_status(
         upcoming,
         open_grab: open,
         in_flight: open
-            && shared::target_in_flight(storage, clients, hub, GrabTargetKind::Album, id).await?,
+            && shared::target_in_flight(storage, hub, GrabTargetKind::Album, id).await?,
         better_copy: None,
         optional_missing: files.optional_missing,
         failures: storage.track_history().album_failures(id).await?,
@@ -157,11 +154,10 @@ mod tests {
     use cider_common::rfc3339;
     use cider_core::{GrabStatus, GrabTargetKind, MediaType, ReleaseType, TrackerKind};
     use cider_import::MATCHER_VERSION;
-    use cider_search::AdapterCache;
     use cider_storage::test_util::{Placement, TestStorage, at, storage};
     use cider_storage::{
-        ActivitySubject, BlocklistKind, GrabTarget, MatcherVersion, NewAlbum, NewArtist, NewGrab,
-        NewTrack, NewTrackFile, Storage, TargetSearchOutcome,
+        ActivitySubject, BlocklistKind, GrabTarget, GrabbedBy, MatcherVersion, NewAlbum, NewArtist,
+        NewGrab, NewTrack, NewTrackFile, Storage, TargetSearchOutcome,
     };
 
     use super::album_status;
@@ -247,15 +243,9 @@ mod tests {
     }
 
     async fn status_of(storage: &Storage, id: i64, now: i64) -> AcquisitionStatusView {
-        album_status(
-            storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            id,
-            at(now),
-        )
-        .await
-        .expect("album status")
+        album_status(storage, &EventHub::new(), id, at(now))
+            .await
+            .expect("album status")
     }
 
     #[tokio::test]
@@ -292,14 +282,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_album_is_not_found() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let result = album_status(
-            &storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            999,
-            at(HOUR),
-        )
-        .await;
+        let result = album_status(&storage, &EventHub::new(), 999, at(HOUR)).await;
         assert!(matches!(result, Err(CiderError::NotFound)), "{result:?}");
     }
 
@@ -453,6 +436,7 @@ mod tests {
                     external_id: Some(handle.to_owned()),
                     target: None,
                     media_target: Some(target),
+                    by: GrabbedBy::Cider,
                     status: GrabStatus::Grabbed,
                     grabbed_at: 2 * HOUR,
                 })
@@ -524,6 +508,7 @@ mod tests {
                     kind: GrabTargetKind::Album,
                     id: album,
                 }),
+                by: GrabbedBy::Cider,
                 status: GrabStatus::Grabbed,
                 grabbed_at: 2 * HOUR,
             })

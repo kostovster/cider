@@ -8,31 +8,36 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
-use cider_core::{Album, Artist, GrabTargetKind, LibraryState, MediaType, MetadataProfile};
-use cider_search::ReleaseSearchView;
-use cider_storage::{
-    ActivitySubjectKind, AlbumCounts, ArtistAlbumRollupCounts, NewMetadataProfile, Storage,
+use cider_core::{
+    Album, Artist, GrabTargetKind, LibraryState, MbId, MediaType, MetadataProfile, MonitoredChild,
+    ReleaseType,
 };
+use cider_search::ReleaseSearchView;
+use cider_storage::{ActivitySubjectKind, AlbumWithArtist, NewMetadataProfile, Storage};
+use jiff::Timestamp;
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
-use crate::library_state::{LibraryStateView, downloading_targets, in_flight_handles};
+use crate::library_ref;
+use crate::library_state::{downloading_targets, in_flight_handles};
 use crate::movie_routes::error::map_import_error;
 use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
+use crate::music_routes::shelf::{self, ShelvedAlbum};
 use crate::music_routes::view::album_library_state;
 use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::music_routes::request::{
     AddArtistAlbumRequest, AddArtistRequest, AlbumListParams, AlbumLookupParams, ArtistListParams,
-    ArtistLookupParams, GrabAlbumRequest, MetadataProfileRequest, SetAlbumMonitoredRequest,
-    SetTrackMonitoredRequest, UpdateArtistRequest,
+    ArtistLookupParams, GetStudioAlbumsRequest, GrabAlbumRequest, MetadataProfileRequest,
+    SetAlbumMonitoredRequest, SetTrackMonitoredRequest, UpdateArtistRequest,
 };
 use crate::music_routes::view::{
     AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumNotes, AlbumRescanView, AlbumView,
-    ArtistCandidateView, ArtistDetailView, ArtistView, MetadataProfileView, TrackHistoryView,
+    ArtistCandidateView, ArtistDetailView, ArtistView, MetadataProfileView, MissingAlbumView,
+    StudioAlbumsView, TrackHistoryView,
 };
 
 /// `POST /api/artists/{id}/albums/{album_id}/grab` acknowledgement: the
@@ -60,44 +65,43 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
 
-// Equivalent to [`rollup`](cider_core::rollup)ing the artist's monitored albums, computed from the one aggregate pass instead of per-album.
-fn artist_list_state(
-    counts: Option<&ArtistAlbumRollupCounts>,
-    is_downloading: bool,
-) -> LibraryStateView {
-    let state = if is_downloading {
-        LibraryState::Downloading
-    } else if counts.is_some_and(|c| c.albums_missing_released_tracks > 0) {
-        LibraryState::Missing
-    } else if counts.is_some_and(|c| c.albums_future_or_trackless > 0) {
-        LibraryState::Upcoming
-    } else {
-        LibraryState::Available
-    };
-    state.into()
+/// The ids of the albums downloading, and of their artists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DownloadingMusic {
+    pub(crate) artists: HashSet<i64>,
+    pub(crate) albums: HashSet<i64>,
 }
 
-// Both degrade to empty when the queue source is unavailable.
-async fn downloading_music(
+pub(crate) async fn downloading_music(
     storage: &Storage,
-    clients: &cider_search::AdapterCache,
     hub: &EventHub,
-) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
-    let handles = in_flight_handles(storage, clients, hub).await;
-    let targets = downloading_targets(storage, &handles).await?;
-    let album_ids: HashSet<i64> = targets
-        .into_iter()
+) -> Result<DownloadingMusic, CiderError> {
+    let handles = in_flight_handles(storage, hub).await?;
+    music_among(storage, &downloading_targets(storage, &handles).await?).await
+}
+
+/// The music among the in-flight grab `targets`.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn music_among(
+    storage: &Storage,
+    targets: &HashSet<(GrabTargetKind, i64)>,
+) -> Result<DownloadingMusic, CiderError> {
+    let albums: HashSet<i64> = targets
+        .iter()
+        .copied()
         .filter(|(kind, _)| *kind == GrabTargetKind::Album)
         .map(|(_, id)| id)
         .collect();
-    let id_slice: Vec<i64> = album_ids.iter().copied().collect();
-    let artist_ids = storage
+    let id_slice: Vec<i64> = albums.iter().copied().collect();
+    let artists = storage
         .albums()
         .artists_for(&id_slice)
         .await?
         .into_values()
         .collect();
-    Ok((artist_ids, album_ids))
+    Ok(DownloadingMusic { artists, albums })
 }
 
 async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, CiderError> {
@@ -108,9 +112,9 @@ async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, 
         .map(|album| album.id)
         .collect();
     Ok(AlbumNotes {
-        auto_unmonitored_at: storage
-            .activity_events()
-            .auto_unmonitored_at(ActivitySubjectKind::Album, &unmonitored)
+        best_quality_reached: storage
+            .cutoff()
+            .best_quality_reached(ActivitySubjectKind::Album, &unmonitored)
             .await?,
         edition_judged_at: storage.albums().edition_judged_at(&ids).await?,
     })
@@ -149,13 +153,39 @@ pub async fn list_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<ArtistListParams>,
 ) -> Result<Json<Vec<ArtistView>>, CiderError> {
     let params = params.into_inner();
     let library = require(library)?;
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
+    let downloading = downloading_music(&storage, &hub).await?;
+    artist_views(
+        &storage,
+        library.as_ref(),
+        artists,
+        &downloading.artists,
+        &downloading.albums,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `artists` as the artists list serves it, in their order;
+/// `downloading_artists` and `downloading_albums` hold the ids of those a grab
+/// is bringing.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn artist_views(
+    storage: &Storage,
+    library: &dyn ArtistLibrary,
+    artists: Vec<Artist>,
+    downloading_artists: &HashSet<i64>,
+    downloading_albums: &HashSet<i64>,
+    now: Timestamp,
+) -> Result<Vec<ArtistView>, CiderError> {
     let ids: Vec<i64> = artists.iter().map(|artist| artist.id).collect();
     let counts = library.album_counts(&ids).await.map_err(map_import_error)?;
     // Portrait enrichment (Wikidata P18) resolves for a minority of artists; the
@@ -165,31 +195,40 @@ pub async fn list_artists(
         .album_cover_fallbacks(&ids)
         .await
         .map_err(map_import_error)?;
-    let rollups = storage
-        .albums()
-        .album_rollup_for_artists(&ids, time::now_whole_second().as_second())
-        .await?;
-    let (downloading_artists, _) = downloading_music(&storage, &clients, &hub).await?;
-    let views = artists
+    let mut shelves: HashMap<i64, Vec<ShelvedAlbum>> = HashMap::new();
+    for shelved in shelf::monitored_of(storage, &ids, downloading_albums, now).await? {
+        shelves
+            .entry(shelved.album.artist_id)
+            .or_default()
+            .push(shelved);
+    }
+    Ok(artists
         .into_iter()
         .map(|artist| {
-            let count = counts.get(&artist.id).copied().unwrap_or(AlbumCounts {
-                total: 0,
-                monitored: 0,
-            });
-            let state = artist_list_state(
-                rollups.get(&artist.id),
-                downloading_artists.contains(&artist.id),
-            );
+            let shelf = shelves.remove(&artist.id).unwrap_or_default();
+            let state = if downloading_artists.contains(&artist.id) {
+                LibraryState::Downloading
+            } else {
+                cider_core::rollup(shelf.iter().map(|shelved| MonitoredChild {
+                    state: shelved.state,
+                    monitored: shelved.album.monitored,
+                }))
+            };
+            let count = counts.get(&artist.id).copied().unwrap_or_default();
+            let missing_albums = shelf
+                .iter()
+                .filter_map(|shelved| {
+                    MissingAlbumView::of(&shelved.album, shelved.facets, shelved.state)
+                })
+                .collect();
             ArtistView::with_counts(
                 with_cover_fallback(artist, &covers),
-                count.total,
-                count.monitored,
-                state,
+                count,
+                missing_albums,
+                state.into(),
             )
         })
-        .collect();
-    Ok(Json(views))
+        .collect())
 }
 
 /// `GET /api/artists/lookup` — search MusicBrainz for artist candidates.
@@ -207,6 +246,7 @@ pub async fn list_artists(
 )]
 pub async fn lookup_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<ArtistLookupParams>,
 ) -> Result<Json<Vec<ArtistCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -214,10 +254,18 @@ pub async fn lookup_artists(
         .lookup(&params.query)
         .await
         .map_err(map_import_error)?;
+    let ids: Vec<&MbId> = candidates
+        .iter()
+        .map(|candidate| &candidate.mb_id)
+        .collect();
+    let held = library_ref::artists(&storage, &ids).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(ArtistCandidateView::from)
+            .map(|candidate| {
+                let library = held.get(&candidate.mb_id).copied();
+                ArtistCandidateView::new(candidate, library)
+            })
             .collect(),
     ))
 }
@@ -239,6 +287,7 @@ pub async fn lookup_artists(
 )]
 pub async fn lookup_albums(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
     params: AppQuery<AlbumLookupParams>,
 ) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
     let params = params.into_inner();
@@ -246,10 +295,12 @@ pub async fn lookup_albums(
         .lookup_albums(&params.query)
         .await
         .map_err(map_import_error)?;
+    let standings = library_ref::albums(&storage, &candidates).await?;
     Ok(Json(
         candidates
             .into_iter()
-            .map(AlbumCandidateView::from)
+            .zip(standings)
+            .map(|(candidate, standing)| AlbumCandidateView::new(candidate, standing))
             .collect(),
     ))
 }
@@ -271,7 +322,6 @@ pub async fn get_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<ArtistDetailView>, CiderError> {
     let library = require(library)?;
@@ -283,14 +333,31 @@ pub async fn get_artist(
         .await
         .map_err(map_import_error)?;
     detail.artist = with_cover_fallback(detail.artist, &covers);
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     let notes = album_notes(&storage, &detail.albums).await?;
+    let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
         detail,
-        &downloading_albums,
+        &downloading.albums,
         &notes,
+        new_release_types,
         time::now_whole_second(),
     )))
+}
+
+async fn new_release_types(
+    storage: &Storage,
+    artist: &Artist,
+) -> Result<Vec<ReleaseType>, CiderError> {
+    // The discography re-check walks only the artists MusicBrainz knows.
+    if artist.mb_id.is_none() {
+        return Ok(Vec::new());
+    }
+    let profile = storage
+        .metadata_profiles()
+        .by_id(artist.metadata_profile_id)
+        .await?;
+    Ok(profile.map_or_else(Vec::new, |profile| profile.allowed_release_types))
 }
 
 /// `GET /api/albums/{id}` — fetch one album's full detail (tracks, file
@@ -311,7 +378,6 @@ pub async fn get_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<AlbumDetailView>, CiderError> {
     let Some(detail) = require(library)?
@@ -321,8 +387,8 @@ pub async fn get_album(
     else {
         return Err(CiderError::NotFound);
     };
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
-    let album_is_downloading = downloading_albums.contains(&id);
+    let downloading = downloading_music(&storage, &hub).await?;
+    let album_is_downloading = downloading.albums.contains(&id);
     let notes = album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
     Ok(Json(AlbumDetailView::assemble(
         detail,
@@ -357,13 +423,24 @@ pub async fn get_album(
 )]
 pub async fn delete_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
+    State(hub): State<EventHub>,
     Path(id): Path<i64>,
     params: AppQuery<DeleteTitleParams>,
 ) -> Result<StatusCode, CiderError> {
-    require(library)?
+    let library = require(library)?;
+    let album = storage.albums().by_id(id).await?;
+    library
         .delete_album(id, params.into_inner().delete_files)
         .await
         .map_err(map_import_error)?;
+    if let Some(album) = album {
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            album.artist_id,
+        ));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -409,7 +486,6 @@ pub async fn refresh_album(
 pub async fn list_albums(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<cider_search::AdapterCache>,
     params: AppQuery<AlbumListParams>,
 ) -> Result<Json<Vec<AlbumListItemView>>, CiderError> {
     let params = params.into_inner();
@@ -428,7 +504,29 @@ pub async fn list_albums(
         .into_iter()
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
-    let album_ids: Vec<i64> = filtered.iter().map(|entry| entry.album.id).collect();
+    let downloading = downloading_music(&storage, &hub).await?;
+    album_views(
+        &storage,
+        filtered,
+        &downloading.albums,
+        time::now_whole_second(),
+    )
+    .await
+    .map(Json)
+}
+
+/// Each of `albums` as the album list serves it, in their order;
+/// `downloading_albums` holds the ids of those a grab is bringing.
+///
+/// # Errors
+/// [`CiderError`] on a storage failure.
+pub(crate) async fn album_views(
+    storage: &Storage,
+    albums: Vec<AlbumWithArtist>,
+    downloading_albums: &HashSet<i64>,
+    now: Timestamp,
+) -> Result<Vec<AlbumListItemView>, CiderError> {
+    let album_ids: Vec<i64> = albums.iter().map(|entry| entry.album.id).collect();
     let facets = storage
         .albums()
         .list_track_facets_for_albums(&album_ids)
@@ -439,11 +537,9 @@ pub async fn list_albums(
         .await?;
     let mut outcomes = storage
         .activity_events()
-        .search_outcomes(ActivitySubjectKind::Album)
+        .search_outcomes(ActivitySubjectKind::Album, &album_ids)
         .await?;
-    let (_, downloading_albums) = downloading_music(&storage, &clients, &hub).await?;
-    let now = time::now_whole_second();
-    let views = filtered
+    Ok(albums
         .into_iter()
         .map(|entry| {
             let facet = facets.get(&entry.album.id).copied().unwrap_or_default();
@@ -463,13 +559,12 @@ pub async fn list_albums(
                 .map(LastSearchOutcomeView::from);
             AlbumListItemView::from_parts(entry, facet, quality, state, last_outcome)
         })
-        .collect();
-    Ok(Json(views))
+        .collect())
 }
 
 /// `POST /api/artists` — add an artist from a MusicBrainz id, then fill its
-/// albums' tracklists and search it for missing on a task of its own, which the
-/// answer does not wait for.
+/// monitored albums' tracklists and search it for missing on a task of its own,
+/// which the answer does not wait for.
 #[utoipa::path(
     post,
     path = "/api/artists",
@@ -478,7 +573,7 @@ pub async fn list_albums(
     responses(
         (status = 201, description = "Added artist", body = ArtistView),
         (status = 400, description = "Invalid id or placement"),
-        (status = 409, description = "Artist already tracked; add one of its albums with POST /api/artists/{id}/albums"),
+        (status = 409, description = "Artist already tracked (add one of its albums with POST /api/artists/{id}/albums), or another artist's album holds the picked release group; nothing was added"),
         (status = 422, description = "The artist lists more release groups than cider adds, or MusicBrainz does not credit it with the picked one"),
         (status = 429, description = "Metadata provider rate limited; retry later"),
         (status = 502, description = "Metadata provider failure"),
@@ -493,21 +588,48 @@ pub async fn add_artist(
 ) -> Result<(StatusCode, Json<ArtistView>), CiderError> {
     let library = require(library)?;
     let request = body.into_inner().into_domain()?;
-    let now = time::now_whole_second();
-    let artist = library.add(&request, now).await.map_err(map_import_error)?;
+    let artist = library
+        .add(&request, time::now_whole_second())
+        .await
+        .map_err(map_import_error)?;
     hub.publish_library(LibraryChange::new(
         MediaType::Music,
         LibraryAction::Added,
         artist.id,
     ));
-    let id = artist.id;
-    // An artist is added with its albums but no tracklists, so a search before
-    // they are filled would find nothing to search for.
-    search_missing::start_after_add(MediaType::Music, id, async move {
-        library.fill_tracklists(id, now).await?;
-        library.search_missing(id, time::now_whole_second()).await
-    });
+    start_fill_and_search(library, hub, artist.id, MissingOf::Artist);
     Ok((StatusCode::CREATED, Json(ArtistView::from(artist))))
+}
+
+#[derive(Clone, Copy)]
+enum MissingOf {
+    Artist,
+    Album(i64),
+}
+
+// An album is added without its tracklist, so a search before the fill would find nothing to
+// search for. An open page polls nothing, so it is told of the tracklists as soon as they are in.
+fn start_fill_and_search(
+    library: Arc<dyn ArtistLibrary>,
+    hub: EventHub,
+    artist_id: i64,
+    searched: MissingOf,
+) {
+    search_missing::start_after_add(hub.clone(), MediaType::Music, artist_id, async move {
+        library
+            .fill_tracklists(artist_id, time::now_whole_second())
+            .await?;
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            artist_id,
+        ));
+        let now = time::now_whole_second();
+        match searched {
+            MissingOf::Artist => library.search_missing(artist_id, now).await,
+            MissingOf::Album(album_id) => library.search_album_missing(album_id, now).await,
+        }
+    });
 }
 
 /// `POST /api/artists/{id}/albums` — add one album to an artist the library
@@ -559,19 +681,51 @@ pub async fn add_to_artist(
         }
         AlbumAddition::Monitored(album) => (StatusCode::OK, album),
     };
-    search_after_album_add(library, id, album.id);
+    start_fill_and_search(library, hub, id, MissingOf::Album(album.id));
     Ok((status, Json(AlbumView::from(album))))
 }
 
-// Only the album is searched, never the artist's other missing albums.
-fn search_after_album_add(library: Arc<dyn ArtistLibrary>, artist_id: i64, album_id: i64) {
-    let now = time::now_whole_second();
-    search_missing::start_after_add(MediaType::Music, album_id, async move {
-        library.fill_tracklists(artist_id, now).await?;
-        library
-            .search_album_missing(album_id, time::now_whole_second())
-            .await
-    });
+/// `POST /api/artists/{id}/studio-albums` — get every studio album (type
+/// `Album`) the artist's discography lists that is not monitored and lacks a
+/// track list or a wanted track's file.
+///
+/// The request names how many it expects to get; with any other number to get
+/// nothing is monitored or started. Otherwise they are monitored in one write,
+/// whatever the artist's metadata profile allows, and counted in the answer;
+/// then their tracklists are filled and the artist searched for missing on a
+/// task of its own, which the answer does not wait for. With none to get nothing
+/// is started.
+#[utoipa::path(
+    post,
+    path = "/api/artists/{id}/studio-albums",
+    tag = "artists",
+    params(("id" = i64, Path, description = "Artist id")),
+    request_body = GetStudioAlbumsRequest,
+    responses(
+        (status = 200, description = "How many albums were monitored", body = StudioAlbumsView),
+        (status = 400, description = "No number of albums or an unknown field"),
+        (status = 404, description = "No such artist"),
+        (status = 409, description = "The artist has another number of studio albums to get than the request names; nothing changed"),
+        (status = 503, description = "Music library disabled")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn get_studio_albums(
+    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(hub): State<EventHub>,
+    Path(id): Path<i64>,
+    body: AppJson<GetStudioAlbumsRequest>,
+) -> Result<Json<StudioAlbumsView>, CiderError> {
+    let library = require(library)?;
+    let albums = library
+        .monitor_studio_albums(id, body.into_inner().albums)
+        .await
+        .map_err(map_import_error)?
+        .ok_or(CiderError::NotFound)?;
+    if 0 < albums {
+        start_fill_and_search(library, hub, id, MissingOf::Artist);
+    }
+    Ok(Json(StudioAlbumsView { albums }))
 }
 
 /// `PATCH /api/artists/{id}` — partial update of an artist's editable placement.

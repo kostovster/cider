@@ -1,11 +1,13 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, type QueryKey } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LibraryMediaView, ScanStatusView } from "@/lib/api";
+import { LIBRARY_MEDIA } from "@/lib/libraryMedia";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibrary, useQueueSocket } from "@/lib/ws";
+import { DUNE } from "@/test/add-title";
 
 interface StubSocket {
   close: ReturnType<typeof vi.fn>;
@@ -184,38 +186,24 @@ describe("useQueueSocket", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["calendar"] });
   });
 
-  it("refreshes the calendar on a movie or music library.update", () => {
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  it("offers a title another page deleted for adding again, and keeps a changed one", () => {
+    const key = queryKeys.movieLookup("dune", undefined);
+    queryClient.setQueryData(key, [{ ...DUNE, library: { id: 7, held: true } }]);
     renderSocket();
+    const frame = (action: string) => ({
+      type: "library.update",
+      payload: { media_type: "movies", action, id: 7 },
+    });
 
-    for (const media_type of ["movies", "music"]) {
-      deliver({ type: "library.update", payload: { media_type, action: "changed", id: 7 } });
-    }
+    deliver(frame("changed"));
+    const changed = queryClient.getQueryData(key);
+    deliver(frame("removed"));
 
-    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
-      ["movies"],
-      ["calendar"],
-      ["home"],
-      ["quality-profiles"],
-      ["artists"],
-      ["albums"],
-      ["calendar"],
-      ["home"],
-      ["quality-profiles"],
+    expect([changed, queryClient.getQueryData(key)]).toEqual([
+      [{ ...DUNE, library: { id: 7, held: true } }],
+      [{ ...DUNE, library: null }],
     ]);
   });
-
-  it.each(["movies", "tv", "music"])(
-    "re-reads the quality profiles, whose title counts a %s change moves",
-    (media_type) => {
-      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-      renderSocket();
-
-      deliver({ type: "library.update", payload: { media_type, action: "added", id: 7 } });
-
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["quality-profiles"] });
-    },
-  );
 
   it("ignores a library.update for an unknown media type", () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
@@ -467,38 +455,82 @@ describe("useQueueSocket", () => {
 });
 
 describe("invalidateLibrary", () => {
-  const QUERIES = {
-    movie: queryKeys.movie(7),
-    episodes: queryKeys.seriesEpisodes(3),
-    artist: queryKeys.artist(5),
-    albumFiles: queryKeys.albumFiles(9),
-    calendar: queryKeys.calendarEntries({ start: "2026-12-01", end: "2026-12-29" }),
-    home: queryKeys.home(),
-    profiles: queryKeys.qualityProfiles(),
-    moviePicker: queryKeys.releasePicker.movie(7),
-    albumPicker: queryKeys.releasePicker.album(5, 9),
-    rootFolders: queryKeys.rootFolders(),
-  };
+  // Every read of the admin app. `lookups` only names the four of them again, by their kind.
+  const { lookups: _lookups, releasePicker, ...plain } = queryKeys;
+  const keys: ((...args: never[]) => QueryKey)[] = [
+    ...Object.values(plain),
+    ...Object.values(releasePicker),
+  ];
+  const READS = keys.map((key) => key(...([1, 2] as never[])));
 
-  async function staleAfter(media: LibraryMediaView): Promise<string[]> {
+  // What no change to a title moves, or what keeps to a rhythm of its own. A new key that
+  // belongs to neither goes into `invalidateLibrary`.
+  const LEFT_ALONE = new Set([
+    "admin-requests", // polls
+    "bootstrap-status",
+    "browse-settings",
+    "calendar-tokens",
+    "cleanup-accounts",
+    "cleanup-runs",
+    "cleanup-settings",
+    "connection-check",
+    "download-clients", // polls
+    "fs-browse",
+    "indexers",
+    "jellyfin-settings",
+    "manual-cleanup-run",
+    "me",
+    "metadata-profiles",
+    "metadata-settings",
+    "missing-search",
+    "movie-lookup", // the lookups ask TMDB and MusicBrainz
+    "series-lookup",
+    "artist-lookup",
+    "album-lookup",
+    "my-sessions",
+    "plex-link", // asks Plex, at its own pace
+    "plex-settings",
+    "queue",
+    "reconcile-settings",
+    "release-picker", // searches every indexer
+    "scan-review",
+    "scan-status",
+    "security-status",
+    "setup-status",
+    "user-keys",
+    "users",
+    "version",
+    "webhooks",
+    "webhooks-settings",
+  ]);
+
+  async function rereadAfter(media: LibraryMediaView): Promise<Set<unknown>> {
     const queryClient = new QueryClient();
-    for (const key of Object.values(QUERIES)) {
+    for (const key of READS) {
       queryClient.setQueryData(key, "read");
     }
     await invalidateLibrary(queryClient, media);
-    return Object.entries(QUERIES)
-      .filter(([, key]) => queryClient.getQueryState(key)?.isInvalidated)
-      .map(([name]) => name);
+    return new Set(
+      READS.filter((key) => queryClient.getQueryState(key)?.isInvalidated).map(([root]) => root),
+    );
   }
 
+  it("re-reads every read a title's change moves, and no other", async () => {
+    const reread = new Set<unknown>();
+    for (const media of LIBRARY_MEDIA) {
+      (await rereadAfter(media)).forEach((root) => reread.add(root));
+    }
+    const left = new Set(READS.map(([root]) => root).filter((root) => !reread.has(root)));
+    expect(left).toEqual(LEFT_ALONE);
+  });
+
   it.each([
-    ["movies", ["movie"]],
-    ["tv", ["episodes"]],
-    ["music", ["artist", "albumFiles"]],
-  ] as const)(
-    "marks %s's own pages, the calendar, Home and the profiles stale, never an open release search",
-    async (media, own) => {
-      expect(await staleAfter(media)).toEqual([...own, "calendar", "home", "profiles"]);
-    },
-  );
+    ["movies", ["movies"]],
+    ["tv", ["series"]],
+    ["music", ["artists", "albums"]],
+  ] as const)("re-reads the pages of %s alone", async (media, own) => {
+    const pages = ["movies", "series", "artists", "albums"];
+    const reread = await rereadAfter(media);
+    expect(pages.filter((page) => reread.has(page))).toEqual(own);
+  });
 });

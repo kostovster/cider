@@ -1,6 +1,9 @@
 import type { components } from "@/types/api.gen";
 
+import type { PlexLinkView } from "@/lib/plexLink";
+import type { PortalKind } from "@/lib/portalKind";
 import { csrfHeaders } from "@/lib/session";
+import { TITLE_SEGMENTS } from "@/lib/titlePath";
 
 type Schemas = components["schemas"];
 
@@ -9,6 +12,7 @@ export type MovieCardView = Schemas["MovieCardView"];
 export type SeriesCardView = Schemas["SeriesCardView"];
 export type MovieBrowseDetailView = Schemas["MovieBrowseDetailView"];
 export type SeriesBrowseDetailView = Schemas["SeriesBrowseDetailView"];
+export type EpisodesReadyView = Schemas["EpisodesReadyView"];
 export type RequestView = Schemas["RequestView"];
 export type CreateMovieRequest = Schemas["CreateMovieRequest"];
 export type CreateSeriesRequest = Schemas["CreateSeriesRequest"];
@@ -16,6 +20,9 @@ type ChangePasswordRequest = Schemas["ChangePasswordRequest"];
 
 const UNAUTHENTICATED = 401;
 const NO_CONTENT = 204;
+const CONFLICT = 409;
+const SERVICE_UNAVAILABLE = 503;
+const UNAVAILABLE_CODE = "unavailable";
 
 /** Thrown on a 401 so the UI can route the guest back to the login screen. */
 export class RequestAuthError extends Error {
@@ -36,6 +43,30 @@ export class RequestApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+/** Whether `error` is the server's refusal of a write what is shown no longer allows. */
+export function isConflict(error: unknown): boolean {
+  return error instanceof RequestApiError && error.status === CONFLICT;
+}
+
+/** What to say of a request that was not made. */
+export function requestFailure(error: unknown): string {
+  return error instanceof RequestApiError ? error.message : "The request did not go through.";
+}
+
+/** What to say of a request that was not taken back. */
+export function cancelFailure(error: unknown): string {
+  return error instanceof RequestApiError ? error.message : "The cancel did not go through.";
+}
+
+/** Whether `error` says the owner has not set up what the portal's titles come from. */
+export function isPortalOff(error: unknown): boolean {
+  return (
+    error instanceof RequestApiError &&
+    error.status === SERVICE_UNAVAILABLE &&
+    error.code === UNAVAILABLE_CODE
+  );
 }
 
 function buildUrl(path: string, query?: Record<string, string | undefined>): string {
@@ -135,6 +166,20 @@ export const requestApi = {
   seriesDetail(tvdbId: number, signal?: AbortSignal): Promise<SeriesBrowseDetailView> {
     return call<SeriesBrowseDetailView>(`/api/request/browse/series/${tvdbId}`, {
       ...(signal ? { signal } : {}),
+    });
+  },
+  /** Where the title with this TMDB (movie) or TVDB (series) id opens in Plex. */
+  plexLink({
+    kind,
+    id,
+    signal,
+  }: {
+    kind: PortalKind;
+    id: number;
+    signal: AbortSignal;
+  }): Promise<PlexLinkView> {
+    return call<PlexLinkView>(`/api/request/browse/${TITLE_SEGMENTS[kind]}/${id}/plex-link`, {
+      signal,
     });
   },
 

@@ -20,6 +20,7 @@ import type {
   UserView,
   WebhooksSettingsView,
 } from "@/lib/api";
+import { isSoulseek } from "@/lib/connections";
 import {
   EMPTY_ROOT_FOLDER,
   HOME_MOCKUP_ATTENTION,
@@ -54,7 +55,6 @@ export interface SettingsMockup {
 const ADDED = 1_762_000_000;
 const DAY_SECS = 86_400;
 const SESSION_DAYS = 30;
-const TB = 1_000_000_000_000;
 
 /** A username long enough to wrap or truncate wherever it shows. */
 export const LONG_USERNAME = "household-owner-with-a-long-name@family-media.example.org";
@@ -108,6 +108,8 @@ function client(
     path_mappings: [],
     created_at: ADDED,
     health: "healthy",
+    unread_since: null,
+    indexer_id: null,
     ...use,
   };
 }
@@ -187,6 +189,7 @@ export function makeSessionsMockup(now: Date): SessionView[] {
 }
 
 interface Blocked {
+  readonly artist?: string;
   readonly target: string;
   readonly release: string;
   readonly daysAgo: number;
@@ -213,14 +216,16 @@ const BLOCKED_GROUPS: readonly BlockedGroup[] = [
     targetKind: "album",
     count: 102,
     drawn: [
-      { target: "Underground Vibes", release: "Underground Vibes", daysAgo: 1 },
+      { artist: "DJ Cam", target: "Underground Vibes", release: "Underground Vibes", daysAgo: 1 },
       {
+        artist: "Klute",
         target: "The Draft",
         release: "2013 The Draft (Web, Commercial Suicide, SUICIDECD014)",
         daysAgo: 1,
       },
       { target: "0% Anxiety", release: "0% Anxiety (2023)", daysAgo: 9 },
       {
+        artist: "The Chameleon",
         target: "Links / Just Close Your Eyes",
         release: "GLR014_The_Chameleon-Links-Just_Close_Your_Eyes_and_Listen",
         daysAgo: 9,
@@ -235,8 +240,14 @@ const BLOCKED_GROUPS: readonly BlockedGroup[] = [
     count: 61,
     drawn: [
       { target: "My Life at 33", release: "My Life At 33", daysAgo: 5 },
-      { target: "Every Word", release: "[SDE385] Furney - Every Word [2025]", daysAgo: 10 },
       {
+        artist: "Furney",
+        target: "Every Word",
+        release: "[SDE385] Furney - Every Word [2025]",
+        daysAgo: 10,
+      },
+      {
+        artist: "High Contrast",
         target: "The Agony & The Ecstasy",
         release: "[NHS204DD] High Contrast - The Agony & The Ecstasy",
         daysAgo: 12,
@@ -325,6 +336,7 @@ export function makeBlocklistMockup(now: Date): BlocklistEntryView[] {
         target_kind: group.targetKind,
         target_id: id,
         target_title: target,
+        target_artist: group.targetKind === "album" ? (drawn?.artist ?? "Various Artists") : null,
       };
     }),
   );
@@ -337,7 +349,6 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
   return {
     home: makeHomeView({
       attention: { ...HOME_MOCKUP_ATTENTION, source_sitting_out: [] },
-      library: { movies: 23, series: 43, artists: 409, albums: 2539, free_bytes: 11.3 * TB },
       settings_health: { failing_sources: 1, failing_clients: 0 },
     }),
     indexers: [
@@ -364,8 +375,11 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
       }),
       indexer(4, "slskd", "soulseek", "healthy", {
         url: "http://127.0.0.1:5030",
+        auth_kind: "api_key",
+        has_secret: true,
         imported_count: 942,
         last_search_at: nowSecs - 3 * 60,
+        download_client_id: 2,
       }),
     ],
     clients: [
@@ -373,11 +387,10 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
         auth_kind: "subnet",
         has_password: false,
         path_mappings: [{ remote: "/downloads", local: "/library/downloads" }],
-        last_health_check_at: nowSecs - 2 * 60,
       }),
       client(2, "slskd", "soulseek", "http://127.0.0.1:5030", {
         downloads_dir: "/library/soulseek",
-        last_health_check_at: nowSecs - 2 * 60,
+        indexer_id: 4,
       }),
     ],
     blocklist: makeBlocklistMockup(now),
@@ -436,6 +449,15 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
     security: { api_key_pepper: { present: true, source: "loaded" } },
     version: "0.48.2",
     sessions: makeSessionsMockup(now),
+  };
+}
+
+/** The mockup before its slskd was added: neither the source nor the download client. */
+export function withoutSlskd(mockup: SettingsMockup): SettingsMockup {
+  return {
+    ...mockup,
+    indexers: mockup.indexers.filter((indexer) => !isSoulseek(indexer)),
+    clients: mockup.clients.filter((client) => !isSoulseek(client)),
   };
 }
 

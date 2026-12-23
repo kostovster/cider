@@ -2,13 +2,25 @@ import type { LucideIcon } from "lucide-react";
 import { ArrowUp, CircleCheck, Download, History as HistoryIcon, Trash2, X } from "lucide-react";
 
 import type { EpisodeHistoryView, EpisodeView, SeasonDetailView, SeriesView } from "@/lib/api";
-import { formatCountOf, formatDayHeading, formatDayMonth, formatList } from "@/lib/format";
+import {
+  formatCountOf,
+  formatDayHeading,
+  formatDayMonth,
+  formatList,
+  upperFirst,
+} from "@/lib/format";
 import { qualityTierLabel } from "@/lib/movieMeta";
 import { seasonName } from "@/lib/seasons";
+import { BEST_QUALITY } from "@/lib/status";
 
 /** An episode's short code: "S2E9". */
 export function episodeCode(seasonNumber: number, episodeNumber: number): string {
   return `S${seasonNumber}E${episodeNumber}`;
+}
+
+/** The element id of an episode's row on its series' page. */
+export function episodeRowId(episodeId: number): string {
+  return `episode-${episodeId}`;
 }
 
 const STATUS_WORDS: Readonly<Record<string, string>> = {
@@ -47,28 +59,38 @@ export function isWanted(episode: Pick<EpisodeView, "monitored" | "state">): boo
   return episode.monitored && episode.state === "missing";
 }
 
+type Removal = NonNullable<EpisodeView["removal"]>;
+
+/** How an episode's file went, on a phone row: "removed after watching", else "deleted 11 Dec". */
+export function removalWord(removal: Removal, now: Date): string {
+  return removal.after_watching
+    ? "removed after watching"
+    : `deleted ${formatDayMonth(removal.at, now.getTime())}`;
+}
+
+function removalNote(removal: Removal, now: Date): string {
+  const day = formatDayMonth(removal.at, now.getTime());
+  const words = `${removal.after_watching ? "removed after watching" : "deleted"} ${day}`;
+  return removal.quality
+    ? `Had ${qualityTierLabel(removal.quality)} · ${words}`
+    : upperFirst(words);
+}
+
 /**
- * The line under an episode's title on the wide layout: cleanup's removal after it was
- * watched ("Had WEB-DL 1080p · removed after watching"), the cutoff its file
- * reached ("WEB-DL 1080p · cutoff reached, no longer monitored"), or the search for a
- * better copy ("Looking for a better copy"); `null` otherwise.
+ * The line under an episode's title on the wide layout: how its file went ("Had WEB-DL 1080p
+ * · deleted 11 Dec", "Had WEB-DL 1080p · removed after watching 23 Nov"), the best quality
+ * cider stopped watching it at ("WEB-DL 1080p · best quality"), or the search for a better
+ * copy ("Looking for a better copy"); `null` otherwise.
  */
 export function episodeNote(
-  episode: Pick<
-    EpisodeView,
-    "removed_after_watching" | "auto_unmonitored_at" | "quality" | "seeks_better_copy"
-  >,
+  episode: Pick<EpisodeView, "removal" | "best_quality_reached" | "quality" | "seeks_better_copy">,
+  now: Date,
 ): string | null {
-  const removal = episode.removed_after_watching;
-  if (removal) {
-    return removal.quality
-      ? `Had ${qualityTierLabel(removal.quality)} · removed after watching`
-      : "Removed after watching";
+  if (episode.removal) {
+    return removalNote(episode.removal, now);
   }
-  if (episode.auto_unmonitored_at) {
-    return episode.quality
-      ? `${qualityTierLabel(episode.quality)} · cutoff reached, no longer monitored`
-      : "Cutoff reached, no longer monitored";
+  if (episode.best_quality_reached) {
+    return episode.quality ? `${qualityTierLabel(episode.quality)} · best quality` : BEST_QUALITY;
   }
   return episode.seeks_better_copy ? "Looking for a better copy" : null;
 }

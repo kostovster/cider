@@ -18,7 +18,8 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] SERIES_MONITORED $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "(EXISTS(SELECT 1 FROM seasons WHERE seasons.series_id = series.id AND seasons.monitored = 1) \
-             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1))"
+             OR EXISTS(SELECT 1 FROM episodes WHERE episodes.series_id = series.id AND episodes.monitored = 1) \
+             OR (series.monitors_new_seasons = 1 AND series.status <> 'ended'))"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] ARTIST_MONITORED $($rest:tt)*) => {
@@ -35,7 +36,10 @@ macro_rules! with_sql {
 }
 pub(crate) use with_sql;
 
+use cider_core::FailureReason;
+
 pub mod activity;
+mod activity_days;
 pub mod activity_event;
 pub mod album;
 pub mod api_key;
@@ -66,18 +70,21 @@ pub mod indexer_health_settings;
 mod indexer_search_outcome;
 #[cfg(feature = "crypto")]
 mod jellyfin_settings;
+mod library_title;
 pub mod metadata_profile;
 #[cfg(feature = "crypto")]
 pub mod metadata_settings;
 pub mod movie;
 pub mod movie_file;
 pub mod movie_history;
+mod on_delete;
 #[cfg(feature = "crypto")]
 mod optional_secret;
 #[cfg(feature = "crypto")]
 pub mod plex_settings;
 pub mod quality_profile;
 pub mod reconcile_settings;
+mod rejection;
 pub mod request;
 pub mod root_folder;
 pub mod scan;
@@ -87,6 +94,8 @@ pub mod series;
 pub mod session;
 pub mod setup_settings;
 mod sit_out;
+#[cfg(feature = "crypto")]
+mod slskd;
 pub mod soulseek_expectation;
 #[cfg(feature = "crypto")]
 pub mod subscriber;
@@ -101,7 +110,11 @@ pub mod webhooks_settings;
 
 pub use activity::{
     ACTIVITY_PAGE_MAX, ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
-    ActivityPage, ActivityRecord, ActivityRepo,
+    ActivityPage, ActivityRecord, ActivityRepo, Arrivals, ArrivedEpisodes, ArrivedMovie,
+    ArrivedSeries,
+};
+pub use activity_days::{
+    DayAbout, DayOffset, DayOutcome, DayShow, DayTitle, TitleDay, TitleDaysPage, TriedReason,
 };
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
@@ -109,7 +122,8 @@ pub use activity_event::{
 };
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTrackFacets,
-    AlbumUpdate, AlbumWithArtist, ArtistAlbumRollupCounts, NewAlbum, OneWorkPair,
+    AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair, ShelfTotals,
+    StudioMonitoring,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
 pub use artist::{
@@ -129,8 +143,8 @@ pub use cleanup::{
 pub use cutoff::CutoffRepo;
 #[cfg(feature = "crypto")]
 pub use download_client::{
-    DownloadClientHealth, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
-    NewDownloadClient, PathMappingPair,
+    ClientVerdict, DownloadClientRecord, DownloadClientRepo, DownloadClientUpdate,
+    NewDownloadClient, PathMappingPair, UnreadRun,
 };
 pub use download_hold::{DownloadHoldRepo, HeldDownload};
 pub use download_settings::{DownloadSettings, DownloadSettingsRepo, DownloadSettingsUpdate};
@@ -139,22 +153,21 @@ pub use episode::{
     SeasonEpisodeCounts, SeriesEpisodeCounts, SeriesListFacets, SeriesMonitoredCounts,
 };
 pub use episode_file::{
-    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, GrabbedEpisodeFile,
-    HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport, SettledEpisodeCopy,
+    EpisodeCopyChange, EpisodeFileRepo, EpisodeRefile, EpisodeRelocation, EpisodeUnlink,
+    GrabbedEpisodeFile, HeldEpisodeFile, NewEpisodeFile, NewEpisodeImport, RecordedEpisodeImport,
+    SettledEpisodeCopy,
 };
 pub use episode_history::{
-    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, NewEpisodeHistory,
-    REMOVED_AFTER_WATCHING, RemovedAfterWatching,
+    EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo, EpisodeRemoval, NewEpisodeHistory,
+    REMOVED_AFTER_WATCHING,
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
-    GrabHistoryRepo, GrabOutcomes, GrabOutcomesByTarget, GrabRecord, GrabTarget, JudgedRelease,
-    NewGrab, OpenGrabTarget, RetryScope, StuckGrab,
+    GrabHistoryRepo, GrabRecord, GrabTarget, GrabbedBy, JudgedRelease, NewGrab, OpenDownload,
+    OpenGrabTarget, RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
-pub use grab_track::{
-    Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack, TRACK_DELETED_REASON,
-};
+pub use grab_track::{Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack};
 #[cfg(feature = "crypto")]
 pub use indexer::{FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, NewIndexer};
 pub use indexer_health_settings::{
@@ -166,6 +179,7 @@ pub use indexer_search_outcome::{
 };
 #[cfg(feature = "crypto")]
 pub use jellyfin_settings::{JellyfinSettings, JellyfinSettingsRepo, JellyfinSettingsUpdate};
+pub use library_title::{LibraryTitleKind, LibraryTitleRepo, NamedTitle};
 pub use metadata_profile::{MetadataProfileRepo, NewMetadataProfile};
 #[cfg(feature = "crypto")]
 pub use metadata_settings::{MetadataSettings, MetadataSettingsRepo, MetadataSettingsUpdate};
@@ -177,6 +191,7 @@ pub use movie_file::{
     RecordedMovieImport, SettledMovieCopy,
 };
 pub use movie_history::{MovieFailure, MovieHistoryRepo, NewMovieHistory};
+pub use on_delete::OnDelete;
 #[cfg(feature = "crypto")]
 pub use plex_settings::{PlexSettings, PlexSettingsRepo, PlexSettingsUpdate};
 pub use quality_profile::{
@@ -184,7 +199,11 @@ pub use quality_profile::{
     QualityProfileUpdate,
 };
 pub use reconcile_settings::{ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate};
-pub use request::{ActiveRequest, DecideOutcome, NewRequest, RequestDecision, RequestRepo};
+pub use rejection::Rejection;
+pub use request::{
+    ActiveRequest, ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, RequestRepo,
+    TakeBack, TakenBack, TitleChange,
+};
 pub use root_folder::{
     NewRootFolder, RootFolderDeletion, RootFolderRepo, RootFolderStats, RootFolderUse,
 };
@@ -197,18 +216,21 @@ pub use search_outcome::{
 };
 pub use season::{NewSeason, SeasonRepo};
 pub use series::{
-    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, SeriesMetadataPatch,
-    SeriesRepo, SeriesUpdate, UpsertChildrenCounts,
+    AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, RefreshedSeries,
+    SeriesMetadataPatch, SeriesRepo, SeriesUpdate,
 };
 pub use session::{NewSession, SessionRecord, SessionRepo};
 pub use setup_settings::{SetupSettings, SetupSettingsRepo};
 pub use sit_out::{
-    DialEdit, Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange,
-    SitOutDetail, SitOutNote, SitOutRepo, SourceCause,
+    Judge, ProbeReport, ProbeVerdict, Prober, SearchDial, SitOut, SitOutChange, SitOutDetail,
+    SitOutNote, SitOutRepo, SourceCause,
 };
+#[cfg(feature = "crypto")]
+pub use slskd::{SlskdAddresses, SlskdHalf, SlskdRepo};
 pub use soulseek_expectation::SoulseekExpectationRepo;
 #[cfg(feature = "crypto")]
 pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, SubscriberUpdate};
+pub use title_delete::LeftDownload;
 pub use track::{
     AlbumFileCounts, AlbumFill, EditionRewrite, EditionTrack, FileAdoption, KeptTrack, NewTrack,
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,
@@ -235,5 +257,8 @@ fn vanished_note(path: &str) -> String {
 const IMPORT_CONFLICT_LEAD: &str = "import conflict: ";
 
 fn import_conflict_note(path: &str) -> String {
-    format!("{IMPORT_CONFLICT_LEAD}{path} already exists")
+    FailureReason::ImportConflict {
+        destination: path.to_owned(),
+    }
+    .to_string()
 }

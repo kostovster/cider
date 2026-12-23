@@ -4,13 +4,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Search } from "lucide-react";
 
-import { api, type AdminRequestView } from "@/lib/api";
+import { api, isNotFound, type AdminRequestView } from "@/lib/api";
 import { dotJoin, formatAgo, wholePercent } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { seasonsName } from "@/lib/seasons";
-import type { RequestCondition, RequestLine } from "@/lib/status";
+import type { RequestLine } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
-import { cn, unreachable } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import { Artwork } from "@/components/primitives/artwork";
@@ -57,7 +57,8 @@ function Thumb({ request }: { request: AdminRequestView }) {
       thumb={kindThumb(request.kind === "series" ? "series" : "movie", request.poster_url ?? null)}
       size={POSTER_SIZE}
       lazy={false}
-      className="h-15 w-10 shrink-0 rounded-sm bg-secondary"
+      // In px, as its column is, so neither outgrows the other when the text grows.
+      className="h-[60px] w-[40px] shrink-0 rounded-sm bg-secondary"
       glyphClassName="size-4"
     />
   );
@@ -111,28 +112,6 @@ function Meta({
   return <p className="truncate text-small text-muted-foreground">{line}</p>;
 }
 
-function doneFraction(progress: AdminRequestView["progress"]): number | null {
-  if (progress == null) {
-    return null;
-  }
-  switch (progress.kind) {
-    case "downloading":
-      return progress.progress;
-    case "seasons":
-      return progress.complete / progress.requested;
-    case "waiting_for_release":
-    case "waiting_to_air":
-    case "searching":
-    case "available":
-      return null;
-    default:
-      return unreachable(progress, `Unhandled request progress: ${JSON.stringify(progress)}`);
-  }
-}
-
-// Only a line reporting a download draws a bar: a series with no season complete reads Searching.
-const BARRED: ReadonlySet<RequestCondition> = new Set(["downloading", "seasons"]);
-
 function ProgressBar({
   request,
   line,
@@ -142,11 +121,10 @@ function ProgressBar({
   line: RequestLine;
   layout: Layout;
 }) {
-  const fraction = BARRED.has(line.condition) ? doneFraction(request.progress) : null;
-  if (fraction === null) {
+  if (line.download === null) {
     return null;
   }
-  const percent = wholePercent(fraction);
+  const percent = wholePercent(line.download);
   return (
     <div
       role="progressbar"
@@ -241,8 +219,17 @@ function useInvalidate() {
   };
 }
 
-function useDecline(request: AdminRequestView, onDeclined: () => void) {
+function useAnswerGone(request: AdminRequestView) {
   const invalidate = useInvalidate();
+  return () => {
+    toast.info(`The request for ${request.title} no longer exists`);
+    invalidate("pending");
+  };
+}
+
+function useDecline(request: AdminRequestView, onClosed: () => void) {
+  const invalidate = useInvalidate();
+  const answerGone = useAnswerGone(request);
   return useMutation({
     mutationFn: (reason: string) => {
       const trimmed = reason.trim();
@@ -251,7 +238,13 @@ function useDecline(request: AdminRequestView, onDeclined: () => void) {
     onSuccess: () => {
       toast.success(`Declined ${request.title}`);
       invalidate("pending", "declined");
-      onDeclined();
+      onClosed();
+    },
+    onError: (error) => {
+      if (isNotFound(error)) {
+        answerGone();
+        onClosed();
+      }
     },
   });
 }
@@ -346,11 +339,17 @@ function DeclineConfirm({
 
 function useApprove(request: AdminRequestView) {
   const invalidate = useInvalidate();
+  const answerGone = useAnswerGone(request);
   return useMutation({
     mutationFn: () => api.approveRequest(request.id),
     onSuccess: () => {
       toast.success(`Approved ${request.title}`);
       invalidate("pending", "approved", "completed");
+    },
+    onError: (error) => {
+      if (isNotFound(error)) {
+        answerGone();
+      }
     },
   });
 }
@@ -374,7 +373,9 @@ export function WaitingRow({
       meta={<Meta request={request} requester={requester} asked layout={layout} />}
       says={asked === null ? null : <p className="text-small">{asked}</p>}
       error={
-        approve.isError ? <RowError error={approve.error} fallback="Couldn't approve." /> : null
+        approve.isError && !isNotFound(approve.error) ? (
+          <RowError error={approve.error} fallback="Couldn't approve." />
+        ) : null
       }
       actions={
         <>
@@ -409,8 +410,8 @@ function SearchButton({
   onError: (error: unknown) => void;
 }) {
   const search = useSearchMissing(
-    { kind: "movie", id: movieId },
-    { subject: request.title, alsoInvalidates: SEARCHED_REQUEST_LISTS },
+    { kind: "movie", id: movieId, title: request.title, seeks: "file" },
+    { alsoInvalidates: SEARCHED_REQUEST_LISTS },
   );
   const handleClick = () => {
     onError(null);
@@ -467,7 +468,7 @@ export function ApprovedRow({
   );
 }
 
-/** A completed request and when it became available. */
+/** A completed request and what it brought: since when, how much of it, or that it is gone. */
 export function CompletedRow({
   request,
   line,

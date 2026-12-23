@@ -77,6 +77,48 @@ describe("LoginScreen", () => {
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
   });
 
+  it("says where the setup token is, with the command that prints it to copy", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("/api/bootstrap/status", () => HttpResponse.json({ needed: true })));
+    renderLogin();
+
+    expect(await screen.findByLabelText("Setup token")).toHaveAccessibleDescription(
+      "It is in cider's log. With Docker:",
+    );
+    const command = "docker compose logs cider 2>&1 | grep bootstrap_token";
+    expect(screen.getByText(command)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(command);
+  });
+
+  it("draws no Copy where the browser gives the page no clipboard", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    server.use(http.get("/api/bootstrap/status", () => HttpResponse.json({ needed: true })));
+    renderLogin();
+
+    expect(await screen.findByLabelText("Setup token")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks for a name and a password when one is empty", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/bootstrap/status", () => HttpResponse.json({ needed: true })),
+      http.post("/api/bootstrap", () => apiError(400, "bad_request", "password must not be empty")),
+    );
+    renderLogin();
+
+    await user.type(await screen.findByLabelText("Setup token"), "boot-tok");
+    await user.click(screen.getByRole("button", { name: "Create admin" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Enter a username and a password\.$/,
+    );
+  });
+
   it("bootstraps the first admin and auto-logs-in on 201", async () => {
     const user = userEvent.setup();
     let body: unknown = null;
@@ -151,11 +193,11 @@ describe("LoginScreen", () => {
     expect(screen.getByLabelText("Setup token")).toBeInTheDocument();
   });
 
-  it("shows the server's message for a first-run refusal other than a 403", async () => {
+  it("shows the server's message for any other first-run refusal", async () => {
     const user = userEvent.setup();
     server.use(
       http.get("/api/bootstrap/status", () => HttpResponse.json({ needed: true })),
-      http.post("/api/bootstrap", () => apiError(400, "bad_request", "password is too short")),
+      http.post("/api/bootstrap", () => apiError(409, "conflict", "username 'root' exists")),
     );
     renderLogin();
 
@@ -164,7 +206,7 @@ describe("LoginScreen", () => {
     await user.type(screen.getByLabelText("Setup token"), "boot-tok");
     await user.click(screen.getByRole("button", { name: "Create admin" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("password is too short");
+    expect(await screen.findByRole("alert")).toHaveTextContent("username 'root' exists");
   });
 
   it("says the session did not confirm when identity settles without one", async () => {

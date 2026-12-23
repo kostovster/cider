@@ -77,7 +77,7 @@ describe("DialogContent overflow containment", () => {
 
   it("keeps the surface's own width caps unchanged", () => {
     const surface = renderWithLongName();
-    expect(surface).toHaveClass("w-full", "max-w-[calc(100%-2rem)]", "sm:max-w-lg");
+    expect(surface).toHaveClass("w-full", "max-w-[calc(100%-32px)]", "sm:max-w-lg");
   });
 });
 

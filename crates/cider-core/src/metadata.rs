@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use url::Url;
 
 use crate::ImdbId;
+use crate::ReleaseDates;
 use crate::TmdbId;
 
 /// A single movie search result — enough to disambiguate and pick, not the
@@ -59,6 +60,17 @@ pub struct MovieDetail {
     pub cast: Vec<String>,
     /// Region content rating (e.g. `R`) for the operator's region, when known.
     pub certification: Option<String>,
+}
+
+impl MovieDetail {
+    #[must_use]
+    pub const fn release_dates(&self) -> ReleaseDates {
+        ReleaseDates {
+            cinema: self.in_cinemas_at,
+            digital: self.digital_release_at,
+            physical: self.physical_release_at,
+        }
+    }
 }
 
 #[cfg(test)]

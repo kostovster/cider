@@ -82,10 +82,10 @@ function Cover({ icon: Icon, layout }: { icon: LucideIcon; layout: Layout }) {
       aria-hidden
       className={cn(
         "grid shrink-0 place-items-center rounded-[4px] bg-secondary text-muted-foreground",
-        layout === "desktop" ? "size-12" : "size-10",
+        layout === "desktop" ? "size-[48px]" : "size-[40px]",
       )}
     >
-      <Icon className={layout === "desktop" ? "size-5.5" : "size-4.5"} />
+      <Icon className={layout === "desktop" ? "size-[22px]" : "size-[18px]"} />
     </span>
   );
 }
@@ -303,9 +303,9 @@ function StuckRemove({
       type="button"
       aria-label={`Remove ${title}`}
       onClick={onClick}
-      className={PHONE_ICON_BUTTON}
+      className={cn(PHONE_ICON_BUTTON, "size-[44px]")}
     >
-      <X className="size-5.5" aria-hidden />
+      <X className="size-[22px]" aria-hidden />
     </button>
   );
 }

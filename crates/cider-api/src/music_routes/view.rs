@@ -16,9 +16,10 @@ use cider_core::{
 };
 use cider_import::AlbumRescanSummary;
 use cider_storage::repo::track_history::{FileNote, HistoryLine};
-use cider_storage::{AlbumFileAggregate, AlbumTrackFacets, AlbumWithArtist};
+use cider_storage::{AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, AlbumWithArtist};
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
+use crate::library_ref::{AlbumStanding, LibraryRefView};
 use crate::library_state::LibraryStateView;
 use crate::music_routes::port::{AlbumDetail, ArtistDetail};
 
@@ -30,8 +31,8 @@ pub(crate) fn album_library_state(
     is_downloading: bool,
     now: Timestamp,
 ) -> LibraryState {
-    let has_tracks = facets.total > 0;
-    let all_tracks_have_files = has_tracks && facets.have == facets.total;
+    let has_tracks = 0 < facets.have || 0 < facets.missing;
+    let all_tracks_have_files = facets.missing == 0;
     album_state(
         album.released_at,
         now,
@@ -39,6 +40,29 @@ pub(crate) fn album_library_state(
         all_tracks_have_files,
         is_downloading,
     )
+}
+
+/// A monitored album whose state is `missing`.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct MissingAlbumView {
+    /// Surrogate primary key.
+    pub id: i64,
+    /// Album title.
+    pub title: String,
+    /// How many of its wanted tracks have no file.
+    pub missing_tracks: u32,
+}
+
+impl MissingAlbumView {
+    /// `album` in this view, or `None` when it is not monitored or `state` is
+    /// not missing.
+    pub(crate) fn of(album: &Album, facets: AlbumTrackFacets, state: LibraryState) -> Option<Self> {
+        (album.monitored && state == LibraryState::Missing).then(|| Self {
+            id: album.id,
+            title: album.title.clone(),
+            missing_tracks: facets.missing,
+        })
+    }
 }
 
 /// Read view of a tracked artist.
@@ -68,9 +92,14 @@ pub struct ArtistView {
     pub last_search_at: Option<String>,
     /// Total albums for the artist.
     pub album_count: u32,
-    /// Monitored albums for the artist — the numerator behind the Music header's
-    /// monitored-albums subtotal.
+    /// Monitored albums for the artist.
     pub monitored_album_count: u32,
+    /// Albums with a counted track on disk, monitored or not.
+    pub held_album_count: u32,
+    /// Held albums with every counted track on disk.
+    pub complete_album_count: u32,
+    /// The monitored albums whose state is missing, title order.
+    pub missing_albums: Vec<MissingAlbumView>,
     /// The artist's avatar: the Wikimedia Commons portrait when enrichment
     /// resolved one, else (on the list and detail reads) the newest album's
     /// cover. Null when neither exists.
@@ -81,12 +110,10 @@ pub struct ArtistView {
 }
 
 impl ArtistView {
-    /// Project an [`Artist`] carrying its album counts and computed
-    /// [`LibraryStateView`].
     pub(crate) fn with_counts(
         artist: Artist,
-        album_count: u32,
-        monitored_album_count: u32,
+        counts: AlbumCounts,
+        missing_albums: Vec<MissingAlbumView>,
         state: LibraryStateView,
     ) -> Self {
         Self {
@@ -101,8 +128,11 @@ impl ArtistView {
             path: artist.path,
             added_at: rfc3339::print(artist.added_at),
             last_search_at: artist.last_search_at.map(rfc3339::print),
-            album_count,
-            monitored_album_count,
+            album_count: counts.total,
+            monitored_album_count: counts.monitored,
+            held_album_count: counts.held,
+            complete_album_count: counts.complete,
+            missing_albums,
             image_url: artist.image_url,
             state,
         }
@@ -114,7 +144,12 @@ impl From<Artist> for ArtistView {
     /// state (a freshly-added artist has no albums, so its rollup is genuinely
     /// `available`).
     fn from(artist: Artist) -> Self {
-        Self::with_counts(artist, 0, 0, LibraryStateView::Available)
+        Self::with_counts(
+            artist,
+            AlbumCounts::default(),
+            Vec::new(),
+            LibraryStateView::Available,
+        )
     }
 }
 
@@ -136,14 +171,11 @@ pub struct AlbumView {
     pub released_at: Option<String>,
     /// Whether the search loop includes this album.
     pub monitored: bool,
-    /// When cider stopped watching the album on its own because a grab's import
-    /// brought every wanted track to its quality profile's cutoff (RFC3339),
-    /// while that is why it is unmonitored; `null` for a monitored album, one
-    /// cider never unmonitored, one monitored again since, and one unmonitored
-    /// before this was recorded. `null` on the monitor-toggle
+    /// Whether the album is unmonitored because cider stopped watching it on its
+    /// own, and every wanted track has a file meeting its artist's quality
+    /// profile's cutoff as it stands now; `false` on the monitor-toggle
     /// response, which reads neither this nor `edition_judged_at`.
-    #[schema(required = true)]
-    pub auto_unmonitored_at: Option<String>,
+    pub best_quality_reached: bool,
     /// When the track refresh compared the album with its standard edition,
     /// marking optional the file-less tracks that are not on it (RFC3339);
     /// `null` until it has.
@@ -152,11 +184,10 @@ pub struct AlbumView {
     /// Cover Art Archive front-cover URL, derived from `mb_id`; `None` until
     /// derived at album create or a rescan refresh.
     pub cover_art_url: Option<String>,
-    /// Tracks on the album — the discography row's track-count. A track made
-    /// optional because it is not on the standard edition is not counted.
+    /// Tracks on the album. A track made optional because it is not on the
+    /// standard edition is not counted, unless every track is one.
     pub track_count: u32,
-    /// Counted tracks with at least one imported file — the numerator behind
-    /// the row's have/total badge.
+    /// Counted tracks with at least one imported file.
     pub have_track_count: u32,
     /// The unified library state of this album.
     pub state: LibraryStateView,
@@ -176,11 +207,7 @@ impl AlbumView {
             id: album.id,
             artist_id: album.artist_id,
             mb_id: album.mb_id.map(|id| id.as_str().to_owned()),
-            auto_unmonitored_at: notes
-                .auto_unmonitored_at
-                .get(&album.id)
-                .copied()
-                .map(rfc3339::print),
+            best_quality_reached: notes.best_quality_reached.contains(&album.id),
             edition_judged_at: notes
                 .edition_judged_at
                 .get(&album.id)
@@ -213,15 +240,12 @@ impl From<Album> for AlbumView {
     }
 }
 
-/// The two album times the detail views carry, keyed by album id.
-///
-/// When cider unmonitored an album on its own (only for albums unmonitored now),
-/// and when the track refresh compared it with its standard edition.
-/// An album with no entry renders `null`.
+/// What the detail views note of each album, by album id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlbumNotes {
-    /// When cider unmonitored each album on its own.
-    pub auto_unmonitored_at: HashMap<i64, Timestamp>,
+    /// The unmonitored albums cider stopped watching at their cutoff that still
+    /// meet it.
+    pub best_quality_reached: HashSet<i64>,
     /// When the track refresh compared each album with its standard edition.
     pub edition_judged_at: HashMap<i64, Timestamp>,
 }
@@ -246,7 +270,7 @@ pub struct AlbumListItemView {
     /// derived at album create or a rescan refresh.
     pub cover_art_url: Option<String>,
     /// Tracks on the album, an optional one (not on the standard edition) not
-    /// counted.
+    /// counted unless every track is one.
     pub track_count: u32,
     /// Counted tracks with at least one imported file.
     pub have_track_count: u32,
@@ -334,14 +358,14 @@ impl From<TrackHistory> for TrackHistoryView {
 }
 
 /// One line of an artist's or album's History: an album's events of one kind and
-/// release, or one file note, on one UTC day.
+/// release, or one file note, on one of the server's local days.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct HistoryLineView {
     pub album_id: i64,
     /// What happened (`grabbed`, `imported`, `upgraded`, `failed`, `deleted`).
     pub event: String,
     /// The release the line's events name; null when they name a file instead
-    /// (an import, or a `note`) or nothing.
+    /// (an import, an upgrade, or a `note`) or nothing.
     #[schema(required = true)]
     pub release_title: Option<String>,
     /// What the line's file notes record, when its events carry one.
@@ -411,12 +435,18 @@ pub struct ArtistDetailView {
     pub albums: Vec<AlbumView>,
     /// The artist's newest History lines, newest first.
     pub history: Vec<HistoryLineView>,
-    /// Tracks across the discography, an optional one (not on the standard
-    /// edition) not counted.
+    /// Every album's `track_count`, summed.
     pub track_total: u32,
     /// Albums whose tracks are all backed by a file (and which have at least one
     /// track).
     pub complete_album_count: u32,
+    /// The release types cider monitors when the artist puts out something new;
+    /// empty when it brings nothing new.
+    pub new_release_types: Vec<String>,
+    /// Studio albums (type `Album`) the artist's discography lists that are not
+    /// monitored and lack a track list or a wanted track's file: what
+    /// `POST /api/artists/{id}/studio-albums` would monitor.
+    pub studio_albums_lacking: u64,
 }
 
 impl ArtistDetailView {
@@ -428,6 +458,7 @@ impl ArtistDetailView {
         detail: ArtistDetail,
         downloading_albums: &HashSet<i64>,
         album_notes: &AlbumNotes,
+        new_release_types: Vec<ReleaseType>,
         now: Timestamp,
     ) -> Self {
         let ArtistDetail {
@@ -435,30 +466,33 @@ impl ArtistDetailView {
             albums,
             history,
             album_facets,
+            studio_albums_lacking,
         } = detail;
         let country = artist.country.clone();
         let genres = artist.genres.clone();
-        let mut album_count: u32 = 0;
-        let mut monitored_album_count: u32 = 0;
         let image_url = artist.image_url.clone();
         let bio = artist.bio.clone();
         let bio_source_url = artist.bio_source_url.clone();
+        let mut counts = AlbumCounts::default();
         let mut track_total: u32 = 0;
-        let mut complete_album_count: u32 = 0;
+        let mut missing_albums = Vec::new();
         let mut album_views = Vec::with_capacity(albums.len());
         let mut monitored_children: Vec<MonitoredChild> = Vec::new();
         for album in albums {
-            album_count = album_count.saturating_add(1);
-            if album.monitored {
-                monitored_album_count = monitored_album_count.saturating_add(1);
-            }
             let facets = album_facets.get(&album.id).copied().unwrap_or_default();
+            let held = 0 < facets.have;
+            counts = AlbumCounts {
+                total: counts.total.strict_add(1),
+                monitored: counts.monitored.strict_add(album.monitored.into()),
+                held: counts.held.strict_add(held.into()),
+                complete: counts
+                    .complete
+                    .strict_add((held && facets.have == facets.total).into()),
+            };
             track_total = track_total.saturating_add(facets.total);
-            if facets.total > 0 && facets.have == facets.total {
-                complete_album_count = complete_album_count.saturating_add(1);
-            }
             let is_downloading = downloading_albums.contains(&album.id);
             let album_state = album_library_state(&album, facets, is_downloading, now);
+            missing_albums.extend(MissingAlbumView::of(&album, facets, album_state));
             monitored_children.push(MonitoredChild {
                 state: album_state,
                 monitored: album.monitored,
@@ -473,12 +507,7 @@ impl ArtistDetailView {
         }
         let artist_state = rollup(monitored_children).into();
         Self {
-            artist: ArtistView::with_counts(
-                artist,
-                album_count,
-                monitored_album_count,
-                artist_state,
-            ),
+            artist: ArtistView::with_counts(artist, counts, missing_albums, artist_state),
             country,
             genres,
             image_url,
@@ -487,7 +516,12 @@ impl ArtistDetailView {
             albums: album_views,
             history: history.into_iter().map(HistoryLineView::from).collect(),
             track_total,
-            complete_album_count,
+            complete_album_count: counts.complete,
+            new_release_types: new_release_types
+                .into_iter()
+                .map(release_type_str)
+                .collect(),
+            studio_albums_lacking,
         }
     }
 }
@@ -592,11 +626,14 @@ pub struct TrackFileView {
     pub quality: Option<String>,
     /// When the file was imported (RFC3339).
     pub imported_at: String,
+    /// Whether cider downloaded the file for this one track, out of another
+    /// title's release: a delete that blocklists its release then bars it for
+    /// this track alone.
+    pub grabbed_alone: bool,
 }
 
 impl TrackFileView {
-    /// Project a [`TrackFile`] carrying its owning [`Track`]'s number and title.
-    pub(crate) fn new(file: TrackFile, track: &Track) -> Self {
+    pub(crate) fn new(file: TrackFile, track: &Track, grabbed_alone: bool) -> Self {
         Self {
             id: file.id,
             track_id: file.track_id,
@@ -606,6 +643,7 @@ impl TrackFileView {
             size_bytes: file.size_bytes,
             quality: file.quality.map(|tier| tier.as_str().to_owned()),
             imported_at: rfc3339::print(file.imported_at),
+            grabbed_alone,
         }
     }
 }
@@ -712,6 +750,13 @@ impl AlbumDetailView {
     }
 }
 
+/// Result of getting an artist's studio albums.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct StudioAlbumsView {
+    /// Albums the request monitored.
+    pub albums: u64,
+}
+
 /// Result of an album rescan: the reconcile counts.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct AlbumRescanView {
@@ -753,16 +798,23 @@ pub struct ArtistCandidateView {
     pub disambiguation: Option<String>,
     /// ISO 3166-1 alpha-2 country code, when known.
     pub country: Option<String>,
+    /// The library's artist of this MusicBrainz id; `null` when it has none.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
 }
 
-impl From<ArtistMetadataSearchResult> for ArtistCandidateView {
-    fn from(candidate: ArtistMetadataSearchResult) -> Self {
+impl ArtistCandidateView {
+    pub(crate) fn new(
+        candidate: ArtistMetadataSearchResult,
+        library: Option<LibraryRefView>,
+    ) -> Self {
         Self {
             mb_id: candidate.mb_id.as_str().to_owned(),
             name: candidate.name,
             sort_name: candidate.sort_name,
             disambiguation: candidate.disambiguation,
             country: candidate.country,
+            library,
         }
     }
 }
@@ -789,11 +841,22 @@ pub struct AlbumCandidateView {
     pub artist_name: Option<String>,
     /// Cover Art Archive front-cover URL, derived from `mb_id`.
     pub cover_art_url: String,
+    /// The library's album of this release group, when it is monitored or on
+    /// disk; `null` when the library has none or only lists it.
+    #[schema(required = true)]
+    pub library: Option<LibraryRefView>,
+    /// The library's artist to add the album to: the one that has the album
+    /// already, else the first credited artist the library has; `null` when it
+    /// has none.
+    #[schema(required = true)]
+    pub artist_id: Option<i64>,
 }
 
-impl From<AlbumMetadataSearchResult> for AlbumCandidateView {
-    fn from(candidate: AlbumMetadataSearchResult) -> Self {
+impl AlbumCandidateView {
+    pub(crate) fn new(candidate: AlbumMetadataSearchResult, standing: AlbumStanding) -> Self {
         Self {
+            library: standing.library,
+            artist_id: standing.artist_id,
             cover_art_url: cider_core::release_group_cover_art_url(&candidate.mb_id),
             mb_id: candidate.mb_id.as_str().to_owned(),
             title: candidate.title,
@@ -857,7 +920,8 @@ mod test {
     use std::collections::{HashMap, HashSet};
 
     use super::{
-        AlbumNotes, AlbumView, ArtistDetailView, ArtistView, MetadataProfileView, TrackFileView,
+        AlbumNotes, AlbumView, ArtistDetailView, ArtistView, MetadataProfileView, MissingAlbumView,
+        TrackFileView,
     };
     use crate::library_state::LibraryStateView;
     use crate::music_routes::port::ArtistDetail;
@@ -865,8 +929,8 @@ mod test {
         Album, Artist, MbId, MetadataProfile, MetadataProfileKind, QualityTier, ReleaseType, Track,
         TrackFile,
     };
-    use cider_storage::AlbumTrackFacets;
     use cider_storage::test_util::at;
+    use cider_storage::{AlbumCounts, AlbumTrackFacets};
 
     #[test]
     fn artist_view_projects_newtypes_to_scalars() {
@@ -918,9 +982,22 @@ mod test {
             bio: None,
             bio_source_url: None,
         };
-        let view = ArtistView::with_counts(artist, 5, 3, LibraryStateView::Missing);
-        assert_eq!(5, view.album_count);
-        assert_eq!(3, view.monitored_album_count);
+        let counts = AlbumCounts {
+            total: 5,
+            monitored: 3,
+            held: 2,
+            complete: 1,
+        };
+        let view = ArtistView::with_counts(artist, counts, Vec::new(), LibraryStateView::Missing);
+        assert_eq!(
+            counts,
+            AlbumCounts {
+                total: view.album_count,
+                monitored: view.monitored_album_count,
+                held: view.held_album_count,
+                complete: view.complete_album_count,
+            },
+        );
         assert_eq!(LibraryStateView::Missing, view.state);
     }
 
@@ -942,8 +1019,8 @@ mod test {
         assert_eq!(0, view.track_count, "From defaults track facets to zero");
         assert_eq!(0, view.have_track_count);
         assert_eq!(
-            (None, None),
-            (view.auto_unmonitored_at, view.edition_judged_at),
+            (false, None),
+            (view.best_quality_reached, view.edition_judged_at),
             "From carries no notes",
         );
     }
@@ -978,7 +1055,7 @@ mod test {
     #[test]
     fn album_view_with_facets_carries_only_its_own_notes() {
         let notes = AlbumNotes {
-            auto_unmonitored_at: HashMap::from([(9, at(3_000)), (10, at(4_000))]),
+            best_quality_reached: HashSet::from([9, 10]),
             edition_judged_at: HashMap::from([(9, at(1_000))]),
         };
 
@@ -990,16 +1067,13 @@ mod test {
                 LibraryStateView::Available,
                 &notes,
             );
-            (view.auto_unmonitored_at, view.edition_judged_at)
+            (view.best_quality_reached, view.edition_judged_at)
         });
 
         assert_eq!(
             [
-                (
-                    Some("1970-01-01T00:50:00+00:00".to_owned()),
-                    Some("1970-01-01T00:16:40+00:00".to_owned()),
-                ),
-                (None, None),
+                (true, Some("1970-01-01T00:16:40+00:00".to_owned())),
+                (false, None),
             ],
             views,
             "an album reads its own entries as RFC3339 and an album without any reads null",
@@ -1042,8 +1116,22 @@ mod test {
         // Album 9 is complete (5/5), album 10 is partial (2/4), album 11 has no
         // facet entry (a track-less album) and must not count as complete.
         let album_facets = HashMap::from([
-            (9, AlbumTrackFacets { total: 5, have: 5 }),
-            (10, AlbumTrackFacets { total: 4, have: 2 }),
+            (
+                9,
+                AlbumTrackFacets {
+                    total: 5,
+                    have: 5,
+                    missing: 0,
+                },
+            ),
+            (
+                10,
+                AlbumTrackFacets {
+                    total: 4,
+                    have: 2,
+                    missing: 2,
+                },
+            ),
         ]);
         let detail = ArtistDetail {
             artist,
@@ -1054,9 +1142,23 @@ mod test {
             ],
             history: vec![],
             album_facets,
+            studio_albums_lacking: 0,
         };
-        let view =
-            ArtistDetailView::assemble(detail, &HashSet::new(), &AlbumNotes::default(), at(2_000));
+        let view = ArtistDetailView::assemble(
+            detail,
+            &HashSet::new(),
+            &AlbumNotes::default(),
+            Vec::new(),
+            at(2_000),
+        );
+        assert_eq!(
+            vec![MissingAlbumView {
+                id: 10,
+                title: "The Wall".to_owned(),
+                missing_tracks: 2,
+            }],
+            view.artist.missing_albums,
+        );
         assert_eq!(Some("GB".to_owned()), view.country);
         assert_eq!(vec!["progressive rock".to_owned()], view.genres);
         assert_eq!(9, view.track_total, "5 + 4 + 0");
@@ -1090,7 +1192,7 @@ mod test {
             imported_at: at(1_000),
             grab_id: None,
         };
-        let view = TrackFileView::new(file, &track);
+        let view = TrackFileView::new(file, &track, false);
         assert_eq!(42, view.id);
         assert_eq!(3, view.track_id);
         assert_eq!(4, view.track_number);
@@ -1122,7 +1224,7 @@ mod test {
             imported_at: at(0),
             grab_id: None,
         };
-        assert_eq!(None, TrackFileView::new(file, &track).quality);
+        assert_eq!(None, TrackFileView::new(file, &track, false).quality);
     }
 
     #[test]

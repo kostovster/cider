@@ -224,7 +224,9 @@ impl ReprobeMetrics {
     const fn count(&mut self, probe: &IndexerProbe) {
         match probe {
             IndexerProbe::Verdict(ProbeOutcome::Healthy) => self.healthy += 1,
-            IndexerProbe::Verdict(ProbeOutcome::Unhealthy(_)) => self.unhealthy += 1,
+            IndexerProbe::Verdict(
+                ProbeOutcome::Unhealthy(_) | ProbeOutcome::LocalNetworkRefused(_),
+            ) => self.unhealthy += 1,
             IndexerProbe::RateLimited { .. } => self.throttled += 1,
             IndexerProbe::Cut { .. } => self.cut += 1,
         }
@@ -233,10 +235,8 @@ impl ReprobeMetrics {
 
 fn probe_reason(probe: &IndexerProbe) -> &str {
     match probe {
-        IndexerProbe::Verdict(ProbeOutcome::Healthy) => "",
-        IndexerProbe::Verdict(ProbeOutcome::Unhealthy(reason))
-        | IndexerProbe::RateLimited { reason, .. }
-        | IndexerProbe::Cut { reason } => reason,
+        IndexerProbe::Verdict(outcome) => outcome.reason().unwrap_or_default(),
+        IndexerProbe::RateLimited { reason, .. } | IndexerProbe::Cut { reason } => reason,
     }
 }
 
@@ -305,9 +305,9 @@ mod test {
     use cider_search::{AdapterCache, IndexerProbe, ProbeOutcome, StoredProbe};
     use cider_storage::test_util::{self, TestStorage, storage};
     use cider_storage::{
-        DialEdit, IndexerRecord, IndexerSearchOutcome, IndexerUpdate, Judge, NewIndexer,
-        ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SitOut, SitOutChange,
-        SourceCause, Storage,
+        IndexerRecord, IndexerSearchOutcome, IndexerUpdate, Judge, NewIndexer, ProbeReport,
+        ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SitOut, SitOutChange, SourceCause,
+        Storage,
     };
     use jiff::Timestamp;
     use serde_json::{Value, json};
@@ -882,14 +882,14 @@ mod test {
             probed(&storage, id, now, SourceCause::AuthRefused).await;
         }
         storage
-            .sit_outs()
-            .note_edit(
+            .indexers()
+            .update(
                 edited,
-                now,
-                DialEdit {
-                    address: true,
-                    timeout: false,
+                &IndexerUpdate {
+                    url: Some("https://moved.example/".to_owned()),
+                    ..IndexerUpdate::default()
                 },
+                now,
             )
             .await
             .expect("an address edit");
@@ -900,7 +900,7 @@ mod test {
         for enabled in [false, true] {
             storage
                 .indexers()
-                .update(toggled, &set_enabled(enabled))
+                .update(toggled, &set_enabled(enabled), now)
                 .await
                 .expect("toggle");
         }
@@ -1020,17 +1020,21 @@ mod test {
             .collect()
     }
 
-    // A new address makes the run due at once, as the operator's edit would.
+    // A new key makes the run due at once.
     async fn age_run(storage: &Storage, id: i64) {
+        let now = Timestamp::now();
         storage
-            .sit_outs()
-            .note_edit(
+            .indexers()
+            .update(
                 id,
-                Timestamp::now().as_second(),
-                DialEdit {
-                    address: true,
-                    timeout: false,
+                &IndexerUpdate {
+                    auth: Some(IndexerAuth::ApiKey(ApiKeyCredential::new(format!(
+                        "key-{}",
+                        now.as_nanosecond()
+                    )))),
+                    ..IndexerUpdate::default()
                 },
+                now.as_second(),
             )
             .await
             .expect("the run is due");

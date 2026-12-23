@@ -136,7 +136,8 @@ impl Destination {
     }
 
     /// An episode's destination in `home`: the season folder most of its
-    /// season's `siblings` lie in, else the season folder `scheme_path` names.
+    /// season's `siblings` outside an extras folder lie in, else the season
+    /// folder `scheme_path` names.
     ///
     /// # Errors
     /// The path too long, or `scheme_path` when it names no file or season.
@@ -150,7 +151,9 @@ impl Destination {
     {
         let used: Vec<PathBuf> = siblings
             .iter()
-            .filter_map(|sibling| sibling.as_ref().parent())
+            .map(AsRef::as_ref)
+            .filter(|sibling| !settle::video::is_extra(sibling))
+            .filter_map(Path::parent)
             .filter(|folder| folder.parent() == Some(home.path()) || *folder == home.path())
             .map(Path::to_path_buf)
             .collect();
@@ -652,6 +655,33 @@ mod test {
                     .to_path_buf(),
             ),
             "the folder its season already uses wins over the scheme's season folder",
+        );
+    }
+
+    #[test]
+    fn an_episode_never_goes_to_an_extras_folder() {
+        let roots = [PathBuf::from("/tv")];
+        let home = TitleFolder::of(MediaType::Tv, Path::new("/tv/Show/x.mkv"), &roots)
+            .expect("a series folder");
+        let scheme = Path::new("/tv/Show/Season 01/Show - S01E03 WEBDL-1080p.mkv");
+        let extras = ["/tv/Show/Extras/S01E01.mkv", "/tv/Show/Extras/S01E02.mkv"];
+        let lands = |siblings: &[&str]| {
+            Destination::for_episode(home.clone(), siblings, scheme)
+                .expect("a destination")
+                .path()
+                .to_path_buf()
+        };
+
+        assert_eq!(
+            (
+                PathBuf::from("/tv/Show/Season 01/Show - S01E03 WEBDL-1080p.mkv"),
+                PathBuf::from("/tv/Show/S1/Show - S01E03 WEBDL-1080p.mkv"),
+            ),
+            (
+                lands(&extras),
+                lands(&[extras[0], extras[1], "/tv/Show/S1/Show.S01E04.mkv"]),
+            ),
+            "a season's extras name no season folder, however many they are",
         );
     }
 

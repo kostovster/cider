@@ -24,7 +24,7 @@ use cider_common::base_url::BaseUrl;
 use cider_common::path::sanitise_component;
 use cider_common::redact;
 use cider_common::slsk::{self, API_KEY_HEADER, SEPARATORS, SlskAddress, SlskdApplication};
-use cider_core::AudioFormat;
+use cider_core::{AudioFormat, DownloadClientKind};
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
 use jiff::civil::DateTime;
@@ -39,9 +39,10 @@ use url::Url;
 use crate::client::{
     self, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
     EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl,
-    TransferFailures, TransferOutcome,
+    TransferFailures, TransferOutcome, WrongService,
 };
 use crate::confine::{self, Entry, path_excerpt};
+use crate::endpoint::ClientEndpoint;
 use crate::finished_output::FinishedOutput;
 use crate::http_client;
 use crate::path_mapping::PathMappings;
@@ -309,11 +310,13 @@ impl SoulseekClient {
         .map_err(|err| DownloadError::Other {
             source: Box::new(err),
         })?
-        .map_err(|(dir, err)| DownloadError::Rejected {
-            reason: format!(
-                "downloads directory `{}` is not readable: {err}",
-                dir.display()
-            ),
+        .map_err(|(path, source)| {
+            tracing::debug!(
+                folder = %path.display(),
+                error = %source,
+                "cider cannot list slskd's downloads folder"
+            );
+            DownloadError::FolderUnread { path, source }
         })
     }
 
@@ -800,6 +803,10 @@ impl DownloadClient for SoulseekClient {
         self.name.as_str()
     }
 
+    fn endpoint(&self) -> ClientEndpoint {
+        ClientEndpoint::new(DownloadClientKind::Soulseek, self.base_url.as_url())
+    }
+
     async fn enqueue(&self, request: EnqueueRequest) -> Result<DownloadHandle, DownloadError> {
         let ReleaseUrl::PeerFolder { peer, remote_dir } = &request.release_url else {
             return Err(DownloadError::Rejected {
@@ -1096,6 +1103,8 @@ impl SlskdCall {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 DownloadError::AuthFailed { reason: reason() }
             }
+            // Every slskd has the health check's page.
+            StatusCode::NOT_FOUND if matches!(self, Self::Application) => WrongService.into(),
             _ if status.is_client_error() => DownloadError::Rejected { reason: reason() },
             // The body field carries cider's words, never slskd's answer.
             _ => DownloadError::Unreachable {
@@ -2081,7 +2090,7 @@ mod test {
     use crate::client::{
         Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
         EnqueueRequest, FileSelection, NetworkSession as _, QueueItem, QueueState, ReleaseUrl,
-        TransferFailures, TransferOutcome, WantedFiles,
+        TransferFailures, TransferOutcome, WantedFiles, WrongService,
     };
     use crate::path_mapping::PathMappings;
 
@@ -3864,6 +3873,20 @@ mod test {
     }
 
     #[tokio::test]
+    async fn a_program_without_slskd_s_page_is_the_wrong_service() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let health = client_for(&server).health().await;
+        assert!(
+            matches!(&health, Err(DownloadError::Other { source }) if source.is::<WrongService>()),
+            "a 404 on slskd's own page is another program's: {health:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn health_auth_failed_on_401() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -3929,7 +3952,10 @@ mod test {
         let client = client_with_dir(&server, Some(dir.path().join("does-not-exist")));
 
         assert!(
-            matches!(client.health().await, Err(DownloadError::Rejected { .. })),
+            matches!(
+                client.health().await,
+                Err(DownloadError::FolderUnread { .. })
+            ),
             "the probe fails on the missing downloads directory"
         );
         assert_eq!(
@@ -4223,7 +4249,7 @@ mod test {
         let server = MockServer::start().await;
         assert!(matches!(
             client_with_dir(&server, Some(missing)).health().await,
-            Err(DownloadError::Rejected { .. })
+            Err(DownloadError::FolderUnread { .. })
         ));
     }
 

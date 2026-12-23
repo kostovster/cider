@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use cider_core::{GrabStatus, GrabTargetKind, MediaType};
+use cider_core::{FailureReason, GrabStatus, GrabTargetKind, MediaType};
 use cider_download::{
     DownloadClient, DownloadClientId, DownloadHandle, QueueItem, QueueState, TransferFailures,
 };
@@ -577,18 +577,14 @@ async fn finalize_pass(download: &CompletedDownload<'_>, tick: &ImportTick<'_>) 
         "music import loop processed completed download",
     );
     let handle = &item.handle;
-    let fully_landed = record_album_gap_failures(
-        collaborators.storage(),
-        handle.client_id.row(),
-        &handle.external_id,
-        now,
-    );
+    let grab = tick.claim.record();
+    let fully_landed = record_album_gap_failures(collaborators.storage(), grab, now);
     let flipped = crate::acquire::shared::finalize_imported(
         collaborators.storage(),
         LOOP_KIND,
         download_client,
-        handle.client_id.row(),
         &handle.external_id,
+        grab.and_then(|grab| grab.media_target),
         now,
         fully_landed,
     )
@@ -861,39 +857,27 @@ fn landed_album_ids(
 // the same write, so the two never disagree; any failure reads as not landed.
 pub async fn record_album_gap_failures(
     storage: &Storage,
-    download_client_id: i64,
-    external_id: &str,
+    grab: Option<&GrabRecord>,
     now: Timestamp,
 ) -> bool {
-    let grab = match storage
-        .grab_history()
-        .by_client_handle(download_client_id, external_id)
-        .await
-    {
-        Ok(Some(grab)) => grab,
-        Ok(None) => return false,
-        Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not resolve the grab for gap failures");
-            return false;
-        }
-    };
-    let Some(target) = grab
-        .media_target
-        .filter(|t| t.kind == GrabTargetKind::Album)
-    else {
+    let Some((grab, target)) = grab.and_then(|grab| {
+        grab.media_target
+            .filter(|target| target.kind == GrabTargetKind::Album)
+            .map(|target| (grab, target))
+    }) else {
         return false;
     };
     let has_wanted_tracks = match storage.tracks().wanted_by_album(target.id).await {
         Ok(tracks) => !tracks.is_empty(),
         Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not read album tracks for gap failures");
+            tracing::warn!(grab_id = grab.id, error = %err, "music import loop could not read album tracks for gap failures");
             return false;
         }
     };
-    match record_open_track_failures(storage, target.id, &grab, now).await {
+    match record_open_track_failures(storage, target.id, grab, now).await {
         Ok(written) => has_wanted_tracks && written == 0,
         Err(err) => {
-            tracing::warn!(external_id = %external_id, error = %err, "music import loop could not record the album-gap failures");
+            tracing::warn!(grab_id = grab.id, error = %err, "music import loop could not record the album-gap failures");
             false
         }
     }
@@ -949,28 +933,17 @@ impl DrainReason {
 
     // The leg's only durable record of why a download retired: `track_history`
     // has no reason column.
-    fn label(self) -> String {
+    fn stored(self) -> FailureReason {
         match self {
-            Self::SourceGone => {
-                "completed download's source files were deleted outside cider".to_owned()
+            Self::SourceGone => FailureReason::SourceGone,
+            Self::ZeroProgress => FailureReason::NothingNew,
+            Self::Unmatched => FailureReason::NoTrackMatch,
+            Self::LengthRefused => FailureReason::LengthRefused,
+            Self::NoImportableAudio => FailureReason::NoAudioFile,
+            Self::TransferFailed { failures, .. } => {
+                FailureReason::TransferFailed(failures.to_string())
             }
-            Self::ZeroProgress => {
-                "completed download imported no new files across repeated ticks while its album still wanted tracks"
-                    .to_owned()
-            }
-            Self::Unmatched => "completed download matched no track of its album".to_owned(),
-            Self::LengthRefused => {
-                "completed download landed no file: each matched no track of its album or lay more than 10 s from every length MusicBrainz lists for its track"
-                    .to_owned()
-            }
-            Self::NoImportableAudio => {
-                "completed download holds no audio file in a format cider imports".to_owned()
-            }
-            Self::TransferFailed { failures, .. } => failures.to_string(),
-            Self::UntargetedUnimported { .. } => {
-                "completed download with no library target imported nothing within a day of its grab"
-                    .to_owned()
-            }
+            Self::UntargetedUnimported { .. } => FailureReason::NoLibraryTitle,
         }
     }
 
@@ -1028,9 +1001,8 @@ struct ImportTick<'tick> {
     pipeline: &'tick cider_import::music::MusicImportPipeline<'tick>,
     hint: &'tick cider_import::music::AlbumMatchHint,
     outcomes: &'tick [cider_import::music::MusicImportOutcome],
-    // Its row is what the settle facts, the untargeted grace and the
-    // retirements act on; a finalizing pass's gap rows and removal gate still
-    // read the newest grab on the handle.
+    // Its row is what every step of the pass acts on, whatever other grab lies
+    // on the handle.
     claim: &'tick LoopClaim,
 }
 
@@ -1392,12 +1364,12 @@ async fn retire_drained_download(
         if let Some(kind) = reason.blocklist_kind() {
             match storage
                 .blocklist()
-                .insert_for_grab(grab, &reason.label(), now.as_second(), kind)
+                .insert_for_grab(grab, reason.stored(), now.as_second(), kind)
                 .await
             {
                 Ok(written) => blocklisted = written,
                 Err(err) => {
-                    tracing::warn!(external_id = %external_id, reason = %reason.label(), error = %err, "music import loop could not blocklist a retired release; leaving the client record for a retry");
+                    tracing::warn!(external_id = %external_id, reason = %reason.stored(), error = %err, "music import loop could not blocklist a retired release; leaving the client record for a retry");
                     return;
                 }
             }
@@ -1415,7 +1387,7 @@ async fn retire_drained_download(
             .fail_by_client_handle(
                 item.handle.client_id.row(),
                 external_id,
-                &reason.label(),
+                reason.stored(),
                 now.as_second(),
             )
             .await
@@ -1445,7 +1417,7 @@ async fn retire_drained_download(
     };
     tracing::warn!(
         external_id = %external_id,
-        reason = %reason.label(),
+        reason = %reason.stored(),
         blocklisted,
         download = disposal,
         "music import loop retired an undrainable completed download",
@@ -1499,8 +1471,8 @@ mod test {
 
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
-        GrabStatus, GrabTargetKind, MbId, MediaType, MetadataProfileKind, QualityTier, ReleaseType,
-        Track,
+        FailureReason, GrabStatus, GrabTargetKind, MbId, MediaType, MetadataProfileKind,
+        QualityTier, ReleaseType, Track,
     };
     use cider_events::NoopLibraryPublisher;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage, track_file};
@@ -1964,7 +1936,6 @@ mod test {
     async fn album_gap_failure_is_written_for_a_covered_but_unlanded_track() {
         // The grab flips to `imported`, so the reconciler never retires it: the
         // still-missing track's `Failed` row comes from the gap pass.
-        use super::record_album_gap_failures;
         use cider_core::TrackHistoryKind;
 
         let (storage, root_id, quality_id, _dir) = seeded_storage().await;
@@ -1989,7 +1960,7 @@ mod test {
             ))
             .await
             .expect("track a's file");
-        record_album_gap_failures(&storage, 1, "hash-album", at(400)).await;
+        record_gaps_of(&storage, "hash-album", at(400)).await;
 
         let failed_count = |track_id: i64| {
             let storage = &storage;
@@ -2022,7 +1993,6 @@ mod test {
         // A covered track that has its file (a byte-identical re-import, or a
         // conflict against its own earlier file) gets no `Failed` row: the trail
         // would lie and the backoff would earn a spurious credit.
-        use super::record_album_gap_failures;
         use cider_core::TrackHistoryKind;
 
         let (storage, root_id, quality_id, _dir) = seeded_storage().await;
@@ -2049,7 +2019,7 @@ mod test {
             .await
             .expect("track file");
 
-        record_album_gap_failures(&storage, 1, "hash-album", at(400)).await;
+        record_gaps_of(&storage, "hash-album", at(400)).await;
 
         let failed_count = |track_id: i64| {
             let storage = &storage;
@@ -2077,6 +2047,15 @@ mod test {
         storage.close().await;
     }
 
+    async fn record_gaps_of(storage: &Storage, handle: &str, now: Timestamp) -> bool {
+        let grab = storage
+            .grab_history()
+            .by_client_handle(1, handle)
+            .await
+            .expect("the grab reads");
+        super::record_album_gap_failures(storage, grab.as_ref(), now).await
+    }
+
     async fn failed_rows(storage: &Storage, track_id: i64) -> usize {
         storage
             .track_history()
@@ -2090,8 +2069,6 @@ mod test {
 
     #[tokio::test]
     async fn album_gap_failure_skips_an_optional_track_and_the_album_fully_lands() {
-        use super::record_album_gap_failures;
-
         let (storage, root_id, quality_id, _dir) = seeded_storage().await;
         let metadata_id = custom_profile(
             &storage,
@@ -2120,7 +2097,7 @@ mod test {
             .await
             .expect("track a's file");
 
-        let fully_landed = record_album_gap_failures(&storage, 1, "hash-album", at(400)).await;
+        let fully_landed = record_gaps_of(&storage, "hash-album", at(400)).await;
 
         assert_eq!(
             (true, 0),
@@ -2332,6 +2309,101 @@ mod test {
             "the grab still flips to imported",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_album_download_goes_to_its_open_grab_once_a_newer_one_ended() {
+        let grab = stage_album_grab(true).await;
+        let older = album_grab_id(&grab.storage, "hash-animals").await;
+        let other = another_wanted_album(&grab.storage, grab.album_id).await;
+        insert_album_grab(&grab.storage, other, "hash-animals", GrabStatus::Failed).await;
+
+        tick_album_grab(&grab).await;
+
+        assert_eq!(
+            (GrabStatus::Imported, 1),
+            (
+                status_of(&grab.storage, older).await,
+                grab.client.removed().len()
+            ),
+        );
+        grab.storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_import_ends_another_albums_grab_on_its_folder_as_failed_and_leaves_it_wanted() {
+        let grab = stage_album_grab(true).await;
+        let animals = album_grab_id(&grab.storage, "hash-animals").await;
+        let meddle = another_wanted_album(&grab.storage, grab.album_id).await;
+        let older = grab
+            .storage
+            .grab_history()
+            .insert(&cider_storage::NewGrab {
+                external_id: Some("hash-animals".to_owned()),
+                media_target: Some(cider_storage::GrabTarget {
+                    kind: cider_core::GrabTargetKind::Album,
+                    id: meddle,
+                }),
+                ..test_util::new_grab("rid-meddle", "Pink Floyd - Two albums", 50)
+            })
+            .await
+            .expect("the older grab")
+            .id;
+
+        tick_album_grab(&grab).await;
+
+        let ended = grab
+            .storage
+            .grab_history()
+            .by_id(older)
+            .await
+            .expect("the grab reads")
+            .expect("the older grab");
+        assert_eq!(
+            (
+                GrabStatus::Imported,
+                (
+                    GrabStatus::Failed,
+                    Some("its download was imported for another title".to_owned())
+                ),
+                (0, 0),
+                1,
+            ),
+            (
+                status_of(&grab.storage, animals).await,
+                (ended.status, ended.failure_reason),
+                (
+                    album_failed_rows(&grab.storage, meddle).await,
+                    grab.storage
+                        .blocklist()
+                        .list()
+                        .await
+                        .expect("blocklist")
+                        .len(),
+                ),
+                grab.client.removed().len(),
+            ),
+            "the older grab's album keeps no trace that would delay or bar its next search",
+        );
+        assert!(
+            !grab
+                .storage
+                .grab_history()
+                .has_open_grab(cider_core::GrabTargetKind::Album, meddle)
+                .await
+                .expect("the gate reads"),
+        );
+        grab.storage.close().await;
+    }
+
+    async fn status_of(storage: &Storage, grab_id: i64) -> GrabStatus {
+        storage
+            .grab_history()
+            .by_id(grab_id)
+            .await
+            .expect("the grab reads")
+            .expect("the grab exists")
+            .status
     }
 
     #[tokio::test]
@@ -3514,7 +3586,7 @@ mod test {
                 Vec::<String>::new(),
                 vec![(
                     "rid-hash-stuck".to_owned(),
-                    super::DrainReason::ZeroProgress.label(),
+                    super::DrainReason::ZeroProgress.stored().to_string(),
                     BlocklistKind::Matcher {
                         version: MatcherVersion::new(cider_import::MATCHER_VERSION),
                     },
@@ -3786,6 +3858,38 @@ mod test {
     }
 
     #[tokio::test]
+    async fn an_item_download_goes_to_its_open_grab_once_a_newer_one_failed() {
+        let grabbed = item_grabbed(GrabStatus::Grabbed).await;
+        write_item_flac(&grabbed.folder.join(ITEM_FILE), "Pigs on the Wing 1");
+        insert_album_grab(
+            &grabbed.storage,
+            grabbed.album_id,
+            ITEM,
+            GrabStatus::Grabbed,
+        )
+        .await;
+        // The folder holds no such file, so the newer grab fails.
+        cover_track_with(&grabbed.storage, ITEM, grabbed.tracks[1].id, "06 Dogs.flac").await;
+
+        run_import_ticks(&grabbed.collaborators, &grabbed.client, 1).await;
+        let after_the_newer = (
+            grab_status(&grabbed.storage, ITEM).await,
+            removed_handles(&grabbed.client),
+        );
+        run_import_ticks(&grabbed.collaborators, &grabbed.client, 1).await;
+
+        assert_eq!(
+            (
+                (GrabStatus::Failed, Vec::new()),
+                ItemCells::removed_with(GrabStatus::Imported, None),
+            ),
+            (after_the_newer, item_cells(&grabbed).await),
+            "the download the older grab waits on is kept, then serves it and leaves",
+        );
+        grabbed.storage.close().await;
+    }
+
+    #[tokio::test]
     async fn an_item_import_writes_no_failed_row_on_the_album_s_other_tracks() {
         let grabbed = item_grabbed(GrabStatus::Grabbed).await;
         write_item_flac(&grabbed.folder.join(ITEM_FILE), "Pigs on the Wing 1");
@@ -3963,7 +4067,7 @@ mod test {
         assert_eq!(
             ItemCells::removed_with(
                 GrabStatus::Failed,
-                Some(super::DrainReason::SourceGone.label())
+                Some(super::DrainReason::SourceGone.stored().to_string())
             ),
             item_cells(&grabbed).await,
             "a selected file gone from the download retires the grab with no blocklist entry \
@@ -3995,7 +4099,7 @@ mod test {
                 vec![GrabStatus::Grabbed; 3],
                 ItemCells::removed_with(
                     GrabStatus::Failed,
-                    Some(super::DrainReason::NoImportableAudio.label()),
+                    Some(super::DrainReason::NoImportableAudio.stored().to_string()),
                 ),
             ),
             (open, item_cells(&grabbed).await),
@@ -4026,7 +4130,11 @@ mod test {
             (
                 ItemCells::removed_with(
                     GrabStatus::Failed,
-                    Some(super::item::ItemEnd::NotLanded { name_taken: true }.label()),
+                    Some(
+                        super::item::ItemEnd::NotLanded { name_taken: true }
+                            .stored()
+                            .to_string()
+                    ),
                 ),
                 false,
                 true,
@@ -4118,7 +4226,7 @@ mod test {
         assert_eq!(
             ItemCells::removed_with(
                 GrabStatus::Failed,
-                Some(cider_storage::TRACK_DELETED_REASON.to_owned()),
+                Some(FailureReason::TrackDeleted.to_string()),
             ),
             item_cells(&grabbed).await,
             "the track delete retires the item grab with no blocklist entry or Failed row, and \
@@ -4386,7 +4494,7 @@ mod test {
                     id: album_id,
                 }),
                 None,
-                super::DrainReason::Unmatched.label(),
+                super::DrainReason::Unmatched.stored().to_string(),
             )],
             blocklisted,
             "the wrong edition's release is blocklisted with the seeded grab's \
@@ -4814,7 +4922,7 @@ mod test {
             (
                 GrabStatus::Failed,
                 (vec![("hash-mixed".to_owned(), true)], Vec::<String>::new()),
-                vec![super::DrainReason::ZeroProgress.label()],
+                vec![super::DrainReason::ZeroProgress.stored().to_string()],
             ),
             (
                 grab_status(&storage, "hash-mixed").await,
@@ -5143,7 +5251,7 @@ mod test {
             .blocklist()
             .insert_for_grab(
                 &grab,
-                &super::DrainReason::Unmatched.label(),
+                super::DrainReason::Unmatched.stored(),
                 Timestamp::now().as_second(),
                 BlocklistKind::Matcher {
                     version: MatcherVersion::new(cider_import::MATCHER_VERSION),
@@ -5497,7 +5605,8 @@ mod test {
             failures: one_file_refused(),
             remove_failed: super::Fact::Known(true),
         }
-        .label()
+        .stored()
+        .to_string()
     }
 
     #[tokio::test]
@@ -5744,7 +5853,8 @@ mod test {
                     super::DrainReason::UntargetedUnimported {
                         remove_failed: super::Fact::Known(true),
                     }
-                    .label(),
+                    .stored()
+                    .to_string(),
                 ),
                 0,
                 0,

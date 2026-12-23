@@ -3,11 +3,20 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import type { HomeView } from "@/lib/api";
 import {
   apiError,
+  makeArrived,
+  makeCalendarAlbum,
+  makeCalendarEntry,
+  makeCalendarMovie,
+  makeEpisodeView,
   makeHomeMockup,
   makeHomeView,
+  makeMovie,
+  makeQueueItem,
   makeReleaseSearch,
+  makeSeriesView,
   makeUpcomingMockup,
 } from "@/test/fixtures";
 import {
@@ -21,6 +30,10 @@ import {
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
 
+const EMPTY_HOME = makeHomeView({
+  library: { movies: 0, series: 0, artists: 0, albums: 0, has_titles: false, free_bytes: 0 },
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ now: homeToday, toFake: ["Date"] });
 });
@@ -30,17 +43,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const MISSING_YESTERDAY = makeCalendarEntry({
+  series: makeSeriesView({ id: 81, title: "Severance" }),
+  episode: makeEpisodeView({
+    id: 8101,
+    state: "missing",
+    aired_at: new Date(2026, 10, 10).toISOString(),
+  }),
+});
+
+function arrivedCard(): Promise<HTMLElement> {
+  return screen.findByRole("region", { name: "Arrived this week" });
+}
+
+function tilesOf(card: HTMLElement): (string | null)[][] {
+  return within(within(card).getByRole("list", { name: "Arrived this week" }))
+    .getAllByRole("link")
+    .map((tile) => [tile.textContent, tile.getAttribute("href")]);
+}
+
+function arrivedHome(arrived: Partial<HomeView["arrived"]>): HomeView {
+  return { ...makeHomeMockup(), arrived: makeArrived(arrived) };
+}
+
+function arrivedMovie(at: Date): HomeView["arrived"]["movies"][number] {
+  return { id: 42, title: "Dune", poster_url: null, arrived_at: at.getTime() / 1000 };
+}
+
 describe("Home's list", () => {
-  it("leads with the next 4 weeks by day, the last 7 days folded above them", async () => {
+  it("lists the next 4 weeks by day", async () => {
     stubDesktop();
     const { asked } = serveHome();
-    const user = userEvent.setup();
     renderHome();
 
     expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
-    expect(
-      await screen.findByText("30 releases in the next 4 weeks · 3 arrived this week"),
-    ).toBeInTheDocument();
     const region = await nextWeeks();
     expect(
       within(region)
@@ -60,21 +96,33 @@ describe("Home's list", () => {
     expect(within(region).getByText("aired today · last searched 08:04")).toHaveClass(
       "text-status-missing",
     );
-    expect(
-      within(region).getByText("cider already searches for it, last searched today"),
-    ).toHaveClass("text-status-missing");
-    const fold = screen.getByRole("button", { name: /Last 7 days/ });
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect(fold).toHaveTextContent("3 episodes arrived · 1 movie reached cinemas");
-    await user.click(fold);
-    const past = screen.getByRole("region", { name: "Last 7 days" });
-    expect(
-      within(past)
-        .getAllByRole("heading", { level: 3 })
-        .map((h) => h.textContent),
-    ).toEqual(["Fri 6 Nov", "Tue 10 Nov"]);
-    expect(within(past).getByText("1.8 GB")).toBeInTheDocument();
     expect(new Set(asked)).toEqual(new Set(["past", "next", "after"]));
+  });
+
+  it("leads with an episode the last 7 days still miss, counted by no chip", async () => {
+    stubDesktop();
+    serveHome({ calendar: { ...makeUpcomingMockup(homeToday), past: [MISSING_YESTERDAY] } });
+    const user = userEvent.setup();
+    renderHome();
+
+    const region = await nextWeeks();
+    await within(region).findByText("The Altruists");
+    const [first, second] = within(region).getAllByRole("heading", { level: 3 });
+    expect([first?.textContent, second?.textContent]).toEqual(["Tue 10 Nov", "TodayWed 11 Nov"]);
+    const row = within(region)
+      .getByRole("link", { name: /^Severance/ })
+      .closest("li");
+    if (row === null) throw new Error("the missing episode's row");
+    expect(within(row).getByText("Missing")).toBeInTheDocument();
+    expect(within(row).getByText("aired 10 Nov · not searched yet")).toHaveClass(
+      "text-status-missing",
+    );
+    expect(within(row).getByRole("button", { name: "Find releases" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "All 30" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Movies/ }));
+
+    expect(within(region).queryByText("Severance")).toBeNull();
   });
 
   it("counts each chip over the next 4 weeks and narrows the list to one kind", async () => {
@@ -99,9 +147,36 @@ describe("Home's list", () => {
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
     ).toEqual(["/admin/movies/22", "/admin/movies/23", "/admin/movies/24", "/admin/movies/25"]);
-    expect(screen.getByRole("button", { name: /Last 7 days/ })).toHaveTextContent(
-      "1 movie reached cinemas",
+  });
+
+  it("writes no Upcoming, an opened drop included, and keeps a row's other states", async () => {
+    stubDesktop();
+    serveHome();
+    const user = userEvent.setup();
+    renderHome();
+
+    const region = await nextWeeks();
+    const [drop] = await within(region).findAllByRole("button", { name: /8 episodes/ });
+    if (!drop) throw new Error("a drop expander");
+    await user.click(drop);
+
+    expect(within(region).queryByText("Upcoming")).toBeNull();
+    expect(within(region).getAllByText("Missing")).toHaveLength(1);
+    expect(within(region).getAllByText("Available")).toHaveLength(1);
+  });
+
+  it("says since when a movie is in cinemas, with no state and no Find releases", async () => {
+    stubDesktop();
+    serveHome();
+    renderHome();
+
+    const wildwood = await within(await nextWeeks()).findByRole("link", { name: /^Wildwood/ });
+    expect(wildwood).toHaveTextContent(
+      "Digital release · in cinemas since 30 Oct · cider already searches for it, last searched today",
     );
+    const row = wildwood.closest("li");
+    expect(row && within(row).queryByText("Missing")).toBeNull();
+    expect(row && within(row).queryByRole("button")).toBeNull();
   });
 
   it("opens a drop's episodes from its row", async () => {
@@ -145,7 +220,17 @@ describe("Home's list", () => {
     expect(within(region).queryByRole("button", { name: /Show the 4 weeks after/ })).toBeNull();
   });
 
-  it("searches for a missing episode's releases from its row", async () => {
+  function findReleasesOf(region: HTMLElement, line: RegExp): Promise<HTMLElement> {
+    return waitFor(() => {
+      const row = within(region)
+        .getAllByRole("listitem")
+        .find((item) => line.test(item.textContent ?? ""));
+      if (row === undefined) throw new Error(`no row reads ${String(line)}`);
+      return within(row).getByRole("button", { name: "Find releases" });
+    });
+  }
+
+  it("offers Find releases on a missing episode", async () => {
     stubDesktop();
     serveHome();
     const searched: string[] = [];
@@ -161,7 +246,7 @@ describe("Home's list", () => {
     renderHome();
 
     const region = await nextWeeks();
-    await user.click(await within(region).findByRole("button", { name: "Search" }));
+    await user.click(await findReleasesOf(region, /S29E5/));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(dialog).toHaveAccessibleDescription("South Park · S29E5 · We Be Clubbin’");
@@ -170,7 +255,20 @@ describe("Home's list", () => {
 
   it("finds releases for a missing movie from its row", async () => {
     stubDesktop();
-    serveHome();
+    serveHome({
+      calendar: {
+        past: [],
+        next: [
+          makeCalendarMovie({
+            movie: makeMovie({ id: 25, title: "Wildwood", state: "missing" }),
+            release: "physical",
+            date: homeToday.toISOString(),
+            search: { kind: "open" },
+          }),
+        ],
+        after: [],
+      },
+    });
     const searched: string[] = [];
     server.use(
       http.post("/api/movies/:id/search", ({ params }) => {
@@ -184,16 +282,47 @@ describe("Home's list", () => {
     renderHome();
 
     const region = await nextWeeks();
-    const [find, ...others] = await within(region).findAllByRole("button", {
-      name: "Find releases",
-    });
-    expect(others).toHaveLength(0);
-    if (!find) throw new Error("a Find releases button");
-    await user.click(find);
+    await user.click(await findReleasesOf(region, /^Wildwood/));
 
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(within(dialog).getByText(/Wildwood/)).toBeInTheDocument();
     await waitFor(() => expect(searched).toEqual(["25"]));
+  });
+
+  it("says how far a movie and an album are that download now, and offers no releases", async () => {
+    stubDesktop();
+    const downloading = { kind: "downloading" } as const;
+    const movie = (id: number, title: string, date: Date) =>
+      makeCalendarMovie({
+        movie: makeMovie({ id, title, state: "downloading" }),
+        release: "digital",
+        date: date.toISOString(),
+        search: { kind: "open" },
+      });
+    serveHome({
+      queue: [
+        makeQueueItem({ id: "q1", movie_id: 25, progress: 0.45, state: downloading }),
+        makeQueueItem({ id: "q2", album_id: 31, progress: 0.8, state: downloading }),
+      ],
+      calendar: {
+        past: [movie(26, "Caught Stealing", new Date(2026, 10, 9))],
+        next: [
+          movie(25, "Wildwood", homeToday),
+          makeCalendarAlbum({ id: 31, state: "downloading", date: homeToday.toISOString() }),
+        ],
+        after: [],
+      },
+    });
+    renderHome();
+
+    const region = await nextWeeks();
+    expect(await within(region).findByText("Downloading 45%")).toBeVisible();
+    expect(within(region).getByText("Downloading 80%")).toBeVisible();
+    expect(within(region).getByRole("link", { name: /^Wildwood/ })).toHaveTextContent(
+      /^WildwoodDigital release$/,
+    );
+    expect(within(region).queryByText("Caught Stealing")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Find releases/ })).toBeNull();
   });
 
   it("says where the list failed, beside the rest of the page", async () => {
@@ -209,7 +338,7 @@ describe("Home's list", () => {
     const region = await nextWeeks();
     expect(await within(region).findByText("The calendar could not be read.")).toBeInTheDocument();
     expect(within(region).getByRole("button", { name: "Retry" })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /Last 7 days/ })).toBeInTheDocument();
+    expect(await arrivedCard()).toBeInTheDocument();
     expect(await needsYouRows()).toHaveLength(4);
   });
 
@@ -225,7 +354,6 @@ describe("Home's list", () => {
 
     expect(await screen.findByText("The last week could not be read.")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /Last 7 days/ })).not.toBeInTheDocument();
     expect(await within(await nextWeeks()).findByText("Wildwood")).toBeInTheDocument();
   });
 
@@ -236,8 +364,6 @@ describe("Home's list", () => {
 
     const region = await nextWeeks();
     expect(await within(region).findByText("Nothing in the next 4 weeks.")).toBeInTheDocument();
-    expect(screen.getByText("0 releases in the next 4 weeks")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Last 7 days/ })).not.toBeInTheDocument();
   });
 
   it("opens the calendar feed from the header's button", async () => {
@@ -257,17 +383,205 @@ describe("Home's list", () => {
     serveHome({
       home: makeHomeView({
         attention: { ...makeHomeMockup().attention },
-        library: { movies: 0, series: 0, artists: 0, albums: 0, free_bytes: 0 },
+        library: EMPTY_HOME.library,
       }),
       calendar: { past: [], next: [], after: [] },
     });
     renderHome();
 
     expect(await screen.findByText("Welcome to cider")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add a movie" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The next 4 weeks" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Show" })).toBeNull();
     expect(await needsYouRows()).toHaveLength(4);
+  });
+
+  it.each([
+    {
+      set: "the TMDB key",
+      setup: { has_tmdb_key: true },
+      offers: ["Add a movie", "Add a series"],
+    },
+    {
+      set: "the MusicBrainz email",
+      setup: { has_musicbrainz_contact: true },
+      offers: ["Add an artist"],
+    },
+    {
+      set: "both",
+      setup: { has_tmdb_key: true, has_musicbrainz_contact: true },
+      offers: ["Add a movie", "Add a series", "Add an artist"],
+    },
+  ])("offers only the titles that can be added with $set set", async ({ setup, offers }) => {
+    stubDesktop();
+    serveHome({ home: EMPTY_HOME, setup });
+    renderHome();
+
+    const buttons = await screen.findAllByRole("button", { name: /^Add an? / });
+    expect(buttons.map((button) => button.textContent)).toEqual(offers);
+    expect(buttons.map((button) => button.getAttribute("data-variant"))).toEqual(
+      offers.map((_, index) => (index === 0 ? "default" : "outline")),
+    );
+  });
+
+  it("offers the TMDB key while neither is set, and lists what is not set up", async () => {
+    stubDesktop();
+    serveHome({
+      home: {
+        ...EMPTY_HOME,
+        attention: {
+          ...EMPTY_HOME.attention,
+          setup_gaps: ["root_folder", "tmdb_api_key", "download_client", "indexer"],
+        },
+      },
+    });
+    renderHome();
+
+    const needs = await needsYouRows();
+    expect(needs.map((row) => row.getAttribute("href"))).toEqual([
+      "/admin/settings/library#root-folders",
+      "/admin/settings/plex#metadata",
+      "/admin/settings/downloading#download-clients",
+      "/admin/settings/sources#indexers",
+    ]);
+    const key = await screen.findByRole("link", { name: "Add TMDB key" });
+    expect(key).toHaveAttribute("href", "/admin/settings/plex#metadata");
+    expect(screen.queryByRole("button", { name: /^Add an? / })).toBeNull();
+  });
+
+  it("keeps the list while titles are known and nothing is on disk", async () => {
+    stubDesktop();
+    serveHome({
+      home: makeHomeView({
+        library: {
+          movies: 0,
+          series: 0,
+          artists: 0,
+          albums: 0,
+          has_titles: true,
+          free_bytes: 0,
+        },
+      }),
+    });
+    renderHome();
+
+    expect(await within(await nextWeeks()).findByText("Wildwood")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "0 Movies" })).toBeInTheDocument();
+    expect(screen.queryByText("Welcome to cider")).toBeNull();
+  });
+});
+
+describe("Arrived this week", () => {
+  it("shows the posters of the movies, then of the series, with the albums in its line", async () => {
+    stubDesktop();
+    serveHome();
+    renderHome();
+
+    const card = await arrivedCard();
+    expect(
+      within(card).getByRole("link", {
+        name: /^Arrived this week 2 movies · 11 episodes · 30 albums$/,
+      }),
+    ).toHaveAttribute("href", "/admin/downloads?history=imported#history");
+    expect(tilesOf(card)).toEqual([
+      ["Dune Sat 7 Nov", "/admin/movies/42"],
+      ["Dune: Part Two Sat 7 Nov", "/admin/movies/43"],
+      ["The Promised Land 8 episodes", "/admin/series/52"],
+      ["MobLand S2E10", "/admin/series/13?episode=13210"],
+      ["Tulsa King S4E10", "/admin/series/12?episode=12410"],
+      ["12 12 12 S1E7", "/admin/series/47?episode=47107"],
+    ]);
+  });
+
+  it("says Today of a movie that came today", async () => {
+    stubDesktop();
+    serveHome({ home: arrivedHome({ movies: [arrivedMovie(homeToday)] }) });
+    renderHome();
+
+    expect(tilesOf(await arrivedCard())).toEqual([["Dune Today", "/admin/movies/42"]]);
+  });
+
+  it("is its header alone when only albums came", async () => {
+    stubDesktop();
+    serveHome({ home: arrivedHome({ albums: 42 }) });
+    renderHome();
+
+    const card = await arrivedCard();
+    expect(within(card).getByText("42 albums")).toBeInTheDocument();
+    expect(within(card).queryByRole("list")).toBeNull();
+  });
+
+  it("narrows with the chip", async () => {
+    stubDesktop();
+    serveHome();
+    const user = userEvent.setup();
+    renderHome();
+
+    const card = await arrivedCard();
+    await user.click(screen.getByRole("radio", { name: /Episodes/ }));
+    expect(within(card).getByText("11 episodes")).toBeInTheDocument();
+    expect(tilesOf(card)).toHaveLength(4);
+    await user.click(screen.getByRole("radio", { name: /Albums/ }));
+    expect(within(card).getByText("30 albums")).toBeInTheDocument();
+  });
+
+  it("is absent when nothing of the chip's kind arrived", async () => {
+    stubDesktop();
+    serveHome({ home: arrivedHome({ albums: 1 }) });
+    const user = userEvent.setup();
+    renderHome();
+
+    await arrivedCard();
+    await user.click(screen.getByRole("radio", { name: /Movies/ }));
+
+    expect(screen.queryByRole("region", { name: "Arrived this week" })).toBeNull();
+  });
+});
+
+describe("Home's title line", () => {
+  const EMPTY = { past: [], next: [], after: [] };
+  const failed = () => apiError(500, "internal", "The read failed.");
+
+  async function titleLine(expected: string) {
+    renderHome();
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  }
+
+  it("leads with what arrived", async () => {
+    stubDesktop();
+    serveHome();
+    await titleLine("43 arrived this week · 30 releases in the next 4 weeks");
+  });
+
+  it("says the coming ones in the phone's short form", async () => {
+    serveHome();
+    await titleLine("43 arrived this week · 30 in the next 4 weeks");
+  });
+
+  it("leaves out an arrived count of none", async () => {
+    stubDesktop();
+    serveHome({ home: arrivedHome({}), calendar: EMPTY });
+    await titleLine("0 releases in the next 4 weeks");
+  });
+
+  it("keeps the count whose read answered", async () => {
+    stubDesktop();
+    serveHome({ home: failed });
+    await titleLine("30 releases in the next 4 weeks");
+  });
+
+  it("keeps the arrived count when the coming ones failed", async () => {
+    stubDesktop();
+    serveHome({ calendar: { ...EMPTY, next: failed } });
+    await titleLine("43 arrived this week");
+  });
+
+  it("is absent when both failed", async () => {
+    stubDesktop();
+    serveHome({ home: failed, calendar: { ...EMPTY, next: failed } });
+    renderHome();
+
+    expect(await screen.findAllByText("The read failed.")).toHaveLength(2);
+    expect(screen.queryByText(/arrived this week$|in the next 4 weeks$/)).toBeNull();
   });
 });
 
@@ -298,12 +612,12 @@ describe("The old Upcoming path", () => {
 });
 
 describe("Home's list on the phone", () => {
-  it("reads the drawn short lines: the last 7 days, and a missing row's state", async () => {
+  it("shows the state of a missing row alone, a coming row in two lines", async () => {
     serveHome();
     renderHome();
 
-    const fold = await screen.findByRole("button", { name: /Last 7 days/ });
-    expect(fold).toHaveTextContent(/^Last 7 days3 episodes arrived · 1 movie$/);
+    const tulsaKing = await within(await nextWeeks()).findByRole("link", { name: /^Tulsa King/ });
+    expect(tulsaKing).toHaveTextContent(/^Tulsa KingS4E5 · Dinosaurs · Paramount\+$/);
     const southPark = await within(await nextWeeks()).findByRole("link", { name: /^South Park/ });
     expect(southPark).toHaveTextContent(/Missing · aired today$/);
   });
@@ -334,9 +648,8 @@ describe("Home's list on the phone", () => {
     expect(within(region).getAllByRole("heading", { level: 3 })).toHaveLength(12);
   });
 
-  it("keeps search on the title row, folds the last 7 days and ends with the panel and feed", async () => {
+  it("keeps search on the title row and ends with the panel and feed", async () => {
     serveHome();
-    const user = userEvent.setup();
     renderHome();
 
     await screen.findByRole("heading", { level: 1, name: "Home" });
@@ -346,11 +659,10 @@ describe("Home's list on the phone", () => {
       "href",
       "/admin/settings",
     );
-    const fold = await screen.findByRole("button", { name: /Last 7 days/ });
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-    await user.click(fold);
-    expect(screen.getByText("Fri 6 Nov")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search: South Park" })).toBeInTheDocument();
+    expect(await arrivedCard()).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Find releases: South Park" }),
+    ).toBeInTheDocument();
     expect(await within(await libraryPanel()).findByText("12 movies wanted")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Calendar feed" })).toBeInTheDocument();
     const tabs = screen.getByRole("navigation", { name: "Tabs" });

@@ -1,9 +1,10 @@
 import { useId, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Plug } from "lucide-react";
 
+import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
 import { SecretField } from "@/components/blocks/secret-field";
 import { StatusChip } from "@/components/primitives/status-chip";
-import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
+import { DESKTOP_ROW_ACTION, PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useLayout } from "@/hooks/useLayout";
-import type { ProbeResult } from "@/lib/normalizeProbe";
+import { asksForHome, type ProbeResult } from "@/lib/normalizeProbe";
 import { factChip, probeChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { SavedPill } from "@/routes/admin/settings/connection-rows";
@@ -41,7 +42,7 @@ export function PaneSecret({
   fieldRef: Ref<HTMLInputElement>;
 }) {
   const [replacing, setReplacing] = useState(false);
-  if (hasSecret && !replacing && value === "" && error === undefined) {
+  if (hasSecret && !replacing && value === "") {
     return (
       <div className="flex flex-col gap-1.5">
         <span className="text-body font-medium">{label}</span>
@@ -70,35 +71,53 @@ export function PaneSecret({
         value={value}
         onChange={onChange}
       />
-      {error ? <p className="text-small text-destructive">{error}</p> : null}
+      {/* A stored secret is never missing: such an error is left from an address since typed back. */}
+      {error && !hasSecret ? <p className="text-small text-destructive">{error}</p> : null}
     </div>
   );
 }
 
+/**
+ * What an slskd's address and key are for, above where they are typed: a new one is added as a
+ * source and a download client at once, and an edit of one that is both changes both.
+ */
+export function SlskdNote({ isNew }: { isNew: boolean }) {
+  return (
+    <p className="text-small text-muted-foreground lg:col-span-2">
+      {isNew
+        ? "Sets slskd up as a source and as a download client."
+        : "This slskd is a source and a download client. A new address or key changes both."}
+    </p>
+  );
+}
+
 interface ConnectionPaneFootProps {
+  readonly url: string;
   readonly testing: boolean;
+  readonly adding: boolean;
   readonly saving: boolean;
   readonly verdict: ProbeResult | null;
-  /** A refused save's message, above the buttons. */
   readonly error: string | null;
-  /** The word a passing Test reads: Answered, Connected. */
   readonly passed: string;
-  /** Said after a passing verdict: "back in searches" for a source that sat out. */
   readonly passedNote?: string | undefined;
   readonly submitLabel: string;
+  // `null` while no failed Test of a new connection stands.
+  readonly onAddAnyway: (() => Promise<void>) | null;
   readonly onTest: () => void;
+  readonly onAllowed: () => void;
   readonly onCancel: () => void;
 }
 
 function Verdict({
   testing,
+  adding,
   verdict,
   passed,
   passedNote,
-}: Pick<ConnectionPaneFootProps, "testing" | "verdict" | "passed" | "passedNote">) {
+}: Pick<ConnectionPaneFootProps, "testing" | "adding" | "verdict" | "passed" | "passedNote">) {
   if (testing) {
     return (
-      <span role="status" className="text-small text-muted-foreground">
+      <span role="status" className={cn("text-small text-muted-foreground", adding && "sr-only")}>
         Testing…
       </span>
     );
@@ -124,25 +143,33 @@ function Verdict({
 
 /**
  * An editor pane's foot: Test and its verdict, then Cancel and Save, which save
- * the connection on its own; a refused save's message sits above them.
+ * the connection on its own; a refused save's message and, from `lg`, a failed
+ * Test's reason sit above them, and so does the question to allow the home
+ * network, in the verdict's place. After a failed Test of a new connection Add
+ * anyway stands beside them.
  */
 export function ConnectionPaneFoot({
+  url,
   testing,
+  adding,
   saving,
   verdict,
   error,
   passed,
   passedNote,
   submitLabel,
+  onAddAnyway,
   onTest,
+  onAllowed,
   onCancel,
 }: ConnectionPaneFootProps) {
   const layout = useLayout();
+  const asks = asksForHome(verdict);
   const test = (
     <Button
       type="button"
       variant="outline"
-      className={layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 w-full text-body-m"}
+      className={layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_WIDE_ACTION}
       disabled={testing || saving}
       onClick={onTest}
     >
@@ -151,11 +178,33 @@ export function ConnectionPaneFoot({
     </Button>
   );
   const verdictLine = (
-    <Verdict testing={testing} verdict={verdict} passed={passed} passedNote={passedNote} />
+    <Verdict
+      testing={testing}
+      adding={adding}
+      verdict={asks ? null : verdict}
+      passed={passed}
+      passedNote={passedNote}
+    />
   );
-  const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 text-body-m";
+  // A failure's reason needs the pane's width, which the buttons share with a pass.
+  const reasoned = !testing && !asks && verdict?.ok === false && verdict.detail !== undefined;
+  // Side by side at equal widths, under each other where enlarged text leaves no room.
+  const button = layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 flex-1 text-body-m";
+  const addAnyway =
+    onAddAnyway === null ? null : (
+      <Button
+        type="button"
+        variant="outline"
+        className={layout === "desktop" ? DESKTOP_ROW_ACTION : PHONE_WIDE_ACTION}
+        disabled={saving}
+        // onAddAnyway never rejects: a refused save shows above the buttons.
+        onClick={() => void onAddAnyway()}
+      >
+        Add anyway
+      </Button>
+    );
   const buttons = (
-    <div className={cn("flex items-center gap-2", layout === "phone" && "grid grid-cols-2")}>
+    <div className={cn("flex shrink-0 items-center gap-2", layout === "phone" && "flex-wrap")}>
       <Button
         type="button"
         variant="outline"
@@ -165,7 +214,8 @@ export function ConnectionPaneFoot({
       >
         Cancel
       </Button>
-      <Button type="submit" className={button} disabled={saving}>
+      {layout === "desktop" ? addAnyway : null}
+      <Button type="submit" className={button} disabled={saving || adding}>
         {submitLabel}
       </Button>
     </div>
@@ -177,19 +227,24 @@ export function ConnectionPaneFoot({
           {error}
         </p>
       ) : null}
+      {asks ? <HomeNetworkAsk url={url} onAllowed={onAllowed} /> : null}
       {layout === "desktop" ? (
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            {test}
-            {verdictLine}
+        <>
+          {reasoned ? verdictLine : null}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              {test}
+              {reasoned ? null : verdictLine}
+            </div>
+            {buttons}
           </div>
-          {buttons}
-        </div>
+        </>
       ) : (
         <>
           {test}
           {verdictLine}
           {buttons}
+          {addAnyway}
         </>
       )}
     </div>
@@ -231,6 +286,7 @@ export function ConnectionEditorDialog({
       >
         <DialogContent
           scrollBody
+          data-visual-scope
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
           {...editor.dialogContentProps}
         >

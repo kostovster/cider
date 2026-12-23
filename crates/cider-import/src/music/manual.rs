@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use cider_common::hex;
 use cider_core::{Album, Track};
-use cider_download::{DownloadClient, QueueItem, QueueState};
+use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueState};
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
@@ -362,7 +362,7 @@ async fn confined_download(
     client: &dyn DownloadClient,
     external_id: &str,
 ) -> Result<Vec<ListedFile>, ImportError> {
-    let item = landing::locate_item(client, external_id).await?;
+    let item = landing::listed(client.prompt_queue().await?, external_id)?;
     confined_item(client, &item).await
 }
 

@@ -19,9 +19,6 @@ export const LENSES: readonly [
   { value: "albums", label: "Albums", keeps: (item) => keeps("albums", item) },
 ];
 
-/** The list has no search field, so every item matches. */
-export const MATCHES_ALL = () => true;
-
 /** The three calendar windows, in whole local days from `now`'s day. */
 export interface Windows {
   readonly now: Date;

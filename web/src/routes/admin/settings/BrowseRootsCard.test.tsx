@@ -5,9 +5,10 @@ import { http, HttpResponse } from "msw";
 import { Link, Route, Routes } from "react-router";
 
 import type { BrowseSettingsView } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
 import { server } from "@/test/server";
 import { stubDesktop } from "@/test/music";
-import { renderWithProviders } from "@/test/render";
+import { renderWithProviders, testQueryClient } from "@/test/render";
 import { BrowseRootsCard, BrowseRootsPage } from "@/routes/admin/settings/BrowseRootsCard";
 import { apiError } from "@/test/fixtures";
 
@@ -271,6 +272,49 @@ describe("BrowseRootsCard", () => {
       "true",
     );
     await waitFor(() => expect(screen.getByLabelText("Browse root 1")).toHaveValue("/srv/media"));
+  });
+
+  it("says that with none saved the picker opens every folder cider sees", async () => {
+    stubDesktop();
+    stubGet({ roots: [], updated_at: null });
+    const user = userEvent.setup();
+    renderWithProviders(<BrowseRootsCard />, ["/admin/settings/library"]);
+
+    expect(
+      await screen.findByText("Folder picker opens the folders cider sees"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit Browse roots" }));
+
+    expect(
+      await screen.findByText("No browse roots. Add one to narrow the folder picker."),
+    ).toBeInTheDocument();
+  });
+
+  it("says so below lg too", async () => {
+    stubGet({ roots: [], updated_at: null });
+    renderWithProviders(<BrowseRootsCard />, ["/admin/settings/library"]);
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /Browse roots/ })).toHaveTextContent(
+        "Browse roots All folders cider sees",
+      ),
+    );
+  });
+
+  it("asks for the picker's folders again once a save changed them", async () => {
+    stubGet();
+    server.use(http.put("/api/browse-settings", () => HttpResponse.json(SETTINGS)));
+    const user = userEvent.setup();
+    const queryClient = testQueryClient();
+    queryClient.setQueryData(queryKeys.browse(""), []);
+    renderWithProviders(<BrowseRootsCardForm />, [PAGE], { queryClient });
+
+    await user.click(await screen.findByRole("button", { name: "Remove browse root 1" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.browse(""))?.isInvalidated).toBe(true),
+    );
   });
 
   it("pushes its page below lg, counting the folders", async () => {

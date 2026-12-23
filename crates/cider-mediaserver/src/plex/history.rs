@@ -11,11 +11,16 @@ use serde::Deserialize;
 
 use crate::{PlexClient, PlexError};
 
+// Has Plex list each item's external ids.
+pub const INCLUDE_GUIDS: (&str, &str) = ("includeGuids", "1");
+// GUID scheme prefixes on a `Guid` entry (`tmdb://603`).
+pub const GUID_TMDB: &str = "tmdb://";
+pub const GUID_TVDB: &str = "tvdb://";
+
 const SEGMENT_ACCOUNTS: &str = "accounts";
 const SEGMENTS_HISTORY: [&str; 4] = ["status", "sessions", "history", "all"];
 const SEGMENT_LIBRARY: &str = "library";
 const SEGMENT_METADATA: &str = "metadata";
-const QUERY_INCLUDE_GUIDS: &str = "includeGuids";
 const HEADER_CONTAINER_START: &str = "X-Plex-Container-Start";
 const HEADER_CONTAINER_SIZE: &str = "X-Plex-Container-Size";
 // `Accept` header value selecting JSON (Plex defaults to XML).
@@ -23,10 +28,6 @@ const ACCEPT_JSON: &str = "application/json";
 
 const TYPE_MOVIE: &str = "movie";
 const TYPE_EPISODE: &str = "episode";
-
-// GUID scheme prefixes on a `Guid` entry (`tmdb://603`).
-const GUID_TMDB: &str = "tmdb://";
-const GUID_TVDB: &str = "tvdb://";
 
 /// One server-local Plex account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,12 +132,9 @@ impl PlexClient {
     /// Maps exactly as [`PlexClient::accounts`].
     pub async fn history_page(&self, start: u64, size: u64) -> Result<PlexHistoryPage, PlexError> {
         let url = self.endpoint_url(&SEGMENTS_HISTORY);
-        let paging = [
-            (HEADER_CONTAINER_START, start.to_string()),
-            (HEADER_CONTAINER_SIZE, size.to_string()),
-        ];
-        let container: MediaContainer<HistoryRow> = self.fetch_container(&url, &paging).await?;
-        let total_size = container.total_size.unwrap_or(container.size);
+        let container: MediaContainer<HistoryRow> =
+            self.fetch_container(&url, &page_of(start, size)).await?;
+        let total_size = container.total();
         let entries = container
             .metadata
             .into_iter()
@@ -164,7 +162,7 @@ impl PlexClient {
     /// Maps exactly as [`PlexClient::accounts`] for every non-404 failure.
     pub async fn item_meta(&self, rating_key: &str) -> Result<Option<PlexItemMeta>, PlexError> {
         let mut url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_METADATA, rating_key]);
-        url.query_pairs_mut().append_pair(QUERY_INCLUDE_GUIDS, "1");
+        url.query_pairs_mut().extend_pairs([INCLUDE_GUIDS]);
         let container: MediaContainer<MetadataRow> = match self.fetch_container(&url, &[]).await {
             Ok(container) => container,
             Err(PlexError::NotFound { .. }) => return Ok(None),
@@ -204,6 +202,14 @@ impl PlexClient {
     }
 }
 
+/// The headers asking Plex for the `size` rows from `start` on.
+pub fn page_of(start: u64, size: u64) -> [(&'static str, String); 2] {
+    [
+        (HEADER_CONTAINER_START, start.to_string()),
+        (HEADER_CONTAINER_SIZE, size.to_string()),
+    ]
+}
+
 fn to_item_meta(row: MetadataRow) -> PlexItemMeta {
     PlexItemMeta {
         kind: PlexWatchKind::parse(row.item_type.as_deref()),
@@ -237,9 +243,12 @@ struct Envelope<T> {
 }
 
 /// A generic Plex container: a size pair plus the rows under the
-/// endpoint-specific key (`Account`, `Metadata` or `Directory`).
+/// endpoint-specific key (`Account`, `Metadata` or `Directory`), or the
+/// server's own id where it answers who it is.
 #[derive(Debug, Deserialize)]
 pub struct MediaContainer<T> {
+    #[serde(default, rename = "machineIdentifier")]
+    pub machine_identifier: Option<String>,
     #[serde(default)]
     size: u64,
     #[serde(default, rename = "totalSize")]
@@ -252,6 +261,13 @@ pub struct MediaContainer<T> {
     pub metadata: Vec<T>,
     #[serde(default = "Vec::new", rename = "Directory")]
     pub directories: Vec<T>,
+}
+
+impl<T> MediaContainer<T> {
+    /// How many rows the server has in all, this page's own among them.
+    pub fn total(&self) -> u64 {
+        self.total_size.unwrap_or(self.size)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -292,9 +308,9 @@ struct MetadataRow {
 }
 
 #[derive(Debug, Deserialize)]
-struct GuidRow {
+pub struct GuidRow {
     #[serde(default)]
-    id: Option<String>,
+    pub id: Option<String>,
 }
 
 #[cfg(test)]

@@ -21,8 +21,8 @@ use cider_search::{
 };
 use cider_storage::{
     ActivitySubject, ConsecutiveFailures, EpisodeWithFile, GrabClaim, GrabRecord, GrabTarget,
-    IndexerRecord, NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage, StorageError,
-    WebhooksSettings,
+    GrabbedBy, IndexerRecord, NewEpisodeHistory, RetryScope, SearchCycle, SearchEnd, Storage,
+    StorageError, WebhooksSettings,
 };
 use tokio::sync::Notify;
 
@@ -508,7 +508,7 @@ where
 // The one grab row back-links the `Grabbed` row of every episode it covers, so
 // the open-grab freeze gate joins each through to its status. A release with
 // no coverage (a title naming no season) downloads whole for the series.
-// allow-reason: a grab threads the storage + bus seams, the adapter cache its `.torrent` fetch is checked through, the client router, the series, the chosen release and its coverage; a wrapper struct would only relocate the arity.
+// allow-reason: a grab threads the storage + bus seams, the adapter cache its `.torrent` fetch is checked through, the client router, the series, the release, who chose it and its coverage; a wrapper struct would only relocate the arity.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::tv) async fn grab_series_release(
     storage: &Storage,
@@ -517,6 +517,7 @@ pub(in crate::tv) async fn grab_series_release(
     router: &dyn ClientRouter,
     series: &Series,
     release: &GrabRelease,
+    by: GrabbedBy,
     now: Timestamp,
     coverage: Option<SeasonCoverage>,
 ) -> Result<GrabRecord, ImportError> {
@@ -545,6 +546,7 @@ pub(in crate::tv) async fn grab_series_release(
                     release,
                     fetch_by_label: true,
                     target,
+                    by,
                     hint: None,
                     nzb: None,
                 },
@@ -1217,7 +1219,7 @@ impl MediaAcquisition for TvAcquisition<'_> {
     type SubScope = TvSub;
 
     fn loop_kind(&self) -> &'static str {
-        "tv"
+        super::LOOP_KIND
     }
 
     fn tick_cap(&self) -> Option<NonZeroUsize> {
@@ -1660,6 +1662,7 @@ impl MediaAcquisition for TvAcquisition<'_> {
                 router.as_ref(),
                 &series,
                 &GrabRelease::from(&release),
+                GrabbedBy::Cider,
                 now,
                 Some(coverage),
             )
@@ -1824,10 +1827,10 @@ mod test {
     use cider_search::{ReleaseView, ReleaseViewParts, ScoreView, SearchServiceError};
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
-        ActivitySubject, AliasWrite, EpisodeUpdate, GrabTarget, Judge, NewDownloadClient,
-        NewEpisode, NewGrab, NewIndexer, NewSeason, NewSeries, ProbeReport, ProbeVerdict, Prober,
-        SearchCycle, SearchEnd, SeriesFilter, SourceCause, SourceNames, Storage, StorageError,
-        TargetSearchOutcome,
+        ActivitySubject, AliasWrite, EpisodeUpdate, GrabTarget, GrabbedBy, Judge,
+        NewDownloadClient, NewEpisode, NewGrab, NewIndexer, NewSeason, NewSeries, ProbeReport,
+        ProbeVerdict, Prober, SearchCycle, SearchEnd, SeriesFilter, SourceCause, SourceNames,
+        Storage, StorageError, TargetSearchOutcome,
     };
     use cider_test_support::FakeDownloadClient;
     use cider_test_support::file_grab_link::{FileTable, file_grab_links};
@@ -5301,7 +5304,6 @@ mod test {
         let axum::Json(status) = cider_api::acquisition_routes::episode::episode_acquisition(
             axum::extract::State(storage.clone()),
             axum::extract::State(cider_api::EventHub::new()),
-            axum::extract::State(dialling_cache()),
             axum::extract::Path(id),
         )
         .await
@@ -8731,6 +8733,7 @@ mod test {
                 "Series.S01E01.1080p.WEB-DL",
                 false,
             )),
+            GrabbedBy::Cider,
             at(10_000),
             Some(SeasonCoverage::one(
                 1,
@@ -8766,6 +8769,7 @@ mod test {
             &ClientList::qbittorrent(1, client.clone()),
             &series,
             &GrabRelease::from(&pack_candidate("pack", "Series.S01.1080p.WEB-DL", false)),
+            GrabbedBy::Cider,
             at(10_000),
             Some(SeasonCoverage::one(1, episodes)),
         )

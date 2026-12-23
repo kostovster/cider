@@ -11,7 +11,6 @@ use cider_core::{
     BetterCopy, GrabTargetKind, Movie, NextSearch, SearchCadence, SearchedItem, Sought,
 };
 use cider_import::settle;
-use cider_search::AdapterCache;
 use cider_storage::{ActivitySubject, ConsecutiveFailures, RetryScope, Storage, TrackedMovie};
 use jiff::Timestamp;
 
@@ -37,10 +36,9 @@ use crate::ws::EventHub;
 pub async fn movie_acquisition(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
-    State(clients): State<AdapterCache>,
     Path(id): Path<i64>,
 ) -> Result<Json<AcquisitionStatusView>, CiderError> {
-    movie_status(&storage, &clients, &hub, id, time::now_whole_second())
+    movie_status(&storage, &hub, id, time::now_whole_second())
         .await
         .map(Json)
 }
@@ -51,7 +49,6 @@ pub async fn movie_acquisition(
 /// [`CiderError::NotFound`] when no movie has `id`; a storage error otherwise.
 pub(crate) async fn movie_status(
     storage: &Storage,
-    clients: &AdapterCache,
     hub: &EventHub,
     id: i64,
     now: Timestamp,
@@ -69,8 +66,7 @@ pub(crate) async fn movie_status(
             has_file: tracked.last_imported_at.is_some(),
             open,
             in_flight: open
-                && shared::target_in_flight(storage, clients, hub, GrabTargetKind::Movie, id)
-                    .await?,
+                && shared::target_in_flight(storage, hub, GrabTargetKind::Movie, id).await?,
             failures: storage.movie_history().consecutive_failures(id).await?,
             searched: searched_item(storage, &tracked, now).await?,
             better_copy: better_copy(storage, &tracked).await?,
@@ -267,7 +263,7 @@ mod tests {
         GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, NextSearch, QualityTier,
         SearchTier, TmdbId, TrackerKind,
     };
-    use cider_search::{AdapterCache, QueueItemView, QueueSnapshot, QueueStateView};
+    use cider_search::{QueueItemView, QueueStateView};
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         ActivitySubject, GrabTarget, IndexerSearchOutcome, NewGrab, NewMovie, NewMovieFile,
@@ -283,6 +279,7 @@ mod tests {
         BlocklistedReleaseView, FailedGrabView, LastSearchOutcomeView, ReleaseGateView,
         SearchResultView, SearchTierView, SkippedIndexerView,
     };
+    use crate::client_queues::ClientQueue;
     use crate::ws::EventHub;
 
     async fn movie(storage: &Storage, in_cinemas_at: Option<Timestamp>) -> i64 {
@@ -318,28 +315,15 @@ mod tests {
     }
 
     async fn status_of_movie(storage: &Storage, id: i64, now: i64) -> AcquisitionStatusView {
-        movie_status(
-            storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            id,
-            at(now),
-        )
-        .await
-        .expect("movie status")
+        movie_status(storage, &EventHub::new(), id, at(now))
+            .await
+            .expect("movie status")
     }
 
     #[tokio::test]
     async fn an_unknown_movie_is_not_found() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let result = movie_status(
-            &storage,
-            &AdapterCache::default(),
-            &EventHub::new(),
-            999,
-            at(HOUR),
-        )
-        .await;
+        let result = movie_status(&storage, &EventHub::new(), 999, at(HOUR)).await;
         assert!(matches!(result, Err(CiderError::NotFound)), "{result:?}");
     }
 
@@ -872,11 +856,12 @@ mod tests {
             .await
             .expect("the better copy's grab");
         let hub = EventHub::new();
-        hub.publish_queue(QueueSnapshot::Complete(vec![downloading_item(
-            "better-copy",
-        )]));
+        hub.publish_client_queue(
+            1,
+            ClientQueue::answering(vec![downloading_item("better-copy")]),
+        );
 
-        let view = movie_status(&storage, &AdapterCache::default(), &hub, id, at(13 * HOUR))
+        let view = movie_status(&storage, &hub, id, at(13 * HOUR))
             .await
             .expect("movie status");
         assert_eq!(

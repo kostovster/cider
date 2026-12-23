@@ -1,25 +1,27 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use cider_core::{
-    Album, AlbumEdition, Artist, EditionExtra, GrabStatus, GrabTargetKind, MbId, MediaType,
-    MetadataProfile, MetadataProfileKind, QualityProfile, QualityTier, ReleaseType, Track,
-    TrackFile, TrackHistoryKind,
+    Album, AlbumEdition, Artist, EditionExtra, FailureReason, GrabStatus, GrabTargetKind, MbId,
+    MediaType, MetadataProfile, MetadataProfileKind, QualityProfile, QualityTier, ReleaseType,
+    Track, TrackFile, TrackHistoryKind,
 };
 use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
 use cider_storage::repo::{
-    AlbumCounts, AlbumFill, AlbumTrackFacets, AlbumUpdate, ArtistAlbumRollupCounts, ArtistUpdate,
-    ArtistWrite, EditionRewrite, EditionTrack, FileAdoption, FolderOwnFile, KeptTrack, NewAlbum,
-    NewArtist, NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack,
-    RecordingFile, SourceTrack, TrackUpdate,
+    ActivityFilter, ActivityKind, ActivityKinds, AlbumCounts, AlbumFill, AlbumTrackFacets,
+    AlbumUpdate, ArtistUpdate, ArtistWrite, DayOffset, EditionRewrite, EditionTrack, FileAdoption,
+    FolderOwnFile, KeptTrack, NewAlbum, NewArtist, NewMetadataProfile, NewTrack, NewTrackFile,
+    NewTrackHistory, PlannedTrack, RecordingFile, ShelfTotals, SourceTrack, StudioMonitoring,
+    TrackUpdate,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
 use cider_storage::{
     AlbumEntry, AlbumFileCounts, AlbumMerge, AlbumTracks, BlocklistEntry, BlocklistKind,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, EntryGrab, GrabRecord, GrabTarget,
-    MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OneWorkPair, Reassignment,
-    Replacement, SettledUnit, Storage, StorageError, TRACK_DELETED_REASON,
+    MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OnDelete, OneWorkPair, Reassignment,
+    Rejection, Replacement, SettledUnit, Storage, StorageError,
 };
 use jiff::Timestamp;
+use jiff::tz::{self, Offset};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 fn mbid(s: &str) -> MbId {
@@ -1890,14 +1892,18 @@ async fn album_list_counts_for_artists_totals_and_monitored_per_artist() {
     assert_eq!(
         Some(&AlbumCounts {
             total: 3,
-            monitored: 2
+            monitored: 2,
+            held: 0,
+            complete: 0,
         }),
         counts.get(&with_albums)
     );
     assert_eq!(
         Some(&AlbumCounts {
             total: 1,
-            monitored: 0
+            monitored: 0,
+            held: 0,
+            complete: 0,
         }),
         counts.get(&none_monitored)
     );
@@ -1921,6 +1927,344 @@ async fn album_list_counts_for_artists_empty_input_returns_empty_map() {
         .await
         .expect("list_counts_for_artists");
     assert!(counts.is_empty());
+}
+
+#[tokio::test]
+async fn album_counts_for_artists_count_the_held_and_the_complete_albums() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Held").await;
+    for (mb, title, monitored, tracks, filed) in [
+        (ALBUM_MB, "Complete", false, 2, 2),
+        (ALBUM_MB_2, "Partial", true, 2, 1),
+        (ALBUM_MB_3, "Empty", true, 2, 0),
+    ] {
+        seed_album_shaped(
+            &storage,
+            artist,
+            mb,
+            title,
+            Some(at(1_000)),
+            monitored,
+            tracks,
+            filed,
+        )
+        .await;
+    }
+
+    assert_eq!(
+        HashMap::from([(
+            artist,
+            AlbumCounts {
+                total: 3,
+                monitored: 2,
+                held: 2,
+                complete: 1,
+            },
+        )]),
+        storage
+            .albums()
+            .list_counts_for_artists(&[artist])
+            .await
+            .expect("counts"),
+        "an album with a file is held whether it is monitored or not, and complete with every one",
+    );
+}
+
+#[tokio::test]
+async fn shelf_totals_count_the_artists_and_albums_with_a_file() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let (root, quality, metadata) = artist_fixtures(&storage).await;
+    let create = async |mb, name| {
+        storage
+            .artists()
+            .create(&new_artist(mb, name, root, quality, metadata))
+            .await
+            .expect("artist")
+            .id
+    };
+    let holding = create(ARTIST_MB, "Holding").await;
+    let listed = create(TRACK_MB, "Listed").await;
+    for (artist, mb, title, filed) in [
+        (holding, ALBUM_MB, "Whole", 2),
+        (holding, ALBUM_MB_2, "Part", 1),
+        (listed, ALBUM_MB_3, "Nothing", 0),
+    ] {
+        seed_album_shaped(&storage, artist, mb, title, Some(at(1_000)), true, 2, filed).await;
+    }
+
+    assert_eq!(
+        ShelfTotals {
+            artists: 1,
+            albums: 2,
+        },
+        storage.albums().shelf_totals().await.expect("totals"),
+    );
+}
+
+struct StudioCase {
+    title: &'static str,
+    release_type: ReleaseType,
+    tracks: u16,
+    filed: u16,
+    // The numbers of the tracks off the standard edition.
+    optional: &'static [usize],
+    monitored: bool,
+}
+
+impl StudioCase {
+    const fn album(title: &'static str, tracks: u16, filed: u16) -> Self {
+        Self {
+            title,
+            release_type: ReleaseType::Album,
+            tracks,
+            filed,
+            optional: &[],
+            monitored: false,
+        }
+    }
+
+    async fn store(&self, storage: &Storage, artist: i64, mb: &str) {
+        let (album, tracks) = album_with_tracks(storage, artist, mb, self.tracks).await;
+        storage
+            .albums()
+            .update(
+                album,
+                &AlbumUpdate {
+                    title: Some(self.title.to_owned()),
+                    release_type: Some(self.release_type),
+                    monitored: Some(self.monitored),
+                },
+            )
+            .await
+            .expect("shape the album");
+        let marks: Vec<i64> = self
+            .optional
+            .iter()
+            .map(|number| tracks[number - 1])
+            .collect();
+        storage
+            .tracks()
+            .mark_edition_extras(album, &marks, at(5))
+            .await
+            .expect("mark the optional tracks");
+        for track in tracks.iter().take(usize::from(self.filed)) {
+            storage
+                .track_files()
+                .insert(&new_track_file(*track, &format!("/music/{track}.flac")))
+                .await
+                .expect("a file");
+        }
+    }
+}
+
+#[tokio::test]
+async fn studio_albums_lacking_counts_what_monitoring_them_changes() {
+    const LEFT_OUT: &str = "Left out of the artist page";
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let fixtures = artist_fixtures(&storage).await;
+    let artist = add_artist(&storage, fixtures, ARTIST_MB, "Brian Eno").await;
+    let other = add_artist(&storage, fixtures, TRACK_MB, "Another").await;
+    let cases = [
+        StudioCase::album("No track list", 0, 0),
+        StudioCase::album("Nothing held", 2, 0),
+        StudioCase::album("Partly held", 2, 1),
+        StudioCase::album("Complete", 2, 2),
+        StudioCase {
+            optional: &[2],
+            ..StudioCase::album("Lacking a bonus track alone", 2, 1)
+        },
+        StudioCase {
+            optional: &[1, 2, 3],
+            ..StudioCase::album("Every track optional", 3, 1)
+        },
+        StudioCase::album(LEFT_OUT, 2, 0),
+        StudioCase {
+            monitored: true,
+            ..StudioCase::album("Monitored", 2, 0)
+        },
+        StudioCase {
+            release_type: ReleaseType::Ep,
+            ..StudioCase::album("An EP", 2, 0)
+        },
+        StudioCase {
+            release_type: ReleaseType::Live,
+            ..StudioCase::album("A live record", 2, 0)
+        },
+    ];
+    let mut listed = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        let mb = format!("a1b2c3d4-0000-4000-8000-{index:012}");
+        case.store(&storage, artist, &mb).await;
+        if case.title != LEFT_OUT {
+            listed.push(mbid(&mb));
+        }
+    }
+    storage
+        .albums()
+        .note_discography(artist, &listed)
+        .await
+        .expect("note the discography");
+    let (others, _) = album_with_tracks(&storage, other, ALBUM_MB_2, 1).await;
+    storage
+        .albums()
+        .set_monitored(others, false)
+        .await
+        .expect("the other artist's album, not monitored");
+
+    let lacking = storage.albums().studio_albums_lacking(artist).await;
+    let monitored = storage.albums().monitor_studio_albums(artist, 3).await;
+    let left = storage.albums().studio_albums_lacking(artist).await;
+
+    assert_eq!(
+        (
+            3,
+            StudioMonitoring::Monitored,
+            0,
+            BTreeSet::from(
+                ["Monitored", "No track list", "Nothing held", "Partly held"].map(str::to_owned)
+            ),
+        ),
+        (
+            lacking.expect("the count"),
+            monitored.expect("the albums monitored"),
+            left.expect("the count again"),
+            monitored_titles(&storage).await,
+        ),
+        "the write monitors exactly the counted albums: never one held in full but for optional \
+         tracks, an EP, a live record, one the artist page leaves out or another artist's",
+    );
+}
+
+async fn monitored_titles(storage: &Storage) -> BTreeSet<String> {
+    storage
+        .albums()
+        .monitored()
+        .await
+        .expect("monitored albums")
+        .into_iter()
+        .map(|album| album.title)
+        .collect()
+}
+
+async fn artist_lacking_three_studio_albums(storage: &Storage) -> i64 {
+    let artist = seed_artist(storage, ARTIST_MB, "Brian Eno").await;
+    for (index, title) in ["Another Green World", "Discreet Music", "Nerve Net"]
+        .into_iter()
+        .enumerate()
+    {
+        StudioCase::album(title, 2, 0)
+            .store(
+                storage,
+                artist,
+                &format!("a1b2c3d4-0000-4000-8000-{index:012}"),
+            )
+            .await;
+    }
+    artist
+}
+
+#[tokio::test]
+async fn an_album_stored_as_left_out_is_no_studio_album_until_the_discography_lists_it() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Brian Eno").await;
+    let albums = storage.albums();
+    albums
+        .create_left_out(&NewAlbum {
+            mb_id: Some(mbid(ALBUM_MB)),
+            ..monitored_album(artist, "Live in Praha", false)
+        })
+        .await
+        .expect("the album");
+
+    let stored = albums.studio_albums_lacking(artist).await;
+    albums
+        .note_discography(artist, &[mbid(ALBUM_MB)])
+        .await
+        .expect("a re-check finding the album listed");
+    let listed = albums.studio_albums_lacking(artist).await;
+
+    assert_eq!(
+        (0, 1),
+        (
+            stored.expect("the count"),
+            listed.expect("the count once listed")
+        ),
+        "the mark holds from the insert until a re-check lists the album",
+    );
+}
+
+#[tokio::test]
+async fn studio_albums_are_monitored_only_under_the_number_the_artist_lacks() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = artist_lacking_three_studio_albums(&storage).await;
+
+    for named in [0, 2, 4, u64::MAX] {
+        assert_eq!(
+            (
+                StudioMonitoring::CountChanged { lacking: 3 },
+                BTreeSet::new()
+            ),
+            (
+                storage
+                    .albums()
+                    .monitor_studio_albums(artist, named)
+                    .await
+                    .expect("a wrong number is no error"),
+                monitored_titles(&storage).await,
+            ),
+            "asked for {named} of 3, nothing is monitored and the answer says how many there are",
+        );
+    }
+}
+
+#[tokio::test]
+async fn of_two_requests_for_the_same_studio_albums_only_one_monitors_them() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = artist_lacking_three_studio_albums(&storage).await;
+    let albums = storage.albums();
+
+    let (first, second) = tokio::join!(
+        albums.monitor_studio_albums(artist, 3),
+        albums.monitor_studio_albums(artist, 3),
+    );
+
+    let mut answers = [
+        first.expect("the first write"),
+        second.expect("the second write"),
+    ];
+    answers.sort_by_key(|answer| *answer != StudioMonitoring::Monitored);
+    assert_eq!(
+        [
+            StudioMonitoring::Monitored,
+            StudioMonitoring::CountChanged { lacking: 0 },
+        ],
+        answers,
+        "the second finds none of its three left",
+    );
+}
+
+#[tokio::test]
+async fn the_monitored_albums_are_listed_by_title() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Monitored").await;
+    for (title, monitored) in [("Meddle", true), ("Obscured", false), ("Animals", true)] {
+        storage
+            .albums()
+            .create(&monitored_album(artist, title, monitored))
+            .await
+            .expect("album");
+    }
+
+    let titles: Vec<String> = storage
+        .albums()
+        .monitored()
+        .await
+        .expect("monitored albums")
+        .into_iter()
+        .map(|album| album.title)
+        .collect();
+
+    assert_eq!(vec!["Animals".to_owned(), "Meddle".to_owned()], titles);
 }
 
 #[tokio::test]
@@ -2102,16 +2446,28 @@ async fn album_list_track_facets_totals_have_per_album() {
         .expect("list_track_facets_for_albums");
 
     assert_eq!(
-        Some(&AlbumTrackFacets { total: 2, have: 2 }),
+        Some(&AlbumTrackFacets {
+            total: 2,
+            have: 2,
+            missing: 0,
+        }),
         facets.get(&full),
         "both tracks have a file; a track's second file does not inflate have/total",
     );
     assert_eq!(
-        Some(&AlbumTrackFacets { total: 2, have: 1 }),
+        Some(&AlbumTrackFacets {
+            total: 2,
+            have: 1,
+            missing: 1,
+        }),
         facets.get(&partial),
     );
     assert_eq!(
-        Some(&AlbumTrackFacets { total: 1, have: 0 }),
+        Some(&AlbumTrackFacets {
+            total: 1,
+            have: 0,
+            missing: 1,
+        }),
         facets.get(&zero_files),
     );
     assert!(
@@ -2590,18 +2946,17 @@ async fn an_album_title_that_is_not_utf8_fails_the_list_not_the_task() {
 }
 
 #[tokio::test]
-async fn album_releases_between_lists_the_window_with_artist_and_track_count() {
+async fn album_releases_between_lists_the_window_with_the_artist() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let artist = seed_artist(&storage, ARTIST_MB, "Axel Boman").await;
     let albums = storage.albums();
-    let mut ids = Vec::new();
     for (mb, title, released, monitored) in [
         (ALBUM_MB, "Before", 99, true),
         (ALBUM_MB_2, "Low Season", 150, true),
         (ALBUM_MB_3, "Quiet", 100, false),
         (TRACK_MB, "Window end", 200, true),
     ] {
-        let album = albums
+        albums
             .create(&NewAlbum {
                 released_at: Some(at(released)),
                 monitored,
@@ -2609,39 +2964,22 @@ async fn album_releases_between_lists_the_window_with_artist_and_track_count() {
             })
             .await
             .expect("album");
-        ids.push(album.id);
-    }
-    for number in 1..=4 {
-        storage
-            .tracks()
-            .create(&new_track(ids[1], None, 1, number, "Track"))
-            .await
-            .expect("track");
     }
 
-    let titles = |releases: Vec<cider_storage::AlbumRelease>| {
-        releases
-            .into_iter()
-            .map(|release| {
-                (
-                    release.album.title,
-                    release.artist_name,
-                    release.track_count,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let every = albums
+    let releases = albums
         .releases_between(at(100), at(200))
         .await
-        .expect("every");
+        .expect("releases");
 
     assert_eq!(
         vec![
-            ("Quiet".to_owned(), "Axel Boman".to_owned(), 0),
-            ("Low Season".to_owned(), "Axel Boman".to_owned(), 4),
+            ("Quiet".to_owned(), "Axel Boman".to_owned()),
+            ("Low Season".to_owned(), "Axel Boman".to_owned()),
         ],
-        titles(every),
+        releases
+            .into_iter()
+            .map(|release| (release.album.title, release.artist_name))
+            .collect::<Vec<_>>(),
     );
 }
 
@@ -4708,7 +5046,7 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
             &file.path,
             file.grab_id,
             &track_deleted(track_id),
-            Some(&entry),
+            Some(OnDelete::Reject(&Rejection::Release(entry.clone()))),
         )
         .await
         .expect("delete_recorded");
@@ -4741,6 +5079,69 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
         .collect();
     // Everything but the insert-assigned `id`.
     assert_eq!(vec![entry], listed, "the release is blocklisted");
+}
+
+#[tokio::test]
+async fn only_a_track_delete_asking_for_another_copy_monitors_its_album() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let track_id = seed_track(&storage).await;
+    let album_id = storage
+        .tracks()
+        .by_id(track_id)
+        .await
+        .expect("by_id")
+        .expect("the track")
+        .album_id;
+    storage
+        .albums()
+        .set_monitored(album_id, false)
+        .await
+        .expect("unmonitor");
+    let rejection = Rejection::Release(NewBlocklistEntry {
+        release_id: "rid-album".to_owned(),
+        title: None,
+        target: None,
+        reason: "deleted by operator".to_owned(),
+        indexer: None,
+        blocklisted_at: 4_000,
+    });
+    let repo = storage.track_files();
+
+    let mut outcomes = Vec::new();
+    for (path, asked) in [
+        ("/x.flac", None),
+        ("/x.flac", Some(OnDelete::Reject(&rejection))),
+        // The row this one was read as is gone.
+        ("/before.flac", Some(OnDelete::GetAnother(Some(&rejection)))),
+        ("/x.flac", Some(OnDelete::GetAnother(None))),
+    ] {
+        let file = match repo.by_path("/x.flac").await.expect("by_path") {
+            Some(kept) => kept,
+            None => repo
+                .insert(&new_track_file(track_id, "/x.flac"))
+                .await
+                .expect("insert"),
+        };
+        let matched = repo
+            .delete_recorded(file.id, path, file.grab_id, &track_deleted(track_id), asked)
+            .await
+            .expect("delete_recorded");
+        let monitored = storage
+            .albums()
+            .by_id(album_id)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .monitored;
+        outcomes.push((matched, monitored));
+    }
+
+    assert_eq!(
+        vec![(true, false), (true, false), (false, false), (true, true)],
+        outcomes,
+        "a plain delete, a blocklisting one and one whose row changed leave the album \
+         unmonitored; asking for another copy monitors it",
+    );
 }
 
 #[tokio::test]
@@ -5063,6 +5464,7 @@ async fn track_history_by_track_orders_newest_first() {
 }
 
 const DAY: i64 = 86_400;
+const UTC_DAYS: DayOffset = DayOffset::of(Offset::UTC);
 
 async fn album_with_tracks(
     storage: &Storage,
@@ -5169,10 +5571,64 @@ async fn an_artists_history_lines_group_one_album_kind_release_and_day() {
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 20)
+            .lines_by_artist(artist, 20, UTC_DAYS)
             .await
             .expect("lines"),
-        "one line per album, kind, release and UTC day, counting each track once, newest first",
+        "one line per album, kind, release and day, counting each track once, newest first",
+    );
+}
+
+#[tokio::test]
+async fn a_history_line_s_day_is_cut_at_the_offset_never_at_utc_midnight() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Late").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    let midnight = 10 * DAY;
+    for (track, secs) in [
+        (tracks[0], midnight - 9_000),
+        (tracks[1], midnight - 5_400),
+        (tracks[2], midnight + 1_800),
+    ] {
+        history_row(
+            &storage,
+            track,
+            TrackHistoryKind::Grabbed,
+            Some("Rel"),
+            secs,
+        )
+        .await;
+    }
+
+    let two_hours_east = DayOffset::of(tz::offset(2));
+    let expected = vec![
+        line(
+            album,
+            TrackHistoryKind::Grabbed,
+            Some("Rel"),
+            2,
+            midnight + 1_800,
+        ),
+        line(
+            album,
+            TrackHistoryKind::Grabbed,
+            Some("Rel"),
+            1,
+            midnight - 9_000,
+        ),
+    ];
+    let history = storage.track_history();
+    assert_eq!(
+        (expected.clone(), expected),
+        (
+            history
+                .lines_by_album(album, 20, two_hours_east)
+                .await
+                .expect("the album's lines"),
+            history
+                .lines_by_artist(artist, 20, two_hours_east)
+                .await
+                .expect("the artist's lines"),
+        ),
     );
 }
 
@@ -5210,10 +5666,42 @@ async fn an_import_line_counts_every_track_imported_that_day_whatever_its_path()
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 20)
+            .lines_by_artist(artist, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "an import line names no release (its rows store file paths) and counts the day's tracks",
+    );
+}
+
+#[tokio::test]
+async fn an_albums_upgrade_line_counts_every_track_upgraded_that_day_whatever_its_path() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Upgrades").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    for (secs, track) in (20 * DAY..).zip(&tracks) {
+        history_row(
+            &storage,
+            *track,
+            TrackHistoryKind::Upgraded,
+            Some(&format!("/music/Upgrades/Album (2012)/{track}.flac")),
+            secs,
+        )
+        .await;
+    }
+
+    assert_eq!(
+        vec![line(
+            album,
+            TrackHistoryKind::Upgraded,
+            None,
+            3,
+            20 * DAY + 2,
+        )],
+        storage
+            .track_history()
+            .lines_by_album(album, 20, UTC_DAYS)
+            .await
+            .expect("lines"),
     );
 }
 
@@ -5241,7 +5729,7 @@ async fn history_lines_are_newest_first_and_capped() {
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 3)
+            .lines_by_artist(artist, 3, UTC_DAYS)
             .await
             .expect("lines"),
         "the newest lines, up to the cap",
@@ -5287,8 +5775,14 @@ async fn another_artists_rows_never_reach_the_lines() {
             Vec::new(),
         ),
         (
-            history.lines_by_artist(artists[0], 20).await.expect("mine"),
-            history.lines_by_artist(9_999, 20).await.expect("unknown"),
+            history
+                .lines_by_artist(artists[0], 20, UTC_DAYS)
+                .await
+                .expect("mine"),
+            history
+                .lines_by_artist(9_999, 20, UTC_DAYS)
+                .await
+                .expect("unknown"),
         ),
         "an artist's lines hold only its own albums' rows; an unknown artist has none",
     );
@@ -5334,7 +5828,7 @@ async fn an_albums_import_line_counts_every_track_imported_that_day_whatever_its
         ],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "50 rows read as two lines: the imports name no release and every track counts",
@@ -5376,8 +5870,14 @@ async fn an_albums_lines_leave_out_the_artists_other_albums_and_are_capped() {
             Vec::new(),
         ),
         (
-            history.lines_by_album(album, 2).await.expect("lines"),
-            history.lines_by_album(9_999, 20).await.expect("unknown"),
+            history
+                .lines_by_album(album, 2, UTC_DAYS)
+                .await
+                .expect("lines"),
+            history
+                .lines_by_album(9_999, 20, UTC_DAYS)
+                .await
+                .expect("unknown"),
         ),
         "the album's newest lines up to the cap, none of its artist's other albums",
     );
@@ -5429,7 +5929,7 @@ async fn an_albums_conflict_and_vanished_rows_read_as_one_line_each_per_day() {
         ],
         storage
             .track_history()
-            .lines_by_artist(artist, 20)
+            .lines_by_artist(artist, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "a day's import conflicts and vanished files on one album read as one line each, \
@@ -5618,7 +6118,7 @@ async fn an_albums_own_conflict_and_vanished_rows_read_as_one_line_each_per_day(
         ],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "the album's conflicts and vanished files read as one line each that names no release, \
@@ -5664,7 +6164,7 @@ async fn a_grabbed_release_named_like_a_file_note_keeps_its_release() {
         ],
         storage
             .track_history()
-            .lines_by_album(album, 20)
+            .lines_by_album(album, 20, UTC_DAYS)
             .await
             .expect("lines"),
         "a note's lead marks a file note only on its own kind of row; a grab keeps its release",
@@ -5698,17 +6198,13 @@ fn _domain_types_referenced(
 }
 
 #[tokio::test]
-async fn artist_and_album_counts_cover_the_whole_library() {
+async fn the_artist_count_covers_the_whole_library() {
     let TestStorage { storage, dir: _dir } = storage().await;
     assert_eq!(0, storage.artists().count().await.expect("artist count"));
-    assert_eq!(0, storage.albums().count().await.expect("album count"));
 
-    let artist = seed_artist(&storage, ARTIST_MB, "Counted").await;
-    seed_album(&storage, artist, ALBUM_MB, "One").await;
-    seed_album(&storage, artist, ALBUM_MB_2, "Two").await;
+    seed_artist(&storage, ARTIST_MB, "Counted").await;
 
     assert_eq!(1, storage.artists().count().await.expect("artist count"));
-    assert_eq!(2, storage.albums().count().await.expect("album count"));
 }
 
 // allow-reason: a test-fixture builder taking one album's shape inline; grouping the four shape fields into a struct only relocates the arity to the single call site.
@@ -5760,89 +6256,6 @@ async fn seed_album_shaped(
         }
     }
     album_id
-}
-
-#[tokio::test]
-async fn album_rollup_classifies_monitored_albums_by_shape() {
-    // now = at(5_000): released past = at(1_000), future = at(9_000).
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let artist = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
-    // available: released, both tracks filed.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "11111111-1111-4111-8111-111111111111",
-        "AllFiled",
-        Some(at(1_000)),
-        true,
-        2,
-        2,
-    )
-    .await;
-    // missing: released, one of two tracks file-less.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "22222222-2222-4222-8222-222222222222",
-        "PartFiled",
-        Some(at(1_000)),
-        true,
-        2,
-        1,
-    )
-    .await;
-    // upcoming: future release date.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "33333333-3333-4333-8333-333333333333",
-        "Future",
-        Some(at(9_000)),
-        true,
-        2,
-        0,
-    )
-    .await;
-    // upcoming: no tracks known yet.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "44444444-4444-4444-8444-444444444444",
-        "Trackless",
-        Some(at(1_000)),
-        true,
-        0,
-        0,
-    )
-    .await;
-    // excluded: an unmonitored missing-shaped album must not be counted.
-    seed_album_shaped(
-        &storage,
-        artist,
-        "55555555-5555-4555-8555-555555555555",
-        "Unmonitored",
-        Some(at(1_000)),
-        false,
-        2,
-        1,
-    )
-    .await;
-
-    let rollup = storage
-        .albums()
-        .album_rollup_for_artists(&[artist], 5_000)
-        .await
-        .expect("album rollup");
-
-    assert_eq!(
-        Some(&ArtistAlbumRollupCounts {
-            monitored_album_total: 4,
-            albums_missing_released_tracks: 1,
-            albums_future_or_trackless: 2,
-        }),
-        rollup.get(&artist),
-        "one missing-shaped + two upcoming-shaped among four monitored albums",
-    );
 }
 
 // An album holding four tracks — `1-1` filed, `1-2`, `1-3` and `1-4` file-less — whose `1-3` and `1-4` the track refresh found off the standard edition.
@@ -6160,7 +6573,11 @@ async fn an_optional_track_counts_neither_toward_the_wanted_tracks_nor_the_album
     assert_eq!(
         (
             vec![album.filed, album.wanted, album.rewanted],
-            Some(&AlbumTrackFacets { total: 3, have: 1 }),
+            Some(&AlbumTrackFacets {
+                total: 3,
+                have: 1,
+                missing: 2,
+            }),
         ),
         (wanted, facets.get(&album.album_id)),
         "the optional track drops out of the wanted tracks and the facets; the one the \
@@ -6214,55 +6631,73 @@ async fn set_edition_extra_never_marks_a_track_on_the_standard_edition() {
     );
 }
 
+async fn facets_of(storage: &Storage, album_id: i64) -> Option<AlbumTrackFacets> {
+    storage
+        .albums()
+        .list_track_facets_for_albums(&[album_id])
+        .await
+        .expect("facets")
+        .get(&album_id)
+        .copied()
+}
+
 #[tokio::test]
-async fn an_album_missing_only_optional_tracks_is_not_missing_shaped_in_the_artist_rollup() {
+async fn track_facets_count_the_tracks_that_make_an_album_wanted_as_missing() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = seed_edition_album(&storage).await;
-    let artist = storage
-        .albums()
-        .by_id(album.album_id)
-        .await
-        .expect("album")
-        .expect("album exists")
-        .artist_id;
-    storage
-        .track_files()
-        .insert(&new_track_file(album.wanted, "/data/music/ok/02.flac"))
-        .await
-        .expect("file");
-    storage
-        .track_files()
-        .insert(&new_track_file(album.rewanted, "/data/music/ok/04.flac"))
-        .await
-        .expect("file");
-    let before = storage
-        .albums()
-        .album_rollup_for_artists(&[artist], 5_000)
-        .await
-        .expect("rollup")
-        .get(&artist)
-        .copied();
     storage
         .tracks()
         .mark_edition_extras(album.album_id, &[album.extra], at(10))
         .await
         .expect("mark");
-
-    let after = storage
-        .albums()
-        .album_rollup_for_artists(&[artist], 5_000)
+    storage
+        .track_files()
+        .insert(&new_track_file(album.extra, "/data/music/ok/03.flac"))
         .await
-        .expect("rollup")
-        .get(&artist)
-        .copied();
+        .expect("file");
 
     assert_eq!(
-        (Some(1), Some(0)),
+        Some(AlbumTrackFacets {
+            total: 3,
+            have: 1,
+            missing: 2,
+        }),
+        facets_of(&storage, album.album_id).await,
+        "an optional track counts in nothing, its file included, while another track is standard",
+    );
+}
+
+#[tokio::test]
+async fn an_album_whose_every_track_is_optional_counts_them_all_and_misses_none() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Extras").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    storage
+        .tracks()
+        .mark_edition_extras(album, &tracks, at(10))
+        .await
+        .expect("mark");
+    let nothing_held = facets_of(&storage, album).await;
+    storage
+        .track_files()
+        .insert(&new_track_file(tracks[0], "/data/music/extras/01.flac"))
+        .await
+        .expect("file");
+
+    assert_eq!(
         (
-            before.map(|counts| counts.albums_missing_released_tracks),
-            after.map(|counts| counts.albums_missing_released_tracks),
+            Some(AlbumTrackFacets {
+                total: 3,
+                have: 0,
+                missing: 0,
+            }),
+            Some(AlbumTrackFacets {
+                total: 3,
+                have: 1,
+                missing: 0,
+            }),
         ),
-        "the album whose only file-less track is optional stops being missing-shaped",
+        (nothing_held, facets_of(&storage, album).await),
     );
 }
 
@@ -6765,6 +7200,23 @@ async fn covered(storage: &Storage, grab_id: i64) -> Vec<(Option<i64>, String)> 
         .collect()
 }
 
+// When each failed grab ended, newest first.
+async fn failure_times(storage: &Storage) -> Vec<i64> {
+    let failures = ActivityFilter {
+        kinds: ActivityKinds::new(vec![ActivityKind::Failed]),
+        ..ActivityFilter::default()
+    };
+    storage
+        .activity()
+        .page(failures, None, 50)
+        .await
+        .expect("the failures read")
+        .items
+        .into_iter()
+        .map(|failure| failure.at)
+        .collect()
+}
+
 async fn grab_state(storage: &Storage, grab_id: i64) -> (GrabStatus, Option<String>) {
     storage
         .grab_history()
@@ -6982,20 +7434,17 @@ async fn a_track_delete_retires_the_open_item_grab_it_leaves_covering_no_track()
 
     assert_eq!(
         (
-            (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
+            (
+                GrabStatus::Failed,
+                Some(FailureReason::TrackDeleted.to_string())
+            ),
             (GrabStatus::Grabbed, None),
-            1,
+            vec![5_000],
         ),
         (
             grab_state(&storage, item.id).await,
             grab_state(&storage, whole.id).await,
-            storage
-                .grab_history()
-                .outcomes_since(5_000)
-                .await
-                .expect("the outcomes read")
-                .album
-                .failed,
+            failure_times(&storage).await,
         ),
         "the item grab ends failed when its track is deleted, and the album grab stays open",
     );
@@ -7036,9 +7485,12 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
     assert_eq!(
         (
             true,
-            (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
+            (
+                GrabStatus::Failed,
+                Some(FailureReason::TrackDeleted.to_string())
+            ),
             (GrabStatus::Grabbed, None),
-            1,
+            vec![5_000],
             Vec::<BlocklistEntry>::new(),
             vec![TrackHistoryKind::Imported],
         ),
@@ -7046,13 +7498,7 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
             rewritten,
             grab_state(&storage, item.id).await,
             grab_state(&storage, whole.id).await,
-            storage
-                .grab_history()
-                .outcomes_since(5_000)
-                .await
-                .expect("the outcomes read")
-                .album
-                .failed,
+            failure_times(&storage).await,
             storage
                 .blocklist()
                 .list()
@@ -7223,7 +7669,7 @@ async fn an_album_merge_retires_the_removed_album_s_item_grab_with_no_blocklist_
 }
 
 #[tokio::test]
-async fn home_counts_an_item_grab_as_an_album_grab() {
+async fn a_failed_item_grab_counts_its_album_among_the_titles_that_got_nothing() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = listed_album(&storage).await;
     let item = grab_covering(
@@ -7234,39 +7680,24 @@ async fn home_counts_an_item_grab_as_an_album_grab() {
         &[album.paranoid],
     )
     .await;
-    let imported = grab_covering(
-        &storage,
-        album.id,
-        "rid-imported",
-        GrabStatus::Grabbed,
-        &[album.bonus],
-    )
-    .await;
     storage
         .grab_history()
         .fail_by_id(
             item.id,
             "the download holds no copy of the wanted track",
-            5_000,
+            // A day after the album's own import.
+            10 * DAY,
         )
         .await
         .expect("the item grab fails");
-    storage
-        .grab_history()
-        .mark_status(imported.id, GrabStatus::Imported, 5_000)
-        .await
-        .expect("the item grab imports");
-
-    let outcomes = storage
-        .grab_history()
-        .outcomes_since(5_000)
-        .await
-        .expect("the outcomes read");
 
     assert_eq!(
-        (1, 1),
-        (outcomes.album.failed, outcomes.album.imported),
-        "an item grab that ended counts among the album grabs Home and Downloads read",
+        1,
+        storage
+            .activity()
+            .titles_without_arrival_since(10 * DAY, UTC_DAYS)
+            .await
+            .expect("the count reads"),
     );
 }
 
@@ -7526,6 +7957,64 @@ async fn item_failures_count_the_track_s_ended_item_grabs_since_its_last_import(
 }
 
 #[tokio::test]
+async fn a_song_s_download_imported_for_another_title_is_no_failure_of_its_release() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album = listed_album(&storage).await;
+    failed_item_grab(
+        &storage,
+        album.id,
+        "rid-tried",
+        album.paranoid,
+        "the download holds no copy of the wanted track",
+        3_000,
+    )
+    .await;
+    let untried = grab_covering(
+        &storage,
+        album.id,
+        "rid-untried",
+        GrabStatus::Grabbed,
+        &[album.paranoid],
+    )
+    .await;
+    let history = storage.grab_history();
+    history
+        .mark_imported_by_client_handle(
+            untried.download_client,
+            "hash-rid-untried",
+            Some(album_target(album.id + 1)),
+            4_000,
+        )
+        .await
+        .expect("the download is imported for another album");
+
+    assert_eq!(
+        (
+            GrabStatus::Failed,
+            ConsecutiveFailures::since(1, at(3_000)),
+            vec!["rid-tried".to_owned()],
+        ),
+        (
+            history
+                .by_id(untried.id)
+                .await
+                .expect("the grab reads")
+                .expect("the grab")
+                .status,
+            history
+                .item_failures(album.paranoid)
+                .await
+                .expect("the item failures read"),
+            history
+                .failed_item_releases(album.paranoid, 5_000)
+                .await
+                .expect("the failed item releases read"),
+        ),
+        "nobody tried the song's copy, so its next search may take it at once",
+    );
+}
+
+#[tokio::test]
 async fn an_open_album_grab_and_an_open_item_grab_are_told_apart() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = listed_album(&storage).await;
@@ -7670,11 +8159,11 @@ async fn an_item_copy_refused_twice_is_judged_for_its_track_and_never_blockliste
             item,
             album_refusal,
             refusals
-                .refused_twice_for_track(album.paranoid, 2_000)
+                .barred_for_track(album.paranoid, 2_000)
                 .await
                 .expect("the track's refusals read"),
             refusals
-                .refused_twice_for_track(album.bonus, 2_000)
+                .barred_for_track(album.bonus, 2_000)
                 .await
                 .expect("another track's refusals read"),
             storage
@@ -7686,6 +8175,89 @@ async fn an_item_copy_refused_twice_is_judged_for_its_track_and_never_blockliste
         ),
         "two refusals for the track judge the copy for it alone, and neither blocklists it \
          nor counts toward the album's",
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_copy_of_an_item_grab_is_barred_for_its_track_alone_and_for_good() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album = listed_album(&storage).await;
+    let item = grab_covering(
+        &storage,
+        album.id,
+        "rid-item",
+        GrabStatus::Imported,
+        &[album.paranoid],
+    )
+    .await;
+    let whole = grab_covering(&storage, album.id, "rid-album", GrabStatus::Imported, &[]).await;
+    let files = storage.track_files();
+    for (grab, path) in [(&item, "/item.flac"), (&whole, "/album.flac")] {
+        let file = files
+            .insert(&NewTrackFile {
+                grab_id: Some(grab.id),
+                ..new_track_file(album.paranoid, path)
+            })
+            .await
+            .expect("the landed file");
+        let rejection = storage
+            .blocklist()
+            .rejection_of(grab, Some(album.paranoid), at(4_000))
+            .await
+            .expect("what the rejection bars");
+        files
+            .delete_recorded(
+                file.id,
+                &file.path,
+                file.grab_id,
+                &track_deleted(album.paranoid),
+                Some(OnDelete::Reject(&rejection)),
+            )
+            .await
+            .expect("the delete");
+    }
+    let a_month_later = 4_000 + 30 * 86_400;
+    let refusals = storage.grab_refusals();
+    refusals
+        .record_for_track(
+            &cider_storage::NewGrabRefusal {
+                release_id: "rid-other".to_owned(),
+                title: "Various Artists - Late Night Tales".to_owned(),
+                target: Some(album_target(album.id)),
+                indexer: None,
+                reason: "the peer no longer lists the file".to_owned(),
+                refused_at: a_month_later,
+            },
+            album.paranoid,
+        )
+        .await
+        .expect("a later refusal, which forgets the old ones");
+
+    assert_eq!(
+        (
+            vec!["rid-item".to_owned()],
+            Vec::<String>::new(),
+            vec!["rid-album".to_owned()],
+        ),
+        (
+            refusals
+                .barred_for_track(album.paranoid, a_month_later)
+                .await
+                .expect("the track's barred copies"),
+            refusals
+                .barred_for_track(album.bonus, a_month_later)
+                .await
+                .expect("another track's barred copies"),
+            storage
+                .blocklist()
+                .list()
+                .await
+                .expect("the blocklist")
+                .into_iter()
+                .map(|entry| entry.release_id)
+                .collect(),
+        ),
+        "the item grab's release stays barred for its one track; the album grab's is blocklisted",
     );
 }
 

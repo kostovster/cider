@@ -10,6 +10,7 @@ import { DOWNLOAD_CLIENT_KIND_VALUES } from "@/components/blocks/connection-edit
 import {
   CLIENT_PROTOCOLS,
   clientFacts,
+  clientSince,
   hostOf,
   indexerUsage,
   isSoulseek,
@@ -49,6 +50,8 @@ const CLIENT: DownloadClientView = {
   enabled: true,
   path_mappings: [],
   created_at: 1,
+  unread_since: null,
+  indexer_id: null,
 };
 
 describe("hostOf", () => {
@@ -198,21 +201,32 @@ describe("sitOutStanding", () => {
 });
 
 describe("clientFacts", () => {
-  it("names the path mappings and the last check", () => {
+  it("names the path mappings, then since when the client is silent", () => {
     expect(
       clientFacts(
         {
           ...CLIENT,
           path_mappings: [{ remote: "/downloads", local: "/library/downloads" }],
-          last_health_check_at: nowSecs(2),
+          unread_since: nowSecs(4 * 60 + 4),
         },
         NOW,
       ),
-    ).toEqual(["1 path mapping", "checked 2 min ago"]);
+    ).toEqual(["1 path mapping", "since 07:56"]);
   });
 
-  it("leaves out what the client does not have", () => {
-    expect(clientFacts(CLIENT, NOW)).toEqual([]);
+  it("leaves out what the client does not have, and when it was last checked", () => {
+    expect(clientFacts({ ...CLIENT, last_health_check_at: nowSecs(2) }, NOW)).toEqual([]);
+  });
+});
+
+describe("clientSince", () => {
+  it.each([
+    ["today", { unread_since: nowSecs(4 * 60 + 4) }, "since 07:56"],
+    ["another day", { unread_since: nowSecs(12 * 60 + 18) }, "since 10 Nov 23:42"],
+    ["while it answers", { unread_since: null }, null],
+    ["while it is switched off", { enabled: false, unread_since: nowSecs(5) }, null],
+  ] as const)("says since when a client is silent: %s", (_case, client, expected) => {
+    expect(clientSince({ ...CLIENT, ...client }, NOW)).toBe(expected);
   });
 });
 

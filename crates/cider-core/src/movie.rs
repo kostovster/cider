@@ -200,6 +200,25 @@ pub struct RootFolder {
     pub copies_accepted_at: Option<Timestamp>,
 }
 
+impl RootFolder {
+    #[must_use]
+    pub fn key(&self) -> RootFolderKey {
+        RootFolderKey {
+            path: self.path.clone(),
+            added_at: self.created_at.as_second(),
+        }
+    }
+}
+
+/// Names one library folder for good: no folder removed or added later has the
+/// same key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RootFolderKey {
+    path: String,
+    added_at: i64,
+}
+
 #[cfg(test)]
 mod test {
     use super::MovieHistoryKind;
