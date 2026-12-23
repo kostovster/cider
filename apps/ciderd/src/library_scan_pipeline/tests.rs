@@ -7848,10 +7848,10 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         )),
     };
     let egress = cider_common::settings_validation::EgressPolicy::new(true);
-    let live_plex = crate::movies::build_plex(&config.plex, egress.clone())
+    let live_plex = crate::adapters::build_plex(&config.plex, egress.clone())
         .expect("the boot Plex block builds")
         .map(Arc::new);
-    let live_jellyfin = crate::movies::build_jellyfin(&config.jellyfin, egress)
+    let live_jellyfin = crate::adapters::build_jellyfin(&config.jellyfin, egress)
         .expect("the boot Jellyfin block builds")
         .map(Arc::new);
     let cache = cider_search::AdapterCache::default();

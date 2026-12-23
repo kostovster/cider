@@ -4,15 +4,35 @@
 use std::sync::Arc;
 
 use cider_common::base_url::BaseUrl;
-use cider_common::settings_validation::EgressPolicy;
+use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_events::{BusConfig, EventBus};
+use cider_mediaserver::{
+    JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
+};
 use cider_metadata::musicbrainz::{MusicBrainzConfig, MusicBrainzProvider};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
 use cider_metadata::wikimedia::{WikimediaClient, WikimediaConfig};
 use cider_metadata::{MusicMetadataProviderCore, SeriesMetadataProviderCore};
 use cider_storage::Storage;
 
-use crate::config::{MusicBrainzBlock, TmdbBlock};
+use crate::config::{JellyfinBlock, MusicBrainzBlock, PlexBlock, TmdbBlock};
+
+const PLEX_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZeroU32::new(30) {
+    Some(cap) => cap,
+    None => unreachable!(),
+};
+// A cleanup asks Plex once per 200 views of its whole watch history and once
+// per title enough accounts watched, so a window of a minute would hold a run
+// for minutes.
+const PLEX_RATE_LIMIT_REFILL_SECS: u64 = 1;
+
+// A refresh costs one listing plus one POST per matching library, so 60 calls
+// allow 30 refreshes a minute.
+const JELLYFIN_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZeroU32::new(60) {
+    Some(cap) => cap,
+    None => unreachable!(),
+};
+const JELLYFIN_RATE_LIMIT_REFILL_SECS: u64 = 60;
 
 // Fails the build when a provider stops implementing the trait the TV or music
 // library holds it as.
@@ -120,6 +140,77 @@ pub fn build_wikimedia(config: &MusicBrainzBlock) -> Result<Option<WikimediaClie
         .map_err(|err| format!("build Wikimedia client: {err}"))
 }
 
+/// Build a Plex client from the Plex config, or `None` when it is incomplete
+/// (no URL or no token — Plex is optional). Every request the client makes is
+/// judged by `egress`, a live handle, so an operator's opt-out reaches it
+/// without a rebuild.
+///
+/// # Errors
+/// Returns an error string when both URL and token are present but the URL is
+/// malformed or the client fails to build.
+pub fn build_plex(config: &PlexBlock, egress: EgressPolicy) -> Result<Option<PlexClient>, String> {
+    let (Some(raw_url), Some(token)) = (&config.url, &config.token) else {
+        return Ok(None);
+    };
+    let url = BaseUrl::parse(raw_url).map_err(|err| format!("invalid plex url: {err}"))?;
+    let sections = PlexSections {
+        movies: config.movies_section.clone(),
+        series: config.series_section.clone(),
+        music: config.music_section.clone(),
+    };
+    let plex_config = PlexConfig::new(
+        url,
+        cider_common::config::SecretString::new(token.expose().to_owned()),
+        sections,
+        cider_http::egress::EgressGuard::for_policy(egress, PLEX_URL_LABEL),
+    );
+    let limiter = server_limiter(PLEX_RATE_LIMIT_CAPACITY, PLEX_RATE_LIMIT_REFILL_SECS);
+    PlexClient::create(plex_config, limiter, cider_http::retry::DEFAULT_POLICY)
+        .map(Some)
+        .map_err(|err| format!("build plex client: {err}"))
+}
+
+/// Build a Jellyfin client from the overlaid settings row, or `None` when it
+/// is incomplete (no URL or no API key — Jellyfin is optional). Every request
+/// the client makes is judged by `egress`, a live handle, so an operator's
+/// opt-out reaches it without a rebuild.
+///
+/// # Errors
+/// Returns an error string when both URL and key are present but the URL is
+/// malformed or the client fails to build.
+pub fn build_jellyfin(
+    config: &JellyfinBlock,
+    egress: EgressPolicy,
+) -> Result<Option<JellyfinClient>, String> {
+    let (Some(raw_url), Some(api_key)) = (&config.url, &config.api_key) else {
+        return Ok(None);
+    };
+    let url = BaseUrl::parse(raw_url).map_err(|err| format!("invalid jellyfin url: {err}"))?;
+    let jellyfin_config = JellyfinConfig::new(
+        url,
+        cider_common::config::SecretString::new(api_key.expose().to_owned()),
+        cider_http::egress::EgressGuard::for_policy(egress, JELLYFIN_URL_LABEL),
+    );
+    let limiter = server_limiter(
+        JELLYFIN_RATE_LIMIT_CAPACITY,
+        JELLYFIN_RATE_LIMIT_REFILL_SECS,
+    );
+    JellyfinClient::create(jellyfin_config, limiter, cider_http::retry::DEFAULT_POLICY)
+        .map(Some)
+        .map_err(|err| format!("build jellyfin client: {err}"))
+}
+
+/// The media servers a bundle refreshes after an import, Plex first.
+#[must_use]
+pub fn media_servers(
+    plex: Option<Arc<PlexClient>>,
+    jellyfin: Option<Arc<JellyfinClient>>,
+) -> Vec<Arc<dyn LibraryNotifier>> {
+    let plex = plex.map(|client| -> Arc<dyn LibraryNotifier> { client });
+    let jellyfin = jellyfin.map(|client| -> Arc<dyn LibraryNotifier> { client });
+    plex.into_iter().chain(jellyfin).collect()
+}
+
 // The only legitimate `http` use is a local mirror or the test wiremock server on `127.0.0.1` / `localhost`.
 fn require_secure_base_url(url: &url::Url) -> Result<(), String> {
     if url.scheme() == "https" {
@@ -134,6 +225,16 @@ fn require_secure_base_url(url: &url::Url) -> Result<(), String> {
          loopback mirror",
         url.scheme(),
     ))
+}
+
+fn server_limiter(
+    capacity: std::num::NonZeroU32,
+    refill_secs: u64,
+) -> cider_http::rate_limit::PerHostBucket {
+    cider_http::rate_limit::PerHostBucket::new(cider_http::rate_limit::BucketConfig {
+        capacity,
+        refill_period: std::time::Duration::from_secs(refill_secs),
+    })
 }
 
 #[cfg(test)]

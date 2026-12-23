@@ -221,7 +221,7 @@ impl MusicCollaborators {
             adapter_cache,
             metadata: Arc::from(metadata),
             events,
-            notifiers: crate::movies::media_servers(plex, jellyfin),
+            notifiers: crate::adapters::media_servers(plex, jellyfin),
             enrichment: None,
             download_locks: download_lock::DownloadLocks::default(),
             adoptions: AdoptionLock::default(),

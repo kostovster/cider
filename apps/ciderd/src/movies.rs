@@ -13,8 +13,6 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use cider_api::EventHub;
-use cider_common::base_url::BaseUrl;
-use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
     BetterCopy, FailureReason, GrabTargetKind, ImdbId, LeafWant, MediaType, Movie, MovieCandidate,
     MovieDetail, MovieHistory, MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought,
@@ -28,9 +26,7 @@ use cider_import::{
     MovieMetadataService, MoviePatch, MovieSearchPort, MovieService, SearchResult, reference,
     settle,
 };
-use cider_mediaserver::{
-    JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
-};
+use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
 use cider_metadata::tmdb::TmdbProvider;
 use cider_metadata::{Freshness, MovieMetadataProviderCore};
 use cider_search::{
@@ -52,7 +48,7 @@ use crate::acquire::{
     ClaimedGrab, ClientRouter, LoopClaim, StoredClients, VIDEO_TRANSPORTS, loop_claim,
 };
 use crate::acquire::{engine, import_loop};
-use crate::config::{JellyfinBlock, PlexBlock};
+use crate::adapters;
 use crate::reconcile::{Refused, UnusableContent};
 use crate::requests::RequestCollaborators;
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
@@ -91,7 +87,7 @@ impl MovieCollaborators {
             adapter_cache,
             metadata: tmdb,
             events,
-            notifiers: media_servers(plex, jellyfin),
+            notifiers: adapters::media_servers(plex, jellyfin),
             adoptions,
             lengths: None,
         }
@@ -504,104 +500,6 @@ impl MovieSearchPort for SearchPortAdapter<'_> {
         Ok(pushed.grab.external_id)
     }
 }
-
-/// Build a Plex client from the Plex config, or `None` when it is incomplete
-/// (no URL or no token — Plex is optional). Every request the client makes is
-/// judged by `egress`, a live handle, so an operator's opt-out reaches it
-/// without a rebuild.
-///
-/// # Errors
-/// Returns an error string when both URL and token are present but the URL is
-/// malformed or the client fails to build.
-pub fn build_plex(config: &PlexBlock, egress: EgressPolicy) -> Result<Option<PlexClient>, String> {
-    let (Some(raw_url), Some(token)) = (&config.url, &config.token) else {
-        return Ok(None);
-    };
-    let url = BaseUrl::parse(raw_url).map_err(|err| format!("invalid plex url: {err}"))?;
-    let sections = PlexSections {
-        movies: config.movies_section.clone(),
-        series: config.series_section.clone(),
-        music: config.music_section.clone(),
-    };
-    let plex_config = PlexConfig::new(
-        url,
-        cider_common::config::SecretString::new(token.expose().to_owned()),
-        sections,
-        cider_http::egress::EgressGuard::for_policy(egress, PLEX_URL_LABEL),
-    );
-    let limiter = server_limiter(PLEX_RATE_LIMIT_CAPACITY, PLEX_RATE_LIMIT_REFILL_SECS);
-    PlexClient::create(plex_config, limiter, cider_http::retry::DEFAULT_POLICY)
-        .map(Some)
-        .map_err(|err| format!("build plex client: {err}"))
-}
-
-const PLEX_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZeroU32::new(30) {
-    Some(cap) => cap,
-    None => unreachable!(),
-};
-// A cleanup asks Plex once per 200 views of its whole watch history and once
-// per title enough accounts watched, so a window of a minute would hold a run
-// for minutes.
-const PLEX_RATE_LIMIT_REFILL_SECS: u64 = 1;
-
-/// Build a Jellyfin client from the overlaid settings row, or `None` when it
-/// is incomplete (no URL or no API key — Jellyfin is optional). Every request
-/// the client makes is judged by `egress`, a live handle, so an operator's
-/// opt-out reaches it without a rebuild.
-///
-/// # Errors
-/// Returns an error string when both URL and key are present but the URL is
-/// malformed or the client fails to build.
-pub fn build_jellyfin(
-    config: &JellyfinBlock,
-    egress: EgressPolicy,
-) -> Result<Option<JellyfinClient>, String> {
-    let (Some(raw_url), Some(api_key)) = (&config.url, &config.api_key) else {
-        return Ok(None);
-    };
-    let url = BaseUrl::parse(raw_url).map_err(|err| format!("invalid jellyfin url: {err}"))?;
-    let jellyfin_config = JellyfinConfig::new(
-        url,
-        cider_common::config::SecretString::new(api_key.expose().to_owned()),
-        cider_http::egress::EgressGuard::for_policy(egress, JELLYFIN_URL_LABEL),
-    );
-    let limiter = server_limiter(
-        JELLYFIN_RATE_LIMIT_CAPACITY,
-        JELLYFIN_RATE_LIMIT_REFILL_SECS,
-    );
-    JellyfinClient::create(jellyfin_config, limiter, cider_http::retry::DEFAULT_POLICY)
-        .map(Some)
-        .map_err(|err| format!("build jellyfin client: {err}"))
-}
-
-fn server_limiter(
-    capacity: std::num::NonZeroU32,
-    refill_secs: u64,
-) -> cider_http::rate_limit::PerHostBucket {
-    cider_http::rate_limit::PerHostBucket::new(cider_http::rate_limit::BucketConfig {
-        capacity,
-        refill_period: std::time::Duration::from_secs(refill_secs),
-    })
-}
-
-/// The media servers a bundle refreshes after an import, Plex first.
-#[must_use]
-pub fn media_servers(
-    plex: Option<Arc<PlexClient>>,
-    jellyfin: Option<Arc<JellyfinClient>>,
-) -> Vec<Arc<dyn LibraryNotifier>> {
-    let plex = plex.map(|client| -> Arc<dyn LibraryNotifier> { client });
-    let jellyfin = jellyfin.map(|client| -> Arc<dyn LibraryNotifier> { client });
-    plex.into_iter().chain(jellyfin).collect()
-}
-
-// A refresh costs one listing plus one POST per matching library, so 60 calls
-// allow 30 refreshes a minute.
-const JELLYFIN_RATE_LIMIT_CAPACITY: std::num::NonZeroU32 = match std::num::NonZeroU32::new(60) {
-    Some(cap) => cap,
-    None => unreachable!(),
-};
-const JELLYFIN_RATE_LIMIT_REFILL_SECS: u64 = 60;
 
 /// Run the movie search/grab loop forever, a cycle at once whenever `wake` is
 /// notified.

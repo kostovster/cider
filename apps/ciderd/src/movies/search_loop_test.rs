@@ -3078,7 +3078,7 @@ fn plex_wired_collaborators(
     config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
         "test-key".to_owned(),
     ));
-    let live_plex = super::build_plex(plex, super::EgressPolicy::new(true))
+    let live_plex = crate::adapters::build_plex(plex, EgressPolicy::new(true))
         .expect("the boot Plex block builds")
         .map(Arc::new);
     let collaborators = MovieCollaborators::build(
@@ -3143,14 +3143,14 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_movies_library() {
 }
 
 fn live_jellyfin(server: &MockServer) -> Option<Arc<cider_mediaserver::JellyfinClient>> {
-    super::build_jellyfin(
+    crate::adapters::build_jellyfin(
         &crate::config::JellyfinBlock {
             url: Some(server.uri()),
             api_key: Some(cider_common::config::SecretString::new(
                 cider_test_support::mocks::JELLYFIN_API_KEY.to_owned(),
             )),
         },
-        super::EgressPolicy::new(true),
+        EgressPolicy::new(true),
     )
     .expect("the Jellyfin block builds")
     .map(Arc::new)

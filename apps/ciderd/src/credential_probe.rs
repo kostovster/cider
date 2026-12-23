@@ -15,7 +15,6 @@ use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettings
 
 use crate::adapters;
 use crate::config::{CiderdConfig, JellyfinBlock, MetadataConfig, PlexBlock};
-use crate::movies;
 
 const PLEX_PROBE_DEADLINE: Duration = Duration::from_secs(20);
 
@@ -81,7 +80,7 @@ impl Prober {
     // unreachable at the probe deadline.
     async fn validate_plex(&self, block: &PlexBlock) -> Result<(), ProbeError> {
         let Some(client) =
-            movies::build_plex(block, self.adapter_cache.policy()).map_err(ProbeError::new)?
+            adapters::build_plex(block, self.adapter_cache.policy()).map_err(ProbeError::new)?
         else {
             return Ok(());
         };
@@ -103,7 +102,7 @@ impl Prober {
     }
 
     async fn validate_jellyfin(&self, block: &JellyfinBlock) -> Result<(), ProbeError> {
-        let Some(client) = crate::movies::build_jellyfin(block, self.adapter_cache.policy())
+        let Some(client) = adapters::build_jellyfin(block, self.adapter_cache.policy())
             .map_err(ProbeError::new)?
         else {
             return Ok(());
@@ -255,7 +254,7 @@ impl CredentialProbe for Prober {
         &self,
         settings: &PlexSettingsUpdate,
     ) -> Result<Vec<PlexSectionView>, ProbeError> {
-        let Some(client) = movies::build_plex(
+        let Some(client) = adapters::build_plex(
             &PlexBlock::from(settings.clone()),
             self.adapter_cache.policy(),
         )
