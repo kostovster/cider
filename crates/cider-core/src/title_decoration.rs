@@ -275,7 +275,6 @@ const fn opening_bracket(close: char) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{TrailingGroup, is_feat_keyword, is_version_word};
 
     #[test]

@@ -19,7 +19,6 @@ pub fn validate_download_url(download_url: &str) -> Result<(), CiderError> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use cider_common::error::CiderError;
 
     use super::validate_download_url;

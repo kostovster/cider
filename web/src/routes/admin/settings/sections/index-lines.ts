@@ -12,7 +12,7 @@ import { isHousehold } from "@/lib/accounts";
 import { isUnhealthy, sitOutStanding } from "@/lib/connections";
 import { formatBytes, formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
-import { factChip, type ChipStatus } from "@/lib/status";
+import { factChip, type ChipStatus } from "@/lib/status/chip";
 
 /** A section's health line: what needs the operator first, in its status colour, then the facts. */
 export interface HealthLine {

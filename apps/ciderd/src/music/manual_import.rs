@@ -282,8 +282,6 @@ async fn grab_client(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_api::music_routes::port::ManualImportDownload;
     use cider_download::DownloadClient as _;
     use cider_test_support::FakeDownloadClient;

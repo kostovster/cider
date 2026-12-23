@@ -555,8 +555,6 @@ fn new_track(album_id: i64, entry: &TrackMetadata) -> NewTrack {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::path::{Path, PathBuf};
 
     use cider_core::{MbId, MediaType, Track, TrackMetadata};

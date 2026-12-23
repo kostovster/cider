@@ -135,7 +135,6 @@ pub async fn refresh_subscribers_fail_closed(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use cider_common::settings_validation::EgressPolicy;
     use cider_storage::test_util::{TestStorage, storage};
     use cider_storage::{NewSubscriber, Storage, SubscriberRecord};
@@ -302,7 +301,6 @@ mod test {
 
 #[cfg(test)]
 mod refresh_test {
-    #![allow(clippy::expect_used)]
     use cider_common::settings_validation::EgressPolicy;
     use cider_events::{BusConfig, EventBus};
     use cider_storage::test_util::{TestStorage, storage};

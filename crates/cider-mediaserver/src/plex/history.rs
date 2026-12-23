@@ -299,7 +299,6 @@ struct GuidRow {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_common::base_url::BaseUrl;
     use cider_common::config::SecretString;
     use cider_core::{TmdbId, TvdbId};

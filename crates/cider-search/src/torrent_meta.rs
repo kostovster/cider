@@ -350,7 +350,6 @@ pub fn torrent_bytes(name: &str, files: &[(&[&str], u64)]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{Episode, EpisodeIndex};
     use cider_download::nzb::Nzb;
     use cider_download::{FileSelection, WantedFiles};

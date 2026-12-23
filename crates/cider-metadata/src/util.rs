@@ -58,7 +58,6 @@ fn clamp_chars(text: String, max: usize) -> String {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use url::Url;
 
     use super::{

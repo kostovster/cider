@@ -157,7 +157,6 @@ impl MovieMetadataProviderCore for FakeMetadataProvider {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::sync::{Arc, Mutex};
 
     use cider_core::{ImdbId, MovieDetail, TmdbId};

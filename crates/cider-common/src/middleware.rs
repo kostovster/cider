@@ -124,7 +124,6 @@ fn log_response(status: StatusCode, latency_ms: u128, not_cider_failure: bool) {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::logging;
     use axum::Router;
     use axum::body::Body;

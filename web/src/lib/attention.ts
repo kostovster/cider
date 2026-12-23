@@ -3,14 +3,8 @@ import { CAUSE_PHRASES, atTime } from "@/lib/connections";
 import { dotJoin, formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { settingsHref } from "@/lib/settingsSections";
-import {
-  factChip,
-  hardlinkChip,
-  NOT_ANSWERING,
-  rootStateChip,
-  sitOutChip,
-  type ChipStatus,
-} from "@/lib/status";
+import { factChip, type ChipStatus } from "@/lib/status/chip";
+import { hardlinkChip, NOT_ANSWERING, rootStateChip, sitOutChip } from "@/lib/status/connections";
 import { unreachable } from "@/lib/utils";
 
 /** A condition Home shows: one field of the served `attention`. */

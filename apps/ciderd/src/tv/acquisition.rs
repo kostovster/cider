@@ -262,8 +262,6 @@ fn is_a_scoped_episode(title: &str, index: &EpisodeIndex, scoped: &[(u16, u16)])
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::collections::BTreeSet;
 
     use cider_core::{Episode, EpisodeIndex, IndexerCategory};

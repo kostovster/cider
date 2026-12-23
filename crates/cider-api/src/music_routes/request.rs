@@ -319,7 +319,6 @@ impl MetadataProfileRequest {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{AddArtistRequest, MetadataProfileRequest};
     use cider_core::{MetadataProfileKind, ReleaseType};
 

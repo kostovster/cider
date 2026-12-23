@@ -127,8 +127,6 @@ fn may_write(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
-
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
 

@@ -141,7 +141,6 @@ impl SeriesFull {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use url::Url;
 
     use super::{EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesFull, SeriesStatus};

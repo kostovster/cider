@@ -136,8 +136,6 @@ pub async fn retire_open(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_core::{GrabStatus, GrabTargetKind};
 
     use crate::repo::blocklist::NewBlocklistEntry;

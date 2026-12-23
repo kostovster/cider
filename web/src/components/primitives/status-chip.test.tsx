@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 import { StatusChip } from "@/components/primitives/status-chip";
-import { DISABLED, healthChip, libraryChip, type ChipStatus } from "@/lib/status";
+import type { ChipStatus } from "@/lib/status/chip";
+import { DISABLED, healthChip } from "@/lib/status/connections";
+import { libraryChip } from "@/lib/status/library";
 import {
   classesOf,
   expectContrast,

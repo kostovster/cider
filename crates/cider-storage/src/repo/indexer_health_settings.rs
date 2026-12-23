@@ -111,8 +111,6 @@ impl IndexerHealthRow {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_common::cadence::{self, Cadence};
 
     use crate::test_util::{TestStorage, storage};

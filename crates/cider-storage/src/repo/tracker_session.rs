@@ -137,7 +137,6 @@ impl<'a> TrackerSessionRepo<'a> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::TrackerSession;
     use crate::repo::NewIndexer;
     use crate::storage::Storage;

@@ -95,8 +95,6 @@ impl ClientEndpoint {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
-
     use cider_core::DownloadClientKind;
     use cider_http::Error as HttpError;
 

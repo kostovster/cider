@@ -86,8 +86,6 @@ pub fn map_import_error(err: ImportError) -> CiderError {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_common::error::CiderError;
     use cider_import::{FileOpError, ImportError};
 

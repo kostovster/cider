@@ -45,7 +45,6 @@ fn printer(at: Timestamp) -> DateTimePrinter {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
     use super::print;
 
     #[test]

@@ -1,7 +1,5 @@
 // Minimal audio files the unit tests write: real enough for lofty to read and
 // write their tags, small enough to build in memory.
-#![allow(clippy::expect_used)]
-
 use std::path::Path;
 
 use cider_test_support::media_files;

@@ -34,7 +34,6 @@ pub(crate) fn version_handler(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::version_handler;
 
     #[tokio::test]

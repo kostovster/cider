@@ -39,7 +39,6 @@ impl Default for StorageConfig {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::StorageConfig;
     use std::path::PathBuf;
 

@@ -180,7 +180,6 @@ pub fn mediatype_for(category: IndexerCategory) -> Option<&'static str> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{IndexerCategory, ReleaseProtocol};
     use jiff::Timestamp;
     use url::Url;

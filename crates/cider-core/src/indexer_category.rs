@@ -133,7 +133,6 @@ impl From<IndexerCategory> for u16 {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::IndexerCategory;
 
     #[test]

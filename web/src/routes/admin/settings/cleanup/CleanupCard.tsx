@@ -5,7 +5,7 @@ import { Eye } from "lucide-react";
 import type { CleanupSettingsView } from "@/lib/api";
 import { cleanupMode } from "@/lib/cleanup";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
-import { factChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
 import { useLayout } from "@/hooks/useLayout";
 import { PageHeader } from "@/components/primitives/page-header";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";

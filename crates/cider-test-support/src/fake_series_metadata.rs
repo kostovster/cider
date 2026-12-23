@@ -39,8 +39,6 @@ pub struct FakeSeriesMetadataProvider {
     script: Script<SeriesCall>,
 }
 
-// allow-reason: test-support fake; a poisoned query-log lock means a thread panicked holding it, which must fail the test, not read as no searches.
-#[allow(clippy::expect_used)]
 impl FakeSeriesMetadataProvider {
     #[must_use]
     pub fn new() -> Self {
@@ -120,8 +118,6 @@ impl FakeSeriesMetadataProvider {
     }
 }
 
-// allow-reason: test-support fake; a poisoned query-log lock means a thread panicked holding it, which must fail the test, not drop the query.
-#[allow(clippy::expect_used)]
 #[async_trait]
 impl SeriesMetadataProviderCore for FakeSeriesMetadataProvider {
     async fn search_series(
@@ -178,7 +174,6 @@ impl SeriesMetadataProviderCore for FakeSeriesMetadataProvider {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{
         EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesFull, SeriesStatus, TmdbId, TvdbId,
     };

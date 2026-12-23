@@ -153,7 +153,6 @@ pub async fn test_metadata_settings(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::extract::State;
     use axum::http::StatusCode;
     use cider_common::api::AppJson;

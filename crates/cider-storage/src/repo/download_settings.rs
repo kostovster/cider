@@ -88,8 +88,6 @@ impl<'a> DownloadSettingsRepo<'a> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use crate::test_util::{TestStorage, storage};
 
     use super::{DownloadSettings, DownloadSettingsUpdate};

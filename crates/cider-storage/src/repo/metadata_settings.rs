@@ -173,8 +173,6 @@ impl<'a> MetadataSettingsRepo<'a> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use sqlx::Row as _;
 
     use crate::test_util::{TestStorage, storage};

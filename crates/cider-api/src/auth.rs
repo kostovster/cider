@@ -189,7 +189,6 @@ async fn authenticate(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
     use cider_common::auth::api_key::GeneratedApiKey;
     use cider_core::Role;

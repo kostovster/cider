@@ -242,8 +242,6 @@ where
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
-
     use std::path::PathBuf;
 
     use cider_core::{ImdbId, TmdbId, TvdbId};

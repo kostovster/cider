@@ -115,7 +115,6 @@ where
 #[cfg(test)]
 mod test {
     mod app_json {
-        #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
         use crate::api::AppJson;
         use crate::error::CiderError;
         use axum::Router;
@@ -175,7 +174,6 @@ mod test {
     }
 
     mod app_query {
-        #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
         use crate::api::AppQuery;
         use crate::error::CiderError;
         use axum::Router;

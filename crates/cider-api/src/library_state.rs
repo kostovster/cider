@@ -359,7 +359,6 @@ async fn wanted_albums(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use std::collections::{BTreeSet, HashMap};
 
     use cider_core::{DownloadClientKind, GrabStatus, GrabTargetKind};

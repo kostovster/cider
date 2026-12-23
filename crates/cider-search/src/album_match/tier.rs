@@ -38,7 +38,6 @@ pub(super) fn folder_tier(tiers: &[QualityTier], order: &[QualityTier]) -> Optio
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{AudioAttributes, QualityTier};
 
     use super::{file_tier, folder_tier, tier_order};

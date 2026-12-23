@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 
 import type { SeriesView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
-import { libraryChip, notMonitored, seriesChip } from "@/lib/status";
+import { libraryChip, notMonitored, seriesChip } from "@/lib/status/library";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";

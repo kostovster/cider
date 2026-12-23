@@ -144,7 +144,6 @@ impl fmt::Display for ClientReportedError {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{ClientReportedError, FAILURE_REASON_MAX_CHARS, sanitize_failure_reason};
 
     #[test]

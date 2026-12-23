@@ -117,7 +117,6 @@ impl fmt::Debug for Subscriber {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{BearerToken, Subscriber};
     use crate::url::SafeWebhookUrl;
 

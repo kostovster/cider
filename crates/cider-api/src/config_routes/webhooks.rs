@@ -482,7 +482,6 @@ fn subscriber_from_record(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{
         DeliveryRecordView, SubscriberHealthView, SubscriberView, outcome_str, validate_url,
     };
