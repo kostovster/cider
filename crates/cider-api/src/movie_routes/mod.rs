@@ -5,7 +5,6 @@
 //! behind (the API may not name the metadata / download / plex adapter crates,
 //! so it depends on this trait).
 
-pub mod error;
 pub mod files;
 pub mod handlers;
 pub(crate) mod lists;

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
-use crate::movie_routes::error::map_import_error;
+use crate::import_error::map_import_error;
 use crate::music_routes::handlers::require;
 use crate::music_routes::port::{ArtistLibrary, ManualImportDownload};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
