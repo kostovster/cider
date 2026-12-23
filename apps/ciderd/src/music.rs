@@ -5417,7 +5417,7 @@ mod test {
 
         use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-        use crate::search_budget::test::{freeze_clock, step_once_asked};
+        use crate::search_budget;
 
         // Past the 5 s a prompt read gives a client.
         const PAST_THE_LIMIT: Duration = Duration::from_secs(6);
@@ -5453,8 +5453,8 @@ mod test {
         let on_answering = grab_on(&storage, answers, album_id, hash, 100).await;
         let collaborators = loopback_collaborators(&storage, provider);
 
-        let _frozen = freeze_clock();
-        let (listed, refused) = step_once_asked(
+        let _frozen = search_budget::test::freeze_clock();
+        let (listed, refused) = search_budget::test::step_once_asked(
             tokio::time::timeout(CLIENTS_OWN_LIMIT, async {
                 tokio::join!(
                     super::manual_import::downloads(&collaborators, album_id),

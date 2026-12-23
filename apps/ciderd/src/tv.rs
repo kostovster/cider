@@ -33,6 +33,9 @@ use crate::acquire::{self, ClaimedGrab, LoopClaim, import_loop, loop_claim};
 use crate::reconcile::{Refused, UnusableContent};
 use crate::requests::RequestCollaborators;
 
+/// The TV loops' name, which an automatic grab claims its episodes under.
+pub const LOOP_KIND: &str = "tv";
+
 /// The owned TV-library collaborators, shared behind an `Arc` by the background
 /// import loop.
 ///
@@ -170,9 +173,6 @@ impl TvCollaborators {
         )
     }
 }
-
-/// The TV loops' name, which an automatic grab claims its episodes under.
-pub const LOOP_KIND: &str = "tv";
 
 #[async_trait]
 impl import_loop::ImportLeg for Arc<TvCollaborators> {

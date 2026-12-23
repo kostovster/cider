@@ -60,6 +60,9 @@ use crate::reconcile::{Refused, UnusableContent};
 use crate::requests::RequestCollaborators;
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
 
+/// The movie loops' name, which an automatic grab of a movie claims it under.
+pub const LOOP_KIND: &str = "movie";
+
 /// The owned movie-library collaborators.
 #[derive(Clone)]
 pub struct MovieCollaborators {
@@ -1209,9 +1212,6 @@ async fn imported_movie_tmdbs(
     }
     tmdbs
 }
-
-/// The movie loops' name, which an automatic grab of a movie claims it under.
-pub const LOOP_KIND: &str = "movie";
 
 #[async_trait]
 impl import_loop::ImportLeg for Arc<MovieCollaborators> {

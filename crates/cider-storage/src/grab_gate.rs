@@ -18,7 +18,7 @@ impl GrabClaims {
             let mut freed = std::pin::pin!(self.freed.notified());
             freed.as_mut().enable();
             if let Some(claim) = self.claim(kind, items) {
-                return claim;
+                break claim;
             }
             freed.await;
         }
@@ -79,7 +79,7 @@ impl GrabGate {
             let mut none_left = std::pin::pin!(self.none_left.notified());
             none_left.as_mut().enable();
             if self.settled().is_some() {
-                return;
+                break;
             }
             none_left.await;
         }

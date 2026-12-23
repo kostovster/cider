@@ -294,8 +294,10 @@ impl<'a> TvImportPipeline<'a> {
     ///
     /// # Errors
     /// [`ImportError::DownloadItemNotFound`] for an unknown id,
-    /// [`ImportError::NoMediaFile`] when it holds no video, and any storage,
-    /// filesystem or download-client error of a file, which aborts the import.
+    /// [`ImportError::NoMediaFile`] when it holds no video,
+    /// [`ImportError::GrabEnded`] or [`ImportError::SeriesNotFound`] when `grab`
+    /// ended or its series was deleted meanwhile, and any storage, filesystem or
+    /// download-client error of a file; each aborts the import.
     pub async fn on_download_complete(
         &self,
         client: &dyn DownloadClient,
@@ -330,8 +332,9 @@ impl<'a> TvImportPipeline<'a> {
             // other files in a pack still import, and the row-less file surfaces
             // as a `NoEpisodeMatch` outcome (metadata sync may add the row later;
             // the on-disk file stays in place).
-            // Every other error is systemic (storage, fs, download client) and
-            // still aborts the download.
+            // Every other error is of the whole download, a grab that ended or a
+            // series that is gone, or systemic (storage, fs, download client):
+            // it aborts the import.
             let outcome = match self
                 .import_file(&source, grab, download_quality, download_name.as_ref(), now)
                 .await
@@ -355,7 +358,10 @@ impl<'a> TvImportPipeline<'a> {
     /// `download_name`'s. A file landing nothing returns why as its [`TvImportOutcome`].
     ///
     /// # Errors
-    /// Any storage or filesystem error of the file.
+    /// [`ImportError::NoEpisodeMatch`] for a file of no episode,
+    /// [`ImportError::GrabEnded`] or [`ImportError::SeriesNotFound`] when `grab`
+    /// ended or its series is gone, and any storage or filesystem error of the
+    /// file.
     pub async fn import_file(
         &self,
         source: &Path,

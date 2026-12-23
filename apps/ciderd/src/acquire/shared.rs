@@ -598,11 +598,8 @@ pub fn map_search_error(err: SearchServiceError) -> ImportError {
         },
         SearchServiceError::Fetch(detail) => ImportError::ReleaseFetch { detail },
         SearchServiceError::ReleaseGone(detail) => ImportError::ReleaseGone { detail },
-        refused @ (SearchServiceError::NoDownloadClient | SearchServiceError::StillGrabbed) => {
-            ImportError::Download(DownloadError::Rejected {
-                reason: refused.to_string(),
-            })
-        }
+        SearchServiceError::NoDownloadClient => ImportError::NoDownloadClient,
+        SearchServiceError::StillGrabbed => ImportError::StillGrabbed,
         configuration @ (SearchServiceError::Invalid(_)
         | SearchServiceError::IndexerBuild(_)
         | SearchServiceError::ParseIndexerUrl(_)
@@ -1750,6 +1747,23 @@ pub mod test {
             matches!(&err, ImportError::EgressBlocked { detail }
                 if detail == "download-client url: private"),
             "a guard-refused grab is an egress block, got {err:?}",
+        );
+    }
+
+    #[test]
+    fn a_kept_download_and_a_missing_client_are_told_from_a_client_s_refusal() {
+        let mapped = [
+            SearchServiceError::StillGrabbed,
+            SearchServiceError::NoDownloadClient,
+        ]
+        .map(map_search_error);
+
+        assert!(
+            matches!(
+                mapped,
+                [ImportError::StillGrabbed, ImportError::NoDownloadClient]
+            ),
+            "each cause keeps its own variant, got {mapped:?}",
         );
     }
 

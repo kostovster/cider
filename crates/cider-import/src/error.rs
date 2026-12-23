@@ -67,6 +67,14 @@ pub enum ImportError {
         detail: String,
     },
 
+    /// No download client is enabled, so nothing was asked of one.
+    #[error("no enabled download client configured")]
+    NoDownloadClient,
+
+    /// A download was not removed: an open grab still waits on it.
+    #[error("an open grab still waits on this download; its files were kept")]
+    StillGrabbed,
+
     /// The download item named by the pipeline trigger is not in the client's
     /// queue (already removed, or an unknown id).
     #[error("download item not found: {external_id}")]
@@ -289,10 +297,7 @@ pub enum ImportError {
     /// The grab a download was claimed for ended while its import waited, so
     /// nothing of it was filed.
     #[error("grab {id} ended while its import waited")]
-    GrabEnded {
-        /// The grab that ended.
-        id: i64,
-    },
+    GrabEnded { id: i64 },
 
     /// A grab named a release that already has an open grab for the same
     /// title, so nothing was pushed.

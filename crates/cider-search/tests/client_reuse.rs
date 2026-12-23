@@ -5,7 +5,7 @@ use cider_core::{DownloadClientAuthKind, DownloadClientKind};
 use cider_search::SearchService;
 use cider_storage::NewDownloadClient;
 use cider_storage::test_util::{self, TestStorage, storage};
-use futures_util::future::join_all;
+use futures_util::future;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -65,7 +65,10 @@ async fn two_queue_calls_log_in_once_by_reusing_the_client() {
 #[tokio::test]
 async fn reads_at_the_same_moment_share_one_refused_login() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v2/auth/login"))
+    Mock::given(method("POST"))
+        .and(path("/api/v2/auth/login"))
+        .and(body_string_contains("username=admin"))
+        .and(body_string_contains("password=mistyped"))
         .respond_with(ResponseTemplate::new(401))
         .expect(1)
         .mount(&server)
@@ -87,7 +90,7 @@ async fn reads_at_the_same_moment_share_one_refused_login() {
         .expect("create download client");
     let service = SearchService::new(&storage, dialling_cache());
 
-    let refusals: Vec<String> = join_all((0..6).map(|_read| service.queue()))
+    let refusals: Vec<String> = future::join_all((0..6).map(|_read| service.queue()))
         .await
         .into_iter()
         .map(|read| read.expect_err("the login is refused").to_string())

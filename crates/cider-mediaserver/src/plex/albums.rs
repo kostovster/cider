@@ -13,6 +13,9 @@ const SEGMENT_SEARCH: &str = "search";
 const SEGMENT_CHILDREN: &str = "children";
 const QUERY_TYPE: &str = "type";
 const QUERY_TITLE: &str = "title";
+// Plex's search type codes.
+const TYPE_ARTIST: &str = "8";
+const TYPE_ALBUM: &str = "9";
 
 /// An album cider holds: its title, its artist's name, and the path of each of
 /// its files relative to the library root folder it lies under.
@@ -74,7 +77,6 @@ impl HeldAlbum {
     }
 }
 
-/// What a search of a music section lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MusicEntry {
     Artist,
@@ -82,16 +84,16 @@ pub enum MusicEntry {
 }
 
 impl MusicEntry {
-    // Plex's search type codes.
     const fn code(self) -> &'static str {
         match self {
-            Self::Artist => "8",
-            Self::Album => "9",
+            Self::Artist => TYPE_ARTIST,
+            Self::Album => TYPE_ALBUM,
         }
     }
 }
 
-// Every field is optional so a partial row is skipped rather than failing the listing.
+// Every field is optional, so each reader decides about a partial row: the merge of split
+// entries skips one with no usable key, a title's lookup fails on it.
 #[derive(Debug, Deserialize)]
 pub struct EntryRow {
     #[serde(default, rename = "ratingKey")]

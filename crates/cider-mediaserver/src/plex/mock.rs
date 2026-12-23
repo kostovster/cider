@@ -1,4 +1,3 @@
-//! A Plex server for the lookups' tests.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use cider_common::base_url::BaseUrl;
@@ -11,9 +10,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::{PlexClient, PlexConfig, PlexItemLink, PlexLookup, PlexSections};
 
+pub const TOKEN: &str = "plex-token-xyz";
 const IDENTITY: &str = include_str!("../../tests/fixtures/plex/identity.json");
 const MACHINE: &str = "0123456789abcdef0123456789abcdef01234567";
-pub const TOKEN: &str = "plex-token-xyz";
 
 pub fn listed(key: &str) -> PlexLookup {
     PlexLookup::Listed(PlexItemLink::new(MACHINE, key).expect("both ids are plain"))
@@ -71,7 +70,6 @@ pub fn json_answer(body: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_raw(body.to_owned(), "application/json")
 }
 
-// Each request as `path?query`, its query pairs sorted, the token left out.
 pub async fn asked(server: &MockServer) -> Vec<String> {
     server
         .received_requests()
