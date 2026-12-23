@@ -18,17 +18,16 @@ import {
   type RequestView,
   type SeriesBrowseDetailView,
 } from "@/lib/requestApi";
+import { inCinemasSince, libraryChip } from "@/lib/status/library";
 import {
   closedSeriesChip,
   episodesReadyChip,
   inCinemasChip,
-  inCinemasSince,
-  libraryChip,
   nextEpisodeText,
   nextReleaseText,
   portalChip,
   portalSeasonChip,
-} from "@/lib/status";
+} from "@/lib/status/portal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";

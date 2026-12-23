@@ -7,7 +7,7 @@ import { Tv } from "lucide-react";
 
 import { EditPaneRow, RowSection } from "@/components/blocks/edit-pane";
 import { useEditPane } from "@/components/blocks/edit-pane-state";
-import { factChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
 
