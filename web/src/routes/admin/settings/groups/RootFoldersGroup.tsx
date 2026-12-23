@@ -21,7 +21,7 @@ import {
 } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
-import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status";
+import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status/connections";
 import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { useRootFoldersChanged } from "@/hooks/useRootFoldersChanged";
