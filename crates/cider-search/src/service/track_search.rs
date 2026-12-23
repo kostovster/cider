@@ -13,10 +13,8 @@ use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 use crate::scoring::MarkerScope;
 
-use super::{
-    Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SoulseekFind,
-    UnmatchedRelease, VerifyFor,
-};
+use super::search_result::{IndexerFailures, UnmatchedRelease};
+use super::{Barred, Fit, LegViews, ReleaseView, SearchService, SoulseekFind, VerifyFor};
 
 /// What one item search asks for.
 pub struct TrackRequest<'request> {

@@ -15,10 +15,8 @@ use crate::orchestrator::SearchTarget;
 use crate::release_fetch;
 use crate::release_order::ReleaseOrder;
 
-use super::{
-    IndexerFailures, ReleaseView, SearchService, SoulseekAlbumSearch, TargetedSearch,
-    UnmatchedRelease, VerifyFor,
-};
+use super::search_result::{IndexerFailures, TargetedSearch, UnmatchedRelease};
+use super::{ReleaseView, SearchService, SoulseekAlbumSearch, VerifyFor};
 
 /// What one album's candidate search asks for.
 pub struct AlbumRequest<'request> {
