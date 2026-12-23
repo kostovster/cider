@@ -33,7 +33,7 @@ export function layOutText(width: number): { resize: (width: number) => void } {
   const rect = vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: HTMLElement) {
-      const lines = Math.ceil(((this.textContent ?? "").length * CHARACTER_WIDTH) / current);
+      const lines = Math.ceil((this.textContent.length * CHARACTER_WIDTH) / current);
       return new DOMRect(0, 0, current, lines * LINE_HEIGHT);
     });
   onTestFinished(() => {

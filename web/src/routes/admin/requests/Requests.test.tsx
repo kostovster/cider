@@ -64,7 +64,7 @@ function section(name: string): HTMLElement {
 function rowTexts(name: string): string[] {
   return within(section(name))
     .getAllByRole("listitem")
-    .map((row) => row.textContent ?? "");
+    .map((row) => row.textContent);
 }
 
 function rowOf(title: string): HTMLElement {

@@ -141,7 +141,7 @@ describe("Browse", () => {
 
     await waitFor(() => expect(cards()).toHaveLength(12));
     const linesOf = (title: string) => {
-      const card = cards().find((c) => c.textContent?.startsWith(title));
+      const card = cards().find((c) => c.textContent.startsWith(title));
       return [
         card?.querySelector("span.truncate + span")?.textContent,
         card?.querySelector('[data-visual-part="status"]')?.textContent,
@@ -178,7 +178,7 @@ describe("Browse", () => {
     renderBrowse();
 
     await waitFor(() => expect(cards()).toHaveLength(12));
-    const wildwood = cards().find((c) => c.textContent?.startsWith("Wildwood"));
+    const wildwood = cards().find((c) => c.textContent.startsWith("Wildwood"));
     const lines = wildwood?.querySelectorAll('[data-visual-part="status"]') ?? [];
     expect([...lines].map((line) => [line.textContent, line.getAttribute("class")])).toEqual([
       ["Downloading 62%", expect.stringContaining("max-lg:hidden")],

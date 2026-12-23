@@ -87,7 +87,7 @@ export function cellTexts(row: HTMLElement): string[] {
     .map((cell) => {
       const copy = cell.cloneNode(true) as HTMLElement;
       copy.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
-      return copy.textContent ?? "";
+      return copy.textContent;
     });
 }
 
@@ -103,5 +103,5 @@ export function inPageOrder(names: readonly string[]): string[] {
 export function chipNames(): string[] {
   return within(screen.getByRole("radiogroup", { name: "Show" }))
     .getAllByRole("radio")
-    .map((chip) => chip.textContent ?? "");
+    .map((chip) => chip.textContent);
 }
