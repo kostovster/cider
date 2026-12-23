@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, ChevronRight, FileVideo, Trash2 } from "lucide-react";
@@ -21,6 +21,7 @@ import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteFile } from "@/hooks/useDeleteFile";
 import { SectionHeading } from "@/components/blocks/detail-header";
 import { QueryBand } from "@/components/blocks/query-band";
+import { ReleaseName } from "@/components/primitives/release-name";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -29,16 +30,6 @@ import { BLOCKLIST_PATH } from "@/routes/admin/settings/sections";
 const CARD = "rounded-lg border border-border bg-card shadow-card";
 const ROW_BUTTON = "h-11 px-4 text-body-m lg:h-9 lg:px-3.5 lg:text-body";
 const ICON_BUTTON = "size-11 lg:size-9";
-
-// A break after each dot or underscore, so a release name wraps between its parts.
-function ReleaseName({ name }: { name: string }) {
-  return name.split(/(?<=[._])/).map((part, i) => (
-    <Fragment key={i}>
-      {i === 0 ? null : <wbr />}
-      {part}
-    </Fragment>
-  ));
-}
 
 function FileRow({
   file,
