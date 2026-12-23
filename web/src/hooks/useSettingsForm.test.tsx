@@ -103,7 +103,7 @@ function MetadataForm({
   });
   const { register, formState } = settings.form;
   return (
-    <form onSubmit={settings.submit}>
+    <form onSubmit={(event) => void settings.submit(event)}>
       <label>
         TMDB region
         <input {...register("tmdbRegion")} />

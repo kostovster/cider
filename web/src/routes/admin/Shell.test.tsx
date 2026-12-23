@@ -570,7 +570,10 @@ describe("AdminShell sidebar, tab bar and page", () => {
     renderAdminShell(["/admin"]);
     await screen.findByRole("navigation", { name: "Primary" });
 
-    const stored = () => JSON.parse(localStorage.getItem("cider.ui") ?? "{}");
+    const stored = () =>
+      JSON.parse(localStorage.getItem("cider.ui") ?? "{}") as {
+        state?: { commandPaletteOpen?: boolean };
+      };
     expect(stored().state?.commandPaletteOpen ?? false).toBe(false);
 
     await user.keyboard("{Meta>}k{/Meta}");

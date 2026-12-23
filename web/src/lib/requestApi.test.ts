@@ -65,7 +65,6 @@ describe("requestApi", () => {
   });
 
   it("sends credentials:include and no CSRF header on GET", async () => {
-    let capturedCredentials: RequestCredentials | undefined;
     let capturedCsrf: string | null = null;
     server.use(
       http.get("/api/request/me", ({ request }) => {
@@ -81,8 +80,7 @@ describe("requestApi", () => {
 
     await requestApi.me();
 
-    capturedCredentials = fetchSpy.mock.calls[0]?.[1]?.credentials;
-    expect(capturedCredentials).toBe("include");
+    expect(fetchSpy.mock.calls[0]?.[1]?.credentials).toBe("include");
     expect(capturedCsrf).toBeNull();
   });
 
