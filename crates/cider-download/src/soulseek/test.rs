@@ -15,10 +15,10 @@ use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::address::{AlbumFolder, PeerFile, last_component};
+use super::wire::{SlskdFile, parse_slskd_time};
 use super::{
     DiskReport, FILE_NOT_LISTED, FOLDER_NOT_LISTED, FileOutcome, FileState, PEER_SILENT,
-    SlskAddress, SlskdFile, SoulseekClient, aggregate_state, is_audio, map_file_state,
-    parse_slskd_time,
+    SlskAddress, SoulseekClient, aggregate_state, is_audio, map_file_state,
 };
 use crate::client::{
     Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
@@ -75,10 +75,6 @@ fn file(state: &str, size: u64, transferred: u64) -> SlskdFile {
 
 fn now() -> Timestamp {
     parse_slskd_time("2026-11-11T12:00:00Z").expect("fixture instant")
-}
-
-fn instant(text: &str) -> Timestamp {
-    text.parse().expect("the instant parses")
 }
 
 fn slskd_time(ago: SignedDuration) -> String {
@@ -393,47 +389,6 @@ fn an_in_flight_batch_is_downloading_not_completed() {
 fn an_all_queued_batch_is_queued() {
     let files = vec![file("Queued, Remotely", 100, 0), file("Requested", 100, 0)];
     assert_eq!(QueueState::Queued, aggregate_state(&files, now()));
-}
-
-#[test]
-fn slskd_timestamps_read_with_or_without_an_offset() {
-    let utc = parse_slskd_time("2026-11-08T19:10:34.9865841Z").ok();
-    assert_eq!(
-        (true, utc, utc, None),
-        (
-            utc.is_some(),
-            parse_slskd_time("2026-11-08T19:10:34.9865841").ok(),
-            parse_slskd_time("2026-11-08T21:10:34.9865841+02:00").ok(),
-            parse_slskd_time("yesterday").ok(),
-        ),
-        "an offset-less slskd time is UTC, and text that is no time reads as none",
-    );
-}
-
-#[test]
-fn an_slskd_time_reads_with_up_to_nine_fraction_digits() {
-    assert_eq!(
-        [
-            Some("2026-11-08T19:10:34.9865841Z"),
-            Some("2026-11-08T19:10:34Z"),
-            Some("2026-11-08T19:10:34.9865841Z"),
-            Some("2026-11-08T19:10:34.9865841Z"),
-            None,
-            None,
-            None,
-        ]
-        .map(|expected| expected.map(instant)),
-        [
-            "2026-11-08T19:10:34.9865841",
-            "2026-11-08T19:10:34",
-            "2026-11-08T19:10:34.9865841Z",
-            "2026-11-08T21:10:34.9865841+02:00",
-            "2026-11-08T19:10:34.1234567891",
-            "2026-11-08 19:10:34",
-            "",
-        ]
-        .map(|text| parse_slskd_time(text).ok()),
-    );
 }
 
 #[test]

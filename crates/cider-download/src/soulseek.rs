@@ -27,12 +27,9 @@ use cider_common::slsk::{self, API_KEY_HEADER, SEPARATORS, SlskAddress, SlskdApp
 use cider_core::{AudioFormat, DownloadClientKind};
 use cider_http::egress::EgressGuard;
 use cider_http::error::{self, HttpError};
-use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
-use jiff::{Error as TimeError, SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 
@@ -48,8 +45,14 @@ use crate::http_client;
 use crate::path_mapping::PathMappings;
 
 mod address;
+mod wire;
 
 pub use self::address::{AlbumFolder, PeerFile, is_bare_name, is_soulseek_handle};
+use self::wire::{
+    BatchEnqueued, BatchOptions, BatchRequest, DirectoryRequest, EnqueueFile,
+    SlskdDirectoryDownloads, SlskdDirectoryListing, SlskdEvent, SlskdFile, SlskdFileComplete,
+    SlskdUserDownloads, TimeField,
+};
 
 // slskd holds the listing open while it dials the peer and answers an offline one only after about 11s, past the shared 10s default, which would read a dead peer as a dead slskd.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(15);
@@ -75,11 +78,6 @@ const FOLDER_NOT_LISTED: &str = "the peer directory listing did not include the 
 const FILE_NOT_LISTED: &str = "the peer folder no longer lists the file the grab names";
 const DISC_TWICE: &str = "the peer folder holds two disc folders of one number";
 const OVERFLOWING_SIZES: &str = "slskd reported file sizes that sum past what cider counts";
-// slskd 0.26.2 words a file's enqueue failure in one of two forms: this one
-// for a file it already holds a live transfer of (an album grabbed again finds
-// it queued, not refused), and `Error: <exception text>` for one it could not
-// enqueue. Any other wording is counted as another reason.
-const ALREADY_QUEUED: &str = "Skipped: Already in progress";
 const ENQUEUE_ERROR_PREFIX: &str = "Error: ";
 const LOGGED_FAILURE_MESSAGES: usize = 3;
 // A failed enqueue's reason uses cider's own words: slskd's text can repeat
@@ -104,8 +102,6 @@ const PEER_QUEUE_WAIT: SignedDuration = SignedDuration::from_hours(24);
 // A peer whose transfer just timed out gets a while to come back before its
 // file is asked for again.
 const TIMED_OUT_RETRY_DELAY: SignedDuration = SignedDuration::from_mins(10);
-// slskd writes a time it read back from its database as UTC with no offset.
-const SLSKD_UTC_WITHOUT_OFFSET: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
 /// A configured Soulseek download client.
 pub struct SoulseekClient {
@@ -1606,26 +1602,6 @@ fn waited_out(files: &[SlskdFile], now: Timestamp) -> bool {
         .is_some_and(|last| PEER_QUEUE_WAIT <= now.duration_since(last))
 }
 
-fn parse_slskd_time(text: &str) -> Result<Timestamp, TimeError> {
-    text.parse::<Timestamp>().or_else(|_not_rfc3339| {
-        DateTime::strptime(SLSKD_UTC_WITHOUT_OFFSET, text)
-            .and_then(|at| at.to_zoned(TimeZone::UTC))
-            .map(|at| at.timestamp())
-    })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TimeField {
-    Requested,
-    Enqueued,
-    Started,
-    Ended,
-}
-
-impl TimeField {
-    const ALL: [Self; 4] = [Self::Requested, Self::Enqueued, Self::Started, Self::Ended];
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileState {
     Waiting,
@@ -1675,66 +1651,6 @@ fn map_file_state(state: &str) -> FileState {
     }
 }
 
-#[derive(Debug, Serialize)]
-struct DirectoryRequest<'a> {
-    directory: &'a str,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdDirectoryListing {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    files: Vec<SlskdFile>,
-}
-
-#[derive(Debug, Serialize)]
-struct EnqueueFile {
-    filename: String,
-    size: u64,
-}
-
-#[derive(Debug, Serialize)]
-struct BatchRequest<'req> {
-    username: &'req str,
-    files: &'req [EnqueueFile],
-    options: BatchOptions<'req>,
-}
-
-#[derive(Debug, Serialize)]
-struct BatchOptions<'req> {
-    destination: &'req str,
-}
-
-#[derive(Debug, Deserialize)]
-struct BatchEnqueued {
-    batch: EnqueuedBatch,
-    failures: Vec<EnqueueFailure>,
-}
-
-impl BatchEnqueued {
-    fn transfer_ids(&self) -> impl Iterator<Item = String> + use<'_> {
-        self.batch
-            .transfers
-            .iter()
-            .map(|transfer| transfer.id.clone())
-    }
-
-    fn refusal(&self, files: usize) -> Result<(), DownloadError> {
-        let refused: Vec<&str> = self
-            .failures
-            .iter()
-            .map(|failure| failure.message.as_str())
-            .filter(|message| *message != ALREADY_QUEUED)
-            .collect();
-        if refused.is_empty() {
-            Ok(())
-        } else {
-            Err(not_queued(&refused, files))
-        }
-    }
-}
-
 // Counted by kind in a fixed vocabulary: slskd's messages can repeat text a
 // peer chose, so they reach only the DEBUG log, never the reason a grab stores
 // and shows.
@@ -1769,113 +1685,10 @@ fn not_queued(refused: &[&str], files: usize) -> DownloadError {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct EnqueuedBatch {
-    transfers: Vec<EnqueuedTransfer>,
-}
-
-#[derive(Debug, Deserialize)]
-struct EnqueuedTransfer {
-    id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct EnqueueFailure {
-    message: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdUserDownloads {
-    username: String,
-    #[serde(default)]
-    directories: Vec<SlskdDirectoryDownloads>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdDirectoryDownloads {
-    directory: String,
-    #[serde(default)]
-    files: Vec<SlskdFile>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdFile {
-    #[serde(default)]
-    id: String,
-    filename: String,
-    #[serde(default)]
-    state: String,
-    #[serde(default)]
-    size: u64,
-    #[serde(rename = "bytesTransferred", default)]
-    bytes_transferred: u64,
-    // slskd reports averageSpeed as a computed float (bytes/sec), not an
-    // integer; deserialize as f64 and round at the aggregation site.
-    #[serde(rename = "averageSpeed", default)]
-    average_speed: f64,
-    #[serde(rename = "requestedAt", default)]
-    requested_at: Option<String>,
-    #[serde(rename = "enqueuedAt", default)]
-    enqueued_at: Option<String>,
-    #[serde(rename = "startedAt", default)]
-    started_at: Option<String>,
-    #[serde(rename = "endedAt", default)]
-    ended_at: Option<String>,
-}
-
 impl SlskdFile {
     fn succeeded(&self) -> bool {
         map_file_state(&self.state) == FileState::Ended(TransferOutcome::Transferred)
     }
-
-    // A time that reads in neither slskd form is left out and logged at DEBUG:
-    // it would repeat for the same record on every queue read.
-    fn time(&self, field: TimeField) -> Option<Timestamp> {
-        let text = match field {
-            TimeField::Requested => &self.requested_at,
-            TimeField::Enqueued => &self.enqueued_at,
-            TimeField::Started => &self.started_at,
-            TimeField::Ended => &self.ended_at,
-        };
-        text.as_deref().and_then(|text| {
-            parse_slskd_time(text)
-                .inspect_err(|err| {
-                    tracing::debug!(
-                        transfer_id = %redact::log_excerpt(&self.id),
-                        field = ?field,
-                        error = %err,
-                        "a slskd transfer time reads in neither form; leaving it out of the batch's peer-queue day"
-                    );
-                })
-                .ok()
-        })
-    }
-}
-
-// slskd's event record; `data` is the event's own JSON, held as a string.
-#[derive(Debug, Deserialize)]
-struct SlskdEvent {
-    timestamp: String,
-    #[serde(rename = "type")]
-    kind: String,
-    data: String,
-}
-
-impl SlskdEvent {
-    fn time(&self) -> Option<Timestamp> {
-        parse_slskd_time(&self.timestamp).ok()
-    }
-
-    fn completion(&self) -> Result<SlskdFileComplete, DownloadError> {
-        SlskdCall::Events.decode(self.data.as_bytes())
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdFileComplete {
-    #[serde(rename = "localFilename")]
-    local_filename: String,
-    transfer: SlskdCompletedTransfer,
 }
 
 impl SlskdFileComplete {
@@ -1898,11 +1711,6 @@ impl SlskdFileComplete {
             })
             .map(|(_parent, name)| name)
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdCompletedTransfer {
-    id: String,
 }
 
 #[cfg(test)]
