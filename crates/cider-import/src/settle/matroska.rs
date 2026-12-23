@@ -43,8 +43,8 @@ pub enum Unread {
     Malformed,
 }
 
-/// The duration the segment of the Matroska file `reader`, `len` bytes long,
-/// states, to the millisecond.
+/// The duration the one segment of the Matroska file `reader`, `len` bytes
+/// long, states, to the millisecond; a file of several states none.
 ///
 /// # Errors
 /// [`Unread`] when the header does not read or states no length.
@@ -63,7 +63,21 @@ where
         .map_or(Some(len), |_size| segment.end())
         .filter(|_end| segment.id == SEGMENT)
         .ok_or(Unread::Malformed)?;
+    if starts_a_segment(reader, segment_end)? {
+        return Err(Unread::Malformed);
+    }
     info_of(reader, segment.data_at, segment_end).and_then(|info| length_of(&info))
+}
+
+// Whether another segment, or the file it leads, follows at `at`. Too little for
+// an id, or no id at all, is no segment.
+fn starts_a_segment<R>(reader: &mut R, at: u64) -> Result<bool, Unread>
+where
+    R: Read + Seek,
+{
+    reader.seek(SeekFrom::Start(at)).map_err(Unread::Seek)?;
+    Ok(vint(reader, MAX_ID_BYTES, true)
+        .is_ok_and(|next| [EBML, SEGMENT].map(u64::from).contains(&next.value)))
 }
 
 struct Element {
@@ -232,6 +246,7 @@ mod test {
     use std::io::Cursor;
     use std::time::{Duration, Instant};
 
+    use cider_test_support::media_files::FILM_MKV;
     use proptest::prelude::{ProptestConfig, any, prop_assert, proptest};
 
     use super::stated_length_blocking;
@@ -264,6 +279,29 @@ mod test {
             (read(&mkv), read(&with_index)),
             "the segment's Info states the length, after any index before it",
         );
+    }
+
+    #[test]
+    fn a_file_of_several_segments_is_not_as_long_as_its_first() {
+        let part = file(&[info(1_000_000, &6_000_000_f64.to_be_bytes())]);
+        let bare_segment = element(&SEGMENT, &info(1_000_000, &1_000_f64.to_be_bytes()));
+
+        assert_eq!(
+            [None; 3],
+            [
+                [FILM_MKV, FILM_MKV].concat(),
+                [part.clone(), part.clone()].concat(),
+                [part.clone(), bare_segment].concat(),
+            ]
+            .map(|joined| read(&joined)),
+        );
+        for rest in [vec![0; 64], b"par2".to_vec(), element(&VOID, &[0; 8])] {
+            assert_eq!(
+                Some(Duration::from_mins(100)),
+                read(&[part.clone(), rest.clone()].concat()),
+                "what follows is no segment: {rest:?}",
+            );
+        }
     }
 
     #[test]

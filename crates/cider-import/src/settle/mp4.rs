@@ -22,8 +22,8 @@ const MAX_ATOMS: usize = 64;
 const MILLIS_PER_SECOND: u128 = 1_000;
 
 /// The duration the movie header of the MP4 file `reader`, `len` bytes long,
-/// states, to the millisecond; for a fragmented file whose movie header states
-/// none, the one its fragments' header does.
+/// states, to the millisecond; for a fragmented file, whose movie header may
+/// state its first fragment's alone, the one its fragments' header does.
 ///
 /// # Errors
 /// [`Unread`] when the headers do not read or state no length.
@@ -31,30 +31,30 @@ pub fn stated_length_blocking<R>(reader: &mut R, len: u64) -> Result<Duration, U
 where
     R: Read + Seek,
 {
-    let movie = find(reader, 0..len, MOVIE)?;
-    let header = find(reader, movie.clone(), MOVIE_HEADER)?;
+    let movie = find(reader, 0..len, MOVIE)?.ok_or(Unread::Malformed)?;
+    let header = find(reader, movie.clone(), MOVIE_HEADER)?.ok_or(Unread::Malformed)?;
     let mut header = Body::open(reader, &header)?;
     let width = header.version()?;
     // When the file was made and changed.
     header.number(width)?;
     header.number(width)?;
     let timescale = header.number(Width::Four)?;
-    let units = match header.duration(width)? {
-        Some(units) => units,
-        None => fragments_duration(reader, movie)?,
+    let whole = header.duration(width)?;
+    let units = match find(reader, movie, MOVIE_EXTENDS)? {
+        Some(extends) => fragments_duration(reader, extends)?,
+        None => whole,
     };
-    length_of(units, timescale)
+    length_of(units.ok_or(Unread::Malformed)?, timescale)
 }
 
-fn fragments_duration<R>(reader: &mut R, movie: Range<u64>) -> Result<u64, Unread>
+fn fragments_duration<R>(reader: &mut R, extends: Range<u64>) -> Result<Option<u64>, Unread>
 where
     R: Read + Seek,
 {
-    let extends = find(reader, movie, MOVIE_EXTENDS)?;
-    let header = find(reader, extends, EXTENDS_HEADER)?;
+    let header = find(reader, extends, EXTENDS_HEADER)?.ok_or(Unread::Malformed)?;
     let mut header = Body::open(reader, &header)?;
     let width = header.version()?;
-    header.duration(width)?.ok_or(Unread::Malformed)
+    header.duration(width)
 }
 
 fn length_of(units: u64, timescale: u64) -> Result<Duration, Unread> {
@@ -69,20 +69,25 @@ fn length_of(units: u64, timescale: u64) -> Result<Duration, Unread> {
         .ok_or(Unread::Malformed)
 }
 
-// Where the data of the first `kind` among the atoms of `within` lies.
-fn find<R>(reader: &mut R, within: Range<u64>, kind: [u8; 4]) -> Result<Range<u64>, Unread>
+// Where the data of the first `kind` among the atoms of `within` lies; `None`
+// when they end without one, before too little for another atom.
+fn find<R>(reader: &mut R, within: Range<u64>, kind: [u8; 4]) -> Result<Option<Range<u64>>, Unread>
 where
     R: Read + Seek,
 {
     let mut at = within.start;
+    let is_over = |at: u64| within.end.saturating_sub(at) < HEADER_BYTES;
     for _atom in 0..MAX_ATOMS {
+        if is_over(at) {
+            break;
+        }
         let atom = Atom::read(reader, at, within.end)?;
         if atom.kind == kind {
-            return Ok(atom.data);
+            return Ok(Some(atom.data));
         }
         at = atom.data.end;
     }
-    Err(Unread::Malformed)
+    is_over(at).then_some(None).ok_or(Unread::Malformed)
 }
 
 struct Atom {
@@ -198,7 +203,7 @@ mod test {
     use std::slice;
     use std::time::{Duration, Instant};
 
-    use cider_test_support::media_files::FILM_MP4;
+    use cider_test_support::media_files::{FILM_MP4, FRAGMENT_PER_KEY_MP4, FRAGMENT_PER_TIME_MP4};
     use proptest::prelude::{ProptestConfig, any, prop_assert, proptest};
 
     use super::stated_length_blocking;
@@ -267,8 +272,9 @@ mod test {
     }
 
     #[test]
-    fn a_fragmented_file_states_its_length_in_its_fragments_header() {
-        for unknown in [0, u32::MAX] {
+    fn a_fragmented_file_states_its_length_in_its_fragments_header_alone() {
+        // None, an unknown one, and the first fragment's.
+        for unknown in [0, u32::MAX, 5_000] {
             for fragments in [
                 [[0; 4].as_slice(), &60_000_u32.to_be_bytes()].concat(),
                 [[1, 0, 0, 0].as_slice(), &60_000_u64.to_be_bytes()].concat(),
@@ -285,14 +291,45 @@ mod test {
     }
 
     #[test]
-    fn a_fragmented_file_with_no_length_in_either_header_has_none() {
+    fn a_fragmented_file_whose_fragments_header_states_none_has_none() {
         let empty = atom(b"mvex", &atom(b"mehd", &[0; 8]));
         let missing = atom(b"mvex", &atom(b"trex", &[0; 24]));
+        for units in [0, 60_000] {
+            for extends in [&empty, &missing] {
+                assert_eq!(
+                    [None; 2],
+                    [
+                        read(&movie(&[header(1_000, units), extends.clone()])),
+                        read(&movie(&[extends.clone(), header(1_000, units)])),
+                    ],
+                    "{units}",
+                );
+            }
+        }
+        assert_eq!(None, read(&movie(&[header(1_000, 0)])));
+    }
 
+    #[test]
+    fn a_file_an_encoder_wrote_in_fragments_is_not_as_long_as_its_first() {
         assert_eq!(
-            [None; 3],
-            [Vec::new(), empty, missing].map(|extends| read(&movie(&[header(1_000, 0), extends]))),
+            (None, None),
+            (read(FRAGMENT_PER_KEY_MP4), read(FRAGMENT_PER_TIME_MP4)),
         );
+    }
+
+    #[test]
+    fn a_movie_of_more_atoms_than_are_walked_has_no_length() {
+        let tracks = |count: usize| {
+            let tracks = atom(b"trak", &[]).repeat(count);
+            read(&movie(&[header(1_000, 60_000), tracks]))
+        };
+
+        assert_eq!((MINUTE, None), (tracks(63), tracks(64)));
+    }
+
+    #[test]
+    fn a_movie_that_ends_in_a_terminator_has_its_length() {
+        assert_eq!(MINUTE, read(&movie(&[header(1_000, 60_000), vec![0; 4]])),);
     }
 
     #[test]

@@ -23,6 +23,14 @@ pub const SHORT_MKV: &[u8] = include_bytes!("../fixtures/video/short.mkv");
 /// wrote it.
 pub const FILM_MP4: &[u8] = include_bytes!("../fixtures/video/film.mp4");
 
+/// An MP4 file of black video, 100 minutes long, written as a fragment per key
+/// frame; its movie header states the first fragment's 10 minutes.
+pub const FRAGMENT_PER_KEY_MP4: &[u8] = include_bytes!("../fixtures/video/fragment-per-key.mp4");
+
+/// An MP4 file of black video, 100 minutes long, written as a fragment per 20
+/// minutes; its movie header states the first fragment's.
+pub const FRAGMENT_PER_TIME_MP4: &[u8] = include_bytes!("../fixtures/video/fragment-per-time.mp4");
+
 /// A stand-in for the `ciderd` binary asked for a video file's length: it
 /// answers as the [`LengthAnswer`] the file ends with says, and 100 minutes for
 /// any other file.

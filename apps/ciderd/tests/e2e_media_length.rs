@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use cider_import::length::{self, Unmeasured};
 use cider_import::settle::fingerprint::Program;
-use cider_test_support::media_files::{FILM_MKV, FILM_MP4, SHORT_MKV};
+use cider_test_support::media_files::{
+    FILM_MKV, FILM_MP4, FRAGMENT_PER_KEY_MP4, FRAGMENT_PER_TIME_MP4, SHORT_MKV,
+};
 use proptest::prelude::{ProptestConfig, any, prop_assert, proptest};
 
 const FILM: Duration = Duration::from_mins(100);
@@ -25,6 +27,8 @@ async fn the_child_answers_the_length_of_an_encoders_file() {
         ("film.m4v", FILM_MP4, Some(FILM)),
         ("short.mkv", SHORT_MKV, Some(Duration::from_mins(6))),
         ("cut.mp4", &FILM_MP4[..128], None),
+        ("fragment-per-key.mp4", FRAGMENT_PER_KEY_MP4, None),
+        ("fragment-per-time.mp4", FRAGMENT_PER_TIME_MP4, None),
         ("other.avi", b"RIFF\x08\0\0\0AVI LIST".as_slice(), None),
     ] {
         let answered = length_of(name, bytes).await.expect("the child answers");
