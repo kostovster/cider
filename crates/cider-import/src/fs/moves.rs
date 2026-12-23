@@ -76,15 +76,15 @@ impl PendingReplacement {
 
 // Like `StagedRelease`, its `Drop` unlinks, so it never leaves the pool closure.
 #[derive(Debug)]
-pub struct StagedMoves {
-    pub items: Vec<(PathBuf, PathBuf, Option<FileStamp>)>,
-    pub committed: bool,
+struct StagedMoves {
+    items: Vec<(PathBuf, PathBuf, Option<FileStamp>)>,
+    committed: bool,
 }
 
 impl StagedMoves {
     // All or none: a failed rename removes every name this batch already took,
     // whose sources still hold the files.
-    pub fn commit_blocking(mut self) -> Result<Vec<PendingReplacement>, FileOpError> {
+    fn commit_blocking(mut self) -> Result<Vec<PendingReplacement>, FileOpError> {
         let staged_sizes = self
             .items
             .iter()
@@ -303,3 +303,6 @@ fn discard_replacements_blocking(pending: &[PendingReplacement]) {
         staging::remove_staged_blocking(&each.tmp);
     }
 }
+
+#[cfg(test)]
+mod test;
