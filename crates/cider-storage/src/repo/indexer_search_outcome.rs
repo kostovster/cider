@@ -981,6 +981,50 @@ mod test {
         );
     }
 
+    #[tokio::test]
+    async fn the_count_starts_at_the_later_of_the_last_answer_and_the_end_of_a_run() {
+        let (storage, _dir) = storage_with_two_indexers().await;
+        for (at, kind) in [
+            (100, SearchOutcomeKind::Failed),
+            (200, SearchOutcomeKind::Answered),
+            (300, SearchOutcomeKind::TimedOut),
+            (400, SearchOutcomeKind::TimedOut),
+        ] {
+            record(&storage, at, &[outcome(1, kind, 10)]).await;
+        }
+
+        let mut read = Vec::new();
+        for ended_after in [None, Some(100), Some(300), Some(400)] {
+            sqlx::query(
+                "UPDATE indexers SET failures_counted_after =
+                     (SELECT id FROM indexer_search_outcome WHERE searched_at = ?1) WHERE id = 1",
+            )
+            .bind(ended_after)
+            .execute(storage.pool().write())
+            .await
+            .expect("the end of a run is stored");
+            let counted = storage
+                .indexer_search_outcomes()
+                .streak(1)
+                .await
+                .expect("streak")
+                .expect("indexer 1");
+            read.push((ended_after, counted.streak, counted.timeouts_in_a_row));
+        }
+
+        assert_eq!(
+            vec![
+                (None, Some(streak(2, 300)), 2),
+                (Some(100), Some(streak(2, 300)), 2),
+                (Some(300), Some(streak(1, 400)), 2),
+                (Some(400), None, 2),
+            ],
+            read,
+            "an end before the last answer changes nothing, one after it leaves only the later \
+             failures, and the timeouts in a row never restart",
+        );
+    }
+
     fn streak(count: u32, since: i64) -> super::Streak {
         super::Streak {
             count: std::num::NonZeroU32::new(count).expect("a non-zero count"),
