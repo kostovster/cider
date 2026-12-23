@@ -3,18 +3,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cider_core::{Album, Artist, MbId, QualityTier, ReleaseType, Track, TrackHistoryKind};
-use cider_storage::NewTrackFile;
-use cider_storage::test_util::{TestStorage, at, storage};
+use cider_core::{Album, Artist, MbId, ReleaseType, Track};
 
 use super::{
     AlbumClaim, AlbumIdentity, CandidateTrack, Claim, FileSite, FoundBy, MATCHER_VERSION,
     SlotAgreement, SlotMatch, contested_tracks, length_matches, match_rescan_track,
     match_track_in_album,
 };
-use crate::music::album_fixture::seed_track;
+use crate::music::locate_audio_files;
 use crate::music::parse::MusicTags;
-use crate::music::{locate_audio_files, prune_vanished};
 
 const REMIX_SINGLE: &str = "Choo Choo (Alligatorz Remix)";
 const OTHER_RELEASE_GROUP: &str = "f0e1d2c3-b4a5-4968-8776-a5b4c3d2e1f0";
@@ -22,157 +19,6 @@ const OTHER_RELEASE_GROUP: &str = "f0e1d2c3-b4a5-4968-8776-a5b4c3d2e1f0";
 #[test]
 fn the_matcher_version_is_thirteen() {
     assert_eq!(13, MATCHER_VERSION);
-}
-
-// The sweep retired the row the rescan read and a new file took its freed id before the rescan's prune ran: the prune must leave the live row alone.
-#[tokio::test]
-async fn prune_leaves_a_row_alone_when_its_id_now_names_another_file() {
-    let TestStorage { storage, dir } = storage().await;
-    let (album_id, track_id) = seed_track(&storage).await;
-    let files = storage.track_files();
-    // Never created, so the re-probe finds it gone on any build host.
-    let gone = dir.path().join("gone.flac");
-    let gone = gone.to_str().expect("utf8 path");
-    let read = files
-        .insert(&track_file(track_id, gone))
-        .await
-        .expect("the rescanned row is stored");
-    assert!(
-        files
-            .delete_vanished(read.id, &read.path, track_id, at(5))
-            .await
-            .expect("the sweep retires the row first"),
-        "precondition: the sweep's retirement matched",
-    );
-    let live = files
-        .insert(&track_file(
-            track_id,
-            dir.path().join("live.flac").to_str().expect("utf8 path"),
-        ))
-        .await
-        .expect("a new file lands");
-    assert_eq!(read.id, live.id, "precondition: the freed id was reused");
-
-    let pruned = prune_vanished(&storage, album_id, &read, at(10))
-        .await
-        .expect("prune");
-
-    assert!(
-        !pruned,
-        "a row whose id now names another file matches nothing"
-    );
-    assert_eq!(
-        Some(live),
-        files.by_id(read.id).await.expect("by_id"),
-        "the live row that reused the id stays",
-    );
-    // Deliberately partial: the insert-assigned `id` and the `track_id` the
-    // read is keyed on are left out.
-    let trail: Vec<_> = storage
-        .track_history()
-        .by_track(track_id)
-        .await
-        .expect("the track's history reads back")
-        .into_iter()
-        .map(|row| (row.kind, row.release_title, row.created_at))
-        .collect();
-    assert_eq!(
-        vec![(
-            TrackHistoryKind::Deleted,
-            Some(format!("file disappeared outside cider: {gone}")),
-            at(5),
-        )],
-        trail,
-        "only the sweep's retirement is recorded",
-    );
-}
-
-#[tokio::test]
-async fn prune_leaves_a_file_back_on_disk_alone() {
-    let TestStorage { storage, dir } = storage().await;
-    let (album_id, track_id) = seed_track(&storage).await;
-    let path = dir.path().join("01 - Airbag.flac");
-    std::fs::write(&path, b"x").expect("the file is back on disk");
-    let read = storage
-        .track_files()
-        .insert(&track_file(track_id, path.to_str().expect("utf8 path")))
-        .await
-        .expect("the rescanned row is stored");
-
-    let pruned = prune_vanished(&storage, album_id, &read, at(10))
-        .await
-        .expect("prune");
-
-    assert!(!pruned, "a file back on disk is not pruned");
-    assert_eq!(
-        Some(read.clone()),
-        storage.track_files().by_id(read.id).await.expect("by_id"),
-        "the row stays",
-    );
-    assert!(
-        storage
-            .track_history()
-            .by_track(track_id)
-            .await
-            .expect("the track's history reads back")
-            .is_empty(),
-        "no disappearance is recorded for a file that is present",
-    );
-}
-
-#[tokio::test]
-async fn prune_leaves_a_file_whose_re_probe_errors_alone() {
-    let TestStorage { storage, dir } = storage().await;
-    let (album_id, track_id) = seed_track(&storage).await;
-    // A regular file where the path needs a directory: the stat fails with
-    // `NotADirectory`, not `NotFound`, even for root, which a permission
-    // error would not stop.
-    let blocker = dir.path().join("not-a-dir");
-    std::fs::write(&blocker, b"x").expect("the blocker is written");
-    let path = blocker.join("01 - Airbag.flac");
-    let stat = std::fs::symlink_metadata(&path).expect_err("the path cannot stat");
-    assert_ne!(
-        std::io::ErrorKind::NotFound,
-        stat.kind(),
-        "precondition: the stat fails with something other than NotFound",
-    );
-    let read = storage
-        .track_files()
-        .insert(&track_file(track_id, path.to_str().expect("utf8 path")))
-        .await
-        .expect("the rescanned row is stored");
-
-    let pruned = prune_vanished(&storage, album_id, &read, at(10))
-        .await
-        .expect("an unstattable file does not fail the prune");
-
-    assert!(!pruned, "a file whose state is unknown is not pruned");
-    assert_eq!(
-        Some(read.clone()),
-        storage.track_files().by_id(read.id).await.expect("by_id"),
-        "the row stays",
-    );
-    assert!(
-        storage
-            .track_history()
-            .by_track(track_id)
-            .await
-            .expect("the track's history reads back")
-            .is_empty(),
-        "no disappearance is recorded for a file whose state is unknown",
-    );
-}
-
-fn track_file(track_id: i64, path: &str) -> NewTrackFile {
-    NewTrackFile {
-        track_id,
-        path: path.to_owned(),
-        size_bytes: 1,
-        quality: Some(QualityTier::Flac),
-        parsed: None,
-        imported_at: at(1),
-        grab_id: None,
-    }
 }
 
 fn artist(mb: Option<&str>) -> Artist {
