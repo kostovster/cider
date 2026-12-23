@@ -5,30 +5,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use jiff::fmt::rfc2822;
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
-
 use cider_api::acquisition_routes::view::{
     AcquisitionGate, AcquisitionStatusView, AcquisitionVerdict,
 };
 use cider_core::{
     Episode, EpisodeHistoryKind, GrabStatus, GrabTargetKind, IndexerAuth, Language, LanguageCode,
-    MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, SearchTurn,
-    SearchedItem, Series, SeriesAlias, SeriesStatus, Sought, TitledSeries, TrackerKind, TvdbId,
+    MediaType, ProfileLanguage, QualityProfile, QualityTier, SearchTurn, SearchedItem, Series,
+    SeriesAlias, SeriesStatus, Sought, TitledSeries, TrackerKind, TvdbId,
 };
 use cider_download::{
     DownloadClientAuthKind, DownloadClientKind, FileSelection, ReleaseUrl, ReleaseUrlKind,
     WantedFiles,
 };
 use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-use cider_search::{ReleaseView, ReleaseViewParts, ScoreView, SearchServiceError};
+use cider_search::{GrabRelease, ReleaseView, RoutedClient, SearchServiceError};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    ActivitySubject, AliasWrite, EpisodeUpdate, GrabTarget, GrabbedBy, Judge, NewDownloadClient,
-    NewEpisode, NewGrab, NewIndexer, NewSeason, NewSeries, ProbeReport, ProbeVerdict, Prober,
-    SearchCycle, SearchEnd, SeriesFilter, SourceCause, SourceNames, Storage, StorageError,
-    TargetSearchOutcome,
+    ActivitySubject, AliasWrite, ConsecutiveFailures, EpisodeUpdate, GrabTarget, GrabbedBy, Judge,
+    NewDownloadClient, NewEpisode, NewGrab, NewIndexer, NewSeason, NewSeries, ProbeReport,
+    ProbeVerdict, Prober, SearchCycle, SearchEnd, SeriesFilter, SourceCause, SourceNames, Storage,
+    StorageError, TargetSearchOutcome,
 };
 use cider_test_support::FakeDownloadClient;
 use cider_test_support::file_grab_link::{FileTable, file_grab_links};
@@ -36,16 +32,15 @@ use cider_test_support::media_files::LengthAnswer;
 use cider_test_support::mocks::{
     EMPTY_FEED, FeedItem, failing_newznab_mock, feed, mount_search, torznab_item, tv_newznab_mock,
 };
+use jiff::fmt::rfc2822;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::Value;
 use tempfile::TempDir;
 use url::Url;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{
-    SeasonCoverage, Seeking, SeriesVisit, TvAcquisition, TvMatch, TvSub, episode_target,
-    grab_series_release, rss_sync_once, rss_sync_tick, season_target,
-};
 use crate::acquire::shared::test::{
     ALWAYS_BLOCKED_CLIENT_URL, Held, SOULSEEK_URL, held_response, qbit_adds, recorded_clients,
     seed_client,
@@ -54,14 +49,20 @@ use crate::acquire::strategy::{Candidate, MediaAcquisition as _, PlanOutcome, Ti
 use crate::acquire::test_support::{dialling_cache, no_throttle, quiet_bus};
 use crate::acquire::{ClientList, ClientRouter};
 use crate::reconcile::dead_post::{self, DeadPosts};
-use cider_search::{GrabRelease, RoutedClient};
-use cider_storage::ConsecutiveFailures;
+use crate::tv::acquisition::TvMatch;
+use crate::tv::plan::{Seeking, SeriesVisit};
+use crate::tv::test_support::{
+    RELEASE_MAGNET, ROKU_PROMETHEUS, SEASON_PACK_TITLE, SERIES_TITLE, hd_profile, pack_candidate,
+    seed_great_greek_myths, seed_series, seed_series_in, seed_span_series,
+};
 
-const SERIES_TITLE: &str = "Breaking Bad";
+use super::{
+    SeasonCoverage, TvAcquisition, TvSub, episode_target, grab_series_release, rss_sync_once,
+    rss_sync_tick, season_target,
+};
+
 // A 1080p WEB-DL release title that parses to `QualityTier::WebDl1080p`, inside the seeded HD profile's allowed set.
 const RELEASE_TITLE: &str = "Breaking.Bad.S03E07.1080p.WEB-DL.x264-FLUX";
-const RELEASE_MAGNET: &str = "magnet:?xt=urn:btih:bb03e07deadbeefcafef00dba5eba11feedfaced";
-const SEASON_PACK_TITLE: &str = "Breaking.Bad.S03.1080p.WEB-DL.x264-FLUX";
 const OTHER_MAGNET: &str = "magnet:?xt=urn:btih:0therdeadbeefcafef00dba5eba11feedfacedd";
 const UHD_EPISODE: &str = "Breaking.Bad.S03E07.2160p.WEB-DL.x265-FLUX";
 const UHD_MAGNET: &str = "magnet:?xt=urn:btih:4c03e07deadbeefcafef00dba5eba11feedface0";
@@ -154,74 +155,11 @@ fn an_episode_search_exempts_that_episodes_title() {
     );
 }
 
-fn hd_profile() -> QualityProfile {
-    test_util::quality_profile(
-        "HD",
-        MediaType::Tv,
-        &[
-            QualityTier::BluRay1080p,
-            QualityTier::WebDl1080p,
-            QualityTier::WebDl720p,
-        ],
-        QualityTier::BluRay1080p,
-    )
-}
-
 fn english_hd_profile() -> QualityProfile {
     QualityProfile {
         language: ProfileLanguage::Only(Language::English),
         ..hd_profile()
     }
-}
-
-async fn seed_series(storage: &Storage, tvdb: u32, episodes: &[u16]) -> Vec<i64> {
-    seed_series_in(storage, tvdb, episodes, hd_profile(), None).await
-}
-
-async fn seed_series_in(
-    storage: &Storage,
-    tvdb: u32,
-    episodes: &[u16],
-    profile: QualityProfile,
-    original_language: Option<LanguageCode>,
-) -> Vec<i64> {
-    let placement = Placement::seed(storage, &format!("/data/tv-{tvdb}"), profile).await;
-    let series = storage
-        .series()
-        .create(&NewSeries {
-            original_language,
-            year: Some(2008),
-            ..test_util::new_series(tvdb, SERIES_TITLE, placement)
-        })
-        .await
-        .expect("series");
-    let season = storage
-        .seasons()
-        .create(&NewSeason {
-            series_id: series.id,
-            number: 3,
-            monitored: true,
-        })
-        .await
-        .expect("season");
-    let mut episode_ids = Vec::new();
-    for &number in episodes {
-        let episode = storage
-            .episodes()
-            .create(&NewEpisode {
-                series_id: series.id,
-                season_id: season.id,
-                number,
-                absolute_number: Some(number),
-                title: Some(format!("Episode {number}")),
-                aired_at: Some(at(1_000)),
-                monitored: true,
-            })
-            .await
-            .expect("episode");
-        episode_ids.push(episode.id);
-    }
-    episode_ids
 }
 
 async fn seed_indexer(storage: &Storage, name: &str, server: &MockServer) {
@@ -1342,56 +1280,6 @@ async fn a_pack_grab_downloads_only_the_missing_episodes_files() {
         (metrics.grabbed, client.last_enqueued_files()),
         "the pack downloads the files of the two episodes it covers, never the held episode's",
     );
-}
-
-struct SpanSeries {
-    season_three: Vec<i64>,
-    season_two: i64,
-}
-
-async fn seed_span_series(storage: &Storage, cycles: u32) -> SpanSeries {
-    let season_three = seed_series(storage, 81189, &[1, 2, 3]).await;
-    let season = storage
-        .seasons()
-        .create(&NewSeason {
-            series_id: 1,
-            number: 2,
-            monitored: true,
-        })
-        .await
-        .expect("season 2");
-    let season_two = storage
-        .episodes()
-        .create(&NewEpisode {
-            series_id: 1,
-            season_id: season.id,
-            number: 1,
-            absolute_number: None,
-            title: Some("Season Two Opener".to_owned()),
-            aired_at: Some(at(1_000)),
-            monitored: true,
-        })
-        .await
-        .expect("season 2 episode")
-        .id;
-    let season_three_id = storage
-        .episodes()
-        .by_id(season_three[0])
-        .await
-        .expect("episode read")
-        .expect("episode")
-        .season_id;
-    for _ in 0..cycles {
-        storage
-            .seasons()
-            .note_search_cycle(&[season_three_id], SearchCycle::Empty)
-            .await
-            .expect("count an empty cycle");
-    }
-    SpanSeries {
-        season_three,
-        season_two,
-    }
 }
 
 async fn span_query_indexer(releases: &[(&str, &str)]) -> MockServer {
@@ -3254,30 +3142,6 @@ async fn blocklisted_release_is_skipped_and_the_episode_is_rejected() {
         "an all-blocklisted candidate set rejects the episode",
     );
     assert_eq!(1, client.enqueued_count(), "no second enqueue fired");
-}
-
-fn pack_candidate(release_id: &str, title: &str, blocklisted: bool) -> ReleaseView {
-    ReleaseView::from_parts(ReleaseViewParts {
-        release_id: release_id.to_owned(),
-        title: title.to_owned(),
-        download_url: RELEASE_MAGNET.to_owned(),
-        protocol: ReleaseProtocol::Torrent,
-        size_bytes: 1,
-        seeders: Some(1),
-        leechers: None,
-        quality: "web-dl-1080p".to_owned(),
-        published_at: 0,
-        categories: vec![5040],
-        served_by: "primary".to_owned(),
-        indexers: vec!["primary".to_owned()],
-        score: ScoreView {
-            total: 100,
-            components: BTreeMap::new(),
-        },
-        source_signals: None,
-        expected_audio_count: None,
-        blocklisted,
-    })
 }
 
 const fn season_three_pack() -> TvMatch<'static> {
@@ -7376,75 +7240,10 @@ async fn a_picked_complete_series_release_covers_every_regular_season() {
     );
 }
 
-// Great Greek Myths as TMDB numbers it; ROKU and MVGroup number its
-// releases otherwise and write the episode title after the number.
-const GREAT_GREEK_MYTHS: [(u16, u16, &str); 5] = [
-    (1, 3, "Prometheus, The Rebel of Olympus"),
-    (1, 4, "Hades, A Reluctant King"),
-    (1, 6, "Apollo, Shadow and Light"),
-    (1, 11, "Psyche, Beauty and the Beast"),
-    (2, 1, "The Apple of Discord"),
-];
 const ROKU_HADES: &str =
     "Great.Greek.Myths.2015.S01E03.Hades.A.Reluctant.King.1080p.ROKU.WEB-DL.AAC2.0.H.264";
-const ROKU_PROMETHEUS: &str =
-    "Great.Greek.Myths.2015.S01E06.Prometheus.The.Rebel.of.Olympus.1080p.ROKU.WEB-DL.AAC2.0.H.264";
 const MVGROUP_PSYCHE: &str =
     "Great.Greek.Myths.S02E01.Psyche.Beauty.and.the.Beast.1080p.WEB.x264.AC3.MVGroup.org";
-
-// Every `GREAT_GREEK_MYTHS` episode, aired, monitored only when `wanted`
-// names it; its id by season and number.
-async fn seed_great_greek_myths(
-    storage: &Storage,
-    wanted: &[(u16, u16)],
-) -> HashMap<(u16, u16), i64> {
-    let placement = Placement::seed(storage, "/data/tv-ggm", hd_profile()).await;
-    let series = storage
-        .series()
-        .create(&NewSeries {
-            year: Some(2015),
-            status: SeriesStatus::Ended,
-            ..test_util::new_series(318_970, "Great Greek Myths", placement)
-        })
-        .await
-        .expect("series");
-    let mut seasons: HashMap<u16, i64> = HashMap::new();
-    let mut ids = HashMap::new();
-    for (season, number, title) in GREAT_GREEK_MYTHS {
-        let monitored = wanted.contains(&(season, number));
-        let season_id = if let Some(&id) = seasons.get(&season) {
-            id
-        } else {
-            let id = storage
-                .seasons()
-                .create(&NewSeason {
-                    series_id: series.id,
-                    number: season,
-                    monitored,
-                })
-                .await
-                .expect("season")
-                .id;
-            seasons.insert(season, id);
-            id
-        };
-        let episode = storage
-            .episodes()
-            .create(&NewEpisode {
-                series_id: series.id,
-                season_id,
-                number,
-                absolute_number: None,
-                title: Some(title.to_owned()),
-                aired_at: Some(at(1_000)),
-                monitored,
-            })
-            .await
-            .expect("episode");
-        ids.insert((season, number), episode.id);
-    }
-    ids
-}
 
 async fn great_greek_myths_tick(storage: &Storage, release: &str) -> TickMetrics {
     let (bus, _disp) = quiet_bus();
