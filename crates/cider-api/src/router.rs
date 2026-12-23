@@ -32,30 +32,15 @@ use crate::auth_routes::{
 use crate::blocklist_routes;
 use crate::calendar_routes;
 use crate::calendar_routes::ical::calendar_ics;
+use crate::config_routes;
 use crate::config_routes::browse_settings::{get_browse_settings, update_browse_settings};
 use crate::config_routes::cleanup::CleanupPort;
-use crate::config_routes::cleanup::{
-    get_cleanup_run, get_cleanup_settings, list_cleanup_accounts, list_cleanup_runs, run_cleanup,
-    update_cleanup_settings,
-};
-use crate::config_routes::download_clients::{
-    create_download_client, delete_download_client, list_download_clients, test_download_client,
-    test_unsaved_download_client, update_download_client,
-};
 use crate::config_routes::download_settings::{
     apply_cutoff, get_download_settings, update_download_settings,
 };
 use crate::config_routes::indexer_settings::{get_indexer_settings, update_indexer_settings};
-use crate::config_routes::indexers::{
-    create_indexer, delete_indexer, list_indexers, test_indexer, test_unsaved_indexer,
-    update_indexer,
-};
 use crate::config_routes::jellyfin_settings;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
-use crate::config_routes::library_scan::handlers::{
-    apply_scan_review, get_scan_review_item, list_scan_review, list_scan_review_files, scan_status,
-    search_scan_review, start_scan,
-};
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::config_routes::metadata_settings::{
     get_metadata_settings, test_metadata_settings, update_metadata_settings,
@@ -63,20 +48,9 @@ use crate::config_routes::metadata_settings::{
 use crate::config_routes::plex_settings::{
     get_plex_settings, list_plex_sections, test_plex_settings, update_plex_settings,
 };
-use crate::config_routes::quality_profiles::{
-    create_quality_profile, delete_quality_profile, get_quality_profile, list_quality_profiles,
-    update_quality_profile,
-};
 use crate::config_routes::reconcile_settings::{get_reconcile_settings, update_reconcile_settings};
-use crate::config_routes::root_folders::{
-    accept_copies, create_root_folder, delete_root_folder, get_root_folder, list_root_folders,
-};
 use crate::config_routes::security_status::get_security_status;
 use crate::config_routes::setup_status::{complete_setup, get_setup_status};
-use crate::config_routes::webhooks::{
-    create_webhook, delete_webhook, get_webhook, list_webhooks, recent_webhook, test_webhook,
-    update_webhook,
-};
 use crate::config_routes::webhooks_settings::{get_webhooks_settings, update_webhooks_settings};
 use crate::credential_probe::CredentialProbe;
 use crate::fs_routes;
@@ -121,16 +95,6 @@ const ROUTE_VERSION: &str = "/api/version";
 const ROUTE_OPENAPI_JSON: &str = "/api/openapi.json";
 const ROUTE_WS: &str = "/ws";
 
-const ROUTE_CLEANUP: &str = "/api/cleanup";
-const ROUTE_CLEANUP_RUNS: &str = "/api/cleanup/runs";
-const ROUTE_CLEANUP_RUN: &str = "/api/cleanup/run";
-const ROUTE_CLEANUP_ACCOUNTS: &str = "/api/cleanup/accounts";
-
-const ROUTE_LIBRARY_SCAN: &str = "/api/library/scan";
-const ROUTE_LIBRARY_SCAN_REVIEW: &str = "/api/library/scan/review";
-const ROUTE_LIBRARY_SCAN_REVIEW_ITEM: &str = "/api/library/scan/review/{id}";
-const ROUTE_LIBRARY_SCAN_REVIEW_FILES: &str = "/api/library/scan/review/{id}/files";
-const ROUTE_LIBRARY_SCAN_REVIEW_SEARCH: &str = "/api/library/scan/review/{id}/search";
 const ROUTE_DOWNLOAD_SETTINGS: &str = "/api/download-settings";
 const ROUTE_APPLY_CUTOFF: &str = "/api/download-settings/apply-cutoff";
 const ROUTE_SETUP_STATUS: &str = "/api/setup/status";
@@ -147,34 +111,12 @@ const ROUTE_INDEXER_SETTINGS: &str = "/api/indexer-settings";
 const ROUTE_BROWSE_SETTINGS: &str = "/api/browse-settings";
 const ROUTE_SECURITY_STATUS: &str = "/api/security-status";
 
-const ROUTE_INDEXERS: &str = "/api/indexers";
-const ROUTE_INDEXER_BY_ID: &str = "/api/indexers/{id}";
-const ROUTE_INDEXER_TEST: &str = "/api/indexers/{id}/test";
-// The literal `test` segment takes precedence over the `/api/indexers/{id}` dynamic route, so it never reads as an id.
-const ROUTE_INDEXER_TEST_UNSAVED: &str = "/api/indexers/test";
-const ROUTE_DOWNLOAD_CLIENTS: &str = "/api/download-clients";
-const ROUTE_DOWNLOAD_CLIENT_BY_ID: &str = "/api/download-clients/{id}";
-const ROUTE_DOWNLOAD_CLIENT_TEST: &str = "/api/download-clients/{id}/test";
-const ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED: &str = "/api/download-clients/test";
-
 // Public iCal feed — mounted on the OUTER router (token-authed via `?token=`), not under the api-key layer, since calendar apps cannot send `X-API-Key`.
 const ROUTE_CALENDAR_ICS: &str = "/api/calendar.ics";
 
 const ROUTE_ME: &str = "/api/me";
 // Reachable by BOTH the operator admin SPA and the public request portal via `require_either` (any authenticated session OR api key); a GET, so CSRF-exempt.
 const ROUTE_ARTWORK: &str = "/api/artwork";
-
-const ROUTE_ROOT_FOLDERS: &str = "/api/root-folders";
-const ROUTE_ROOT_FOLDER_BY_ID: &str = "/api/root-folders/{id}";
-const ROUTE_ROOT_FOLDER_ACCEPT_COPIES: &str = "/api/root-folders/{id}/accept-copies";
-
-const ROUTE_QUALITY_PROFILES: &str = "/api/quality-profiles";
-const ROUTE_QUALITY_PROFILE_BY_ID: &str = "/api/quality-profiles/{id}";
-
-const ROUTE_WEBHOOKS: &str = "/api/webhooks";
-const ROUTE_WEBHOOK_BY_ID: &str = "/api/webhooks/{id}";
-const ROUTE_WEBHOOK_TEST: &str = "/api/webhooks/{id}/test";
-const ROUTE_WEBHOOK_RECENT: &str = "/api/webhooks/{id}/recent";
 
 /// The collaborators the router's routes use.
 pub struct RouterDeps {
@@ -409,21 +351,7 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
 #[allow(clippy::too_many_lines)]
 fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()
-        .route(
-            ROUTE_CLEANUP,
-            get(get_cleanup_settings).put(update_cleanup_settings),
-        )
-        .route(ROUTE_CLEANUP_RUNS, get(list_cleanup_runs))
-        .route(ROUTE_CLEANUP_RUN, get(get_cleanup_run).post(run_cleanup))
-        .route(ROUTE_CLEANUP_ACCOUNTS, get(list_cleanup_accounts))
-        .route(ROUTE_LIBRARY_SCAN, get(scan_status).post(start_scan))
-        .route(
-            ROUTE_LIBRARY_SCAN_REVIEW,
-            get(list_scan_review).post(apply_scan_review),
-        )
-        .route(ROUTE_LIBRARY_SCAN_REVIEW_ITEM, get(get_scan_review_item))
-        .route(ROUTE_LIBRARY_SCAN_REVIEW_FILES, get(list_scan_review_files))
-        .route(ROUTE_LIBRARY_SCAN_REVIEW_SEARCH, post(search_scan_review))
+        .merge(config_routes::operator_routes())
         .route(
             ROUTE_DOWNLOAD_SETTINGS,
             get(get_download_settings).put(update_download_settings),
@@ -470,57 +398,9 @@ fn operator_routes() -> OperatorRoutes {
             ROUTE_BROWSE_SETTINGS,
             get(get_browse_settings).put(update_browse_settings),
         )
-        .route(ROUTE_INDEXERS, get(list_indexers).post(create_indexer))
-        .route(
-            ROUTE_INDEXER_BY_ID,
-            patch(update_indexer).delete(delete_indexer),
-        )
-        .route(ROUTE_INDEXER_TEST, post(test_indexer))
-        .route(ROUTE_INDEXER_TEST_UNSAVED, post(test_unsaved_indexer))
-        .route(
-            ROUTE_DOWNLOAD_CLIENTS,
-            get(list_download_clients).post(create_download_client),
-        )
-        .route(
-            ROUTE_DOWNLOAD_CLIENT_BY_ID,
-            patch(update_download_client).delete(delete_download_client),
-        )
-        .route(ROUTE_DOWNLOAD_CLIENT_TEST, post(test_download_client))
-        .route(
-            ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED,
-            post(test_unsaved_download_client),
-        )
         .merge(search_routes::operator_routes())
         .merge(movie_routes::operator_routes())
         .merge(fs_routes::operator_routes())
-        .route(
-            ROUTE_ROOT_FOLDERS,
-            get(list_root_folders).post(create_root_folder),
-        )
-        .route(
-            ROUTE_ROOT_FOLDER_BY_ID,
-            get(get_root_folder).delete(delete_root_folder),
-        )
-        .route(ROUTE_ROOT_FOLDER_ACCEPT_COPIES, post(accept_copies))
-        .route(
-            ROUTE_QUALITY_PROFILES,
-            get(list_quality_profiles).post(create_quality_profile),
-        )
-        .route(
-            ROUTE_QUALITY_PROFILE_BY_ID,
-            get(get_quality_profile)
-                .put(update_quality_profile)
-                .delete(delete_quality_profile),
-        )
-        .route(ROUTE_WEBHOOKS, get(list_webhooks).post(create_webhook))
-        .route(
-            ROUTE_WEBHOOK_BY_ID,
-            get(get_webhook)
-                .patch(update_webhook)
-                .delete(delete_webhook),
-        )
-        .route(ROUTE_WEBHOOK_TEST, post(test_webhook))
-        .route(ROUTE_WEBHOOK_RECENT, get(recent_webhook))
         .merge(activity_routes::operator_routes())
         .merge(blocklist_routes::operator_routes())
         .merge(home_routes::operator_routes())
