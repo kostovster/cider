@@ -1,21 +1,27 @@
 //! Scheduled episode-list sync for continuing and upcoming series.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 
+use cider_core::MediaType;
+use cider_events::LibraryPublisher;
 use cider_import::ImportError;
 use cider_metadata::{Freshness, MetadataError};
 use cider_storage::WebhooksSettings;
 
+use crate::library_publisher;
 use crate::tv::TvCollaborators;
 
 // Bounds the per-tick provider load (each refresh is a detail + episodes fetch); the horizon gate bounds the per-series cadence.
 const EPISODE_SYNC_MAX_PER_TICK: i64 = 10;
 
 /// What one episode-sync tick observed, logged at tick end.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SyncMetrics {
+    /// The series that gained a season or an episode.
+    pub grown: BTreeSet<i64>,
     /// Due candidates examined this tick (already capped).
     pub considered: usize,
     /// Series successfully refreshed (metadata + children reconciled).
@@ -32,16 +38,20 @@ pub struct SyncMetrics {
 
 /// Run the episode-sync loop forever. Each cycle re-reads its cadence and the
 /// per-series horizon, so a change applies without
-/// a restart.
-pub async fn run_episode_sync_loop(collaborators: Arc<TvCollaborators>) {
-    let collaborators = &collaborators;
+/// a restart. It tells `library` about each series that gained an episode.
+pub async fn run_episode_sync_loop(
+    collaborators: Arc<TvCollaborators>,
+    library: Arc<dyn LibraryPublisher>,
+) {
+    let (collaborators, library) = (&collaborators, library.as_ref());
     crate::reload::every(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
         (),
         move |settings: WebhooksSettings, ()| async move {
             let horizon = crate::reload::window(settings.episode_sync_horizon_secs);
-            let _metrics = episode_sync_once(collaborators, horizon, Timestamp::now()).await;
+            let metrics = episode_sync_once(collaborators, horizon, Timestamp::now()).await;
+            library_publisher::publish_changed(library, MediaType::Tv, &metrics.grown);
         },
     )
     .await;
@@ -80,6 +90,7 @@ pub async fn episode_sync_once(
                 metrics.new_seasons += refresh.new_seasons;
                 metrics.new_episodes += refresh.new_episodes;
                 if refresh.new_seasons != 0 || refresh.new_episodes != 0 {
+                    metrics.grown.insert(series.id);
                     tracing::info!(
                         series_id = series.id,
                         title = %series.title,
@@ -121,6 +132,7 @@ pub async fn episode_sync_once(
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use jiff::SignedDuration;
@@ -296,6 +308,11 @@ mod test {
             "the monitored marker season 1 already existed"
         );
         assert_eq!(1, metrics.new_episodes, "the pilot episode was created");
+        assert_eq!(
+            BTreeSet::from([series.id]),
+            metrics.grown,
+            "its open page is told of the new episode",
+        );
         let episodes = storage
             .episodes()
             .by_series(series.id)

@@ -531,7 +531,8 @@ async fn an_ep_of_lower_rate_copies_of_tracks_its_album_holds_is_deleted_and_its
 
 #[tokio::test]
 async fn a_leftover_better_copy_of_another_albums_track_replaces_it_and_moves_into_its_folder() {
-    let (pipeline, storage, dir) = music_harness_with(no_tracklists()).await;
+    let open_pages = Arc::new(RecordingLibrary::default());
+    let (pipeline, storage, dir) = music_harness_telling(no_tracklists(), open_pages.clone()).await;
     let twentysyl = seed_artist(&storage, TWENTYSYL_MB, "20syl").await;
     let folder_name = "20syl/20syl - 36 (Beats & Types) (2020)";
     // Three of the album's 36 recorded tracks stand for the rest.
@@ -571,6 +572,15 @@ async fn a_leftover_better_copy_of_another_albums_track_replaces_it_and_moves_in
 
     rejudge(pipeline).await;
 
+    assert_eq!(
+        [alltta.id, twentysyl.id]
+            .map(|artist| {
+                LibraryChange::new(MediaType::Music, LibraryChangeAction::Changed, artist)
+            })
+            .to_vec(),
+        open_pages.told(),
+        "open pages are told of the artist whose file was replaced and of the one adopted onto",
+    );
     let (track, held_mp3) = &ampersand.files[0];
     let now_held = ampersand.recorded(&storage).await;
     let single_folder = music_root(&dir).join("AllttA/Ampersand (2020)");
