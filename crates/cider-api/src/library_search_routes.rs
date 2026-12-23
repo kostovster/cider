@@ -231,7 +231,7 @@ impl Shelf<'_> {
                 };
                 let movies = storage.movies().list(&filter).await?;
                 let views =
-                    movie_routes::handlers::movie_views(storage, movies, in_flight, now).await?;
+                    movie_routes::lists::movie_views(storage, movies, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Movie))
             }
             Self::Series(library) => {
