@@ -59,22 +59,23 @@ export function TitleDescription({
           </p>
         </div>
         {long ? (
-          // On the phone the whole text is the target; from `lg` the word alone, so the text can
-          // be selected.
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen(PART, !open)}
-            className="absolute right-0 bottom-0 flex items-end justify-end rounded-sm text-body font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-lg:inset-0"
+          <div
+            className={cn(
+              "pointer-events-none absolute right-0 bottom-0 flex",
+              !open && "bg-linear-to-r from-transparent to-background to-[2.5rem] pl-12",
+            )}
           >
-            <span
-              className={cn(
-                !open && "bg-linear-to-r from-transparent to-background to-[2.5rem] pl-12",
-              )}
+            {/* The word alone takes a tap, so the text can be selected; the phone's 44 px reach
+                up and to the left, clear of the source under it. */}
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen(PART, !open)}
+              className="pointer-events-auto relative rounded-sm text-body font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-lg:after:absolute max-lg:after:-top-[24px] max-lg:after:right-0 max-lg:after:bottom-0 max-lg:after:-left-[16px]"
             >
               {word}
-            </span>
-          </button>
+            </button>
+          </div>
         ) : null}
       </div>
       {source ? (
