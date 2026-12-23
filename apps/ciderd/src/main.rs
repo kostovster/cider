@@ -5,6 +5,7 @@ mod adapters;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
+mod boot_passes;
 mod child;
 mod cleanup;
 mod config;
@@ -58,6 +59,7 @@ use cider_storage::Storage;
 
 use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
+use crate::boot_passes::BootPasses;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
 use crate::media_length::Request as MediaLengthRequest;
@@ -542,61 +544,12 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         cleanup_engine,
         scan_pipeline,
     );
-    // The boot re-file moves each grabbed episode file onto the episode its
-    // release's title names; shutdown waits for it up to the drain deadline,
-    // so a stop rarely falls between the record of its moves and their renames.
-    let refile = tv_collaborators.as_ref().map(|tv| {
-        let storage = shared.storage.clone();
-        let notifiers = tv.notifiers().to_vec();
-        let adoptions = shared.adoptions.clone();
-        tokio::spawn(async move {
-            cider_import::tv::refile::run(&storage, &notifiers, &adoptions, Timestamp::now()).await;
-        })
-    });
-    // Awaited at shutdown, as the re-file is, so a stop rarely falls between
-    // the record of its moves and their unlinks.
-    let (splitting, split_done) = tokio::sync::oneshot::channel::<()>();
-    let split = music_collaborators.as_ref().map(|music| {
-        let storage = shared.storage.clone();
-        let notifiers = music.notifiers().to_vec();
-        let adoptions = shared.adoptions.clone();
-        tokio::spawn(async move {
-            // Dropped however the split ends, which starts the recording below.
-            let _splitting = splitting;
-            cider_import::music::folder_split::run(
-                &storage,
-                &notifiers,
-                &adoptions,
-                Timestamp::now(),
-            )
-            .await;
-        })
-    });
-    // The split first, so a file is judged in the folder it ends in; the
-    // re-judge of recorded files next, so a file lying unrecorded may take a
-    // track it emptied. Awaited at shutdown like the split, and told of the
-    // stop, after which it starts nothing.
-    let boot_stopping = Arc::new(AtomicBool::new(false));
-    let recording = music_collaborators.as_ref().map(|music| {
-        let music = Arc::clone(music);
-        let library = Arc::clone(&loop_publisher);
-        let program = shared.program.clone();
-        let stopping = Arc::clone(&boot_stopping);
-        tokio::spawn(async move {
-            split_done.await.ok();
-            music
-                .rejudge_recorded_files(
-                    library.as_ref(),
-                    program.as_ref(),
-                    &stopping,
-                    Timestamp::now(),
-                )
-                .await;
-            music
-                .record_unrecorded_files(library.as_ref(), Timestamp::now())
-                .await;
-        })
-    });
+    let boot_passes = BootPasses::start(
+        tv_collaborators.as_ref(),
+        music_collaborators.as_ref(),
+        shared.program.as_ref(),
+        &loop_publisher,
+    );
     // Each acquisition loop below re-reads its cadence (and per-tick window) from
     // the `webhooks_settings` row every cycle, so an
     // import-poll / RSS-sync / re-search / episode-sync change applies without a
@@ -622,24 +575,11 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         router,
         restart,
         cfg.server.shutdown_timeout(),
-        &boot_stopping,
+        &boot_passes,
     )
     .await?;
 
-    if let Some(refile) = refile {
-        finish_boot_pass(refile, "episode re-file", stop.deadline).await;
-    }
-    if let Some(split) = split {
-        finish_boot_pass(split, "album folder split", stop.deadline).await;
-    }
-    if let Some(recording) = recording {
-        finish_boot_pass(
-            recording,
-            "re-judge of recorded and recording of unrecorded album files",
-            stop.deadline,
-        )
-        .await;
-    }
+    boot_passes.finish(stop.deadline).await;
     shared.storage.close().await;
     tracing::info!("ciderd stopped");
     Ok(stop)
@@ -650,7 +590,7 @@ async fn serve_until_stopped(
     router: axum::Router,
     restart: cider_api::RestartTrigger,
     bound: Duration,
-    boot_passes_stopping: &AtomicBool,
+    boot_passes: &BootPasses,
 ) -> Result<Stop> {
     let stopped = Arc::new(AtomicBool::new(false));
     let drain = Arc::new(tokio::sync::Notify::new());
@@ -667,7 +607,7 @@ async fn serve_until_stopped(
         .into_future(),
     );
     shutdown_or_restart(restart, Arc::clone(&stopped)).await;
-    boot_passes_stopping.store(true, Ordering::Release);
+    boot_passes.stop();
     let deadline = Instant::now() + bound;
     drain.notify_one();
     match tokio::time::timeout_at(deadline.into(), &mut server).await {
@@ -689,22 +629,6 @@ async fn serve_until_stopped(
         Exit::Restart
     };
     Ok(Stop { exit, deadline })
-}
-
-async fn finish_boot_pass(pass: tokio::task::JoinHandle<()>, label: &str, deadline: Instant) {
-    if !pass.is_finished() {
-        tracing::info!(pass = label, "waiting for a boot pass to finish");
-    }
-    match tokio::time::timeout_at(deadline.into(), pass).await {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => tracing::error!(pass = label, error = %err, "a boot pass task failed"),
-        Err(_elapsed) => {
-            tracing::warn!(
-                pass = label,
-                "a boot pass was still running at the shutdown deadline"
-            );
-        }
-    }
 }
 
 // `None` when TMDB has no key: the movie surface then stays unwired and its

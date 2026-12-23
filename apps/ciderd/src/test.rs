@@ -1,4 +1,4 @@
-use super::{Cli, CookieExposure, classify_cookie_exposure, finish_boot_pass};
+use super::{Cli, CookieExposure, classify_cookie_exposure};
 use crate::config::CiderdConfig;
 use cider_api::TrustConfig;
 use cider_common::config::CookieSecureMode;
@@ -8,9 +8,6 @@ use clap::error::ErrorKind;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
 fn parse_cli(args: &[&str]) -> Cli {
@@ -24,7 +21,6 @@ fn parse_cli(args: &[&str]) -> Cli {
 
 const SERVICE_NAME: &str = "ciderd";
 
-const BOUND: Duration = Duration::from_mins(1);
 const LOG_FILTER_CHILD_ENV: &str = "CIDERD_TEST_LOG_FILTER_CHILD";
 const LOG_FILTER_CHILD_TEST: &str = "test::production_log_filter_child";
 
@@ -331,37 +327,5 @@ fn cookie_exposure_silent_when_scheme_is_pinned() {
         None,
         classify_cookie_exposure(&cfg, &trust),
         "a pinned cookie_secure leaves the Secure decision explicit — nothing to warn about",
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_shutdown_waits_for_a_boot_pass_that_still_runs() {
-    let ended = Arc::new(AtomicBool::new(false));
-    let pass = tokio::spawn({
-        let ended = Arc::clone(&ended);
-        async move {
-            tokio::time::sleep(BOUND / 2).await;
-            ended.store(true, Ordering::Release);
-        }
-    });
-
-    finish_boot_pass(pass, "a pass", Instant::now() + BOUND).await;
-
-    assert!(
-        ended.load(Ordering::Acquire),
-        "the pass ran to its end before the shutdown went on",
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_shutdown_leaves_a_boot_pass_at_the_deadline() {
-    let pass = tokio::spawn(std::future::pending());
-    let running = pass.abort_handle();
-
-    finish_boot_pass(pass, "a pass", Instant::now() + BOUND).await;
-
-    assert!(
-        !running.is_finished(),
-        "the shutdown went on while the pass still ran",
     );
 }
