@@ -1,6 +1,6 @@
 //! What slskd's REST API takes and answers, and how the times in it read.
 
-use cider_common::redact;
+use cider_common::{redact, slsk};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::{Error as TimeError, Timestamp};
@@ -114,8 +114,8 @@ pub(super) struct SlskdFile {
     pub(super) filename: String,
     #[serde(default)]
     pub(super) state: String,
-    #[serde(default)]
-    pub(super) size: u64,
+    #[serde(default, deserialize_with = "slsk::stated_number")]
+    pub(super) size: Option<u64>,
     #[serde(rename = "bytesTransferred", default)]
     pub(super) bytes_transferred: u64,
     // slskd reports averageSpeed as a computed float (bytes/sec), not an
@@ -133,6 +133,10 @@ pub(super) struct SlskdFile {
 }
 
 impl SlskdFile {
+    pub(super) fn size_or_zero(&self) -> u64 {
+        self.size.unwrap_or_default()
+    }
+
     // A time that reads in neither slskd form is left out and logged at DEBUG:
     // it would repeat for the same record on every queue read.
     pub(super) fn time(&self, field: TimeField) -> Option<Timestamp> {
