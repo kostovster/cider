@@ -76,7 +76,7 @@ impl TvCollaborators {
             adapter_cache,
             series,
             events,
-            notifiers: crate::movies::media_servers(plex, jellyfin),
+            notifiers: crate::adapters::media_servers(plex, jellyfin),
             adoptions,
             lengths: None,
         }

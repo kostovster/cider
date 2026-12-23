@@ -16,7 +16,7 @@ use crate::settle::fingerprint::{Listener, Program};
 use crate::settle::{self, Claim, Heard, Judgement as SlotJudgement, SlotCopy};
 
 use super::super::parse::{self, MusicTags};
-use super::super::{duplicates, tags};
+use super::super::{duplicates, payload};
 use super::judging::Recorded;
 
 const AS_WRITTEN: usize = 0;
@@ -516,7 +516,8 @@ impl Planning<'_> {
             other_recording(recorded).cloned(),
         );
         let same_payload =
-            tags::same_payload(Path::new(&recorded.file.path), Path::new(&held.file.path)).await?;
+            payload::same_payload(Path::new(&recorded.file.path), Path::new(&held.file.path))
+                .await?;
         let heard = if same_payload {
             Some(Heard::Payload)
         } else {

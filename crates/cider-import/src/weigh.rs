@@ -11,8 +11,8 @@ use cider_core::{QualityProfile, QualityTier};
 use cider_storage::{CopySettled, GrabRecord, GrabbedBy, Storage};
 
 use crate::error::ImportError;
+use crate::held::{self, VideoRow};
 use crate::landing::{self, RejectImport};
-use crate::settle::video::{self, VideoRow};
 
 // The release the operator picked: `always` is the one leaf it was picked for,
 // `covered` every leaf its grab covers.
@@ -159,7 +159,7 @@ where
             self.held
                 .iter()
                 .filter(|held| weighed(held))
-                .map(|held| video::row_tier(&held.row)),
+                .map(|held| held::row_tier(&held.row)),
             self.profile,
         )
     }
@@ -176,7 +176,7 @@ where
     }
 
     fn lost(&self, held: &Held<Row>, gate_admits: bool) -> BTreeSet<i64> {
-        let tier = video::row_tier(&held.row);
+        let tier = held::row_tier(&held.row);
         held.leaves
             .intersection(&self.leaves)
             .copied()
@@ -205,7 +205,7 @@ where
         };
         let mut upgraded_tiers = Vec::new();
         for (held, lost) in self.held.into_iter().zip(lost) {
-            let tier = video::row_tier(&held.row);
+            let tier = held::row_tier(&held.row);
             if is_upgrade && !lost.is_empty() && self.profile.ranks(tier) {
                 supersession.upgraded.extend(&lost);
                 upgraded_tiers.push(tier);
@@ -293,7 +293,7 @@ where
     // A file that only lost leaves is still on disk, so it has no `replaced`
     // event.
     pub fn settled(&self, destination: &Path) -> Vec<CopySettled> {
-        video::landing_events(destination, &self.superseded, &self.beside)
+        held::landing_events(destination, &self.superseded, &self.beside)
     }
 }
 

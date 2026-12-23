@@ -11,7 +11,7 @@ use cider_storage::{AlbumRelease, AlbumTrackFacets};
 use cider_storage::{MovieFilter, Storage, TrackedMovie};
 use jiff::Timestamp;
 
-use crate::library_state;
+use crate::library_state::InFlight;
 use crate::movie_routes::error;
 use crate::series_routes::port::{CalendarEntry, SeriesLibrary};
 use crate::ws::EventHub;
@@ -64,7 +64,7 @@ pub struct AlbumDay {
 
 /// Which of a window's releases download now.
 pub struct Downloading {
-    titles: HashSet<(GrabTargetKind, i64)>,
+    in_flight: InFlight,
     episodes: HashSet<i64>,
 }
 
@@ -78,8 +78,7 @@ impl Downloading {
         storage: &Storage,
         hub: &EventHub,
     ) -> Result<Self, CiderError> {
-        let handles = library_state::in_flight_handles(storage, hub).await?;
-        let titles = library_state::downloading_targets(storage, &handles).await?;
+        let in_flight = InFlight::read(storage, hub).await?;
         let series: BTreeSet<i64> = items
             .iter()
             .filter_map(|item| match item {
@@ -88,9 +87,11 @@ impl Downloading {
             })
             .collect();
         let series: Vec<i64> = series.into_iter().collect();
-        let episodes =
-            library_state::downloading_episodes(storage, &handles, &titles, &series).await?;
-        Ok(Self { titles, episodes })
+        let episodes = in_flight.episodes_among(storage, &series).await?;
+        Ok(Self {
+            in_flight,
+            episodes,
+        })
     }
 
     /// Whether `item` is among them.
@@ -98,11 +99,11 @@ impl Downloading {
         match item {
             CalendarItem::Episode(entry) => self.episodes.contains(&entry.episode.id),
             CalendarItem::Movie(day) => self
-                .titles
-                .contains(&(GrabTargetKind::Movie, day.movie.movie.id)),
+                .in_flight
+                .has(GrabTargetKind::Movie, day.movie.movie.id),
             CalendarItem::Album(day) => self
-                .titles
-                .contains(&(GrabTargetKind::Album, day.release.album.id)),
+                .in_flight
+                .has(GrabTargetKind::Album, day.release.album.id),
         }
     }
 }

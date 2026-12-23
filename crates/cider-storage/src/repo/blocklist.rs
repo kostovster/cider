@@ -7,7 +7,8 @@ use std::collections::HashSet;
 use cider_core::{FailureReason, GrabStatus, GrabTargetKind};
 use sqlx::{Executor, Sqlite};
 
-use super::grab_history::{GrabRecord, GrabTarget, TitleColumns};
+use super::grab_history::GrabRecord;
+use super::grab_target::{GrabTarget, TitleColumns};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::redact;
