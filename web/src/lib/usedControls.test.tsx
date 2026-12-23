@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -143,11 +143,12 @@ describe("what a closed dialog gives the focus", () => {
 
   it("is what took it before the dialog was gone", async () => {
     const user = userEvent.setup();
-    render(<Page onCloseAutoFocus={() => screen.getByRole("heading", { name: "Page" }).focus()} />);
+    const closed = vi.fn(() => screen.getByRole("heading", { name: "Page" }).focus());
+    render(<Page onCloseAutoFocus={closed} />);
 
     await user.click(screen.getByRole("button", { name: "Open" }));
     await close(user);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
 
     expect(screen.getByRole("heading", { name: "Page" })).toHaveFocus();
   });

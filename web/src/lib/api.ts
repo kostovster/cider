@@ -500,7 +500,7 @@ export const api = {
   getDownloads(signal?: AbortSignal): Promise<DownloadsView> {
     return get<DownloadsView>("/api/downloads", signal);
   },
-  /** One newest-first page of the activity timeline, narrowed to `kinds` (every kind when empty). */
+  /** One newest-first page of the history by title and day, narrowed to `show`; every day without it. */
   listTitleDays(
     params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,

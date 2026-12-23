@@ -358,6 +358,14 @@ describe("episodeChip", () => {
       { state: "upcoming", monitored: false, has_file: false, removal: null },
       { tone: "off", word: "Not monitored" },
     ],
+    [
+      { state: "downloading", monitored: false, has_file: false, removal: null },
+      { tone: "downloading", word: "Downloading" },
+    ],
+    [
+      { state: "downloading", monitored: false, has_file: false, removal },
+      { tone: "downloading", word: "Downloading" },
+    ],
   ] as const)("words %o as %o", (episode, expected) => {
     expect(word(episodeChip(episode))).toEqual(expected);
   });
