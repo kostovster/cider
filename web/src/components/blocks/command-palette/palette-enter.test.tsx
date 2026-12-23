@@ -81,7 +81,9 @@ describe("CommandPalette actions", () => {
     renderOpenPalette();
 
     await user.type(field(), typed);
-    await user.click(await screen.findByRole("option", { name }));
+    // The rows are drawn anew once the answers to what was typed are in.
+    await screen.findByRole("option", { name: new RegExp(`Search TMDB for “${typed}”`) });
+    await user.click(screen.getByRole("option", { name }));
 
     expect(useUiStore.getState().addTitleModal).toEqual({ step: "search", kind, query: "" });
   });
