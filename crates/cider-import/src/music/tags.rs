@@ -368,7 +368,7 @@ pub(crate) async fn same_payload(copy: &Path, held: &Path) -> Result<bool, FileO
 
 // Byte equality covers the formats the audio check cannot read.
 fn carries_audio_blocking(placed: &Path, source: &Path) -> Result<bool, FileOpError> {
-    Ok(fs::same_bytes_blocking(placed, source)?
+    Ok(fs::compare::same_bytes_blocking(placed, source)?
         || match verify_audio_blocking(source, placed) {
             Ok(()) => true,
             Err(RetagError::AudioChanged | RetagError::Unsupported) => false,
@@ -491,7 +491,12 @@ fn same_audio_blocking(
                             .map_err(|err| FileOpError::from_io(source, err))?;
                         let mut right_reader = span_reader_blocking(&mut copy_file, right)
                             .map_err(|err| FileOpError::from_io(copy, err))?;
-                        fs::same_streams_blocking(&mut left_reader, source, &mut right_reader, copy)
+                        fs::compare::same_streams_blocking(
+                            &mut left_reader,
+                            source,
+                            &mut right_reader,
+                            copy,
+                        )
                     } else {
                         Ok(false)
                     }

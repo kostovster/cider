@@ -474,7 +474,7 @@ pub fn is_companion_file_name(name: &str, claimed_title: Option<&str>) -> bool {
 async fn files_have_same_bytes(a: &Path, b: &Path) -> Result<bool, ImportError> {
     let (left, right) = (a.to_path_buf(), b.to_path_buf());
     fs::blocking(a, move || {
-        fs::same_bytes_blocking(&left, &right).map_err(ImportError::File)
+        fs::compare::same_bytes_blocking(&left, &right).map_err(ImportError::File)
     })
     .await
 }

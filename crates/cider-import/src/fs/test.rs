@@ -12,14 +12,14 @@ use crate::audio_fixtures;
 use crate::music::tags::{SourceRelease, TitleTags};
 
 use super::{
-    COMPARE_CHUNK_BYTES, CopyCheck, Duplicate, EmptiedFolder, FileOpError, FileStamp,
-    HardlinkProbe, MAX_PATH_BYTES, Move, PROBE_MARKER, STAGING_SUFFIX_MAX_BYTES, StagedMoves,
-    TMP_MARKER, TMP_RAND_HEX_DIGITS, TMP_SEPARATOR, cleanup_orphan_tmps, commit_blocking,
-    commit_replacements, copy_unchanged_blocking, delete_copy_within_roots,
-    delete_partial_within_roots, delete_second_name, delete_within_roots, discard_replacements,
-    exists, file_stamp_blocking, hardlink_or_copy_blocking, identity, link_aside, move_subtitles,
-    path_within_limit, probe_hardlink, prune_emptied_folders, same_bytes_blocking,
-    stage_and_commit, stage_moves, stage_release_blocking, temp_path_for,
+    CopyCheck, Duplicate, EmptiedFolder, FileOpError, FileStamp, HardlinkProbe, MAX_PATH_BYTES,
+    Move, PROBE_MARKER, STAGING_SUFFIX_MAX_BYTES, StagedMoves, TMP_MARKER, TMP_RAND_HEX_DIGITS,
+    TMP_SEPARATOR, cleanup_orphan_tmps, commit_blocking, commit_replacements,
+    copy_unchanged_blocking, delete_copy_within_roots, delete_partial_within_roots,
+    delete_second_name, delete_within_roots, discard_replacements, exists, file_stamp_blocking,
+    hardlink_or_copy_blocking, identity, link_aside, move_subtitles, path_within_limit,
+    probe_hardlink, prune_emptied_folders, stage_and_commit, stage_moves, stage_release_blocking,
+    temp_path_for,
 };
 
 fn has_probe_leftover(dir: &std::path::Path) -> bool {
@@ -1413,43 +1413,6 @@ async fn a_discarded_replacement_leaves_the_replaced_file_alone() {
             from.exists(),
         ),
         "the staged copy is gone and the replaced file keeps its name",
-    );
-}
-
-#[tokio::test]
-async fn the_byte_compare_handles_chunk_boundaries_and_lengths() {
-    let dir = TempDir::new().expect("tempdir");
-    let write_named = |name: &str, bytes: &[u8]| {
-        let path = dir.path().join(name);
-        fs::write(&path, bytes).expect("write");
-        path
-    };
-    let total_len = COMPARE_CHUNK_BYTES * 3 + 7;
-    let base: Vec<u8> = (0..total_len)
-        .map(|index| u8::try_from(index % 251).expect("mod 251"))
-        .collect();
-    let mut at_boundary = base.clone();
-    at_boundary[COMPARE_CHUNK_BYTES] ^= 0xFF;
-    let mut at_end = base.clone();
-    *at_end.last_mut().expect("non-empty") ^= 0x01;
-    let original = write_named("original", &base);
-    let pairs = [
-        (original.clone(), write_named("identical", &base)),
-        (original.clone(), write_named("boundary", &at_boundary)),
-        (original.clone(), write_named("end", &at_end)),
-        (original, write_named("shorter", &base[..total_len - 1])),
-        (write_named("empty_one", b""), write_named("empty_two", b"")),
-    ];
-
-    let same: Vec<bool> = pairs
-        .iter()
-        .map(|(left, right)| same_bytes_blocking(left, right).expect("compare"))
-        .collect();
-
-    assert_eq!(
-        vec![true, false, false, false, true],
-        same,
-        "a byte differing at a chunk boundary or at the end, or a shorter file, is not the same",
     );
 }
 
