@@ -246,7 +246,7 @@ impl IntoResponse for CiderError {
 /// count it as a failure.
 #[derive(Debug)]
 pub struct ThirdPartyFailure {
-    upstream: String,
+    origin: String,
     error: String,
 }
 
@@ -256,17 +256,7 @@ impl ThirdPartyFailure {
     #[must_use]
     pub fn new(url: &str, error: impl Into<String>) -> Self {
         Self {
-            upstream: redact::redact_url_to_origin(url),
-            error: error.into(),
-        }
-    }
-
-    /// The failure of a server the operator runs, named by what it is and
-    /// never by its address.
-    #[must_use]
-    pub fn of_service(name: &'static str, error: impl Into<String>) -> Self {
-        Self {
-            upstream: name.to_owned(),
+            origin: redact::redact_url_to_origin(url),
             error: error.into(),
         }
     }
@@ -282,7 +272,7 @@ pub(crate) struct NotCiderFailure;
 impl IntoResponse for ThirdPartyFailure {
     fn into_response(self) -> Response {
         tracing::warn!(
-            upstream = %self.upstream,
+            upstream = %self.origin,
             error = %redact::log_excerpt(&self.error),
             "upstream request failed"
         );

@@ -188,32 +188,6 @@ pub enum PlexError {
     },
 }
 
-impl PlexError {
-    /// What went wrong, without the server's address, the credential or any
-    /// text the server answered.
-    #[must_use]
-    pub fn plain_cause(&self) -> String {
-        match self {
-            Self::AuthFailed { .. } => "it refused the token".to_owned(),
-            Self::Redirected => "it redirected the request".to_owned(),
-            Self::NotFound { .. } => "it answered not found".to_owned(),
-            Self::EgressRefused { .. } => "the egress guard refuses its address".to_owned(),
-            Self::Rejected { .. } => "it rejected the request".to_owned(),
-            Self::Other { .. } => "the request could not be made".to_owned(),
-            Self::Unreachable { source } => match source {
-                HttpError::Timeout => "it did not answer in time".to_owned(),
-                HttpError::Upstream { status, .. } => format!("it answered {status}"),
-                HttpError::Decode(_) | HttpError::BodyTooLarge { .. } => {
-                    "its answer could not be used".to_owned()
-                }
-                HttpError::Connect(_) | HttpError::EgressRefused(_) => {
-                    "it could not be reached".to_owned()
-                }
-            },
-        }
-    }
-}
-
 /// Plex Media Server client.
 pub struct PlexClient {
     config: PlexConfig,
@@ -395,9 +369,7 @@ mod test {
     use cider_common::settings_validation::{EgressPolicy, PLEX_URL_LABEL};
     use cider_core::MediaType;
     use cider_http::egress::EgressGuard;
-    use cider_http::error::HttpError;
     use cider_http::test_util;
-    use reqwest::StatusCode;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -909,56 +881,6 @@ mod test {
         assert!(
             matches!(err, PlexError::Unreachable { .. }),
             "a malformed listing maps to Unreachable: {err:?}"
-        );
-    }
-
-    #[test]
-    fn a_plain_cause_never_names_the_server_or_what_it_answered() {
-        const SECRET: &str = "http://plex.home:32400 plex-token-xyz";
-        let unreachable = |source| PlexError::Unreachable { source };
-        let causes = [
-            PlexError::AuthFailed {
-                reason: SECRET.to_owned(),
-            },
-            PlexError::Redirected,
-            PlexError::NotFound {
-                path: SECRET.to_owned(),
-            },
-            PlexError::EgressRefused {
-                source: test_util::egress_refused(SECRET),
-            },
-            PlexError::Rejected {
-                reason: SECRET.to_owned(),
-            },
-            PlexError::Other {
-                source: SECRET.into(),
-            },
-            unreachable(HttpError::Timeout),
-            unreachable(HttpError::Connect(SECRET.to_owned())),
-            unreachable(HttpError::Decode(SECRET.to_owned())),
-            unreachable(HttpError::Upstream {
-                status: StatusCode::BAD_GATEWAY,
-                body: SECRET.to_owned(),
-                retry_after: None,
-                challenged: false,
-            }),
-        ]
-        .map(|err| err.plain_cause());
-
-        assert_eq!(
-            [
-                "it refused the token",
-                "it redirected the request",
-                "it answered not found",
-                "the egress guard refuses its address",
-                "it rejected the request",
-                "the request could not be made",
-                "it did not answer in time",
-                "it could not be reached",
-                "its answer could not be used",
-                "it answered 502 Bad Gateway",
-            ],
-            causes.each_ref().map(String::as_str),
         );
     }
 
