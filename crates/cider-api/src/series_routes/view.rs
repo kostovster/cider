@@ -608,9 +608,9 @@ pub struct SeriesRefreshView {
     /// The series after its metadata columns were refreshed from the provider.
     pub series: SeriesView,
     /// Seasons newly inserted by this refresh.
-    pub new_seasons: u32,
+    pub new_seasons: usize,
     /// Episodes newly inserted by this refresh.
-    pub new_episodes: u32,
+    pub new_episodes: usize,
 }
 
 impl From<SeriesRefresh> for SeriesRefreshView {

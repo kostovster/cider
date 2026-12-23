@@ -164,9 +164,9 @@ pub struct SeriesRefresh {
     /// The series after its metadata columns were overwritten from the provider.
     pub series: Series,
     /// Seasons newly inserted by this refresh.
-    pub new_seasons: u32,
+    pub new_seasons: usize,
     /// Episodes newly inserted by this refresh.
-    pub new_episodes: u32,
+    pub new_episodes: usize,
 }
 
 /// The series-library operations the REST surface drives.

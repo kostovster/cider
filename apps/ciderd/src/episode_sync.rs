@@ -21,9 +21,9 @@ pub struct SyncMetrics {
     /// Series successfully refreshed (metadata + children reconciled).
     pub refreshed: usize,
     /// New season rows the refreshes inserted, summed across the tick.
-    pub new_seasons: u32,
+    pub new_seasons: usize,
     /// New episode rows the refreshes inserted, summed across the tick.
-    pub new_episodes: u32,
+    pub new_episodes: usize,
     /// Series the provider terminally did not know → stamped only.
     pub stamped_not_found: usize,
     /// Series hit by a transport/storage error → left due, to retry.

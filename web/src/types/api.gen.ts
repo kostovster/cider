@@ -7702,15 +7702,9 @@ export interface components {
          *     episode is not counted.
          */
         SeriesRefreshView: {
-            /**
-             * Format: int32
-             * @description Episodes newly inserted by this refresh.
-             */
+            /** @description Episodes newly inserted by this refresh. */
             new_episodes: number;
-            /**
-             * Format: int32
-             * @description Seasons newly inserted by this refresh.
-             */
+            /** @description Seasons newly inserted by this refresh. */
             new_seasons: number;
             /** @description The series after its metadata columns were refreshed from the provider. */
             series: components["schemas"]["SeriesView"];

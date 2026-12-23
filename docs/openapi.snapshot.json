@@ -9605,13 +9605,11 @@
         "properties": {
           "new_episodes": {
             "description": "Episodes newly inserted by this refresh.",
-            "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
           "new_seasons": {
             "description": "Seasons newly inserted by this refresh.",
-            "format": "int32",
             "minimum": 0,
             "type": "integer"
           },

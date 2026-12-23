@@ -4,13 +4,13 @@
 //! its validated domain type yields [`StorageError::MalformedData`].
 
 use jiff::Timestamp;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cider_core::{
     GrabTargetKind, LanguageCode, RequestTargetKind, SPECIALS_SEASON_NUMBER, Series, SeriesAlias,
     SeriesStatus, SeriesTitleKey,
 };
-use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection};
+use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection, Transaction};
 
 use super::convert::{
     datetime_to_unix, i64_to_tmdb_opt, i64_to_tvdb, i64_to_u16, i64_to_u16_opt, i64_to_u64,
@@ -133,10 +133,9 @@ pub struct NewSeries {
 /// Partial update for [`SeriesRepo::update`] (PATCH semantics).
 ///
 /// A `None` field leaves the column unchanged; a `Some` replaces it. Identity
-/// fields (`tvdb_id`, `added_at`) are not editable here. Top-level `monitored`
-/// is derived from the seasons, so it is NOT a column this
-/// PATCH touches — the "set monitored" fan-out lives in
-/// [`SeriesRepo::set_series_monitored`].
+/// fields (`tvdb_id`, `added_at`) are not editable here, and neither is whether
+/// the series is monitored: that is read from its seasons, its episodes and,
+/// until it has ended, its New seasons switch.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeriesUpdate {
     /// New broadcast status, or `None` to leave unchanged.
@@ -212,15 +211,14 @@ impl From<&cider_core::SeriesDetail> for SeriesMetadataPatch {
     }
 }
 
-/// What [`SeriesRepo::refresh`] left of a series.
+/// A refreshed series, as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefreshedSeries {
-    /// The stored series.
     pub series: Series,
     /// Seasons it did not list before.
-    pub new_seasons: u32,
+    pub new_seasons: usize,
     /// Episodes it did not list before.
-    pub new_episodes: u32,
+    pub new_episodes: usize,
 }
 
 #[derive(Default)]
@@ -405,9 +403,10 @@ impl<'a> SeriesRepo<'a> {
         self.create_tree(series, seasons, false).await
     }
 
-    /// Insert a series with its seasons and episodes in one transaction, its new
-    /// seasons monitored: those it gains later and each of `seasons` yet to start
-    /// at its `added_at`, whatever that season's own flag says.
+    /// Insert a series with its seasons and episodes in one transaction, its New
+    /// seasons switch on: each regular one of `seasons` yet to start at its
+    /// `added_at` is monitored, whatever that season's own flag says, and so are
+    /// the regular seasons it gains until it has ended.
     ///
     /// # Errors
     /// [`StorageError::AlreadyExists`] on a duplicate `tvdb_id`, season or episode
@@ -626,8 +625,8 @@ impl<'a> SeriesRepo<'a> {
         self.by_id(id).await
     }
 
-    /// Whether the seasons series `id` gains later arrive monitored, or `None`
-    /// if no row has `id`.
+    /// Series `id`'s New seasons switch: whether the regular seasons it gains
+    /// until it has ended arrive monitored. `None` if no row has `id`.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
@@ -642,10 +641,10 @@ impl<'a> SeriesRepo<'a> {
         .map_err(StorageError::from)
     }
 
-    /// Set whether the seasons series `id` gains later arrive monitored, and with
-    /// it `monitored` on each listed season yet to start at `now` and on its
-    /// episodes. A season that has started and the specials keep theirs. A no-op
-    /// when no row has `id`.
+    /// Set series `id`'s New seasons switch, whether the regular seasons it gains
+    /// until it has ended arrive monitored, and with it `monitored` on each listed
+    /// season yet to start at `now` and on its episodes. A season that has started
+    /// and the specials keep theirs. A no-op when no row has `id`.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
@@ -663,8 +662,11 @@ impl<'a> SeriesRepo<'a> {
 
     /// Take over what the provider says of series `id` at `now`: its metadata from
     /// `patch`, its seasons and episodes from `children`, whose `monitored` flags
-    /// are ignored. A stored row keeps its id and `monitored`, a new season follows
-    /// the New seasons switch, and none is deleted. `None` if no row has `id`.
+    /// are ignored. None is deleted, a stored one keeps its id, and a new regular
+    /// season of a series not stored as ended follows the New seasons switch. An
+    /// ended series that goes on with the switch on has each season yet to start
+    /// monitored, stored or new; every other stored row keeps its `monitored`.
+    /// `None` if no row has `id`.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
@@ -707,8 +709,8 @@ impl<'a> SeriesRepo<'a> {
         tx.commit().await?;
         Ok(self.by_id(id).await?.map(|series| RefreshedSeries {
             series,
-            new_seasons: u32::try_from(inserted.seasons.len()).unwrap_or(u32::MAX),
-            new_episodes: u32::try_from(inserted.episodes.len()).unwrap_or(u32::MAX),
+            new_seasons: inserted.seasons.len(),
+            new_episodes: inserted.episodes.len(),
         }))
     }
 
@@ -1005,9 +1007,7 @@ fn alias_refusal(
     })
 }
 
-async fn library_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-) -> Result<Vec<Series>, StorageError> {
+async fn library_tx(tx: &mut Transaction<'_, Sqlite>) -> Result<Vec<Series>, StorageError> {
     sqlx::query_as::<_, SeriesRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {SERIES_COLUMNS} FROM series"
     )))
@@ -1019,7 +1019,7 @@ async fn library_tx(
 }
 
 async fn series_by_id_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut Transaction<'_, Sqlite>,
     id: i64,
 ) -> Result<Series, StorageError> {
     let row = sqlx::query_as::<_, SeriesRow>(sqlx::AssertSqlSafe(format!(
@@ -1032,7 +1032,7 @@ async fn series_by_id_tx(
 }
 
 async fn replace_aliases_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut Transaction<'_, Sqlite>,
     series_id: i64,
     aliases: &[SeriesAlias],
 ) -> Result<(), StorageError> {
@@ -1052,7 +1052,7 @@ async fn replace_aliases_tx(
 }
 
 async fn overwrite_metadata(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut Transaction<'_, Sqlite>,
     id: i64,
     patch: &SeriesMetadataPatch,
     now: Timestamp,
@@ -1090,16 +1090,11 @@ async fn overwrite_metadata(
 }
 
 async fn upsert_children(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut Transaction<'_, Sqlite>,
     series_id: i64,
     children: &[NewSeasonWithEpisodes],
     new_seasons_monitored: bool,
 ) -> Result<Inserted, StorageError> {
-    // The stored tree read once, inside the same transaction: seasons keyed by
-    // number → (surrogate id, monitored flag), and the present (season_id,
-    // number) episode pairs. Absent rows are inserted with ON CONFLICT DO
-    // NOTHING (so a concurrent tick can never abort the run), present episodes
-    // are updated in place, and nothing is ever deleted.
     let mut seasons: HashMap<u16, (i64, bool)> = HashMap::new();
     for (id, number, monitored) in sqlx::query_as::<_, (i64, i64, bool)>(
         "SELECT id, number, monitored FROM seasons WHERE series_id = ?1",
@@ -1111,7 +1106,7 @@ async fn upsert_children(
         let number = i64_to_u16(number, "season number")?;
         seasons.insert(number, (id, monitored));
     }
-    let mut present: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+    let mut present: HashSet<(i64, i64)> = HashSet::new();
     for pair in sqlx::query_as::<_, (i64, i64)>(
         "SELECT season_id, number FROM episodes WHERE series_id = ?1",
     )
@@ -1148,9 +1143,6 @@ async fn upsert_children(
             let absolute_number = u16_to_i64_opt(episode.absolute_number);
             let aired_at = episode.aired_at.map(datetime_to_unix);
             if present.contains(&(season_id, number)) {
-                // An episode already in the library: refresh its provider
-                // fields in place. The surrogate id (and any episode_file
-                // links) survive; the monitored flag is never touched.
                 sqlx::query(
                     "UPDATE episodes SET title = ?3, aired_at = ?4, absolute_number = ?5 \
                      WHERE season_id = ?1 AND number = ?2",
@@ -1216,7 +1208,7 @@ pub(super) async fn delete_with(
 
 // Set by hand, the switch is no request's any more, so taking one back leaves it.
 async fn set_new_seasons_switch_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut Transaction<'_, Sqlite>,
     id: i64,
     monitored: bool,
 ) -> Result<bool, StorageError> {
@@ -1295,7 +1287,7 @@ struct AbsentSeason {
 
 // `ON CONFLICT DO NOTHING` so a concurrent tick's identical insert never aborts the run.
 async fn insert_season_absent(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut Transaction<'_, Sqlite>,
     series_id: i64,
     number: u16,
     monitored: bool,
@@ -1358,7 +1350,7 @@ mod test {
         storage: &Storage,
         series_id: i64,
         children: &[NewSeasonWithEpisodes],
-    ) -> (u32, u32) {
+    ) -> (usize, usize) {
         let repo = storage.series();
         let stored = repo.by_id(series_id).await.expect("by_id").expect("series");
         let refreshed = repo
@@ -1759,9 +1751,8 @@ mod test {
         assert_eq!(searched.id, candidates[1].id);
     }
 
-    // Monitoring is leaf-owned, so a series is monitored iff any of
-    // its seasons OR episodes is. An episode switched on under a season left off
-    // is exactly the state the per-episode switch leaves behind.
+    // An episode switched on under a season left off is the state the
+    // per-episode switch leaves behind.
     #[tokio::test]
     async fn a_series_whose_only_monitored_row_is_an_episode_reads_monitored() {
         let TestStorage { storage, dir: _dir } = storage().await;

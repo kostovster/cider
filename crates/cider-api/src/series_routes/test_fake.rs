@@ -47,7 +47,7 @@ pub struct FakeSeriesLibrary {
     grabbed: Mutex<Vec<(i64, Option<i64>, GrabRelease)>>,
     grab_refusal: Mutex<Option<String>>,
     copy_downloading: Mutex<bool>,
-    refresh_counts: Mutex<(u32, u32)>,
+    refresh_counts: Mutex<(usize, usize)>,
     alias_refusal: Mutex<Option<AliasRefusal>>,
     // A search-missing waits for a permit; each start and end is reported as `search 7`, `done 7`.
     search_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
@@ -82,7 +82,7 @@ impl FakeSeriesLibrary {
         self
     }
     #[must_use]
-    pub fn seed_refresh_counts(self, new_seasons: u32, new_episodes: u32) -> Self {
+    pub fn seed_refresh_counts(self, new_seasons: usize, new_episodes: usize) -> Self {
         *self.refresh_counts.lock().expect("lock") = (new_seasons, new_episodes);
         self
     }
