@@ -32,7 +32,7 @@ function historyFilter(raw: string | null): HistoryFilter {
   return raw === "imported" || raw === "failed" ? raw : "all";
 }
 
-// How many of the section's count do not move.
+// How many of the section's count are queued, paused or stuck.
 function standing(active: readonly QueueItemView[], stuck: number): string {
   const waiting = active.filter(({ state }) => state.kind !== "downloading");
   return dotJoin([...queueParts(waiting), stuck > 0 ? `${formatCount(stuck)} stuck` : null]);
