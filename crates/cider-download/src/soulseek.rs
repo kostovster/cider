@@ -15,227 +15,61 @@
 //! is pinned only by wiremock, not checked against a live slskd.
 
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
-use cider_common::path::sanitise_component;
 use cider_common::redact;
 use cider_common::slsk::{self, API_KEY_HEADER, SEPARATORS, SlskAddress, SlskdApplication};
 use cider_core::{AudioFormat, DownloadClientKind};
 use cider_http::egress::EgressGuard;
-use cider_http::error::{self, HttpError};
-use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
-use jiff::{Error as TimeError, SignedDuration, Timestamp};
-use reqwest::{Client, Method, RequestBuilder, StatusCode};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use cider_http::error;
+use jiff::Timestamp;
+use reqwest::{Client, Method, RequestBuilder};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 
 use crate::client::{
     self, Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
     EnqueueRequest, FileSelection, NetworkSession, QueueItem, QueueState, ReleaseUrl,
-    TransferFailures, TransferOutcome, WrongService,
+    TransferOutcome,
 };
-use crate::confine::{self, Entry, path_excerpt};
 use crate::endpoint::ClientEndpoint;
 use crate::finished_output::FinishedOutput;
 use crate::http_client;
 use crate::path_mapping::PathMappings;
 
+mod address;
+mod call;
+mod removal;
+mod state;
+mod wire;
+
+pub use self::address::{AlbumFolder, PeerFile, is_bare_name, is_soulseek_handle};
+use self::call::{PEER_SILENT, SlskdCall};
+use self::state::FileState;
+use self::wire::{
+    BatchEnqueued, BatchOptions, BatchRequest, DirectoryRequest, EnqueueFile,
+    SlskdDirectoryDownloads, SlskdDirectoryListing, SlskdFile, SlskdUserDownloads,
+};
+
 // slskd holds the listing open while it dials the peer and answers an offline one only after about 11s, past the shared 10s default, which would read a dead peer as a dead slskd.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(15);
 // Bounds all of one grab's folder listings, whose count the peer's search answer sets; twice one listing's, so a two-disc copy gets each disc the time one folder had.
 const GRAB_LISTINGS_TIMEOUT: Duration = LISTING_TIMEOUT.saturating_mul(2);
-// slskd's error body is not echoed: it describes the peer, and no peer-derived text reaches a caller.
-const PEER_SILENT: &str = "the soulseek peer did not answer the folder listing";
 const NOT_A_BATCH_HANDLE: &str = "not a Soulseek batch handle";
 const DOWNLOADS_SEGMENTS: [&str; 4] = ["api", "v0", "transfers", "downloads"];
 const BATCHES_SEGMENTS: [&str; 5] = ["api", "v0", "transfers", "downloads", "batches"];
-const EVENTS_SEGMENTS: [&str; 3] = ["api", "v0", "events"];
 const APPLICATION_SEGMENTS: [&str; 3] = ["api", "v0", "application"];
 const SERVER_SEGMENTS: [&str; 3] = ["api", "v0", "server"];
 const USERS_SEGMENTS: [&str; 3] = ["api", "v0", "users"];
 const DIRECTORY_SEGMENT: &str = "directory";
 const QUERY_REMOVE: &str = "remove";
-const QUERY_OFFSET: &str = "offset";
-const QUERY_LIMIT: &str = "limit";
-// A page of slskd's largest events stays far under the response-body cap.
-const EVENTS_PAGE: usize = 1000;
-const DOWNLOAD_FILE_COMPLETE: &str = "DownloadFileComplete";
-const LOCAL_SEPARATOR: char = '/';
-const DISC_FOLDER: &str = "Disc ";
 const FOLDER_NOT_LISTED: &str = "the peer directory listing did not include the requested folder";
 const FILE_NOT_LISTED: &str = "the peer folder no longer lists the file the grab names";
 const DISC_TWICE: &str = "the peer folder holds two disc folders of one number";
 const OVERFLOWING_SIZES: &str = "slskd reported file sizes that sum past what cider counts";
-// slskd 0.26.2 words a file's enqueue failure in one of two forms: this one
-// for a file it already holds a live transfer of (an album grabbed again finds
-// it queued, not refused), and `Error: <exception text>` for one it could not
-// enqueue. Any other wording is counted as another reason.
-const ALREADY_QUEUED: &str = "Skipped: Already in progress";
-const ENQUEUE_ERROR_PREFIX: &str = "Error: ";
-const LOGGED_FAILURE_MESSAGES: usize = 3;
-// A failed enqueue's reason uses cider's own words: slskd's text can repeat
-// what a peer wrote.
-const FAILED_TO_ENQUEUE: &str = "failed to enqueue";
-const REFUSED_OTHERWISE: &str = "refused for another reason";
-const CLIENT_ERROR: &str = "a client error";
-const SERVER_ERROR: &str = "a server error";
-const OTHER_STATUS: &str = "an unexpected status";
-const LISTING_CALL: &str = "the folder listing";
-const BATCH_CALL: &str = "the batch";
-const DELETE_CALL: &str = "the transfer delete";
-const DOWNLOADS_CALL: &str = "the transfer listing";
-const EVENTS_CALL: &str = "the event listing";
-const APPLICATION_CALL: &str = "the health check";
-const RECONNECT_CALL: &str = "the reconnect";
-const FILE: &str = "file";
-const FILES: &str = "files";
-// A full day reaches a peer that shares only in its own evening, in any time
-// zone; the batches seen stuck in a peer's queue had waited for days.
-const PEER_QUEUE_WAIT: SignedDuration = SignedDuration::from_hours(24);
-// A peer whose transfer just timed out gets a while to come back before its
-// file is asked for again.
-const TIMED_OUT_RETRY_DELAY: SignedDuration = SignedDuration::from_mins(10);
-// slskd writes a time it read back from its database as UTC with no offset.
-const SLSKD_UTC_WITHOUT_OFFSET: &str = "%Y-%m-%dT%H:%M:%S%.f";
-/// A peer directory as part of an album batch: a disc folder (`<album>\CD1`)
-/// belongs to its parent album folder, any other directory is an album folder
-/// of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AlbumFolder<'dir> {
-    album: &'dir str,
-    disc: Option<u16>,
-}
-
-impl<'dir> AlbumFolder<'dir> {
-    #[must_use]
-    pub fn of(directory: &'dir str) -> Self {
-        let directory = directory.trim_end_matches(SEPARATORS);
-        directory
-            .rsplit_once(SEPARATORS)
-            .and_then(|(parent, name)| {
-                let album = parent.trim_end_matches(SEPARATORS);
-                (!album.is_empty())
-                    .then_some(album)
-                    .zip(cider_core::disc_folder_number(name))
-            })
-            .map_or(
-                Self {
-                    album: directory,
-                    disc: None,
-                },
-                |(album, disc)| Self {
-                    album,
-                    disc: Some(disc),
-                },
-            )
-    }
-
-    /// The album folder's remote path, without trailing separators.
-    #[must_use]
-    pub const fn album(&self) -> &'dir str {
-        self.album
-    }
-
-    /// The album folder's own name: its remote path's last component.
-    #[must_use]
-    pub fn name(&self) -> &'dir str {
-        last_component(self.album)
-    }
-
-    /// The disc the directory holds, when it is a disc folder of its album.
-    #[must_use]
-    pub const fn disc(&self) -> Option<u16> {
-        self.disc
-    }
-
-    /// Whether two distinct `directories` are disc folders of one album with
-    /// one disc number.
-    #[must_use]
-    pub fn repeat_a_disc<I>(directories: I) -> bool
-    where
-        I: IntoIterator<Item = &'dir str>,
-    {
-        let discs: BTreeSet<(&str, u16, &str)> = directories
-            .into_iter()
-            .filter_map(|directory| {
-                let folder = Self::of(directory);
-                folder
-                    .disc()
-                    .map(|disc| (folder.album, disc, directory.trim_end_matches(SEPARATORS)))
-            })
-            .collect();
-        let numbers: BTreeSet<(&str, u16)> = discs
-            .iter()
-            .map(|&(album, disc, _directory)| (album, disc))
-            .collect();
-        numbers.len() < discs.len()
-    }
-
-    // An album path already folded: its last component is never read as a disc.
-    const fn whole(album: &'dir str) -> Self {
-        Self { album, disc: None }
-    }
-
-    // Built only from a sanitised last component and cider's own disc folder
-    // name, so slskd's path sanitising leaves it as is and no peer text reaches
-    // a local path as a separator or traversal token.
-    fn destination(&self) -> String {
-        let album = sanitise_component(self.name());
-        match self.disc {
-            Some(disc) => format!("{album}{LOCAL_SEPARATOR}{DISC_FOLDER}{disc}"),
-            None => album,
-        }
-    }
-}
-
-/// One file a peer path names: the folder before the path's last separator,
-/// and the bare file name after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PeerFile<'path> {
-    folder: &'path str,
-    name: &'path str,
-}
-
-impl<'path> PeerFile<'path> {
-    /// The peer folder holding the file.
-    #[must_use]
-    pub const fn folder(&self) -> &'path str {
-        self.folder
-    }
-
-    /// The file's bare name in its folder.
-    #[must_use]
-    pub const fn name(&self) -> &'path str {
-        self.name
-    }
-
-    /// The file `path` names, or `None` when it names no bare file in a folder.
-    #[must_use]
-    pub fn of(path: &'path str) -> Option<Self> {
-        path.rsplit_once(SEPARATORS)
-            .filter(|(folder, name)| {
-                !folder.trim_end_matches(SEPARATORS).is_empty() && is_bare_name(name)
-            })
-            .map(|(folder, name)| Self { folder, name })
-    }
-
-    /// The file's path relative to the content path of the album batch its
-    /// folder belongs to.
-    #[must_use]
-    pub fn content_file(&self) -> String {
-        AlbumFolder::of(self.folder).disc.map_or_else(
-            || self.name.to_owned(),
-            |disc| format!("{DISC_FOLDER}{disc}{LOCAL_SEPARATOR}{}", self.name),
-        )
-    }
-}
 
 /// A configured Soulseek download client.
 pub struct SoulseekClient {
@@ -336,7 +170,7 @@ impl SoulseekClient {
         album: &AlbumDownloads,
         now: Timestamp,
     ) -> Option<QueueItem> {
-        let remote_folder = last_component(&album.album).to_owned();
+        let remote_folder = address::last_component(&album.album).to_owned();
         let Some(content_path) = self.reconstruct_content_path(AlbumFolder::whole(&album.album))
         else {
             tracing::warn!(
@@ -375,7 +209,7 @@ impl SoulseekClient {
                 },
                 |(size_bytes, downloaded_bytes)| {
                     (
-                        aggregate_state(&album.files, now),
+                        state::aggregate_state(&album.files, now),
                         size_bytes,
                         downloaded_bytes,
                     )
@@ -450,7 +284,9 @@ impl SoulseekClient {
             .json(&DirectoryRequest {
                 directory: remote_dir,
             });
-        let response = error::send(request).await.map_err(map_listing_send_error)?;
+        let response = error::send(request)
+            .await
+            .map_err(call::map_listing_send_error)?;
         let response = if response.status().is_success() {
             Ok(response)
         } else {
@@ -482,7 +318,7 @@ impl SoulseekClient {
                     .list_directory(peer, folder)
                     .await?
                     .into_iter()
-                    .find(|listing| dir_names_match(folder, &listing.name))
+                    .find(|listing| address::dir_names_match(folder, &listing.name))
                     .ok_or_else(|| DownloadError::CopyRefused {
                         reason: FOLDER_NOT_LISTED.to_owned(),
                         fault: CopyFault::Peer,
@@ -593,7 +429,7 @@ impl SoulseekClient {
             Records::Keep => "Soulseek transfer cancel(s)",
             Records::Drop => "Soulseek transfer delete(s)",
         };
-        summarise_deletes(what, outcomes)
+        removal::summarise_deletes(what, outcomes)
     }
 
     // slskd deletes no file here, whatever the flag; the bytes are `Self::delete_batch_files`'s.
@@ -611,185 +447,6 @@ impl SoulseekClient {
             .await
             .map(drop)
             .map_err(|err| SlskdCall::TransferDelete.status_error(err))
-    }
-
-    async fn delete_batch_files(
-        &self,
-        batch: &BatchId,
-        directories: &[&SlskdDirectoryDownloads],
-    ) -> Result<(), DiskFailure> {
-        if directories.is_empty() {
-            if let Some(folder) =
-                self.reconstruct_content_path(AlbumFolder::whole(&batch.remote_dir))
-            {
-                tracing::warn!(
-                    client = self.name,
-                    folder = %path_excerpt(&folder),
-                    "the removed Soulseek batch has no transfer records left to list its files; left its folder on disk"
-                );
-            } else {
-                tracing::warn!(
-                    client = self.name,
-                    "the removed Soulseek batch has no transfer records left to list its files, and the client has no downloads directory; left any folder it had on disk"
-                );
-            }
-            return Ok(());
-        }
-        let Some(root) = self.host_downloads_dir() else {
-            return Err(DiskFailure::NoDownloadsDir);
-        };
-        let completions = self
-            .batch_completions(directories)
-            .await
-            .map_err(DiskFailure::Events)?;
-        let folders = self.written_folders(directories, &completions);
-        let report =
-            tokio::task::spawn_blocking(move || delete_batch_files_blocking(&root, &folders))
-                .await
-                .map_err(|err| DiskFailure::Task(err.to_string()))?;
-        for outcome in &report.files {
-            if let FileOutcome::Left { path, reason } = outcome {
-                self.log_left_file(path, reason);
-            }
-        }
-        report.into_result()
-    }
-
-    async fn batch_completions(
-        &self,
-        directories: &[&SlskdDirectoryDownloads],
-    ) -> Result<Completions, DownloadError> {
-        let succeeded: Vec<&SlskdFile> = directories
-            .iter()
-            .flat_map(|directory| &directory.files)
-            .filter(|file| file.succeeded())
-            .collect();
-        if succeeded.is_empty() {
-            Ok(Completions::default())
-        } else {
-            self.fetch_completions(earliest_end(&succeeded)).await
-        }
-    }
-
-    // slskd lists its events newest first and stamps a completion with its
-    // transfer's end, so a page past the batch's earliest end holds neither a
-    // completion of the batch nor a later one naming the same path.
-    async fn fetch_completions(
-        &self,
-        earliest_end: Option<Timestamp>,
-    ) -> Result<Completions, DownloadError> {
-        let mut newest_first = Vec::new();
-        let mut offset = 0;
-        loop {
-            let page = self.fetch_events(offset).await?;
-            let last_page = page.len() < EVENTS_PAGE
-                || earliest_end.is_some_and(|end| {
-                    page.last()
-                        .and_then(SlskdEvent::time)
-                        .is_some_and(|oldest| oldest < end)
-                });
-            newest_first.extend(
-                page.iter()
-                    .filter(|event| event.kind == DOWNLOAD_FILE_COMPLETE)
-                    .map(SlskdEvent::completion)
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-            if last_page {
-                break Ok(Completions { newest_first });
-            }
-            offset += EVENTS_PAGE;
-        }
-    }
-
-    async fn fetch_events(&self, offset: usize) -> Result<Vec<SlskdEvent>, DownloadError> {
-        let mut url = self.base_url.endpoint(&EVENTS_SEGMENTS);
-        url.query_pairs_mut()
-            .append_pair(QUERY_OFFSET, &offset.to_string())
-            .append_pair(QUERY_LIMIT, &EVENTS_PAGE.to_string());
-        SlskdCall::Events
-            .answer(self.request(Method::GET, url))
-            .await
-    }
-
-    fn written_folders(
-        &self,
-        directories: &[&SlskdDirectoryDownloads],
-        completions: &Completions,
-    ) -> Vec<BatchFolder> {
-        let batch_ids: Vec<&str> = directories
-            .iter()
-            .flat_map(|directory| &directory.files)
-            .filter(|file| file.succeeded())
-            .map(|file| file.id.as_str())
-            .collect();
-        directories
-            .iter()
-            .filter_map(|directory| {
-                let album_folder = AlbumFolder::of(&directory.directory);
-                self.reconstruct_content_path(album_folder).map(|folder| {
-                    let destination = album_folder.destination();
-                    let files = directory
-                        .files
-                        .iter()
-                        .filter(|file| file.succeeded())
-                        .filter_map(|file| {
-                            self.written_file(completions, &batch_ids, &folder, &destination, file)
-                        })
-                        .collect();
-                    BatchFolder { folder, files }
-                })
-            })
-            .collect()
-    }
-
-    fn written_file(
-        &self,
-        completions: &Completions,
-        batch_ids: &[&str],
-        folder: &Path,
-        destination: &str,
-        file: &SlskdFile,
-    ) -> Option<BatchFile> {
-        match completions.written_by(&file.id, destination, batch_ids) {
-            Written::File(name) => Some(BatchFile {
-                name: name.to_owned(),
-                size: file.size,
-            }),
-            Written::Unnamed => {
-                tracing::warn!(
-                    client = self.name,
-                    folder = %path_excerpt(folder),
-                    record = %redact::log_excerpt(&file.filename),
-                    "left the file of a removed Soulseek batch's transfer record on disk: slskd's events name no file its transfer completed in the batch's folder, so the file it wrote cannot be named"
-                );
-                None
-            }
-            Written::Rewritten(name) => {
-                self.log_left_file(&folder.join(name), &LeftReason::Rewritten);
-                None
-            }
-            Written::ByAnotherRecord => None,
-        }
-    }
-
-    fn log_left_file(&self, path: &Path, reason: &LeftReason) {
-        match reason {
-            LeftReason::Rewritten => tracing::warn!(
-                client = self.name,
-                path = %path_excerpt(path),
-                "left a file of a removed Soulseek batch: another transfer completed the same path after it, so the file there is that transfer's download"
-            ),
-            LeftReason::SizeMismatch {
-                on_disk_bytes,
-                record_bytes,
-            } => tracing::warn!(
-                client = self.name,
-                path = %path_excerpt(path),
-                on_disk_bytes,
-                record_bytes,
-                "left a file under a removed Soulseek batch's name: its size differs from the batch's transfer record, so it cannot be proven this batch's download"
-            ),
-        }
     }
 }
 
@@ -917,7 +574,8 @@ impl DownloadClient for SoulseekClient {
                     .files
                     .iter()
                     .filter(|file| {
-                        map_file_state(&file.state) == FileState::Ended(TransferOutcome::TimedOut)
+                        state::map_file_state(&file.state)
+                            == FileState::Ended(TransferOutcome::TimedOut)
                     })
                     .map(|file| EnqueueFile {
                         filename: file.filename.clone(),
@@ -1039,145 +697,6 @@ fn connection_of(application: &SlskdApplication) -> Connection {
     }
 }
 
-// slskd's answer to a failed call, and serde's message on one that does not
-// decode, can repeat what a peer wrote (an offline peer's 404 names it), so
-// they reach only the DEBUG log and the error carries the call, the status and
-// cider's own words.
-#[derive(Debug, Clone, Copy)]
-enum SlskdCall {
-    Listing,
-    Batch { files: usize },
-    TransferDelete,
-    Downloads,
-    Events,
-    Application,
-    Reconnect,
-}
-
-impl SlskdCall {
-    async fn answer<T>(self, request: RequestBuilder) -> Result<T, DownloadError>
-    where
-        T: DeserializeOwned,
-    {
-        let response = error::send_ok(request)
-            .await
-            .map_err(|err| self.status_error(err))?;
-        let body = error::read_body_capped(response)
-            .await
-            .map_err(DownloadError::of_http)?;
-        self.decode(&body)
-    }
-
-    fn status_error(self, err: HttpError) -> DownloadError {
-        match err {
-            HttpError::Upstream { status, body, .. } => {
-                tracing::debug!(
-                    call = ?self,
-                    %status,
-                    answer = %redact::log_excerpt(&body),
-                    "slskd did not take a Soulseek call"
-                );
-                self.status_failure(status)
-            }
-            other => DownloadError::of_http(other),
-        }
-    }
-
-    fn status_failure(self, status: StatusCode) -> DownloadError {
-        let reason = || {
-            self.reason(&format!(
-                "slskd answered {} with {} ({status})",
-                self.noun(),
-                status_class(status)
-            ))
-        };
-        match status {
-            // slskd answers a listing of a peer it could not reach with a 5xx,
-            // so that is the peer's failure, not slskd's.
-            _ if matches!(self, Self::Listing) && status.is_server_error() => {
-                DownloadError::CopyRefused {
-                    reason: PEER_SILENT.to_owned(),
-                    fault: CopyFault::Peer,
-                }
-            }
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                DownloadError::AuthFailed { reason: reason() }
-            }
-            // Every slskd has the health check's page.
-            StatusCode::NOT_FOUND if matches!(self, Self::Application) => WrongService.into(),
-            _ if status.is_client_error() => DownloadError::Rejected { reason: reason() },
-            // The body field carries cider's words, never slskd's answer.
-            _ => DownloadError::Unreachable {
-                source: HttpError::Upstream {
-                    status,
-                    body: reason(),
-                    retry_after: None,
-                    challenged: false,
-                },
-            },
-        }
-    }
-
-    fn decode<T>(self, body: &[u8]) -> Result<T, DownloadError>
-    where
-        T: DeserializeOwned,
-    {
-        serde_json::from_slice(body).map_err(|err| {
-            tracing::debug!(
-                call = ?self,
-                error = %redact::log_excerpt(&err.to_string()),
-                "slskd's answer to a Soulseek call did not decode"
-            );
-            DownloadError::Other {
-                source: self.undecodable(err.line(), err.column()).into(),
-            }
-        })
-    }
-
-    const fn noun(self) -> &'static str {
-        match self {
-            Self::Listing => LISTING_CALL,
-            Self::Batch { .. } => BATCH_CALL,
-            Self::TransferDelete => DELETE_CALL,
-            Self::Downloads => DOWNLOADS_CALL,
-            Self::Events => EVENTS_CALL,
-            Self::Application => APPLICATION_CALL,
-            Self::Reconnect => RECONNECT_CALL,
-        }
-    }
-
-    fn undecodable(self, line: usize, column: usize) -> String {
-        match self {
-            // slskd took the batch, and its transfers stay queued: their ids
-            // are in the answer that did not decode.
-            Self::Batch { .. } => format!(
-                "slskd took {BATCH_CALL} but its answer did not decode (line {line}, column {column})"
-            ),
-            Self::Listing
-            | Self::TransferDelete
-            | Self::Downloads
-            | Self::Events
-            | Self::Application
-            | Self::Reconnect => format!(
-                "slskd's answer to {} did not decode (line {line}, column {column})",
-                self.noun()
-            ),
-        }
-    }
-
-    fn reason(self, failure: &str) -> String {
-        match self {
-            Self::Batch { files } => format!("none of {} queued: {failure}", counted_files(files)),
-            Self::Listing
-            | Self::TransferDelete
-            | Self::Downloads
-            | Self::Events
-            | Self::Application
-            | Self::Reconnect => failure.to_owned(),
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Records {
     Keep,
@@ -1234,7 +753,7 @@ impl FolderBatch {
         let mut folders: Vec<(AlbumFolder<'_>, &SlskdDirectoryListing)> = listings
             .iter()
             .map(|listing| (AlbumFolder::of(&listing.name), listing))
-            .filter(|(folder, _listing)| dir_names_match(remote_dir, folder.album()))
+            .filter(|(folder, _listing)| address::dir_names_match(remote_dir, folder.album()))
             .collect();
         folders.sort_by_key(|(folder, _listing)| folder.disc());
         if folders.is_empty() {
@@ -1267,7 +786,7 @@ impl FolderBatch {
     ) -> Result<Self, DownloadError> {
         let listing = listings
             .iter()
-            .find(|listing| dir_names_match(remote_dir, &listing.name))
+            .find(|listing| address::dir_names_match(remote_dir, &listing.name))
             .ok_or_else(|| DownloadError::CopyRefused {
                 reason: FOLDER_NOT_LISTED.to_owned(),
                 fault: CopyFault::Peer,
@@ -1275,7 +794,7 @@ impl FolderBatch {
         let mut batch = Self::of_folder(AlbumFolder::of(remote_dir), listing)?;
         let wanted: BTreeSet<String> = names
             .iter()
-            .map(|name| join_remote_path(&listing.name, name))
+            .map(|name| address::join_remote_path(&listing.name, name))
             .collect();
         batch.files.retain(|file| wanted.contains(&file.filename));
         if batch.files.len() == names.len() {
@@ -1297,12 +816,12 @@ impl FolderBatch {
             .iter()
             .filter(|file| is_audio(&file.filename))
             .filter_map(|file| {
-                if is_bare_name(&file.filename) {
+                if address::is_bare_name(&file.filename) {
                     // The search left a file with a control character out of the
                     // count its match recorded, so it must not count here either.
                     (!slsk::has_control_char(&file.filename)).then(|| {
                         Ok(EnqueueFile {
-                            filename: join_remote_path(&listing.name, &file.filename),
+                            filename: address::join_remote_path(&listing.name, &file.filename),
                             size: file.size,
                         })
                     })
@@ -1348,229 +867,10 @@ impl AlbumDownloads {
     }
 }
 
-struct BatchFile {
-    name: String,
-    size: u64,
-}
-
-struct BatchFolder {
-    folder: PathBuf,
-    files: Vec<BatchFile>,
-}
-
-#[derive(Default)]
-struct Completions {
-    newest_first: Vec<SlskdFileComplete>,
-}
-
-impl Completions {
-    fn written_by<'events>(
-        &'events self,
-        id: &str,
-        destination: &str,
-        batch_ids: &[&str],
-    ) -> Written<'events> {
-        self.newest_first
-            .iter()
-            .position(|completion| completion.is_by(id))
-            .and_then(|at| self.newest_first.split_at_checked(at))
-            .and_then(|(newer, rest)| rest.first().map(|own| (newer, own)))
-            .and_then(|(newer, own)| own.name_in(destination).map(|name| (newer, own, name)))
-            .map_or(Written::Unnamed, |(newer, own, name)| {
-                match newer
-                    .iter()
-                    .find(|later| later.local_filename == own.local_filename)
-                {
-                    None => Written::File(name),
-                    Some(later) if batch_ids.iter().any(|batch_id| later.is_by(batch_id)) => {
-                        Written::ByAnotherRecord
-                    }
-                    Some(_later) => Written::Rewritten(name),
-                }
-            })
-    }
-}
-
-enum Written<'events> {
-    File(&'events str),
-    Unnamed,
-    Rewritten(&'events str),
-    // A newer record of the same batch completed the path, and deletes it.
-    ByAnotherRecord,
-}
-
-enum FileOutcome {
-    Gone,
-    Left { path: PathBuf, reason: LeftReason },
-    Failed(String),
-}
-
-enum LeftReason {
-    Rewritten,
-    SizeMismatch {
-        on_disk_bytes: u64,
-        record_bytes: u64,
-    },
-}
-
-#[derive(Default)]
-struct DiskReport {
-    files: Vec<FileOutcome>,
-    prune_failures: Vec<String>,
-}
-
-impl DiskReport {
-    fn refusing(files: &[BatchFile], refusal: &str) -> Self {
-        Self {
-            files: files
-                .iter()
-                .map(|_file| FileOutcome::Failed(refusal.to_owned()))
-                .collect(),
-            prune_failures: Vec::new(),
-        }
-    }
-
-    fn merged(mut self, other: Self) -> Self {
-        self.files.extend(other.files);
-        self.prune_failures.extend(other.prune_failures);
-        self
-    }
-
-    fn into_result(self) -> Result<(), DiskFailure> {
-        let files = summarise_deletes(
-            "Soulseek file delete(s)",
-            self.files
-                .into_iter()
-                .map(|outcome| match outcome {
-                    FileOutcome::Gone | FileOutcome::Left { .. } => Ok(()),
-                    FileOutcome::Failed(reason) => Err(reason),
-                })
-                .collect(),
-        )
-        .err();
-        let prunes = self.prune_failures.last().map(|last| {
-            format!(
-                "{} batch folder(s) could not be removed; last: {last}",
-                self.prune_failures.len()
-            )
-        });
-        match (files, prunes) {
-            (None, None) => Ok(()),
-            (Some(files), prunes) => Err(DiskFailure::Files { files, prunes }),
-            (None, Some(prunes)) => Err(DiskFailure::Prunes(prunes)),
-        }
-    }
-}
-
-enum DiskFailure {
-    NoDownloadsDir,
-    Task(String),
-    Files {
-        files: String,
-        prunes: Option<String>,
-    },
-    Prunes(String),
-    Events(DownloadError),
-}
-
-impl DiskFailure {
-    fn describe(&self) -> String {
-        match self {
-            Self::NoDownloadsDir => {
-                "the Soulseek client has no configured downloads directory, so the batch's files cannot be located"
-                    .to_owned()
-            }
-            Self::Task(reason) => format!("the Soulseek file-delete task failed: {reason}"),
-            Self::Files { files, prunes } => prunes
-                .as_ref()
-                .map_or_else(|| files.clone(), |prunes| format!("{files}; {prunes}")),
-            Self::Prunes(prunes) => {
-                format!("every batch file is deleted or deliberately left, but {prunes}")
-            }
-            Self::Events(err) => {
-                format!("slskd's completion events could not be read to name the batch's files: {err}")
-            }
-        }
-    }
-
-    const fn records_kept(&self) -> &'static str {
-        match self {
-            Self::NoDownloadsDir => "its transfer records were kept",
-            Self::Task(_) | Self::Events(_) => {
-                "kept the batch's transfer records so a retry can find its files"
-            }
-            Self::Files { .. } => {
-                "kept the batch's transfer records so a retry can find the files left"
-            }
-            Self::Prunes(_) => "kept the batch's transfer records so a retry can remove the folder",
-        }
-    }
-}
-
-fn status_class(status: StatusCode) -> &'static str {
-    if status.is_client_error() {
-        CLIENT_ERROR
-    } else if status.is_server_error() {
-        SERVER_ERROR
-    } else {
-        OTHER_STATUS
-    }
-}
-
-fn counted_files(count: usize) -> String {
-    format!("{count} {}", if count == 1 { FILE } else { FILES })
-}
-
-// A timeout on an established connection is slskd still waiting on the peer, so it is the peer's failure, not slskd's; a refused connection or a connect timeout is slskd itself.
-fn map_listing_send_error(err: reqwest::Error) -> DownloadError {
-    // The connect phase is bounded by the client's connect timeout, far inside `LISTING_TIMEOUT`, so the request timeout can only fire once connected.
-    if err.is_timeout() && !err.is_connect() {
-        tracing::debug!("slskd's folder listing timed out on an established connection");
-        DownloadError::CopyRefused {
-            reason: PEER_SILENT.to_owned(),
-            fault: CopyFault::Peer,
-        }
-    } else {
-        DownloadError::of_http(HttpError::from(err))
-    }
-}
-
 // An album batch enqueues only the files the import can land.
 fn is_audio(filename: &str) -> bool {
     let name = filename.rsplit(SEPARATORS).next().unwrap_or(filename);
     AudioFormat::of_file_name(name).is_some()
-}
-
-/// Whether `name` is one plain path component: not empty, not `.` or `..`,
-/// and holding neither `/` nor `\`.
-#[must_use]
-pub fn is_bare_name(name: &str) -> bool {
-    // A peer listing a name with a separator or a traversal segment would
-    // otherwise point the enqueue at an arbitrary remote path.
-    !name.is_empty() && !name.contains(SEPARATORS) && name != "." && name != ".."
-}
-
-// slskd's directory endpoint returns each file's name RELATIVE to the requested folder, while the transfers enqueue endpoint wants the FULL remote path.
-fn join_remote_path(remote_dir: &str, filename: &str) -> String {
-    let dir = remote_dir.trim_end_matches(SEPARATORS);
-    format!(r"{dir}\{filename}")
-}
-
-// The comparison is otherwise exact, since a peer response is untrusted and a near-miss is refused rather than guessed at.
-fn dir_names_match(requested: &str, listing_name: &str) -> bool {
-    requested.trim_end_matches(SEPARATORS) == listing_name.trim_end_matches(SEPARATORS)
-}
-
-/// Whether `external_id` is a Soulseek batch handle (`slsk://<peer>/<folder>`)
-/// rather than another client's handle, such as a qBittorrent info-hash.
-#[must_use]
-pub fn is_soulseek_handle(external_id: &str) -> bool {
-    external_id.starts_with(slsk::SCHEME)
-}
-
-// slskd paths are Windows-style, and slskd itself splits on both when it names local files.
-fn last_component(path: &str) -> &str {
-    path.rsplit(SEPARATORS).next().unwrap_or(path)
 }
 
 fn transfer_ids<'dirs>(
@@ -1580,491 +880,6 @@ fn transfer_ids<'dirs>(
         .iter()
         .flat_map(|directory| &directory.files)
         .map(|file| file.id.as_str())
-}
-
-// `None` when a record's end does not read: no page bound then covers it.
-fn earliest_end(files: &[&SlskdFile]) -> Option<Timestamp> {
-    files
-        .iter()
-        .map(|file| file.time(TimeField::Ended))
-        .collect::<Option<Vec<_>>>()
-        .and_then(|ends| ends.into_iter().min())
-}
-
-fn summarise_deletes(what: &str, outcomes: Vec<Result<(), String>>) -> Result<(), String> {
-    let total = outcomes.len();
-    let failures: Vec<String> = outcomes.into_iter().filter_map(Result::err).collect();
-    failures.last().map_or(Ok(()), |last| {
-        Err(format!(
-            "{} of {total} {what} failed; last: {last}",
-            failures.len()
-        ))
-    })
-}
-
-// An unresolvable `root` refuses them all: containment that cannot be proven is never assumed.
-fn delete_batch_files_blocking(root: &Path, folders: &[BatchFolder]) -> DiskReport {
-    match std::fs::canonicalize(root) {
-        Ok(canonical_root) => folders
-            .iter()
-            .map(|batch| delete_folder_files_blocking(&canonical_root, batch))
-            .fold(DiskReport::default(), DiskReport::merged),
-        Err(err) => {
-            let refusal = format!("downloads directory `{}`: {err}", path_excerpt(root));
-            folders
-                .iter()
-                .map(|batch| DiskReport::refusing(&batch.files, &refusal))
-                .fold(DiskReport::default(), DiskReport::merged)
-        }
-    }
-}
-
-fn delete_folder_files_blocking(canonical_root: &Path, batch: &BatchFolder) -> DiskReport {
-    if batch.files.is_empty() {
-        return DiskReport::default();
-    }
-    let folder = match confine_folder_blocking(canonical_root, &batch.folder) {
-        Ok(Some(folder)) => folder,
-        Ok(None) => return DiskReport::default(),
-        Err(refusal) => return DiskReport::refusing(&batch.files, &refusal),
-    };
-    DiskReport {
-        files: batch
-            .files
-            .iter()
-            .map(|file| delete_batch_file_blocking(&folder, file))
-            .collect(),
-        prune_failures: prune_emptied_dirs_blocking(canonical_root, &folder)
-            .err()
-            .into_iter()
-            .collect(),
-    }
-}
-
-// A symlinked folder is refused rather than followed, and so is one that resolves outside the root or onto the root itself.
-fn confine_folder_blocking(
-    canonical_root: &Path,
-    folder: &Path,
-) -> Result<Option<PathBuf>, String> {
-    confine::within_blocking(canonical_root, folder, Entry::Directory)
-        .map(|confined| confined.map(|confined| confined.path))
-        .map_err(|refusal| refusal.to_string())
-}
-
-// A symlink or other non-regular entry holds none of the batch's bytes and is
-// unlinked as the entry itself without a size check: measuring a link's target
-// would mean following it.
-fn delete_batch_file_blocking(folder: &Path, file: &BatchFile) -> FileOutcome {
-    let target = folder.join(&file.name);
-    let left = |reason| FileOutcome::Left {
-        path: target.clone(),
-        reason,
-    };
-    match std::fs::symlink_metadata(&target) {
-        Err(err) if err.kind() == ErrorKind::NotFound => FileOutcome::Gone,
-        Err(err) => FileOutcome::Failed(format!("`{}`: {err}", path_excerpt(&target))),
-        Ok(metadata) if metadata.is_dir() => FileOutcome::Failed(format!(
-            "`{}` is a directory, not a batch file",
-            path_excerpt(&target)
-        )),
-        Ok(metadata) if metadata.is_file() && metadata.len() != file.size => {
-            left(LeftReason::SizeMismatch {
-                on_disk_bytes: metadata.len(),
-                record_bytes: file.size,
-            })
-        }
-        Ok(_metadata) => match std::fs::remove_file(&target) {
-            Err(err) if err.kind() != ErrorKind::NotFound => {
-                FileOutcome::Failed(format!("`{}`: {err}", path_excerpt(&target)))
-            }
-            _ => FileOutcome::Gone,
-        },
-    }
-}
-
-// Remove `start` and each parent it leaves empty, bottom-up, stopping at the first directory that still holds something and never removing `canonical_root` itself.
-fn prune_emptied_dirs_blocking(canonical_root: &Path, start: &Path) -> Result<(), String> {
-    let mut dir = start;
-    while dir != canonical_root && dir.starts_with(canonical_root) {
-        match std::fs::remove_dir(dir) {
-            Ok(()) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty => return Ok(()),
-            Err(err) => return Err(format!("`{}`: {err}", path_excerpt(dir))),
-        }
-        let Some(parent) = dir.parent() else {
-            return Ok(());
-        };
-        dir = parent;
-    }
-    Ok(())
-}
-
-fn aggregate_state(files: &[SlskdFile], now: Timestamp) -> QueueState {
-    // An empty file set (a directory node whose `files` array is absent/empty) is
-    // NON-terminal: reading it Completed/0-bytes would fire the import on nothing.
-    // Queued never triggers an import,
-    // and is never stall-eligible.
-    if files.is_empty() {
-        return QueueState::Queued;
-    }
-    let states: Vec<FileState> = files.iter().map(|file| file_state_at(file, now)).collect();
-    if states.contains(&FileState::Downloading) {
-        QueueState::Downloading
-    } else if states.contains(&FileState::Waiting) && !waited_out(files, now) {
-        QueueState::Queued
-    } else {
-        ended_state(states.into_iter().filter_map(FileState::ended_outcome))
-    }
-}
-
-fn ended_state<I>(outcomes: I) -> QueueState
-where
-    I: IntoIterator<Item = TransferOutcome>,
-{
-    match TransferFailures::of(outcomes) {
-        None => QueueState::Completed,
-        Some(failures) if failures.any_transferred() => QueueState::PartiallyCompleted { failures },
-        Some(failures) => QueueState::Undelivered { failures },
-    }
-}
-
-fn file_state_at(file: &SlskdFile, now: Timestamp) -> FileState {
-    let state = map_file_state(&file.state);
-    let held_for_retry = state == FileState::Ended(TransferOutcome::TimedOut)
-        && file
-            .time(TimeField::Ended)
-            .is_some_and(|ended| now.duration_since(ended) < TIMED_OUT_RETRY_DELAY);
-    if held_for_retry {
-        FileState::Waiting
-    } else {
-        state
-    }
-}
-
-// A batch none of whose times reads never waits out: an unreadable time must
-// not give up on a peer.
-fn waited_out(files: &[SlskdFile], now: Timestamp) -> bool {
-    let first_request = files
-        .iter()
-        .filter_map(|file| file.time(TimeField::Requested))
-        .min();
-    let asked_again = |file: &SlskdFile| {
-        first_request
-            .zip(file.time(TimeField::Requested))
-            .is_some_and(|(first, requested)| {
-                TIMED_OUT_RETRY_DELAY <= requested.duration_since(first)
-            })
-    };
-    let first_request_waits = files
-        .iter()
-        .any(|file| !asked_again(file) && map_file_state(&file.state) == FileState::Waiting);
-    files
-        .iter()
-        .filter(|file| !(first_request_waits && asked_again(file)))
-        .flat_map(|file| TimeField::ALL.map(|field| file.time(field)))
-        .flatten()
-        .max()
-        .is_some_and(|last| PEER_QUEUE_WAIT <= now.duration_since(last))
-}
-
-fn parse_slskd_time(text: &str) -> Result<Timestamp, TimeError> {
-    text.parse::<Timestamp>().or_else(|_not_rfc3339| {
-        DateTime::strptime(SLSKD_UTC_WITHOUT_OFFSET, text)
-            .and_then(|at| at.to_zoned(TimeZone::UTC))
-            .map(|at| at.timestamp())
-    })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TimeField {
-    Requested,
-    Enqueued,
-    Started,
-    Ended,
-}
-
-impl TimeField {
-    const ALL: [Self; 4] = [Self::Requested, Self::Enqueued, Self::Started, Self::Ended];
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileState {
-    Waiting,
-    Downloading,
-    Ended(TransferOutcome),
-}
-
-impl FileState {
-    const fn ended_outcome(self) -> Option<TransferOutcome> {
-        match self {
-            Self::Waiting => Some(TransferOutcome::LeftWaiting),
-            Self::Downloading => None,
-            Self::Ended(outcome) => Some(outcome),
-        }
-    }
-}
-
-// slskd's state is a comma/space-joined bitflag set such as
-// `"Completed, Succeeded"` or `"Queued, Remotely"`.
-fn map_file_state(state: &str) -> FileState {
-    const FAILURES: [(&str, TransferOutcome); 5] = [
-        ("Rejected", TransferOutcome::Rejected),
-        ("TimedOut", TransferOutcome::TimedOut),
-        ("Cancelled", TransferOutcome::Cancelled),
-        ("Aborted", TransferOutcome::Aborted),
-        ("Errored", TransferOutcome::Failed),
-    ];
-    let has = |token: &str| {
-        state
-            .split(|c: char| c == ',' || c.is_whitespace())
-            .any(|part| part.eq_ignore_ascii_case(token))
-    };
-    if has("Completed") {
-        FileState::Ended(if has("Succeeded") {
-            TransferOutcome::Transferred
-        } else {
-            FAILURES
-                .iter()
-                .find(|(flag, _)| has(flag))
-                .map_or(TransferOutcome::Failed, |(_, outcome)| *outcome)
-        })
-    } else if has("InProgress") || has("Initializing") {
-        FileState::Downloading
-    } else {
-        // Requested / Queued (Locally | Remotely), and any not-yet-terminal flag.
-        FileState::Waiting
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct DirectoryRequest<'a> {
-    directory: &'a str,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdDirectoryListing {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    files: Vec<SlskdFile>,
-}
-
-#[derive(Debug, Serialize)]
-struct EnqueueFile {
-    filename: String,
-    size: u64,
-}
-
-#[derive(Debug, Serialize)]
-struct BatchRequest<'req> {
-    username: &'req str,
-    files: &'req [EnqueueFile],
-    options: BatchOptions<'req>,
-}
-
-#[derive(Debug, Serialize)]
-struct BatchOptions<'req> {
-    destination: &'req str,
-}
-
-#[derive(Debug, Deserialize)]
-struct BatchEnqueued {
-    batch: EnqueuedBatch,
-    failures: Vec<EnqueueFailure>,
-}
-
-impl BatchEnqueued {
-    fn transfer_ids(&self) -> impl Iterator<Item = String> + use<'_> {
-        self.batch
-            .transfers
-            .iter()
-            .map(|transfer| transfer.id.clone())
-    }
-
-    fn refusal(&self, files: usize) -> Result<(), DownloadError> {
-        let refused: Vec<&str> = self
-            .failures
-            .iter()
-            .map(|failure| failure.message.as_str())
-            .filter(|message| *message != ALREADY_QUEUED)
-            .collect();
-        if refused.is_empty() {
-            Ok(())
-        } else {
-            Err(not_queued(&refused, files))
-        }
-    }
-}
-
-// Counted by kind in a fixed vocabulary: slskd's messages can repeat text a
-// peer chose, so they reach only the DEBUG log, never the reason a grab stores
-// and shows.
-fn not_queued(refused: &[&str], files: usize) -> DownloadError {
-    let messages: BTreeSet<String> = refused
-        .iter()
-        .map(|message| redact::log_excerpt(message))
-        .collect();
-    tracing::debug!(
-        messages = ?messages.iter().take(LOGGED_FAILURE_MESSAGES).collect::<Vec<_>>(),
-        "slskd did not queue some files of a Soulseek folder"
-    );
-    let (errors, others): (Vec<&&str>, Vec<&&str>) = refused
-        .iter()
-        .partition(|message| message.starts_with(ENQUEUE_ERROR_PREFIX));
-    let kinds: Vec<String> = [
-        (errors.len(), FAILED_TO_ENQUEUE),
-        (others.len(), REFUSED_OTHERWISE),
-    ]
-    .into_iter()
-    .filter(|(count, _kind)| 0 < *count)
-    .map(|(count, kind)| format!("{count} {kind}"))
-    .collect();
-    DownloadError::CopyRefused {
-        fault: CopyFault::Peer,
-        reason: format!(
-            "none of {} queued: slskd refused {} ({})",
-            counted_files(files),
-            refused.len(),
-            kinds.join(", ")
-        ),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct EnqueuedBatch {
-    transfers: Vec<EnqueuedTransfer>,
-}
-
-#[derive(Debug, Deserialize)]
-struct EnqueuedTransfer {
-    id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct EnqueueFailure {
-    message: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdUserDownloads {
-    username: String,
-    #[serde(default)]
-    directories: Vec<SlskdDirectoryDownloads>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdDirectoryDownloads {
-    directory: String,
-    #[serde(default)]
-    files: Vec<SlskdFile>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdFile {
-    #[serde(default)]
-    id: String,
-    filename: String,
-    #[serde(default)]
-    state: String,
-    #[serde(default)]
-    size: u64,
-    #[serde(rename = "bytesTransferred", default)]
-    bytes_transferred: u64,
-    // slskd reports averageSpeed as a computed float (bytes/sec), not an
-    // integer; deserialize as f64 and round at the aggregation site.
-    #[serde(rename = "averageSpeed", default)]
-    average_speed: f64,
-    #[serde(rename = "requestedAt", default)]
-    requested_at: Option<String>,
-    #[serde(rename = "enqueuedAt", default)]
-    enqueued_at: Option<String>,
-    #[serde(rename = "startedAt", default)]
-    started_at: Option<String>,
-    #[serde(rename = "endedAt", default)]
-    ended_at: Option<String>,
-}
-
-impl SlskdFile {
-    fn succeeded(&self) -> bool {
-        map_file_state(&self.state) == FileState::Ended(TransferOutcome::Transferred)
-    }
-
-    // A time that reads in neither slskd form is left out and logged at DEBUG:
-    // it would repeat for the same record on every queue read.
-    fn time(&self, field: TimeField) -> Option<Timestamp> {
-        let text = match field {
-            TimeField::Requested => &self.requested_at,
-            TimeField::Enqueued => &self.enqueued_at,
-            TimeField::Started => &self.started_at,
-            TimeField::Ended => &self.ended_at,
-        };
-        text.as_deref().and_then(|text| {
-            parse_slskd_time(text)
-                .inspect_err(|err| {
-                    tracing::debug!(
-                        transfer_id = %redact::log_excerpt(&self.id),
-                        field = ?field,
-                        error = %err,
-                        "a slskd transfer time reads in neither form; leaving it out of the batch's peer-queue day"
-                    );
-                })
-                .ok()
-        })
-    }
-}
-
-// slskd's event record; `data` is the event's own JSON, held as a string.
-#[derive(Debug, Deserialize)]
-struct SlskdEvent {
-    timestamp: String,
-    #[serde(rename = "type")]
-    kind: String,
-    data: String,
-}
-
-impl SlskdEvent {
-    fn time(&self) -> Option<Timestamp> {
-        parse_slskd_time(&self.timestamp).ok()
-    }
-
-    fn completion(&self) -> Result<SlskdFileComplete, DownloadError> {
-        SlskdCall::Events.decode(self.data.as_bytes())
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdFileComplete {
-    #[serde(rename = "localFilename")]
-    local_filename: String,
-    transfer: SlskdCompletedTransfer,
-}
-
-impl SlskdFileComplete {
-    // slskd writes transfer ids in either case.
-    fn is_by(&self, id: &str) -> bool {
-        self.transfer.id.eq_ignore_ascii_case(id)
-    }
-
-    // Only a bare last component in a folder ending in the record's
-    // destination is taken: the delete joins it to the folder cider
-    // reconstructs, never to slskd's path.
-    fn name_in(&self, destination: &str) -> Option<&str> {
-        self.local_filename
-            .rsplit_once(SEPARATORS)
-            .filter(|(parent, name)| {
-                parent
-                    .strip_suffix(destination)
-                    .is_some_and(|above| above.ends_with(SEPARATORS))
-                    && sanitise_component(name) == *name
-            })
-            .map(|(_parent, name)| name)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct SlskdCompletedTransfer {
-    id: String,
 }
 
 #[cfg(test)]

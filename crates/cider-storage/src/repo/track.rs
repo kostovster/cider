@@ -475,8 +475,7 @@ impl<'a> TrackRepo<'a> {
 
     // One statement for both reads, so they share the wanted predicate.
     async fn wanted(&self, album_id: i64, without_file: bool) -> Result<Vec<Track>, StorageError> {
-        let optional = EditionExtra::Optional.as_str();
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"SELECT
                    t.id AS "id!: i64",
@@ -487,13 +486,12 @@ impl<'a> TrackRepo<'a> {
                    t.title,
                    t.duration_ms AS "duration_ms?: i64"
                FROM tracks t
-               WHERE t.album_id = ?1 AND t.edition_extra IS NOT ?2
-                 AND (NOT ?3 OR NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id))
+               WHERE t.album_id = ?1 AND "# + WANTED_TRACK + r#"
+                 AND (NOT ?2 OR NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id))
                ORDER BY t.disc_number, t.track_number, t.id"#,
             album_id,
-            optional,
             without_file,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()

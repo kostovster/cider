@@ -42,9 +42,9 @@ use super::{
     apply_shared_file_guard, duration_until_next, eligible_keys, group_history, report_date,
     report_to_event, resolve_policy, resolve_schedule,
 };
+use crate::adapters::build_plex;
 use crate::config::PlexBlock;
 use crate::library_publisher::test::RecordingLibrary;
-use crate::movies::build_plex;
 use crate::search_budget::test::freeze_clock;
 
 fn settings_row() -> CleanupSettings {
