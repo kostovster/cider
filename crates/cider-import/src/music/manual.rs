@@ -7,10 +7,10 @@ use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueSta
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
+use super::outcome::{MusicImportOutcome, RefusalReason};
 use super::{
     AlbumCandidates, AlbumHomes, AlbumMatchHint, FilePlacement, FoundBy, HeldTrack, Landing,
-    MusicImportOutcome, MusicImportPipeline, RefusalReason, is_importable_blocking, read_tags,
-    track_refusal,
+    MusicImportPipeline, is_importable_blocking, read_tags, track_refusal,
 };
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};

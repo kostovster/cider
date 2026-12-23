@@ -12,12 +12,13 @@ use crate::landing;
 use crate::place::{self, Destination, Origin, Placed, Placement};
 use crate::reference;
 
+use super::outcome::MusicImportOutcome;
 use super::own_length::{self, Asked};
 use super::parse::{self, MusicTags};
 use super::partial::{self, TookTrack};
 use super::settling::{Naming, TitlePlacement};
 use super::{
-    AS_WRITTEN, AlbumContext, AlbumFolder, LENGTH_TOLERANCE, Landing, Listings, MusicImportOutcome,
+    AS_WRITTEN, AlbumContext, AlbumFolder, LENGTH_TOLERANCE, Landing, Listings,
     MusicImportPipeline, arrival, tags,
 };
 

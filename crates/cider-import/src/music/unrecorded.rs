@@ -14,9 +14,9 @@ use crate::landing;
 use crate::reference;
 
 use super::duplicates::Verdict;
+use super::outcome::MusicImportOutcome;
 use super::{
-    CandidateTrack, CopyNames, HeldFiles, MusicImportOutcome, NameRule, RescanFile,
-    UnrecordedFiles, folder_split,
+    CandidateTrack, CopyNames, HeldFiles, NameRule, RescanFile, UnrecordedFiles, folder_split,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -15,8 +15,9 @@ use super::duplicates::{
     AlbumCopies, Elsewhere, ElsewhereVerdict, HeldFile, HeldFiles, Kept, LeftOver, LibraryCopies,
     Listening,
 };
+use super::outcome::MusicImportOutcome;
 use super::tags::{self, SourceRelease, TitleTags};
-use super::{Adoption, CopyOf, MusicImportOutcome, Settled};
+use super::{Adoption, CopyOf, Settled};
 use crate::error::ImportError;
 use crate::fs::{self, Duplicate, FileIdentity, FileOpError, Move, PendingReplacement};
 use crate::landing;

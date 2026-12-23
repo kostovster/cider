@@ -14,9 +14,8 @@ use cider_storage::{
 
 use super::{
     AlbumClaim, AlbumContext, AlbumHomes, AlbumIdentity, CandidateTrack, Claim, FileSite, FoundBy,
-    LandedTrack, LandingFolder, MATCHER_VERSION, MusicImportOutcome, SlotAgreement, SlotMatch,
-    contested_tracks, length_matches, locate_audio_files, match_rescan_track, match_track_in_album,
-    prune_vanished,
+    LandingFolder, MATCHER_VERSION, SlotAgreement, SlotMatch, contested_tracks, length_matches,
+    locate_audio_files, match_rescan_track, match_track_in_album, prune_vanished,
 };
 use crate::music::parse::MusicTags;
 
@@ -417,64 +416,6 @@ async fn an_audio_content_path_that_is_gone_is_the_source_missing() {
     assert!(
         err.is_source_missing(),
         "a gone content path reads as the download gone: {err:?}"
-    );
-}
-
-#[test]
-fn outcome_album_and_landed_accessors() {
-    let landed = LandedTrack {
-        track_id: 3,
-        disc: 1,
-        track: 6,
-        title: "T".to_owned(),
-        artist: None,
-        path: "/x.flac".to_owned(),
-        source: "/x.flac".to_owned(),
-        size_bytes: 1,
-        quality: None,
-    };
-    let imported = MusicImportOutcome::Imported {
-        album_id: 7,
-        landed,
-    };
-    assert_eq!(Some(7), imported.album_id());
-    assert_eq!(Some(3), imported.landed().map(|l| l.track_id));
-
-    let nomatch = MusicImportOutcome::NoTrackMatch {
-        source: "/y.flac".to_owned(),
-    };
-    assert_eq!(None, nomatch.album_id());
-    assert_eq!(None, nomatch.landed());
-
-    let conflict = MusicImportOutcome::Conflict {
-        album_id: 9,
-        source: "/s".to_owned(),
-        destination: "/d".to_owned(),
-    };
-    assert_eq!(Some(9), conflict.album_id());
-    assert!(conflict.landed().is_none(), "a conflict lands no track");
-
-    let contested = MusicImportOutcome::ContestedSlot {
-        album_id: 11,
-        track_id: 5,
-        source: "/c.flac".to_owned(),
-        duration_ms: None,
-        held: false,
-    };
-    assert_eq!(Some(11), contested.album_id());
-    assert!(
-        contested.landed().is_none(),
-        "a yielded claim lands no track"
-    );
-
-    let elsewhere = MusicImportOutcome::RecordedOnAnotherAlbum {
-        album_id: 13,
-        source: "/e.flac".to_owned(),
-    };
-    assert_eq!(Some(13), elsewhere.album_id());
-    assert!(
-        elsewhere.landed().is_none(),
-        "a file recorded on another album lands no track"
     );
 }
 
@@ -2225,82 +2166,4 @@ fn by_title_alone(candidates: &[Track], file_title: &str) -> Option<Track> {
         &title_tags(None, file_title),
     )
     .map(|slot| slot.track)
-}
-
-#[test]
-fn an_outcome_names_the_album_it_landed_a_file_on() {
-    let landed = || LandedTrack {
-        track_id: 3,
-        disc: 1,
-        track: 6,
-        title: "T".to_owned(),
-        artist: None,
-        path: "/x.flac".to_owned(),
-        source: "/x.flac".to_owned(),
-        size_bytes: 1,
-        quality: None,
-    };
-    let source = || "/y.flac".to_owned();
-    let outcomes = [
-        MusicImportOutcome::Imported {
-            album_id: 7,
-            landed: landed(),
-        },
-        MusicImportOutcome::Replaced {
-            album_id: 8,
-            landed: landed(),
-            replaced: source(),
-        },
-        MusicImportOutcome::SkippedIdentical {
-            album_id: 9,
-            landed: landed(),
-        },
-        MusicImportOutcome::Conflict {
-            album_id: 9,
-            source: source(),
-            destination: source(),
-        },
-        MusicImportOutcome::NoTrackMatch { source: source() },
-        MusicImportOutcome::ContestedSlot {
-            album_id: 9,
-            track_id: 3,
-            source: source(),
-            duration_ms: None,
-            held: true,
-        },
-        MusicImportOutcome::RemovedAsCopy {
-            album_id: 9,
-            track_id: 3,
-            source: source(),
-            kept: source(),
-        },
-        MusicImportOutcome::RecordedOnAnotherAlbum {
-            album_id: 9,
-            source: source(),
-        },
-        MusicImportOutcome::TaggedForAnotherAlbum {
-            album_id: 9,
-            source: source(),
-        },
-        MusicImportOutcome::SkippedNonUtf8Path { path: source() },
-    ];
-    assert_eq!(
-        vec![
-            Some(7),
-            Some(8),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None
-        ],
-        outcomes
-            .iter()
-            .map(MusicImportOutcome::landed_album_id)
-            .collect::<Vec<_>>(),
-        "an imported file or a better copy names its album; every other outcome none",
-    );
 }
