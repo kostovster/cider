@@ -3,7 +3,7 @@
 //! copy replaces the held file, any other version is recorded beside it, and a
 //! kept copy takes the scheme's name in the title's folder when it is free.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -16,14 +16,18 @@ use cider_storage::{
 };
 use jiff::Timestamp;
 
-use super::{self as settle, Claim, Judgement, SlotCopy};
+use super::{self as settle, Judgement, SlotCopy};
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileIdentity, Move, PendingReplacement};
+use crate::fs;
 use crate::held::{self, VideoRow};
 use crate::pipeline::ImportOutcome;
-use crate::place::{self, Destination, TitleFolder, TitleLevel};
+use crate::place::{self, TitleFolder};
 use crate::tv::TvImportOutcome;
 use crate::{landing, naming};
+
+use self::disk::{Disk, Staged, Target};
+
+mod disk;
 
 /// A movie's recorded files, as the settle of a further file of it reads them.
 pub struct MovieCopies<'a> {
@@ -526,11 +530,6 @@ struct Moved<Row> {
     relocation: Relocation<Row>,
 }
 
-struct Staged {
-    target: Target,
-    pending: Vec<PendingReplacement>,
-}
-
 struct Finished {
     replaced_gone: bool,
     moved: bool,
@@ -559,152 +558,6 @@ impl Verdict {
             || first(Judgement::Replaces).map_or(Self::Distinct, Self::Replaces),
             Self::Redundant,
         )
-    }
-}
-
-struct Target {
-    path: PathBuf,
-    // The replaced file that holds the name, renamed over once its row is gone.
-    over: Option<FileIdentity>,
-}
-
-impl Target {
-    async fn at(path: PathBuf, replaced: Option<&Path>) -> Result<Option<Self>, ImportError> {
-        Ok(match fs::identity(&path).await? {
-            None => Some(Self { path, over: None }),
-            Some(held) if replaced == Some(path.as_path()) => Some(Self {
-                path,
-                over: Some(held),
-            }),
-            Some(_) => None,
-        })
-    }
-}
-
-struct Disk {
-    media: MediaType,
-    roots: Vec<PathBuf>,
-    home: Option<TitleFolder>,
-}
-
-impl Disk {
-    fn in_home(&self, path: &Path) -> bool {
-        self.home.is_some() && TitleFolder::of(self.media, path, &self.roots) == self.home
-    }
-
-    async fn copy(
-        &self,
-        path: &Path,
-        recorded: Option<QualityTier>,
-    ) -> Result<Option<SlotCopy>, ImportError> {
-        if !fs::exists(path).await? {
-            return Ok(None);
-        }
-        let size = landing::file_size(path).await?;
-        let length = settle::media_length(path).await.unwrap_or_else(|err| {
-            tracing::warn!(path = %path.display(), error = %err, "a video's length could not be read; it is kept as its own content");
-            None
-        });
-        Ok(Some(SlotCopy {
-            path: path.to_path_buf(),
-            tier: settle::effective_tier(recorded, path),
-            length,
-            audio: None,
-            claim: Claim::Video,
-            recording: None,
-            in_title_folder: self.in_home(path),
-            size,
-            at_slot_length: false,
-            image_of_slot: false,
-            heard: BTreeMap::new(),
-        }))
-    }
-
-    fn destination(&self, scheme_path: &Path, siblings: &[PathBuf]) -> Option<PathBuf> {
-        let home = self.home.clone()?;
-        match self.media {
-            MediaType::Tv => Destination::for_episode(home, siblings, scheme_path),
-            MediaType::Movies | MediaType::Music => Destination::in_home(home, scheme_path),
-        }
-        .inspect_err(|path| {
-            tracing::debug!(path = %path.display(), "no destination: the name is too long or names no file");
-        })
-        .ok()
-        .map(|destination| destination.path().to_path_buf())
-    }
-
-    async fn stage(&self, from: &Path, target: &Target) -> Option<Vec<PendingReplacement>> {
-        let staged = Move::new(from.to_path_buf(), target.path.clone());
-        let staged = match target.over {
-            Some(replaced) => staged.replacing(replaced),
-            None => staged,
-        };
-        fs::stage_moves(self.roots.clone(), vec![staged])
-            .await
-            .inspect_err(|err| {
-                tracing::warn!(path = %from.display(), error = %err, "a kept copy stays where it is: it could not be placed");
-            })
-            .ok()
-    }
-
-    async fn delete_copy(&self, copy: &Path, kept: &Path) -> bool {
-        let duplicate = Duplicate {
-            copy: copy.to_path_buf(),
-            kept: kept.to_path_buf(),
-        };
-        fs::delete_copy_within_roots(self.roots.clone(), duplicate)
-            .await
-            .unwrap_or_else(|err| {
-                tracing::warn!(copy = %copy.display(), error = %err, "a copy stays: it could not be deleted");
-                false
-            })
-    }
-
-    // Disk follows the transaction; a failed clean-up leaves an extra name for
-    // the next pass, never a lost file, so it is only logged.
-    async fn unlink(&self, old: &Path, kept: &Path) -> bool {
-        let unlinked = self.delete_copy(old, kept).await;
-        if !unlinked {
-            tracing::warn!(path = %old.display(), "a settled file's old name stays");
-        }
-        unlinked
-    }
-
-    async fn subtitles_follow(&self, from: &Path, to: &Path) -> bool {
-        fs::move_subtitles(self.roots.clone(), from.to_path_buf(), to.to_path_buf())
-            .await
-            .unwrap_or_else(|err| {
-                tracing::warn!(path = %from.display(), error = %err, "a subtitle of a settled video stays");
-                false
-            })
-    }
-
-    async fn finish_move(&self, from: &Path, to: &Path) -> bool {
-        self.unlink(from, to).await && self.subtitles_follow(from, to).await
-    }
-
-    async fn undo(&self, from: &Path, staged: Option<Staged>) {
-        let Some(Staged { target, pending }) = staged else {
-            return;
-        };
-        if let Err(err) = fs::discard_replacements(pending).await {
-            tracing::warn!(path = %target.path.display(), error = %err, "a staged copy stays for the orphan sweep");
-        }
-        if target.over.is_none() {
-            self.unlink(&target.path, from).await;
-        }
-    }
-
-    async fn prune(&self, gone: &[&Path]) {
-        let Some(home) = &self.home else {
-            return;
-        };
-        let emptied = place::emptied_folders(TitleLevel::of_file(self.media), &self.roots, gone);
-        if let Err(err) =
-            fs::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied).await
-        {
-            tracing::warn!(error = %err, "a folder the settle emptied stays");
-        }
     }
 }
 
