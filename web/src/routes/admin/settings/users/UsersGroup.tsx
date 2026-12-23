@@ -1,13 +1,10 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { Navigate, useParams } from "react-router";
-import { Controller, useForm, type UseFormReturn } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 
-import { api, ApiError, errorMessage, type UserView } from "@/lib/api";
+import { api, ApiError, type UserView } from "@/lib/api";
 import { isHousehold } from "@/lib/accounts";
 import { formatRole } from "@/lib/format";
 import { queries } from "@/lib/queries";
@@ -17,18 +14,14 @@ import { cn } from "@/lib/utils";
 import { useAutosaveSwitch } from "@/hooks/useAutosaveSwitch";
 import { useLayout } from "@/hooks/useLayout";
 import { useMe } from "@/hooks/useMe";
-import { usePaneEditor, type EditorTarget } from "@/components/blocks/connection-editor";
 import { QueryBand } from "@/components/blocks/query-band";
-import { RevealOnceStep, revealLockProps } from "@/components/blocks/reveal-once-dialog";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { SettingsSwitchRow, SwitchSaveStatus } from "@/components/blocks/settings-switch-row";
-import { TextField } from "@/components/blocks/text-field";
 import { useConfirmDialog, type ConfirmOptions } from "@/components/primitives/confirm-dialog";
 import { PageHeader } from "@/components/primitives/page-header";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
-import { SegmentedControl } from "@/components/primitives/segmented-control";
 import { UserKeysList } from "@/routes/admin/settings/users/UserKeysList";
 import { SectionActions } from "@/routes/admin/settings/SettingsLayout";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
@@ -36,289 +29,14 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Form } from "@/components/ui/form";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { KeyDialog } from "@/routes/admin/settings/users/KeyDialog";
+import { UserFields, UserFormDialog } from "@/routes/admin/settings/users/user-form";
+import { useUserEditor, type UserEditor } from "@/routes/admin/settings/users/useUserEditor";
 
 const ACCESS_PATH = settingsSection("access").path;
 
 function userPagePath(id: number): string {
   return `${ACCESS_PATH}/users/${id}`;
-}
-
-type Role = "admin" | "user";
-
-const ROLE_OPTIONS: ReadonlyArray<{ value: Role; label: string; description: string }> = [
-  { value: "user", label: "Household", description: "Household uses the request portal only." },
-  { value: "admin", label: "Admin", description: "Admin manages cider and every setting." },
-];
-
-const USER_FORM = z
-  .object({
-    username: z.string().trim().min(1, "Enter a username"),
-    password: z.string(),
-    role: z.enum(["user", "admin"]),
-    // A new account needs a password; an edit keeps the stored one when blank.
-    creating: z.boolean(),
-  })
-  .superRefine((values, ctx) => {
-    if (values.creating && values.password === "") {
-      ctx.addIssue({ code: "custom", message: "Enter a password", path: ["password"] });
-    }
-  });
-
-type UserFormValues = z.input<typeof USER_FORM>;
-
-const USER_RESOLVER = zodResolver(USER_FORM);
-
-function userDefaults(editing: UserView | null): UserFormValues {
-  return {
-    username: editing?.username ?? "",
-    password: "",
-    role: editing?.role === "admin" ? "admin" : "user",
-    creating: editing === null,
-  };
-}
-
-const keyFormSchema = z.object({ name: z.string().trim().min(1, "Enter a key name") });
-
-type KeyFormValues = z.input<typeof keyFormSchema>;
-
-type UserTarget = EditorTarget<UserView, "new">;
-
-function useUserEditor({
-  listed,
-  idle,
-  onClosed,
-}: {
-  listed?: readonly UserView[];
-  idle?: UserTarget;
-  onClosed?: () => void;
-}) {
-  return usePaneEditor<UserFormValues, UserView, "new">({
-    resolver: USER_RESOLVER,
-    defaults: (target) => userDefaults(target?.stored ?? null),
-    guardId: () => "access.users",
-    guardLabel: (target) =>
-      target?.stored === undefined ? "Add user" : `User ${target.stored.username}`,
-    create: async ({ username, password, role }) => {
-      const saved = await api.createUser({ username, password, role });
-      toast.success(`Created ${saved.username}`);
-    },
-    update: async ({ username, password, role }, stored) => {
-      const saved = await api.updateUser(stored.id, {
-        username,
-        ...(stored.service_account ? {} : { role }),
-        ...(password === "" ? {} : { password }),
-      });
-      toast.success(`Updated ${saved.username}`);
-    },
-    listKey: queryKeys.users(),
-    saveFailed: (stored) =>
-      stored === undefined ? "Could not create the user." : "Could not update the user.",
-    listed,
-    ...(idle === undefined ? {} : { idle }),
-    ...(onClosed === undefined ? {} : { onClosed }),
-  });
-}
-
-type UserEditor = ReturnType<typeof useUserEditor>;
-
-// A service account's role is read-only: it never signs in.
-function UserFields({
-  form,
-  editing,
-  className,
-}: {
-  form: UseFormReturn<UserFormValues>;
-  editing: UserView | null;
-  className?: string;
-}) {
-  const service = editing?.service_account === true;
-  return (
-    <div className={cn("grid gap-4", className)}>
-      <TextField control={form.control} name="username" label="Username" autoComplete="off" />
-      {service ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-body font-medium">Role</span>
-          <span className="flex min-h-9 items-center text-body">
-            Service account · never signs in
-          </span>
-        </div>
-      ) : (
-        <>
-          <TextField
-            control={form.control}
-            name="password"
-            label={editing === null ? "Password" : "New password"}
-            type="password"
-            autoComplete="new-password"
-            placeholder={editing === null ? undefined : "Leave blank to keep it"}
-          />
-          <div className="flex flex-col gap-2 lg:col-span-2">
-            <span className="text-body font-medium">Role</span>
-            <Controller
-              control={form.control}
-              name="role"
-              render={({ field }) => (
-                <SegmentedControl
-                  label="Role"
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  options={ROLE_OPTIONS}
-                />
-              )}
-            />
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function UserFormDialog({ editing, onClose }: { editing: UserView | null; onClose: () => void }) {
-  const editor = useUserEditor({
-    idle: editing === null ? { seed: "new" } : { stored: editing },
-    onClosed: onClose,
-  });
-  const { form } = editor;
-
-  return (
-    <>
-      <Dialog
-        open
-        onOpenChange={(open) => {
-          if (!open) {
-            editor.requestClose();
-          }
-        }}
-      >
-        <DialogContent
-          scrollBody
-          aria-describedby={undefined}
-          {...editor.dialogContentProps}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            form.setFocus("username");
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{editing === null ? "Add user" : `Edit ${editing.username}`}</DialogTitle>
-          </DialogHeader>
-          <Form {...form}>
-            <form noValidate className="gap-4" onSubmit={(event) => void editor.handleSave(event)}>
-              <DialogBody className="flex flex-col gap-4">
-                <UserFields form={form} editing={editing} />
-                {editor.error ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    {editor.error}
-                  </p>
-                ) : null}
-              </DialogBody>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={editor.saving}
-                  onClick={editor.requestClose}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={editor.saving}>
-                  {editing === null ? "Create user" : "Save changes"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
-      {editor.discardDialog}
-    </>
-  );
-}
-
-function KeyDialog({ user, onClose }: { user: UserView; onClose: () => void }) {
-  const queryClient = useQueryClient();
-  const [secret, setSecret] = useState<string | null>(null);
-  const form = useForm<KeyFormValues>({
-    resolver: zodResolver(keyFormSchema),
-    defaultValues: { name: "" },
-  });
-
-  const create = useMutation({
-    mutationFn: ({ name }: KeyFormValues) => api.createUserKey(user.id, { name }),
-    onSuccess: (created) => {
-      setSecret(created.key);
-      // Fire-and-forget is safe: a failed refetch surfaces in the list's error state.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.users() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.userKeys(user.id) });
-    },
-  });
-  const error =
-    create.error === null ? null : errorMessage(create.error, "Could not create the key.");
-
-  // The server mints the key the moment the request lands, so closing while it
-  // is in flight would orphan a key whose plaintext nobody ever sees.
-  const locked = secret !== null || create.isPending;
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !locked) {
-          onClose();
-        }
-      }}
-    >
-      <DialogContent aria-describedby={undefined} {...(locked ? revealLockProps : {})}>
-        <DialogHeader>
-          <DialogTitle>API key for {user.username}</DialogTitle>
-        </DialogHeader>
-        {secret === null ? (
-          <Form {...form}>
-            <form
-              noValidate
-              className="flex flex-col gap-4"
-              onSubmit={form.handleSubmit((values) => create.mutate(values))}
-            >
-              <TextField
-                control={form.control}
-                name="name"
-                label="Key name"
-                autoComplete="off"
-                placeholder="home-assistant"
-              />
-              {error ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              ) : null}
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={create.isPending}
-                  onClick={onClose}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={create.isPending}>
-                  Create key
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        ) : (
-          <RevealOnceStep secretLabel="API key" secret={secret} onAcknowledge={onClose} />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function keysWord(count: number): string {
