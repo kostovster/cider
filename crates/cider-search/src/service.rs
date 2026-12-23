@@ -14205,6 +14205,61 @@ mod test {
         );
     }
 
+    #[tokio::test]
+    async fn the_other_peers_copies_are_offered_beside_a_peer_with_a_control_character_in_its_path()
+    {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let peer = |username: &str, folder: &str| {
+            serde_json::json!({
+                "username": username, "hasFreeUploadSlot": true, "uploadSpeed": 1000,
+                "queueLength": 0,
+                "files": [
+                    {"filename": format!(r"{folder}\01 One.flac"), "size": 100},
+                    {"filename": format!(r"{folder}\02 Two.flac"), "size": 100}
+                ]
+            })
+        };
+        let server = slskd_finding(serde_json::json!([
+            peer("odd", "\0\\Some\\Album"),
+            peer("plain", r"Some\Album"),
+        ]))
+        .await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+
+        let found = SearchService::new(&storage, dialling_cache())
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &test_util::quality_profile(
+                    "music",
+                    MediaType::Music,
+                    &[QualityTier::Flac],
+                    QualityTier::Flac,
+                ),
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .map(|found| {
+                found
+                    .kept
+                    .iter()
+                    .map(|copy| copy.download_url.clone())
+                    .collect::<Vec<_>>()
+            });
+
+        assert!(
+            found
+                .as_ref()
+                .is_ok_and(|links| *links == ["slsk://plain/Some%5CAlbum"]),
+            "the plain peer's folder is the one copy offered: {found:?}",
+        );
+        storage.close().await;
+    }
+
     const SLSKD_WINDOW_SEARCHES: usize = 30;
 
     // slskd search-rate budget (30 searches per 220 s window)
@@ -14446,6 +14501,11 @@ mod test {
 
     // A mocked slskd whose every search settles at once with no results.
     async fn settled_slskd_mock() -> MockServer {
+        slskd_finding(serde_json::json!([])).await
+    }
+
+    // A mocked slskd whose every search settles at once with these peers' answers.
+    async fn slskd_finding(responses: serde_json::Value) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v0/searches"))
@@ -14457,7 +14517,7 @@ mod test {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "id": "search",
                 "isComplete": true,
-                "responses": []
+                "responses": responses
             })))
             .mount(&server)
             .await;
