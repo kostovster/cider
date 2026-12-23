@@ -2,8 +2,9 @@
 
 use cider_core::{GrabStatus, GrabTargetKind};
 
+use crate::repo::GrabTarget;
 use crate::repo::blocklist::{BlocklistEntry, NewBlocklistEntry};
-use crate::repo::grab_history::{GrabRecord, GrabTarget, GrabbedBy, NewGrab};
+use crate::repo::grab_history::{GrabRecord, GrabbedBy, NewGrab};
 use crate::storage::Storage;
 
 use super::seed_title;
