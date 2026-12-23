@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use cider_core::{EditionExtra, TrackHistory, TrackHistoryKind};
+use cider_core::{TrackHistory, TrackHistoryKind};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Executor, QueryBuilder, Row as _, Sqlite};
@@ -333,23 +333,22 @@ impl<'a> TrackHistoryRepo<'a> {
         let failed = TrackHistoryKind::Failed.as_str();
         let created_at = datetime_to_unix(entry.created_at);
         let without_file = matches!(tracks, AlbumTracks::WantedWithoutFile);
-        let optional = EditionExtra::Optional.as_str();
         let (grab_id, once_per_release) = match entry.grab {
             EntryGrab::Unlinked => (None, false),
             EntryGrab::Linked(id) => (Some(id), false),
             EntryGrab::LinkedOnce(id) => (Some(id), true),
         };
-        let written = sqlx::query!(
+        let written = super::with_sql!(sqlx::query {
             r#"INSERT INTO track_history (track_id, kind, release_title, created_at)
                    SELECT t.id, ?2, ?3, ?4 FROM tracks t
                     WHERE t.album_id = ?1
-                      AND (NOT ?5 OR (t.edition_extra IS NOT ?6
+                      AND (NOT ?5 OR ("# + WANTED_TRACK + r#"
                                       AND NOT EXISTS (SELECT 1 FROM track_files f
                                                        WHERE f.track_id = t.id)))
-                      AND (?7 IS NULL OR EXISTS (SELECT 1 FROM grab_history g
-                                                  WHERE g.id = ?7 AND g.album_id = ?1))
-                      AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = ?7)
-                      AND NOT (?8 AND COALESCE((SELECT h.kind = ?2 AND h.release_title IS ?3
+                      AND (?6 IS NULL OR EXISTS (SELECT 1 FROM grab_history g
+                                                  WHERE g.id = ?6 AND g.album_id = ?1))
+                      AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = ?6)
+                      AND NOT (?7 AND COALESCE((SELECT h.kind = ?2 AND h.release_title IS ?3
                                                   FROM track_history h
                                                  WHERE h.track_id = t.id
                                                  ORDER BY h.created_at DESC, h.id DESC
@@ -359,10 +358,9 @@ impl<'a> TrackHistoryRepo<'a> {
             entry.release_title,
             created_at,
             without_file,
-            optional,
             grab_id,
             once_per_release,
-        )
+        })
         .execute(self.pool.write())
         .await?;
         Ok(written.rows_affected())

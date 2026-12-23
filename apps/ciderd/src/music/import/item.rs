@@ -14,7 +14,8 @@ use cider_storage::{GrabRecord, MatcherVersion};
 use crate::acquire::LoopClaim;
 use crate::music::{DownloadKey, MusicCollaborators};
 
-use super::{Fact, ZERO_PROGRESS_RETIRE_TICKS, ZeroProgressTracker};
+use super::progress::ZeroProgressTracker;
+use super::settle::{Fact, ZERO_PROGRESS_RETIRE_TICKS};
 
 /// One tick's walk of a completed download the music import loop claimed.
 pub struct CompletedDownload<'a> {
@@ -307,3 +308,6 @@ struct ItemGrab<'claim> {
     record: &'claim GrabRecord,
     hint: ItemHint,
 }
+
+#[cfg(test)]
+mod test;

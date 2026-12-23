@@ -1,11 +1,15 @@
 // Minimal audio files the unit tests write: real enough for lofty to read and
 // write their tags, small enough to build in memory.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cider_test_support::media_files;
 use lofty::config::WriteOptions;
+use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor as _, TagExt as _};
-use lofty::tag::{Tag, TagType};
+use lofty::tag::{ItemKey, Tag, TagType};
+use tempfile::TempDir;
+
+pub const RECORDING: &str = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
 
 // A bare FLAC file and bytes standing for its audio frames.
 pub fn flac_stream() -> Vec<u8> {
@@ -22,6 +26,26 @@ pub fn write_flac_blocking(path: &Path, album: &str) {
     tag.set_album(album.to_owned());
     tag.save_to_path(path, WriteOptions::default())
         .expect("flac tags");
+}
+
+pub fn flac_with_extras(dir: &TempDir) -> PathBuf {
+    let path = dir.path().join("02 - Sonic Bloom.flac");
+    std::fs::write(&path, flac_stream()).expect("flac");
+    let mut tag = Tag::new(TagType::VorbisComments);
+    tag.set_title("Sonic Bloom (Instrumental)".to_owned());
+    tag.set_artist("Camo & Krooked, TC".to_owned());
+    tag.set_album("Old Folder Name".to_owned());
+    tag.set_comment("ripped from the original CD".to_owned());
+    tag.insert_text(ItemKey::ReplayGainTrackGain, "-6.20 dB".to_owned());
+    tag.push_picture(
+        Picture::unchecked(b"\x89PNG art".to_vec())
+            .pic_type(PictureType::CoverFront)
+            .mime_type(MimeType::Png)
+            .build(),
+    );
+    tag.save_to_path(&path, WriteOptions::default())
+        .expect("flac tags");
+    path
 }
 
 pub fn atom(kind: &[u8], body: &[u8]) -> Vec<u8> {

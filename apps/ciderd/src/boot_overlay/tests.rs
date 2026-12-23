@@ -303,13 +303,13 @@ async fn a_written_plex_row_and_an_unwritten_jellyfin_row_boot_plex_only() {
 
     assert_eq!(Some("http://127.0.0.1:32400".to_owned()), cfg.plex.url);
     assert!(
-        crate::movies::build_plex(&cfg.plex, EgressPolicy::new(true))
+        crate::adapters::build_plex(&cfg.plex, EgressPolicy::new(true))
             .expect("the overlaid Plex block builds")
             .is_some(),
         "boot builds the Plex client",
     );
     assert!(
-        crate::movies::build_jellyfin(&cfg.jellyfin, EgressPolicy::new(true))
+        crate::adapters::build_jellyfin(&cfg.jellyfin, EgressPolicy::new(true))
             .expect("an empty Jellyfin block builds nothing")
             .is_none(),
         "boot builds no Jellyfin client",
@@ -349,13 +349,13 @@ async fn stored_plex_and_jellyfin_urls_with_userinfo_still_boot() {
     assert_eq!(Some(PLEX_URL.to_owned()), cfg.plex.url);
     assert_eq!(Some(JELLYFIN_URL.to_owned()), cfg.jellyfin.url);
     assert!(
-        crate::movies::build_plex(&cfg.plex, EgressPolicy::new(false))
+        crate::adapters::build_plex(&cfg.plex, EgressPolicy::new(false))
             .expect("the overlaid Plex block builds")
             .is_some(),
         "boot builds the Plex client",
     );
     assert!(
-        crate::movies::build_jellyfin(&cfg.jellyfin, EgressPolicy::new(false))
+        crate::adapters::build_jellyfin(&cfg.jellyfin, EgressPolicy::new(false))
             .expect("the overlaid Jellyfin block builds")
             .is_some(),
         "boot builds the Jellyfin client",

@@ -864,7 +864,7 @@ async fn import_tick(collaborators: &Arc<MusicCollaborators>, client: &FakeDownl
         .import_client(
             1,
             client,
-            &mut crate::music::import::ZeroProgressTracker::default(),
+            &mut crate::music::import::progress::ZeroProgressTracker::default(),
         )
         .await
         .expect("import tick");
