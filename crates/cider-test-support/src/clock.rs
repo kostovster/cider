@@ -1,8 +1,9 @@
 //! A clock a test moves by itself.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -26,6 +27,41 @@ pub fn freeze_clock() -> Sender<()> {
         let _ = held.recv_timeout(Duration::from_secs(10));
     });
     release
+}
+
+/// Drive `work` on a frozen clock and move it once by `step`, as soon as
+/// [`LENGTH_CHILD`](crate::media_files::LENGTH_CHILD) hangs on one of `files`;
+/// it runs by itself from then on.
+///
+/// # Panics
+/// When the clock is frozen already or the runtime is not a current-thread one.
+// allow-reason: a test's own waiting task can only fail by a panic, which this passes on.
+#[allow(clippy::expect_used)]
+pub async fn past_a_hang<F>(work: F, files: &[PathBuf], step: Duration) -> F::Output
+where
+    F: Future,
+{
+    let hangs: Vec<PathBuf> = files
+        .iter()
+        .map(|file| PathBuf::from(format!("{}.hangs", file.display())))
+        .collect();
+    tokio::time::pause();
+    // The clock stands still while a blocking task runs; the wait is bounded for
+    // files nobody asks.
+    let hung = tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        while !hangs.iter().any(|hangs| hangs.exists())
+            && started.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let move_once = async {
+        hung.await.expect("the wait for the child");
+        tokio::time::advance(step).await;
+        tokio::time::resume();
+    };
+    tokio::join!(work, move_once).0
 }
 
 /// Drive `work` on a frozen clock and move it once by `step`, as soon as `asks`

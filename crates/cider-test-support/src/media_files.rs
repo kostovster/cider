@@ -13,6 +13,32 @@ use lofty::tag::{Tag, TagType};
 /// An MP4 file of AAC silence, 50 ms at 8 kHz mono, as an encoder wrote it.
 pub const SILENT_M4A: &[u8] = include_bytes!("../fixtures/audio/silence.m4a");
 
+/// A Matroska file of black video, 100 minutes long, as an encoder wrote it.
+pub const FILM_MKV: &[u8] = include_bytes!("../fixtures/video/film.mkv");
+
+/// A Matroska file of black video, 6 minutes long, as an encoder wrote it.
+pub const SHORT_MKV: &[u8] = include_bytes!("../fixtures/video/short.mkv");
+
+/// An MP4 file of black video and FLAC silence, 100 minutes long, as an encoder
+/// wrote it.
+pub const FILM_MP4: &[u8] = include_bytes!("../fixtures/video/film.mp4");
+
+/// An MP4 file of black video, 100 minutes long, written as a fragment per key
+/// frame; its movie header states the first fragment's 10 minutes.
+pub const FRAGMENT_PER_KEY_MP4: &[u8] = include_bytes!("../fixtures/video/fragment-per-key.mp4");
+
+/// An MP4 file of black video, 100 minutes long, written as a fragment per 20
+/// minutes; its movie header states the first fragment's.
+pub const FRAGMENT_PER_TIME_MP4: &[u8] = include_bytes!("../fixtures/video/fragment-per-time.mp4");
+
+/// A stand-in for the `ciderd` binary asked for a video file's length: it
+/// answers as the [`LengthAnswer`] the file ends with says, fails for a missing
+/// file and answers 100 minutes for any other.
+pub const LENGTH_CHILD: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/fixtures/media-length-child.sh"
+);
+
 const TIMESCALE_PER_SECOND: u32 = 1_000;
 const NOTES_PER_SECOND: u32 = 5;
 const SOUND_HANDLER: [u8; 4] = *b"soun";
@@ -82,6 +108,38 @@ pub struct AudioTags<'tags> {
     pub release_group: Option<&'tags str>,
     /// The MusicBrainz recording id.
     pub recording: Option<&'tags str>,
+}
+
+/// What [`LENGTH_CHILD`] does when it is asked for a file's length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthAnswer {
+    Stated(Duration),
+    /// The file states no length.
+    Unstated,
+    /// The answer is no length.
+    Garbled,
+    /// The reader panics on the file.
+    Panics,
+    /// The file's bytes do not read; the child adds a line to `<file>.asked`.
+    Fails,
+    /// No answer comes; the child leaves `<file>.hangs` once it runs.
+    Hangs,
+}
+
+impl LengthAnswer {
+    /// The end of a file that gets this answer.
+    #[must_use]
+    pub fn file_end(self) -> String {
+        let said = match self {
+            Self::Stated(length) => length.as_millis().to_string(),
+            Self::Unstated => String::new(),
+            Self::Garbled => "garbled".to_owned(),
+            Self::Panics => "panic".to_owned(),
+            Self::Fails => "failure".to_owned(),
+            Self::Hangs => "hang".to_owned(),
+        };
+        format!("length={said}")
+    }
 }
 
 /// An MP4 file whose one track is an audio track `length` long.
@@ -350,22 +408,31 @@ fn element(id: &[u8], body: &[u8]) -> Result<Vec<u8>, TryFromIntError> {
 
 fn mp4(handler: [u8; 4], length: Duration) -> Result<Vec<u8>, TryFromIntError> {
     let mdia = [media_header(length)?, handler_reference(handler)?].concat();
-    let moov = atom(*b"moov", &atom(*b"trak", &atom(*b"mdia", &mdia)?)?)?;
+    let track = atom(*b"trak", &atom(*b"mdia", &mdia)?)?;
+    let moov = atom(*b"moov", &[movie_header(length)?, track].concat())?;
     let ftyp = atom(*b"ftyp", &[BRAND.as_slice(), &[0; 4], &BRAND].concat())?;
     Ok([ftyp, moov].concat())
 }
 
+fn movie_header(length: Duration) -> Result<Vec<u8>, TryFromIntError> {
+    atom(*b"mvhd", &[timing(length)?, vec![0; 80]].concat())
+}
+
 fn media_header(length: Duration) -> Result<Vec<u8>, TryFromIntError> {
+    let body = [timing(length)?.as_slice(), &UNDETERMINED_LANGUAGE, &[0; 2]].concat();
+    atom(*b"mdhd", &body)
+}
+
+// How the movie's and a track's header open: version, flags and dates, then the
+// length in the timescale's units.
+fn timing(length: Duration) -> Result<Vec<u8>, TryFromIntError> {
     let units = u32::try_from(length.as_millis())?;
-    let body = [
+    Ok([
         [0; 12].as_slice(),
         &TIMESCALE_PER_SECOND.to_be_bytes(),
         &units.to_be_bytes(),
-        &UNDETERMINED_LANGUAGE,
-        &[0; 2],
     ]
-    .concat();
-    atom(*b"mdhd", &body)
+    .concat())
 }
 
 fn handler_reference(handler: [u8; 4]) -> Result<Vec<u8>, TryFromIntError> {

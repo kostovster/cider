@@ -26,8 +26,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use cider_core::{
-    Episode, EpisodeFile, EpisodeIndex, GrabTargetKind, MediaType, QualityProfile, QualityTier,
-    Series,
+    Episode, EpisodeFile, EpisodeIndex, GrabTargetKind, LengthRefusal, MediaType, QualityProfile,
+    QualityTier, Series,
 };
 use cider_download::DownloadClient;
 use cider_events::{
@@ -44,10 +44,12 @@ use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
+use crate::length::Ruler;
 use crate::naming::episode_destination_path;
 use crate::place::Destination;
 use crate::reference;
 use crate::settle;
+use crate::settle::fingerprint::Program;
 use crate::settle::video::{self, EpisodeClaim, EpisodeCopies};
 use crate::weigh::{Arrival, Held, Pick, Supersession, Weighed};
 
@@ -161,6 +163,13 @@ pub enum TvImportOutcome {
         /// Why the held file stays.
         reason: HeldFileKept,
     },
+    /// The file would replace a file its episodes hold and was refused for how
+    /// long it is. Nothing lands and the held file stays.
+    LengthRefused {
+        /// The source path that was refused.
+        source: String,
+        refusal: LengthRefusal,
+    },
     /// The file's path is not valid UTF-8, so it cannot be stored losslessly in
     /// the `TEXT` `path` column — skipped, never adopted, so two
     /// distinct non-UTF-8 paths can never collide on one lossy `U+FFFD` key.
@@ -200,6 +209,7 @@ impl TvImportOutcome {
             | Self::NoEpisodeMatch { .. }
             | Self::NotWanted { .. }
             | Self::NotAnUpgrade { .. }
+            | Self::LengthRefused { .. }
             | Self::SkippedNonUtf8Path { .. }
             | Self::RemovedAsCopy { .. }
             | Self::Unsettled { .. } => &[],
@@ -258,11 +268,12 @@ pub struct TvImportPipeline<'a> {
     /// [`cider_mediaserver::DEFAULT_REFRESH_TIMEOUT`].
     refresh_timeout: Duration,
     adoptions: AdoptionLock,
+    lengths: Option<&'a Program>,
 }
 
 impl<'a> TvImportPipeline<'a> {
     /// A pipeline that lands each download's file on a turn of `adoptions`, the
-    /// library's lock.
+    /// library's lock. It reads no file's length ([`Self::measured_by`]).
     #[must_use]
     pub fn new(
         storage: &'a Storage,
@@ -276,7 +287,17 @@ impl<'a> TvImportPipeline<'a> {
             notifiers,
             refresh_timeout: cider_mediaserver::DEFAULT_REFRESH_TIMEOUT,
             adoptions,
+            lengths: None,
         }
+    }
+
+    /// This pipeline reading a file's length through `program`. With none, a
+    /// file whose length must be known does not land
+    /// ([`ImportError::MeasureLength`]).
+    #[must_use]
+    pub const fn measured_by(mut self, program: Option<&'a Program>) -> Self {
+        self.lengths = program;
+        self
     }
 
     /// This pipeline with each media server's refresh bounded by
@@ -342,6 +363,13 @@ impl<'a> TvImportPipeline<'a> {
                     tag,
                     source: source.display().to_string(),
                 },
+                // A refused file is one bad file of a pack, never the pack's end.
+                Err(ImportError::LengthRefused { path, refusal }) => {
+                    TvImportOutcome::LengthRefused {
+                        source: path,
+                        refusal,
+                    }
+                }
                 Err(err) => return Err(err),
             };
             outcomes.push(outcome);
@@ -354,9 +382,8 @@ impl<'a> TvImportPipeline<'a> {
     /// `download_quality`, one with no title `download_name`'s.
     ///
     /// # Errors
-    /// [`ImportError::NoEpisodeMatch`] for a file of no episode,
-    /// [`ImportError::GrabEnded`] or [`ImportError::SeriesNotFound`] when `grab`
-    /// or its series is gone, and any storage or filesystem error.
+    /// Any [`ImportError`] of the file, its grab or its series;
+    /// [`ImportError::MeasureLength`] decided nothing and may pass.
     pub async fn import_file(
         &self,
         source: &Path,
@@ -497,6 +524,10 @@ impl<'a> TvImportPipeline<'a> {
             &supersession,
             arriving.source,
             &destination,
+            Ruler {
+                program: self.lengths,
+                runtime: None,
+            },
             self.collision(&arriving.collision(&destination)),
         )
         .await?;
@@ -1350,10 +1381,8 @@ mod test {
                 quality: QualityTier::WebDl1080p,
                 supersession: &Supersession {
                     superseded: vec![superseded.clone()],
-                    unlinked: Vec::new(),
                     upgraded: BTreeSet::from([episode.id]),
-                    previous_quality: None,
-                    beside: Vec::new(),
+                    ..Supersession::beside(Vec::new())
                 },
                 grab_id: None,
                 monitors_landed: false,

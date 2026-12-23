@@ -34,15 +34,12 @@
 // SOFTWARE.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::error::Error;
 use std::f64::consts::{PI, TAU};
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use cider_common::redact;
@@ -58,11 +55,13 @@ use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptio
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 use symphonia::core::units::Timestamp;
-use tokio::io::AsyncReadExt as _;
-use tokio::process::{Child, Command};
 
+use super::child::Failure as ChildFailure;
+use super::watched::WatchedFile;
 use super::{AUDIO_LENGTH_BAR, Heard, SlotCopy};
 use crate::fs::{self, FileOpError};
+
+pub use super::child::Program;
 
 /// The `ciderd` subcommand a fingerprint's child process runs, as
 /// `fingerprint --span-ms <milliseconds> -- <file>`.
@@ -71,7 +70,6 @@ pub const SUBCOMMAND: &str = "fingerprint";
 /// The long flag, without its dashes, naming [`SUBCOMMAND`]'s span.
 pub const SPAN_FLAG: &str = "span-ms";
 
-const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
 // A file longer than this is never printed, so its whole audio is never
 // compared.
 const LONGEST: Duration = Duration::from_mins(15);
@@ -219,34 +217,6 @@ impl Fingerprint {
     }
 }
 
-/// The `ciderd` binary whose [`SUBCOMMAND`] fingerprints a file in a child
-/// process.
-#[derive(Debug)]
-pub struct Program {
-    binary: PathBuf,
-}
-
-impl Program {
-    pub const fn new(binary: PathBuf) -> Self {
-        Self { binary }
-    }
-
-    fn command(&self, path: &Path, span: Duration) -> Command {
-        let mut command = Command::new(&self.binary);
-        command
-            .arg(SUBCOMMAND)
-            .arg(format!("--{SPAN_FLAG}"))
-            .arg(span.as_millis().to_string())
-            .arg("--")
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        command
-    }
-}
-
 /// Why a file's fingerprint was not answered.
 #[derive(Debug, thiserror::Error)]
 pub enum AnswerError {
@@ -352,24 +322,6 @@ impl Stated<'_> {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum ChildFailure {
-    #[error("the child process did not start")]
-    Spawn(#[source] io::Error),
-    #[error("the child process's output did not read")]
-    Read(#[source] io::Error),
-    #[error("the child process's end did not read")]
-    Wait(#[source] io::Error),
-    #[error("the child process ran past {CHILD_TIMEOUT:?} and was stopped")]
-    TimedOut,
-    #[error("the child process wrote more than a fingerprint of the span")]
-    Oversize,
-    #[error("the child process ended with {0}")]
-    Exited(ExitStatus),
-    #[error("the child process wrote no fingerprint form")]
-    Malformed,
-}
-
-#[derive(Debug, thiserror::Error)]
 enum Unprinted {
     #[error("no container cider decodes was found")]
     Probe(#[source] SymphoniaError),
@@ -385,44 +337,13 @@ enum Unprinted {
     Cut,
 }
 
-// symphonia reads an I/O error as the end of the audio; the source keeps the
-// first one, so a file that does not read is told apart from one with no audio.
-struct AudioSource {
-    file: File,
-    failure: Arc<OnceLock<io::Error>>,
-}
-
-impl AudioSource {
-    fn kept<T>(&self, result: io::Result<T>) -> io::Result<T> {
-        result.map_err(|err| {
-            let kind = err.kind();
-            self.failure.get_or_init(|| err);
-            io::Error::from(kind)
-        })
-    }
-}
-
-impl MediaSource for AudioSource {
+impl MediaSource for WatchedFile {
     fn is_seekable(&self) -> bool {
-        self.file.is_seekable()
+        self.file().is_seekable()
     }
 
     fn byte_len(&self) -> Option<u64> {
-        self.file.byte_len()
-    }
-}
-
-impl Read for AudioSource {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.file.read(buf);
-        self.kept(read)
-    }
-}
-
-impl Seek for AudioSource {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        let at = self.file.seek(pos);
-        self.kept(at)
+        self.file().byte_len()
     }
 }
 
@@ -876,14 +797,15 @@ impl Classifier {
 /// or its decode stops or skips before the file's end, and when the child
 /// fails, runs past 30 s or writes more or other than a fingerprint.
 pub async fn of(program: &Program, path: &Path, span: Duration) -> Option<Fingerprint> {
-    ask(program.command(path, span), wire_limit(span))
+    let options = [format!("--{SPAN_FLAG}"), span.as_millis().to_string()];
+    program
+        .ask(SUBCOMMAND, &options, path, widen(wire_limit(span)))
         .await
         .and_then(|output| Fingerprint::from_wire(&output))
         .inspect_err(|failure| {
-            let failure: &(dyn Error + 'static) = failure;
             tracing::warn!(
                 file = %redact::log_excerpt(&path.to_string_lossy()),
-                error = failure,
+                error = %failure,
                 "the audio fingerprint's child process gave no fingerprint; read as none",
             );
         })
@@ -907,39 +829,6 @@ where
         .map_err(AnswerError::Write)
 }
 
-async fn ask(mut command: Command, limit: usize) -> Result<Vec<u8>, ChildFailure> {
-    let mut child = command.spawn().map_err(ChildFailure::Spawn)?;
-    let answered = tokio::time::timeout(CHILD_TIMEOUT, output_of(&mut child, limit))
-        .await
-        .unwrap_or(Err(ChildFailure::TimedOut));
-    if answered.is_err() {
-        child.kill().await.unwrap_or_else(
-            |err| tracing::debug!(error = %err, "the fingerprint child was already gone"),
-        );
-    }
-    answered
-}
-
-async fn output_of(child: &mut Child, limit: usize) -> Result<Vec<u8>, ChildFailure> {
-    let mut output = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        stdout
-            .take(widen(limit) + 1)
-            .read_to_end(&mut output)
-            .await
-            .map_err(ChildFailure::Read)?;
-    }
-    if output.len() <= limit {
-        let status = child.wait().await.map_err(ChildFailure::Wait)?;
-        status
-            .success()
-            .then_some(output)
-            .ok_or(ChildFailure::Exited(status))
-    } else {
-        Err(ChildFailure::Oversize)
-    }
-}
-
 async fn decoded(path: &Path, span: Duration) -> Result<Option<Fingerprint>, AnswerError> {
     let target = path.to_path_buf();
     fs::blocking(path, move || print_blocking(&target, span)).await
@@ -955,29 +844,22 @@ fn wire_limit(span: Duration) -> usize {
 }
 
 fn print_blocking(path: &Path, span: Duration) -> Result<Option<Fingerprint>, AnswerError> {
-    let file = std::fs::File::open(path).map_err(AnswerError::Open)?;
-    let failure = Arc::new(OnceLock::new());
-    let source = AudioSource {
-        file,
-        failure: Arc::clone(&failure),
-    };
+    let (source, watch) = WatchedFile::open_blocking(path).map_err(AnswerError::Open)?;
     let printed = decode_file_blocking(source, path, span);
-    Arc::into_inner(failure)
-        .and_then(OnceLock::into_inner)
-        .map_or_else(
-            || {
-                Ok(printed
-                    .inspect_err(|err| {
-                        tracing::debug!(path = %path.display(), error = ?err, "no audio fingerprint");
-                    })
-                    .ok())
-            },
-            |err| Err(AnswerError::Read(err)),
-        )
+    watch.failure().map_or_else(
+        || {
+            Ok(printed
+                .inspect_err(|err| {
+                    tracing::debug!(path = %path.display(), error = ?err, "no audio fingerprint");
+                })
+                .ok())
+        },
+        |err| Err(AnswerError::Read(err)),
+    )
 }
 
 fn decode_file_blocking(
-    source: AudioSource,
+    source: WatchedFile,
     path: &Path,
     span: Duration,
 ) -> Result<Fingerprint, Unprinted> {

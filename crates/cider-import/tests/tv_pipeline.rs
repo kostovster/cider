@@ -490,7 +490,8 @@ async fn upgrade_replaces_old_file_deletes_it_and_writes_upgraded_history() {
     let (_dl, content_path) = staged_video_download(release, &[&format!("{release}.mkv")]);
     let client = FakeDownloadClient::completed("hash-upgrade", release, content_path);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "hash-upgrade", None, at(6_000))
@@ -1286,7 +1287,8 @@ async fn a_two_episode_file_replaces_both_single_episode_files() {
     let (_dl, content_path) = staged_video_download(release, &[&format!("{release}.mkv")]);
     let client = FakeDownloadClient::completed("hash-multi-upg", release, content_path);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "hash-multi-upg", None, at(6_000))
@@ -1364,7 +1366,8 @@ async fn a_pack_file_spanning_a_filed_and_a_file_less_episode_replaces_the_filed
     );
     let client = FakeDownloadClient::completed("hash-pack-mixed", "Breaking Bad S03", content_path);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "hash-pack-mixed", None, at(6_000))
@@ -1412,7 +1415,8 @@ async fn a_better_file_keeps_a_held_file_shared_beyond_its_episodes_for_the_othe
     let (_dl, content_path) = staged_video_download(release, &[&format!("{release}.mkv")]);
     let client = FakeDownloadClient::completed("hash-shared", release, content_path);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "hash-shared", None, at(6_000))
@@ -1465,7 +1469,8 @@ async fn a_two_episode_upgrade_replaces_every_held_file_within_its_episodes() {
     let (_dl, content_path) = staged_video_download(release, &[&format!("{release}.mkv")]);
     let client = FakeDownloadClient::completed("hash-two-upg", release, content_path);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "hash-two-upg", None, at(6_000))
@@ -2557,6 +2562,7 @@ async fn a_grabbed_upgrade_links_the_replacing_file_to_the_upgrade_grab() {
         let (_dl, content_path) = staged_video_download(release, &[&format!("{release}.mkv")]);
         let client = FakeDownloadClient::completed(handle, release, content_path);
         TvImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+            .measured_by(Some(common::lengths()))
             .on_download_complete(
                 &client,
                 handle,
@@ -3756,6 +3762,7 @@ impl HeldSeason {
         let client = FakeDownloadClient::completed("bb", release, download.path().to_path_buf());
         let (bus, _disp) = common::quiet_bus();
         TvImportPipeline::new(&self.storage, &bus, &[], self.adoptions.clone())
+            .measured_by(Some(common::lengths()))
             .on_download_complete(
                 &client,
                 "bb",

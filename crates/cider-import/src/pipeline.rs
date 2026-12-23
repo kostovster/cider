@@ -29,15 +29,17 @@ use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
+use crate::length::{self, Ruler};
 use crate::naming::destination_path;
 use crate::place::{self, Destination, TitleFolder};
 use crate::reference;
+use crate::settle::fingerprint::Program;
 use crate::settle::{self, video};
 use crate::weigh::{Arrival, Held, Pick, Supersession, Weighed};
 
 const REFRESH_SITE: &str = "movie_import";
 
-// cider ships no video prober, so duration is unavailable and size stands in for it. The floors are deliberately far below any real encode — 1080p web runs 8-60 MB/min, and the floor is 4 — so the gate fires only on a gross mismatch.
+// The size speaks where a file states no length cider reads. The floors are deliberately far below any real encode — 1080p web runs 8-60 MB/min, and the floor is 4 — so the gate fires only on a gross mismatch.
 const fn min_bytes_per_minute(resolution: Option<Resolution>) -> Option<u64> {
     const MB: u64 = 1_000_000;
     match resolution {
@@ -265,11 +267,13 @@ pub struct ImportPipeline<'a> {
     notifiers: &'a [Arc<dyn LibraryNotifier>],
     refresh_timeout: Duration,
     adoptions: AdoptionLock,
+    lengths: Option<&'a Program>,
 }
 
 impl<'a> ImportPipeline<'a> {
     /// A pipeline over its collaborators that lands each download's file on a
-    /// turn of `adoptions`, the library's lock.
+    /// turn of `adoptions`, the library's lock. It reads no file's length
+    /// ([`Self::measured_by`]).
     #[must_use]
     pub fn new(
         storage: &'a Storage,
@@ -283,7 +287,17 @@ impl<'a> ImportPipeline<'a> {
             notifiers,
             refresh_timeout: cider_mediaserver::DEFAULT_REFRESH_TIMEOUT,
             adoptions,
+            lengths: None,
         }
+    }
+
+    /// This pipeline reading a file's length through `program`. With none, a
+    /// file whose length must be known does not land
+    /// ([`ImportError::MeasureLength`]).
+    #[must_use]
+    pub const fn measured_by(mut self, program: Option<&'a Program>) -> Self {
+        self.lengths = program;
+        self
     }
 
     /// This pipeline with each media server's refresh bounded by
@@ -295,17 +309,12 @@ impl<'a> ImportPipeline<'a> {
         self
     }
 
-    /// Handle the finished download `client` lists as `external_id`.
-    ///
-    /// Locates the queue item, walks its media files, picks the one feature
-    /// file, and imports it against the movie matched by `hint` (then by
-    /// title+year). Returns that single outcome.
+    /// Import the feature file of the finished download `client` lists as
+    /// `external_id` into the movie `hint` names, else the one its title does.
     ///
     /// # Errors
-    /// - [`ImportError::DownloadItemNotFound`] when no queue item has the id.
-    /// - [`ImportError::NoMediaFile`] when the item holds no importable video.
-    /// - [`ImportError::NoMovieMatch`] when a file matches no tracked movie.
-    /// - any [`ImportError`] from a per-file import step.
+    /// Any [`ImportError`] of the download or its file;
+    /// [`ImportError::MeasureLength`] decided nothing and may pass.
     pub async fn on_download_complete(
         &self,
         client: &dyn DownloadClient,
@@ -442,6 +451,10 @@ impl<'a> ImportPipeline<'a> {
             &supersession,
             arriving.source,
             &destination,
+            Ruler {
+                program: self.lengths,
+                runtime: length::stored_runtime(arriving.movie),
+            },
             self.collision(arriving.movie, arriving.source, &destination, arriving.now),
         )
         .await?;

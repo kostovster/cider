@@ -8,12 +8,13 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use cider_core::{
-    BetterCopy, Episode, EpisodeHistoryKind, EpisodeIndex, GrabTargetKind, LeafWant, LibraryState,
-    QualityProfile, SEASON_PACK_MIN_EPISODES, SPAN_FALLBACK_EMPTY_CYCLES, SearchTurn, SearchedItem,
-    SeasonAirDates, SeasonNumbers, Series, Sought,
+    BetterCopy, Episode, EpisodeFile, EpisodeHistoryKind, EpisodeIndex, GrabTargetKind, LeafWant,
+    LibraryState, QualityProfile, SEASON_PACK_MIN_EPISODES, SPAN_FALLBACK_EMPTY_CYCLES, SearchTurn,
+    SearchedItem, SeasonAirDates, SeasonNumbers, Series, Sought,
 };
 use cider_download::{FileSelection, ReleaseUrlKind};
 use cider_events::{EpisodeGrabbed, Event, EventBus};
+use cider_import::settle::fingerprint::Program;
 use cider_import::{ImportError, settle};
 use cider_search::{
     AdapterCache, Diagnosed, GrabRelease, IndexerFailures, PushRequest, PushTarget, ReleaseView,
@@ -31,6 +32,7 @@ use super::acquisition::{self, TvMatch, TvQueryForm, episode_query, matches, sea
 use crate::acquire;
 use crate::acquire::engine;
 use crate::acquire::query::{self, AcquisitionQuery, SearchCategories};
+use crate::acquire::shared::HeldLengths;
 use crate::acquire::strategy::{
     self, Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
@@ -50,11 +52,12 @@ pub async fn search_series_missing_now(
     adapter_cache: &AdapterCache,
     events: &EventBus,
     router: Arc<dyn ClientRouter>,
+    lengths: Option<&Program>,
     series: &Series,
     now: Timestamp,
 ) -> cider_api::SearchMissingSummary {
     let strategy = match TvAcquisition::new(storage, adapter_cache, events, router).await {
-        Ok(strategy) => strategy,
+        Ok(strategy) => strategy.measured_by(lengths),
         Err(err) => {
             tracing::warn!(series_id = series.id, error = %err, "search-missing could not list indexers");
             return cider_api::SearchMissingSummary::errored();
@@ -101,6 +104,7 @@ pub async fn run_rss_sync_loop(collaborators: Arc<TvCollaborators>, wake: Arc<No
                 collaborators.storage(),
                 collaborators.adapter_cache(),
                 collaborators.events(),
+                collaborators.lengths(),
                 min_recheck,
                 Timestamp::now,
             )
@@ -114,6 +118,7 @@ async fn rss_sync_tick<C>(
     storage: &Storage,
     adapter_cache: &AdapterCache,
     events: &EventBus,
+    lengths: Option<&Program>,
     min_recheck: SignedDuration,
     clock: C,
 ) -> Option<TickMetrics>
@@ -128,9 +133,18 @@ where
         .egress_block_leaving_no_client(&VIDEO_TRANSPORTS)
         .await
     {
-        Ok(None) => {
-            Some(rss_sync_once(storage, adapter_cache, events, clients, min_recheck, clock).await)
-        }
+        Ok(None) => Some(
+            rss_sync_once(
+                storage,
+                adapter_cache,
+                events,
+                clients,
+                lengths,
+                min_recheck,
+                clock,
+            )
+            .await,
+        ),
         Ok(Some(detail)) => {
             tracing::warn!(detail = %detail, "tv rss sync: no download client taking an episode release is a permitted egress target; skipping this tick");
             None
@@ -148,6 +162,7 @@ async fn rss_sync_once<C>(
     adapter_cache: &AdapterCache,
     events: &EventBus,
     router: Arc<dyn ClientRouter>,
+    lengths: Option<&Program>,
     min_recheck: SignedDuration,
     clock: C,
 ) -> TickMetrics
@@ -155,7 +170,7 @@ where
     C: Fn() -> Timestamp + Send + Sync,
 {
     let strategy = match TvAcquisition::new(storage, adapter_cache, events, router).await {
-        Ok(strategy) => strategy,
+        Ok(strategy) => strategy.measured_by(lengths),
         Err(err) => {
             tracing::warn!(error = %err, "tv rss sync could not list indexers");
             return TickMetrics::default();
@@ -811,6 +826,7 @@ struct TvAcquisition<'a> {
     // grabbing: a failure of that grab is not theirs. Shared with the grab's
     // own task, which outlives the call that started it.
     left_to_other_runs: Arc<Mutex<HashSet<i64>>>,
+    lengths: HeldLengths<'a>,
 }
 
 impl<'a> TvAcquisition<'a> {
@@ -829,7 +845,72 @@ impl<'a> TvAcquisition<'a> {
             indexers,
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
+            lengths: HeldLengths::new(None),
         })
+    }
+
+    fn measured_by(mut self, program: Option<&'a Program>) -> Self {
+        self.lengths = HeldLengths::new(program);
+        self
+    }
+
+    async fn could_judge_a_better_copy(
+        &self,
+        sub: &TvSub,
+        episode_id: i64,
+    ) -> Result<bool, ImportError> {
+        let held: Vec<EpisodeFile> = self
+            .storage
+            .episode_files()
+            .held_by_episodes(&[episode_id])
+            .await?
+            .into_iter()
+            .map(|held| held.file)
+            .collect();
+        Ok(self
+            .lengths
+            .could_judge_a_better_copy(
+                self.loop_kind(),
+                &self.target_label(sub),
+                sub.profile(),
+                &held,
+            )
+            .await)
+    }
+
+    // A release of one file for several episodes lands on each of them, so the
+    // import refuses one naming a held episode whose file states no length.
+    async fn judgeable(
+        &self,
+        sub: &TvSub,
+        releases: Vec<ReleaseView>,
+    ) -> Result<Vec<ReleaseView>, ImportError> {
+        let own = self.covered(sub);
+        let mut verdicts: HashMap<i64, bool> = HashMap::new();
+        let mut judgeable = Vec::with_capacity(releases.len());
+        for release in releases {
+            let named = if cider_parser::parse(&release.title).episodes.len() < 2 {
+                None
+            } else {
+                release_coverage(self.storage, sub.series().id, &release.title).await?
+            };
+            let mut could_judge = true;
+            for id in named.iter().flat_map(SeasonCoverage::ids) {
+                if own.contains(&id) {
+                    continue;
+                }
+                let verdict = match verdicts.get(&id) {
+                    Some(verdict) => *verdict,
+                    None => self.could_judge_a_better_copy(sub, id).await?,
+                };
+                verdicts.insert(id, verdict);
+                could_judge = could_judge && verdict;
+            }
+            if could_judge {
+                judgeable.push(release);
+            }
+        }
+        Ok(judgeable)
     }
 
     // Each leg names the indexer explicitly, which bypasses the search's own skip.
@@ -1157,6 +1238,15 @@ impl TvSub {
         }
     }
 
+    const fn profile(&self) -> &QualityProfile {
+        match self {
+            Self::Pack { profile, .. }
+            | Self::Span { profile, .. }
+            | Self::Episode { profile, .. }
+            | Self::Upgrade { profile, .. } => profile,
+        }
+    }
+
     fn query(&self) -> AcquisitionQuery {
         match self {
             Self::Pack { series, season, .. } => {
@@ -1442,9 +1532,12 @@ impl MediaAcquisition for TvAcquisition<'_> {
         Ok(match sub {
             TvSub::Upgrade {
                 episode, better, ..
-            } => load_better_copies(self.storage, series, now)
-                .await?
-                .is_some_and(|held| held.seeks(episode.id, better)),
+            } => {
+                load_better_copies(self.storage, series, now)
+                    .await?
+                    .is_some_and(|held| held.seeks(episode.id, better))
+                    && self.could_judge_a_better_copy(sub, episode.id).await?
+            }
             TvSub::Pack { season, .. } => load_sync_inputs(self.storage, series, now)
                 .await?
                 .is_some_and(|inputs| {
@@ -1561,13 +1654,21 @@ impl MediaAcquisition for TvAcquisition<'_> {
             .sitting_out(&SearchCategories::TV.set())
             .await
             .map_err(acquire::map_search_error)?;
+        let candidates = found.value.len();
         // A better copy's search keeps only the releases ranked above the held
         // files.
         let value = match sub {
-            TvSub::Upgrade { better, .. } => PlanOutcome::admitted_by(better, found.value),
-            TvSub::Pack { .. } | TvSub::Span { .. } | TvSub::Episode { .. } => {
-                PlanOutcome::Releases(found.value)
+            TvSub::Upgrade { better, .. } => {
+                PlanOutcome::admitted_by(better, self.judgeable(sub, found.value).await?)
             }
+            TvSub::Episode { .. } => PlanOutcome::Releases(self.judgeable(sub, found.value).await?),
+            TvSub::Pack { .. } | TvSub::Span { .. } => PlanOutcome::Releases(found.value),
+        };
+        let value = match value {
+            PlanOutcome::Releases(left) if left.is_empty() && 0 < candidates => {
+                PlanOutcome::NoneAcceptable { candidates }
+            }
+            value => value,
         };
         Ok(Diagnosed {
             value,
@@ -1800,7 +1901,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
     use std::collections::{BTreeMap, BTreeSet, HashMap};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1824,7 +1925,9 @@ mod test {
         WantedFiles,
     };
     use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-    use cider_search::{ReleaseView, ReleaseViewParts, ScoreView, SearchServiceError};
+    use cider_search::{
+        AdapterCache, ReleaseView, ReleaseViewParts, ScoreView, SearchServiceError,
+    };
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         ActivitySubject, AliasWrite, EpisodeUpdate, GrabTarget, GrabbedBy, Judge,
@@ -1844,9 +1947,12 @@ mod test {
     use url::Url;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    use cider_import::settle::fingerprint::Program;
+    use cider_test_support::media_files::{LENGTH_CHILD, LengthAnswer};
+
     use super::{
-        SeasonCoverage, Seeking, SeriesVisit, TvAcquisition, TvMatch, TvSub, episode_target,
-        grab_series_release, rss_sync_once, rss_sync_tick, season_target,
+        HeldLengths, SeasonCoverage, Seeking, SeriesVisit, TvAcquisition, TvMatch, TvSub,
+        episode_target, grab_series_release, season_target,
     };
     use crate::acquire::shared::test::{
         ALWAYS_BLOCKED_CLIENT_URL, Held, SOULSEEK_URL, held_response, qbit_adds, recorded_clients,
@@ -1858,6 +1964,44 @@ mod test {
     use crate::reconcile::dead_post::{self, DeadPosts};
     use cider_search::{GrabRelease, RoutedClient};
     use cider_storage::ConsecutiveFailures;
+
+    // The ticks as the loop runs them, held files asked through the stand-in.
+    async fn rss_sync_once<C>(
+        storage: &Storage,
+        adapter_cache: &AdapterCache,
+        events: &EventBus,
+        router: Arc<dyn ClientRouter>,
+        min_recheck: SignedDuration,
+        clock: C,
+    ) -> TickMetrics
+    where
+        C: Fn() -> Timestamp + Send + Sync,
+    {
+        let lengths = Program::new(LENGTH_CHILD.into());
+        super::rss_sync_once(
+            storage,
+            adapter_cache,
+            events,
+            router,
+            Some(&lengths),
+            min_recheck,
+            clock,
+        )
+        .await
+    }
+
+    async fn rss_sync_tick<C>(
+        storage: &Storage,
+        adapter_cache: &AdapterCache,
+        events: &EventBus,
+        min_recheck: SignedDuration,
+        clock: C,
+    ) -> Option<TickMetrics>
+    where
+        C: Fn() -> Timestamp + Send + Sync,
+    {
+        super::rss_sync_tick(storage, adapter_cache, events, None, min_recheck, clock).await
+    }
 
     const SERIES_TITLE: &str = "Breaking Bad";
     // A 1080p WEB-DL release title that parses to `QualityTier::WebDl1080p`, inside the seeded HD profile's allowed set.
@@ -2938,6 +3082,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
+            lengths: HeldLengths::new(None),
         };
         let series = storage
             .series()
@@ -3806,6 +3951,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
@@ -3841,6 +3987,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+            None,
             &series,
             at(10_000),
         )
@@ -4139,6 +4286,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
@@ -4181,6 +4329,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
@@ -4241,6 +4390,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
@@ -4585,6 +4735,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
+            lengths: HeldLengths::new(None),
         };
         let series = storage
             .series()
@@ -4626,6 +4777,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
+            lengths: HeldLengths::new(None),
         };
         let series = Arc::new(
             storage
@@ -4709,6 +4861,7 @@ mod test {
             indexers: Vec::new(),
             season_searches: Mutex::new(HashMap::new()),
             left_to_other_runs: Arc::default(),
+            lengths: HeldLengths::new(None),
         };
         let series = storage
             .series()
@@ -5767,6 +5920,243 @@ mod test {
         );
     }
 
+    // `episode` holding a WEB-DL 1080p file that answers `length`, on the disk.
+    async fn hold_on_disk(
+        storage: &Storage,
+        folder: &Path,
+        (number, episode): (u16, i64),
+        length: LengthAnswer,
+        extension: &str,
+    ) -> PathBuf {
+        let name = format!("Breaking Bad - S03E{number:02} - WEBDL-1080p.{extension}");
+        let path = folder.join(name);
+        std::fs::write(&path, length.file_end()).expect("write the held file");
+        let row = test_util::episode_file(
+            path.display().to_string(),
+            900_000_000,
+            Some(QualityTier::WebDl1080p),
+            None,
+            at(5_000),
+        );
+        let file = storage.episode_files().create(&row).await.expect("the row");
+        storage
+            .episode_files()
+            .attach(file.id, &[episode])
+            .await
+            .expect("the held file backs its episode");
+        path
+    }
+
+    const WHOLE: LengthAnswer = LengthAnswer::Stated(Duration::from_mins(45));
+
+    #[tokio::test]
+    async fn no_better_copy_is_sought_of_an_episode_whose_file_gives_no_length() {
+        for length in [
+            LengthAnswer::Unstated,
+            LengthAnswer::Panics,
+            LengthAnswer::Fails,
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let folder = TempDir::new().expect("the library");
+            let episodes = seed_series_in(&storage, 81189, &[7], four_k_profile(), None).await;
+            let held = hold_on_disk(&storage, folder.path(), (7, episodes[0]), length, "mkv").await;
+            let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+            seed_indexer(&storage, "primary", &indexer).await;
+            let client = FakeDownloadClient::new();
+
+            let first = tick_at(&storage, &client, no_throttle(), 10_000).await;
+            let searches = searches_received(&indexer).await;
+            std::fs::write(held, WHOLE.file_end()).expect("exchange the held file");
+            let second = tick_at(&storage, &client, no_throttle(), 10_060).await;
+
+            assert_eq!(
+                ((0, 0), 0, (1, 1)),
+                (
+                    (first.considered, first.grabbed),
+                    searches,
+                    (second.considered, second.grabbed),
+                ),
+                "{length:?}: nothing is searched or stamped until the file states its length",
+            );
+        }
+    }
+
+    // The other episode is missing, and its release names the held one too.
+    #[tokio::test]
+    async fn an_episode_held_in_a_container_that_states_no_length_is_neither_asked_nor_searched() {
+        const DOUBLE: &str = "Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX";
+        for (extension, asked) in [("avi", false), ("mkv", true)] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let folder = TempDir::new().expect("the library");
+            let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+            let fails = LengthAnswer::Fails;
+            let e7 = (7, episodes[0]);
+            let held = hold_on_disk(&storage, folder.path(), e7, fails, extension).await;
+            let indexer = ranked_tv_indexer(&[(DOUBLE, UHD_MAGNET)]).await;
+            seed_indexer(&storage, "primary", &indexer).await;
+            let client = FakeDownloadClient::new();
+
+            let tick = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+            assert_eq!(
+                (1, 0, asked),
+                (
+                    tick.considered,
+                    client.enqueued_count(),
+                    0 < times_asked(&held),
+                ),
+                "{extension}: only the missing episode is searched, and the one release lands \
+                 on the held one too",
+            );
+        }
+    }
+
+    // One turn over the missing E07 and the held E08 and E09, whose files answer
+    // `held`, each episode with a 4K release of its own: which were grabbed and
+    // stamped, and how many warnings name the library.
+    async fn turn_over_held(held: [LengthAnswer; 2]) -> ([bool; 3], [bool; 3], usize) {
+        let capture = crate::acquire::shared::test::capture();
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let folder = TempDir::new().expect("the library");
+        let ids = seed_series_in(&storage, 81189, &[7, 8, 9], four_k_profile(), None).await;
+        let mut files = Vec::new();
+        for (episode, answer) in [(8, ids[1]), (9, ids[2])].into_iter().zip(held) {
+            files.push(hold_on_disk(&storage, folder.path(), episode, answer, "mkv").await);
+        }
+        let releases: Vec<(String, String)> = [7, 8, 9]
+            .map(|number| {
+                (
+                    format!("Breaking.Bad.S03E0{number}.2160p.WEB-DL.x265-FLUX"),
+                    format!("magnet:?xt=urn:btih:4c03e0{number}deadbeefcafef00dba5eba11feedface0"),
+                )
+            })
+            .to_vec();
+        let offers: Vec<(&str, &str)> = releases
+            .iter()
+            .map(|(title, magnet)| (title.as_str(), magnet.as_str()))
+            .collect();
+        let indexer = ranked_tv_indexer(&offers).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+        let turn = tick_at(&storage, &client, no_throttle(), 10_000);
+
+        if held.contains(&LengthAnswer::Hangs) {
+            cider_test_support::past_a_hang(turn, &files, Duration::from_secs(31)).await;
+        } else {
+            turn.await;
+        }
+
+        let stamps = storage
+            .episodes()
+            .last_searched(1)
+            .await
+            .expect("the episodes' stamps");
+        let mut grabbed = [false; 3];
+        let mut stamped = [false; 3];
+        for (index, id) in ids.iter().enumerate() {
+            grabbed[index] = 0 < grabbed_rows(&storage, *id).await;
+            stamped[index] = stamps.contains_key(id);
+        }
+        let library = folder.path().display().to_string();
+        let warnings = capture
+            .text()
+            .lines()
+            .filter(|line| line.contains("WARN") && line.contains(&library))
+            .count();
+        (grabbed, stamped, warnings)
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_cider_could_not_ask_at_once_is_put_off_alone() {
+        let sought = [true, false, true];
+        assert_eq!(
+            (sought, sought, 1),
+            turn_over_held([LengthAnswer::Fails, WHOLE]).await,
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_that_never_answers_ends_the_asking_of_its_turn() {
+        let sought = [true, false, false];
+        assert_eq!(
+            (sought, sought, 1),
+            turn_over_held([LengthAnswer::Hangs, WHOLE]).await,
+            "the other held episode is put off unasked, and the missing one is searched",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_better_copy_is_sought_of_an_episode_whose_file_is_gone_from_the_disk() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let folder = TempDir::new().expect("the library");
+        let episodes = seed_series_in(&storage, 81189, &[7], four_k_profile(), None).await;
+        let e7 = (7, episodes[0]);
+        let held = hold_on_disk(&storage, folder.path(), e7, WHOLE, "mkv").await;
+        std::fs::remove_file(held).expect("the held file goes");
+        let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+        seed_indexer(&storage, "primary", &indexer).await;
+        let client = FakeDownloadClient::new();
+
+        let tick = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+        assert_eq!((1, 1), (tick.considered, client.enqueued_count()));
+    }
+
+    // How often the stand-in was asked for the length of a file it cannot read.
+    fn times_asked(file: &Path) -> usize {
+        std::fs::read_to_string(format!("{}.asked", file.display()))
+            .map_or(0, |asked| asked.lines().count())
+    }
+
+    // One file for both episodes lands on both, so the import would refuse it
+    // for the held one's file.
+    #[tokio::test]
+    async fn no_release_naming_a_held_episode_whose_file_gives_no_length_is_grabbed() {
+        const DOUBLE: &str = "Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX";
+        for holds_the_first in [true, false] {
+            for (length, grabbed) in [
+                (WHOLE, 1),
+                (LengthAnswer::Unstated, 0),
+                (LengthAnswer::Fails, 0),
+            ] {
+                let TestStorage { storage, dir: _dir } = storage().await;
+                let folder = TempDir::new().expect("the library");
+                let episodes =
+                    seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+                if holds_the_first {
+                    hold_on_disk(&storage, folder.path(), (7, episodes[0]), WHOLE, "mkv").await;
+                }
+                hold_on_disk(&storage, folder.path(), (8, episodes[1]), length, "mkv").await;
+                let indexer = ranked_tv_indexer(&[(DOUBLE, UHD_MAGNET)]).await;
+                seed_indexer(&storage, "primary", &indexer).await;
+                let client = FakeDownloadClient::new();
+
+                tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+                assert_eq!(
+                    grabbed,
+                    client.enqueued_count(),
+                    "{length:?}, the first episode held: {holds_the_first}",
+                );
+                if grabbed == 0 {
+                    assert_eq!(
+                        Some(TargetSearchOutcome::AllRefused { candidates: 1 }),
+                        latest_outcome(&storage, episodes[0]).await,
+                        "{length:?}, the first episode held: {holds_the_first}",
+                    );
+                }
+            }
+        }
+    }
+
+    async fn searches_received(indexer: &MockServer) -> usize {
+        indexer
+            .received_requests()
+            .await
+            .expect("the mock records its requests")
+            .len()
+    }
+
     #[tokio::test]
     async fn a_held_episode_whose_releases_rank_no_higher_is_searched_again_after_a_day_not_four_hours()
      {
@@ -6066,6 +6456,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
@@ -7262,6 +7653,7 @@ mod test {
             &cache,
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         );
@@ -7941,6 +8333,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
@@ -8578,6 +8971,7 @@ mod test {
             &dialling_cache(),
             &bus,
             Arc::new(ClientList::qbittorrent(1, client.clone())),
+            None,
             &series,
             at(10_000),
         )
