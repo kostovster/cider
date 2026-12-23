@@ -7,12 +7,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use cider_common::redact;
-use cider_core::{LengthRefusal, Movie, QualityProfile};
+use cider_core::{LengthRefusal, Movie};
 
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::settle::fingerprint::Program;
-use crate::settle::video::{self, VideoRow};
 use crate::settle::{self, child};
 use crate::weigh::{Supersession, Take};
 
@@ -41,20 +40,6 @@ pub enum Unmeasured {
     NoProgram,
     #[error(transparent)]
     Child(child::Failure),
-}
-
-impl Unmeasured {
-    /// Whether the child ran past its time, as one asked about a file on a disk
-    /// that does not answer does.
-    #[must_use]
-    pub const fn ran_out_of_time(&self) -> bool {
-        matches!(self, Self::Child(child::Failure::TimedOut))
-    }
-
-    // The child ended by itself, so the disk answered it.
-    const fn is_answered_by_the_disk(&self) -> bool {
-        matches!(self, Self::Child(child::Failure::Exited(_)))
-    }
 }
 
 /// The length the video file at `path` states, read by `program` in a child
@@ -99,59 +84,11 @@ where
         .map_err(AnswerError::Write)
 }
 
-/// The runtime a downloaded file of `movie` is held to; `None` when none is
-/// stored.
-#[must_use]
-pub fn stored_runtime(movie: &Movie) -> Option<Duration> {
+pub(crate) fn stored_runtime(movie: &Movie) -> Option<Duration> {
     movie
         .runtime_minutes
         .filter(|minutes| 0 < *minutes)
         .map(|minutes| Duration::from_mins(u64::from(minutes)))
-}
-
-/// Whether every file of `held` a better copy would replace states its length.
-///
-/// Where one does not, the import refuses a copy cider chose, but for a movie
-/// with a stored runtime. A file gone from the disk counts as stating one, for a
-/// copy is held to nothing by it.
-///
-/// # Errors
-/// [`ImportError::MeasureLength`] when a file could not be asked.
-pub async fn held_files_state_theirs<Row>(
-    program: Option<&Program>,
-    profile: &QualityProfile,
-    held: &[Row],
-) -> Result<bool, ImportError>
-where
-    Row: VideoRow,
-{
-    let ruler = Ruler {
-        program,
-        runtime: None,
-    };
-    for row in held {
-        let path = Path::new(row.path());
-        if !video::gives_way(profile, row) {
-            continue;
-        }
-        if !settle::states_a_length(path) {
-            return Ok(false);
-        }
-        match ruler.length_of(path).await {
-            Ok(Some(_length)) => {}
-            Ok(None) => return Ok(false),
-            Err(err) if is_gone(path, &err).await => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(true)
-}
-
-// A stat has no time limit, so the file is looked for only where the disk just
-// answered the child.
-async fn is_gone(path: &Path, failure: &ImportError) -> bool {
-    matches!(failure, ImportError::MeasureLength { source, .. } if source.is_answered_by_the_disk())
-        && matches!(fs::identity(path).await, Ok(None))
 }
 
 fn from_wire(output: &[u8]) -> Result<Option<Duration>, child::Failure> {

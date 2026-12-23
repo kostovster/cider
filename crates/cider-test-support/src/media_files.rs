@@ -32,8 +32,8 @@ pub const FRAGMENT_PER_KEY_MP4: &[u8] = include_bytes!("../fixtures/video/fragme
 pub const FRAGMENT_PER_TIME_MP4: &[u8] = include_bytes!("../fixtures/video/fragment-per-time.mp4");
 
 /// A stand-in for the `ciderd` binary asked for a video file's length: it
-/// answers as the [`LengthAnswer`] the file ends with says, fails for a missing
-/// file and answers 100 minutes for any other.
+/// answers as the [`LengthAnswer`] the file ends with says, and 100 minutes for
+/// any other file.
 pub const LENGTH_CHILD: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/media-length-child.sh"

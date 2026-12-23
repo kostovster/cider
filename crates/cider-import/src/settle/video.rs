@@ -346,16 +346,8 @@ where
     Row: VideoRow,
 {
     held.iter()
-        .filter(|row| gives_way(profile, *row))
+        .filter(|row| !is_extra(Path::new(row.path())) && profile.ranks(row_tier(*row)))
         .all(|row| settle::states_a_length(Path::new(row.path())))
-}
-
-/// Whether a better copy under `profile` replaces `row`'s file.
-pub fn gives_way<Row>(profile: &QualityProfile, row: &Row) -> bool
-where
-    Row: VideoRow,
-{
-    !is_extra(Path::new(row.path())) && profile.ranks(row_tier(row))
 }
 
 /// The `copy_settled` events of a file landed at `landed`: one `replaced` per
