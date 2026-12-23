@@ -78,7 +78,7 @@ function AccountMenu({ username }: { username: string }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-50">
-        <DropdownMenuItem onSelect={() => navigate(PORTAL_ACCOUNT)}>
+        <DropdownMenuItem onSelect={() => void navigate(PORTAL_ACCOUNT)}>
           <User aria-hidden />
           Account
         </DropdownMenuItem>

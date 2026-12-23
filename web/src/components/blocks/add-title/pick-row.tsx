@@ -32,7 +32,7 @@ export function PickRow({
       return;
     }
     onLeave();
-    navigate(held);
+    void navigate(held);
   };
   return (
     <>
