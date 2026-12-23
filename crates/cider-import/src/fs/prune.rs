@@ -211,3 +211,6 @@ fn is_media_name(name: &str) -> bool {
             .iter()
             .any(|unimported| unimported.eq_ignore_ascii_case(extension))
 }
+
+#[cfg(test)]
+mod test;
