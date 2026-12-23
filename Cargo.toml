@@ -45,6 +45,9 @@ clap = { version = "4", default-features = false, features = ["derive", "std", "
 # pages are not UTF-8. Pure-Rust; no default features are needed —
 # only the static `WINDOWS_1251` decoder is used.
 encoding_rs = { version = "0.8", default-features = false, features = ["alloc"] }
+# Decodes the compressed web files in cider-api's tests, consumed only from its
+# [dev-dependencies]. Already in the graph via reqwest's `gzip`.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 insta = { version = "1.43", default-features = false, features = ["glob"] }
 jiff = { version = "0.2.43", default-features = false, features = ["std"] }
 # Audio-tag reader for the music import pipeline. Pulls disc / track

@@ -1,11 +1,16 @@
 //! Single-page-app static-asset handler.
 
+#[cfg(feature = "web-embedded")]
+use std::borrow::Cow;
+
 use axum::body::Body;
 #[cfg(feature = "web-embedded")]
 use axum::http::{HeaderValue, header};
 use axum::http::{Response, StatusCode, Uri};
 use axum::response::IntoResponse;
 use cider_common::error::CiderError;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 #[cfg(feature = "web-embedded")]
 mod embedded;
@@ -84,6 +89,16 @@ pub async fn spa_handler(uri: Uri) -> Response<Body> {
     serve(resolved, miss)
 }
 
+/// The gzip layer for the SPA fallback: compresses a web file for a client that
+/// accepts it, SVG included, and leaves fonts, every other picture and JSON
+/// errors as they are.
+pub(crate) fn compression() -> CompressionLayer<impl Predicate> {
+    const FONTS: NotForContentType = NotForContentType::const_new("font/woff2");
+    const JSON_ERRORS: NotForContentType = NotForContentType::const_new("application/json");
+
+    CompressionLayer::new().compress_when(DefaultPredicate::new().and(FONTS).and(JSON_ERRORS))
+}
+
 // Matches the prefix on a path-segment boundary, so `/apixyz` is not under
 // `/api` while `/api` and `/api/...` both are.
 fn is_under(path: &str, prefix: &str) -> bool {
@@ -101,11 +116,11 @@ fn is_reserved(path: &str) -> bool {
 fn serve(path: &str, miss: Miss) -> Response<Body> {
     use self::embedded::Assets;
     <Assets as rust_embed::RustEmbed>::get(path)
-        .map(|file| build_asset_response(path, file.data.into_owned(), false))
+        .map(|file| build_asset_response(path, file.data, false))
         .or_else(|| match miss {
             // Path didn't match — fall back to index.html so the SPA can route.
             Miss::Index => <Assets as rust_embed::RustEmbed>::get(INDEX_PATH)
-                .map(|index| build_asset_response(INDEX_PATH, index.data.into_owned(), true)),
+                .map(|index| build_asset_response(INDEX_PATH, index.data, true)),
             Miss::NotFound => None,
         })
         .unwrap_or_else(not_found)
@@ -120,7 +135,11 @@ fn serve(_path: &str, _miss: Miss) -> Response<Body> {
 }
 
 #[cfg(feature = "web-embedded")]
-fn build_asset_response(path: &str, body: Vec<u8>, is_spa_fallback: bool) -> Response<Body> {
+fn build_asset_response(
+    path: &str,
+    body: Cow<'static, [u8]>,
+    is_spa_fallback: bool,
+) -> Response<Body> {
     let mime_guess_result = mime_guess::from_path(path).first_or_octet_stream();
     let mime = mime_guess_result.essence_str();
     let cache = if is_spa_fallback || path == INDEX_PATH {
@@ -151,9 +170,25 @@ fn not_found() -> Response<Body> {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use super::{is_reserved, spa_embedded, spa_handler};
-    use axum::http::{StatusCode, Uri, header};
+    #[cfg(feature = "web-embedded")]
+    use std::io::Read as _;
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{HeaderName, Method, Request, Response, StatusCode, Uri, header};
+    use bytes::Bytes;
     use cider_common::error::ErrorBody;
+    use tower::ServiceExt as _;
+
+    use crate::router::test_harness;
+
+    use super::{is_reserved, spa_embedded, spa_handler};
+
+    const GZIP: Option<&str> = Some("gzip");
+    #[cfg(feature = "web-embedded")]
+    const WITHOUT_GZIP: [Option<&str>; 4] = [None, Some("identity"), Some("br"), Some("gzip;q=0")];
+    #[cfg(feature = "web-embedded")]
+    const IMMUTABLE: Option<&str> = Some("public, max-age=31536000, immutable");
 
     #[cfg(not(feature = "web-embedded"))]
     #[test]
@@ -299,6 +334,181 @@ mod test {
         }
     }
 
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_web_file_asked_for_without_gzip_is_its_embedded_bytes() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        for name in <super::embedded::Assets as rust_embed::RustEmbed>::iter() {
+            let cache = if name == super::INDEX_PATH {
+                Some("no-cache")
+            } else {
+                IMMUTABLE
+            };
+            for accepted in WITHOUT_GZIP {
+                let resp = answer(&app, Method::GET, &format!("/{name}"), accepted).await;
+                assert_eq!(StatusCode::OK, resp.status(), "{name} for {accepted:?}");
+                assert_eq!(
+                    [
+                        None,
+                        cache,
+                        Some(embedded(&name).len().to_string().as_str())
+                    ],
+                    [
+                        header_of(&resp, header::CONTENT_ENCODING),
+                        header_of(&resp, header::CACHE_CONTROL),
+                        header_of(&resp, header::CONTENT_LENGTH),
+                    ],
+                    "{name} for {accepted:?} states its cache rule and its whole length",
+                );
+                assert!(
+                    embedded(&name) == *resp.body(),
+                    "{name} for {accepted:?} is the embedded file",
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_web_file_asked_for_with_gzip_decodes_to_its_embedded_bytes() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        let script = asset_ending(".js");
+        let stylesheet = asset_ending(".css");
+        let icon = asset_ending(".svg");
+        for (path, name, content_type, cache) in [
+            (
+                format!("/{script}"),
+                script.as_str(),
+                "text/javascript",
+                IMMUTABLE,
+            ),
+            (
+                format!("/{stylesheet}"),
+                stylesheet.as_str(),
+                "text/css",
+                IMMUTABLE,
+            ),
+            (
+                format!("/{icon}"),
+                icon.as_str(),
+                "image/svg+xml",
+                IMMUTABLE,
+            ),
+            (
+                "/".to_owned(),
+                super::INDEX_PATH,
+                "text/html",
+                Some("no-cache"),
+            ),
+            (
+                "/admin/movies/12345".to_owned(),
+                super::INDEX_PATH,
+                "text/html",
+                Some("no-cache"),
+            ),
+        ] {
+            let resp = answer(&app, Method::GET, &path, GZIP).await;
+            assert_eq!(StatusCode::OK, resp.status(), "{path}");
+            assert_eq!(
+                [
+                    GZIP,
+                    Some("accept-encoding"),
+                    None,
+                    Some(content_type),
+                    cache
+                ],
+                [
+                    header_of(&resp, header::CONTENT_ENCODING),
+                    header_of(&resp, header::VARY),
+                    header_of(&resp, header::CONTENT_LENGTH),
+                    header_of(&resp, header::CONTENT_TYPE),
+                    header_of(&resp, header::CACHE_CONTROL),
+                ],
+                "{path} is compressed and keeps its type and cache rule",
+            );
+            assert!(
+                resp.body().len() < embedded(name).len(),
+                "{path} is smaller on the wire than {name}",
+            );
+            assert!(
+                embedded(name) == gunzipped(resp.body()),
+                "{path} decodes to {name}",
+            );
+        }
+    }
+
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_font_or_png_is_never_compressed_again() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        for name in [asset_ending(".woff2"), asset_ending(".png")] {
+            let resp = answer(&app, Method::GET, &format!("/{name}"), GZIP).await;
+            assert_eq!(StatusCode::OK, resp.status(), "{name}");
+            assert_eq!(
+                [None, IMMUTABLE],
+                [
+                    header_of(&resp, header::CONTENT_ENCODING),
+                    header_of(&resp, header::CACHE_CONTROL),
+                ],
+                "{name} is compressed by its own format already",
+            );
+            assert!(
+                embedded(&name) == *resp.body(),
+                "{name} is the embedded file"
+            );
+        }
+    }
+
+    #[cfg(feature = "web-embedded")]
+    #[tokio::test]
+    async fn a_head_request_answers_as_its_get_without_a_body() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        let script = format!("/{}", asset_ending(".js"));
+        for path in [script.as_str(), "/", "/admin/movies/12345"] {
+            for accepted in [None, GZIP] {
+                let get = answer(&app, Method::GET, path, accepted).await;
+                let head = answer(&app, Method::HEAD, path, accepted).await;
+                assert_eq!(
+                    (get.status(), get.headers()),
+                    (head.status(), head.headers()),
+                    "HEAD {path} for {accepted:?} states what its GET states",
+                );
+                assert!(
+                    head.body().is_empty(),
+                    "HEAD {path} for {accepted:?} has no body",
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_api_answer_is_never_compressed() {
+        let (app, _storage, _dir) = test_harness::router().await;
+        for (path, status) in [
+            ("/api/openapi.json", StatusCode::OK),
+            ("/api/movies", StatusCode::UNAUTHORIZED),
+            ("/api/nonexistent", StatusCode::NOT_FOUND),
+            ("/ws/nope", StatusCode::NOT_FOUND),
+            ("/health", StatusCode::OK),
+            ("/ready", StatusCode::OK),
+        ] {
+            let resp = answer(&app, Method::GET, path, GZIP).await;
+            assert_eq!(status, resp.status(), "{path}");
+            assert_eq!(
+                [None, Some("application/json")],
+                [
+                    header_of(&resp, header::CONTENT_ENCODING),
+                    header_of(&resp, header::CONTENT_TYPE),
+                ],
+                "{path} answers plain JSON",
+            );
+            assert!(
+                serde_json::from_slice::<serde_json::Value>(resp.body()).is_ok(),
+                "{path} answers JSON as it is on the wire",
+            );
+        }
+    }
+
     #[test]
     fn reserved_prefix_matching_is_segment_aware() {
         assert!(is_reserved("/api"));
@@ -311,5 +521,56 @@ mod test {
         assert!(!is_reserved("/mcp"));
         assert!(!is_reserved("/admin/movies"));
         assert!(!is_reserved("/"));
+    }
+
+    async fn answer(
+        app: &Router,
+        method: Method,
+        path: &str,
+        accepted: Option<&str>,
+    ) -> Response<Bytes> {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(encoding) = accepted {
+            request = request.header(header::ACCEPT_ENCODING, encoding);
+        }
+        let (parts, body) = app
+            .clone()
+            .oneshot(request.body(Body::empty()).expect("request"))
+            .await
+            .expect("the router answers")
+            .into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.expect("body");
+        Response::from_parts(parts, body)
+    }
+
+    fn header_of(resp: &Response<Bytes>, name: HeaderName) -> Option<&str> {
+        resp.headers()
+            .get(name)
+            .map(|value| value.to_str().expect("a text header"))
+    }
+
+    #[cfg(feature = "web-embedded")]
+    fn asset_ending(extension: &str) -> String {
+        <super::embedded::Assets as rust_embed::RustEmbed>::iter()
+            .find(|name| name.ends_with(extension))
+            .expect("the built bundle holds a file of this type")
+            .into_owned()
+    }
+
+    #[cfg(feature = "web-embedded")]
+    fn embedded(name: &str) -> Vec<u8> {
+        <super::embedded::Assets as rust_embed::RustEmbed>::get(name)
+            .expect("the bundle holds the file")
+            .data
+            .into_owned()
+    }
+
+    #[cfg(feature = "web-embedded")]
+    fn gunzipped(body: &[u8]) -> Vec<u8> {
+        let mut plain = Vec::new();
+        flate2::read::GzDecoder::new(body)
+            .read_to_end(&mut plain)
+            .expect("a whole gzip stream");
+        plain
     }
 }

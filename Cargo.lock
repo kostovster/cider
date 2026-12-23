@@ -341,6 +341,7 @@ dependencies = [
  "cider-search",
  "cider-storage",
  "cider-test-support",
+ "flate2",
  "futures-util",
  "ipnet",
  "jiff",

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::handler::Handler as _;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, get, patch, post};
@@ -127,7 +128,7 @@ use crate::user_routes::{
 
 use crate::openapi::OPENAPI_JSON;
 use crate::ready::ready_handler;
-use crate::spa::spa_handler;
+use crate::spa::{self, spa_handler};
 use crate::title_writes;
 use crate::version::version_handler;
 use crate::ws::{EventHub, ws_handler};
@@ -525,9 +526,11 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
         .merge(users_admin)
         .merge(me_either);
 
+    // Compression stays on the web files alone: an API answer can hold a secret
+    // beside text the caller sent, and its compressed size would give it away.
     let router = public
         .merge(authed)
-        .fallback(spa_handler)
+        .fallback(spa_handler.layer(spa::compression()))
         .method_not_allowed_fallback(|| async { CiderError::MethodNotAllowed })
         .with_state(state)
         .layer(RequestBodyLimitLayer::new(REQUEST_BODY_LIMIT_BYTES));
