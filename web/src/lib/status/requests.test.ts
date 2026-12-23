@@ -1,8 +1,9 @@
+import { describe, expect, it } from "vitest";
+
 import type { AdminRequestView, SearchResultView } from "@/lib/api";
-import { requestLine } from "@/lib/status";
+import { requestLine } from "@/lib/status/requests";
 import { makeEpisodesReady } from "@/test/fixtures";
 import { word } from "@/test/status";
-import { describe, expect, it } from "vitest";
 
 describe("requestLine", () => {
   const nowMs = Date.parse("2026-11-15T12:00:00");

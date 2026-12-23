@@ -14,58 +14,6 @@ import { AWAITED_RELEASE, IN_CINEMAS, inCinemasSince } from "@/lib/status/librar
 import { nextEpisodeText, readyText } from "@/lib/status/portal";
 import { unreachable } from "@/lib/utils";
 
-export {
-  type StatusTone,
-  type ReasonTone,
-  TONE_TEXT,
-  type ChipStatus,
-  factChip,
-  BLOCKLISTED,
-  CANT_EDIT,
-  THIS_DEVICE,
-} from "@/lib/status/chip";
-export {
-  libraryChip,
-  isMissing,
-  notMonitored,
-  artistChip,
-  albumChip,
-  albumStateChip,
-  seriesHolding,
-  seriesChip,
-  isDeleted,
-  episodeChip,
-  movieChip,
-  inCinemasSince,
-  releaseDayChip,
-  AWAITED_RELEASE,
-  KEEPS_ITS_FILE,
-  BEST_QUALITY,
-} from "@/lib/status/library";
-export {
-  inCinemasChip,
-  nextReleaseText,
-  nextEpisodeText,
-  episodesReadyChip,
-  portalChip,
-  closedSeriesChip,
-  portalSeasonChip,
-} from "@/lib/status/portal";
-export {
-  healthChip,
-  probeChip,
-  type ConnectionCheck,
-  connectionChip,
-  DISABLED,
-  NOT_ANSWERING,
-  clientChip,
-  sitOutChip,
-  hardlinkChip,
-  rootStateChip,
-  rootFolderChip,
-} from "@/lib/status/connections";
-export { isSkipped, skippedWord, skippedFolders, scanChip, REFUSED } from "@/lib/status/scan";
-
 type RequestProgress =
   NonNullable<AdminRequestView["progress"]> | NonNullable<RequestView["progress"]>;
 
