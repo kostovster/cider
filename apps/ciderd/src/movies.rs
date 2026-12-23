@@ -102,7 +102,7 @@ impl MovieCollaborators {
     }
 
     /// These collaborators reading an imported file's length through `program`.
-    /// With none, no download cider chose replaces a held file.
+    /// With none, no download whose length must be known lands.
     #[must_use]
     pub fn measured_by(mut self, program: Option<Program>) -> Self {
         self.lengths = program;
@@ -1524,11 +1524,11 @@ async fn retire_unusable_movie_grab(
                 movie_id = claimed.target_id,
                 release_id = %claimed.record.release_id,
                 error = %err,
-                "movie import loop retired a grab whose completed download holds no usable movie file; the release is blocklisted and the reconciler removes the download with its files while failed downloads are removed from the client",
+                "movie import loop retired a grab whose completed download it refused; the release is blocklisted and the reconciler removes the download with its files while failed downloads are removed from the client",
             );
         }
         Err(retire_err) => {
-            tracing::warn!(external_id = %external_id, error = %retire_err, "movie import loop could not retire a grab whose download holds no usable movie file");
+            tracing::warn!(external_id = %external_id, error = %retire_err, "movie import loop could not retire a grab whose download it refused");
         }
     }
 }
@@ -1920,14 +1920,15 @@ mod search_loop_test {
         BlocklistKind, ConsecutiveFailures, GrabTarget, GrabbedBy, MovieFilter, NewDownloadClient,
         NewGrab, NewMovie, NewMovieFile, Storage,
     };
+    use cider_test_support::FakeDownloadClient;
     use cider_test_support::file_grab_link::{FileTable, file_grab_links, forget_file_row};
+    use cider_test_support::media_files::LengthAnswer::{self, Stated};
     use cider_test_support::mocks::{
         self, EMPTY_FEED, FeedItem, NzbgetEdit, QBIT_INFO_HASH, SabnzbdDelete,
         failing_newznab_mock, feed, mount_search, nzbget_capture, nzbget_client_row, nzbget_edits,
         nzbget_mock_serving, plex_mock, plex_refreshed_section_paths, sabnzbd_capture,
         sabnzbd_client_row, sabnzbd_deletes, sabnzbd_mock_serving, torznab_item, tv_newznab_mock,
     };
-    use cider_test_support::{FakeDownloadClient, media_files};
     use tempfile::TempDir;
     use url::Url;
     use wiremock::matchers;
@@ -3299,22 +3300,26 @@ mod search_loop_test {
 
     // The temp root lets the import pipeline hardlink the fixture file.
     async fn seed_movie_rooted(storage: &Storage, root_path: &str) -> i64 {
+        seed_movie_wanting(storage, root_path, &[QualityTier::WebDl1080p], Some(120)).await
+    }
+
+    async fn seed_movie_wanting(
+        storage: &Storage,
+        root_path: &str,
+        tiers: &[QualityTier],
+        runtime_minutes: Option<u16>,
+    ) -> i64 {
         let placement = Placement::seed(
             storage,
             root_path,
-            test_util::quality_profile(
-                "Test",
-                MediaType::Movies,
-                &[QualityTier::WebDl1080p],
-                QualityTier::WebDl1080p,
-            ),
+            test_util::quality_profile("Test", MediaType::Movies, tiers, QualityTier::WebDl1080p),
         )
         .await;
         storage
             .movies()
             .create(&NewMovie {
                 year: Some(2024),
-                runtime_minutes: Some(120),
+                runtime_minutes,
                 digital_release_at: Some(at(1_000)),
                 added_at: at(2_000),
                 ..test_util::new_movie(603, "Test Movie", placement)
@@ -5696,54 +5701,161 @@ mod search_loop_test {
         storage.close().await;
     }
 
-    #[tokio::test]
-    async fn a_claimed_movie_download_far_shorter_than_its_runtime_retires_its_grab() {
-        let lib = TempDir::new().expect("library dir");
-        let TestStorage { storage, dir: _db } = storage().await;
-        let movie_id = seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
-        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl720p).await;
-        record_movie_grab(&storage, Some(movie_id), "hash-short").await;
-        let dl = TempDir::new().expect("download dir");
-        let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
-        std::fs::create_dir_all(&release).expect("mkdir release");
-        let copy = release.join("Test.Movie.2024.1080p.WEB-DL.mkv");
-        stage_feature_sized_media(&copy);
-        let length = media_files::stated_length(Some(Duration::from_mins(6)));
-        OpenOptions::new()
-            .append(true)
-            .open(&copy)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, length.as_bytes()))
-            .expect("state the copy's length");
-        let client = FakeDownloadClient::new();
-        client.add_completed("hash-short", "Test Movie", release);
+    const COPY_HANDLE: &str = "hash-copy";
+    const TWO_HOURS: LengthAnswer = Stated(Duration::from_hours(2));
 
-        super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    // A movie holding a 720p file, and the completed download of a
+    // 1080p copy that would replace it.
+    struct StagedCopy {
+        storage: Storage,
+        movie_id: i64,
+        held: PathBuf,
+        copy: PathBuf,
+        client: FakeDownloadClient,
+        _dirs: [TempDir; 3],
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct CopyVerdict {
+        grab: (GrabStatus, Option<BlocklistKind>),
+        reason: Option<String>,
+        holds: Vec<QualityTier>,
+    }
+
+    impl StagedCopy {
+        async fn stage(
+            runtime_minutes: Option<u16>,
+            held_answers: LengthAnswer,
+            copy_answers: LengthAnswer,
+        ) -> Self {
+            let lib = TempDir::new().expect("library dir");
+            let TestStorage { storage, dir: db } = storage().await;
+            let root_path = lib.path().to_string_lossy();
+            let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
+            let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime_minutes).await;
+            let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl720p).await;
+            std::fs::write(&held, held_answers.file_end()).expect("write the held file");
+            record_movie_grab(&storage, Some(movie_id), COPY_HANDLE).await;
+            let (client, dl) = stage_completed_download(COPY_HANDLE);
+            let staged = Self {
+                storage,
+                movie_id,
+                held,
+                copy: dl
+                    .path()
+                    .join("Test.Movie.2024.1080p.WEB-DL/Test.Movie.2024.1080p.WEB-DL.mkv"),
+                client,
+                _dirs: [lib, db, dl],
+            };
+            staged.copy_answers(copy_answers);
+            staged
+        }
+
+        fn copy_answers(&self, answer: LengthAnswer) {
+            OpenOptions::new()
+                .append(true)
+                .open(&self.copy)
+                .and_then(|mut file| {
+                    std::io::Write::write_all(&mut file, answer.file_end().as_bytes())
+                })
+                .expect("end the copy with its answer");
+        }
+
+        async fn tick(&self) -> CopyVerdict {
+            super::import_completed_with_client(
+                &removal_collaborators(&self.storage),
+                1,
+                &self.client,
+            )
             .await
             .expect("import tick");
-
-        let reason = storage
-            .grab_history()
-            .by_external_id("hash-short")
-            .await
-            .expect("grab lookup")
-            .expect("grab row")
-            .failure_reason;
-        assert_eq!(
-            (
-                (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
-                Some("completed download's video is only 6 of 120 minutes long".to_owned()),
-                vec![QualityTier::WebDl720p],
-                true,
-            ),
-            (
-                grab_verdict(&storage, "hash-short").await,
+            let holds = held_tiers(&self.storage, self.movie_id).await;
+            assert_eq!(
+                holds.contains(&QualityTier::WebDl720p),
+                self.held.exists(),
+                "the held file is on disk for as long as it is recorded",
+            );
+            let reason = self
+                .storage
+                .grab_history()
+                .by_external_id(COPY_HANDLE)
+                .await
+                .expect("grab lookup")
+                .expect("grab row")
+                .failure_reason;
+            CopyVerdict {
+                grab: grab_verdict(&self.storage, COPY_HANDLE).await,
                 reason,
-                held_tiers(&storage, movie_id).await,
-                held.exists(),
-            ),
+                holds,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_claimed_movie_download_far_shorter_than_its_runtime_retires_its_grab() {
+        let staged = StagedCopy::stage(Some(120), TWO_HOURS, Stated(Duration::from_mins(6))).await;
+
+        let verdict = staged.tick().await;
+
+        assert_eq!(
+            CopyVerdict {
+                grab: (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+                reason: Some("completed download's video is only 6 of 120 minutes long".to_owned()),
+                holds: vec![QualityTier::WebDl720p],
+            },
+            verdict,
             "the grab retires with its reason, its release is blocklisted, the held file stays",
         );
-        storage.close().await;
+        staged.storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_copy_refused_for_the_held_movie_file_blocklists_its_release_for_a_while() {
+        let staged = StagedCopy::stage(None, LengthAnswer::Unstated, TWO_HOURS).await;
+
+        let verdict = staged.tick().await;
+
+        assert_eq!(
+            CopyVerdict {
+                grab: (GrabStatus::Failed, Some(BlocklistKind::Temporary)),
+                reason: Some(
+                    "the file in the library states no length cider can read, so it was not \
+                     replaced"
+                        .to_owned()
+                ),
+                holds: vec![QualityTier::WebDl720p],
+            },
+            verdict,
+            "the release is not at fault for a held file of unknown length",
+        );
+        staged.storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_movie_download_cider_could_not_ask_for_its_length_waits_for_the_next_tick() {
+        let staged = StagedCopy::stage(Some(120), TWO_HOURS, LengthAnswer::Fails).await;
+
+        let failed = staged.tick().await;
+        staged.copy_answers(TWO_HOURS);
+        let asked_again = staged.tick().await;
+
+        assert_eq!(
+            [
+                CopyVerdict {
+                    grab: (GrabStatus::Grabbed, None),
+                    reason: None,
+                    holds: vec![QualityTier::WebDl720p],
+                },
+                CopyVerdict {
+                    grab: (GrabStatus::Imported, None),
+                    reason: None,
+                    holds: vec![QualityTier::WebDl1080p],
+                },
+            ],
+            [failed, asked_again],
+            "nothing is decided until the file answers",
+        );
+        staged.storage.close().await;
     }
 
     // A 700 MiB file holds two hours of 1080p but not of 2160p.

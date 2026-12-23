@@ -292,7 +292,8 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     /// This pipeline reading a file's length through `program`. With none, a
-    /// download cider chose never replaces a held file.
+    /// file whose length must be known does not land
+    /// ([`ImportError::MeasureLength`]).
     #[must_use]
     pub const fn measured_by(mut self, program: Option<&'a Program>) -> Self {
         self.lengths = program;
@@ -383,8 +384,9 @@ impl<'a> TvImportPipeline<'a> {
     /// # Errors
     /// [`ImportError::NoEpisodeMatch`] for a file of no episode,
     /// [`ImportError::LengthRefused`] for one less than half as long as a file
-    /// it would replace, or whose length cannot be read,
-    /// [`ImportError::GrabEnded`] or [`ImportError::SeriesNotFound`] when `grab`
+    /// it would replace, or when a copy cider chose would replace a file and one
+    /// of the two states no length, [`ImportError::MeasureLength`] when a file
+    /// could not be asked for its length, [`ImportError::GrabEnded`] or [`ImportError::SeriesNotFound`] when `grab`
     /// or its series is gone, and any storage or filesystem error.
     pub async fn import_file(
         &self,

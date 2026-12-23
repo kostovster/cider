@@ -387,7 +387,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         .inspect_err(|err| {
             tracing::warn!(
                 error = %err,
-                "ciderd's own path did not read, so the movie and TV imports replace no held file by themselves, and the library scan and the re-judge of recorded files compare no audio by fingerprint",
+                "ciderd's own path did not read, so until a restart every movie or episode download whose length must be known waits, and the library scan and the re-judge of recorded files compare no audio by fingerprint",
             );
         })
         .ok()

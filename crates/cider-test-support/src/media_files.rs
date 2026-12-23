@@ -134,14 +134,6 @@ impl LengthAnswer {
     }
 }
 
-/// How [`LENGTH_CHILD`] is told a file's `length`: the file ends with it.
-#[must_use]
-pub fn stated_length(length: Option<Duration>) -> String {
-    length
-        .map_or(LengthAnswer::Unstated, LengthAnswer::Stated)
-        .file_end()
-}
-
 /// An MP4 file whose one track is an audio track `length` long.
 ///
 /// # Errors

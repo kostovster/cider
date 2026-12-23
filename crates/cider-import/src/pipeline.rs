@@ -299,7 +299,8 @@ impl<'a> ImportPipeline<'a> {
     }
 
     /// This pipeline reading a file's length through `program`. With none, a
-    /// download cider chose never replaces a held file.
+    /// file whose length must be known does not land
+    /// ([`ImportError::MeasureLength`]).
     #[must_use]
     pub const fn measured_by(mut self, program: Option<&'a Program>) -> Self {
         self.lengths = program;
@@ -326,7 +327,10 @@ impl<'a> ImportPipeline<'a> {
     /// - [`ImportError::NoMediaFile`] when the item holds no importable video.
     /// - [`ImportError::NoMovieMatch`] when a file matches no tracked movie.
     /// - [`ImportError::LengthRefused`] when the file is less than half as long
-    ///   as the movie, or its length cannot be read and it would replace a file.
+    ///   as the movie, or a copy cider chose would replace a file and one of the
+    ///   two states no length.
+    /// - [`ImportError::MeasureLength`] when a file could not be asked for its
+    ///   length; nothing was decided or placed.
     /// - any [`ImportError`] from a per-file import step.
     pub async fn on_download_complete(
         &self,
