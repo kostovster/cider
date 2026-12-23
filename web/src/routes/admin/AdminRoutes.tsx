@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useSearchParams } from "react-router";
 
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useLazyPart } from "@/lib/lazyPart";
+import { ADMIN_HOME } from "@/lib/pages";
 import { settingsSection } from "@/lib/settingsSections";
 import { titlePath } from "@/lib/titlePath";
 import { AlbumDetail } from "@/routes/admin/AlbumDetail";
@@ -65,14 +66,14 @@ export function AdminRoutes() {
         <Route path="artists/:id" element={<ArtistRoute />} />
         <Route path="albums/:id" element={<AlbumDetail />} />
         <Route path="requests" element={<Requests />} />
-        <Route path="upcoming" element={<RedirectKeepingQuery to="/admin" />} />
+        <Route path="upcoming" element={<RedirectKeepingQuery to={ADMIN_HOME} />} />
         <Route path="library/review" element={<ScanReview />} />
         <Route
           path="account"
           element={<RedirectKeepingQuery to={settingsSection("account").path} />}
         />
         <Route path="settings/*" element={<Settings />} />
-        <Route path="*" element={<Navigate to="/admin" replace />} />
+        <Route path="*" element={<Navigate to={ADMIN_HOME} replace />} />
       </Route>
     </Routes>
   );

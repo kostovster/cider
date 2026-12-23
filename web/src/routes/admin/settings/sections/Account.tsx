@@ -25,6 +25,7 @@ import { usePasswordChanged } from "@/hooks/usePasswordChanged";
 import { api, ApiError, type ChangePasswordRequest, type SessionView } from "@/lib/api";
 import { describeDevice, type DeviceKind } from "@/lib/device";
 import { formatClock, formatUnixDayMonth, isToday } from "@/lib/format";
+import { ADMIN_HOME } from "@/lib/pages";
 import { queryKeys } from "@/lib/queryKeys";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { THIS_DEVICE } from "@/lib/status/chip";
@@ -33,7 +34,6 @@ import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
 import { useLoggedOut, useLogout } from "@/routes/admin/shell/logout";
 
 const UNAUTHORIZED = 401;
-const ADMIN_LOGIN = "/admin";
 const ACCOUNT_PATH = settingsSection("account").path;
 const PASSWORD_PATH = `${ACCOUNT_PATH}/password`;
 
@@ -233,7 +233,7 @@ function PasswordGroup({
     // Closing unmounts the form, which drops its edits.
     onDiscard: () => {},
   });
-  const handleChanged = usePasswordChanged(ADMIN_LOGIN);
+  const handleChanged = usePasswordChanged(ADMIN_HOME);
   const paneId = useId();
   if (layout === "phone") {
     return (
@@ -307,7 +307,7 @@ export function Account() {
 export function AccountPassword() {
   const layout = useLayout();
   const changePassword = useChangePassword();
-  const handleChanged = usePasswordChanged(ADMIN_LOGIN);
+  const handleChanged = usePasswordChanged(ADMIN_HOME);
   if (layout === "desktop") {
     return <Navigate to={settingsHref("account", "password")} replace />;
   }
