@@ -113,7 +113,7 @@ fn is_root(roots: &[RootFolder], media: MediaType, dir: &Path) -> bool {
 }
 
 // Only for a key this tick's walk listed: unlike `read_unit`, it never says that the key is gone or cannot be read. A folder that is gone then lists no file; a movie unit always lists its key, there or not.
-pub(super) fn build_unit(key: String, media: MediaType, roots: &[RootFolder]) -> ScanUnit {
+fn build_unit(key: String, media: MediaType, roots: &[RootFolder]) -> ScanUnit {
     match media {
         MediaType::Movies => ScanUnit::named(key, media),
         MediaType::Tv | MediaType::Music => {
@@ -337,3 +337,6 @@ fn collect_dirs_at_depth(
         }
     }
 }
+
+#[cfg(test)]
+pub mod tests;
