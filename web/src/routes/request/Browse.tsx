@@ -63,9 +63,9 @@ function seriesCard(card: SeriesCardView): Card {
   };
 }
 
-// Two columns where enlarged text leaves three no room for a state's longest word.
+// Fewer columns where enlarged text leaves a state's longest word no room.
 const GRID =
-  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
+  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 @max-[10rem]:grid-cols-1 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
 
 function GridSkeleton() {
   return (

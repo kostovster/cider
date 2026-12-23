@@ -56,9 +56,9 @@ function Covers({ title, albums }: { title: string; albums: readonly AlbumView[]
   }
   const progress = downloadProgressByAlbum(items ?? []);
   return (
-    <section>
+    <section className="@container">
       <SectionHeading title={title} count={albums.length} grid />
-      <ul className="grid grid-cols-2 gap-4 lg:grid-cols-[repeat(auto-fill,160px)] lg:gap-6">
+      <ul className="grid grid-cols-2 gap-4 lg:grid-cols-[repeat(auto-fill,160px)] lg:gap-6 @max-[10rem]:grid-cols-1">
         {albums.map((album) => (
           <ReleaseCard key={album.id} album={album} progress={progress.get(album.id) ?? null} />
         ))}
