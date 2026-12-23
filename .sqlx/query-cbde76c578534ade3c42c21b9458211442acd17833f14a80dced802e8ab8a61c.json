@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO episodes\n                   (series_id, season_id, number, absolute_number, title, aired_at,\n                    monitored)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\n               RETURNING\n                   id AS \"id!: i64\",\n                   series_id AS \"series_id!: i64\",\n                   season_id AS \"season_id!: i64\",\n                   number AS \"number!: i64\",\n                   absolute_number AS \"absolute_number?: i64\",\n                   title AS \"title?: String\",\n                   aired_at AS \"aired_at?: i64\",\n                   monitored AS \"monitored!: bool\"",
+  "query": "SELECT\n                   episodes.id AS \"id!: i64\",\n                   episodes.series_id AS \"series_id!: i64\",\n                   episodes.season_id AS \"season_id!: i64\",\n                   episodes.number AS \"number!: i64\",\n                   episodes.absolute_number AS \"absolute_number?: i64\",\n                   episodes.title AS \"title?: String\",\n                   episodes.aired_at AS \"aired_at?: i64\",\n                   episodes.monitored AS \"monitored!: bool\"\n               FROM episodes\n               WHERE series_id = ?1\n               ORDER BY season_id, number, id",
   "describe": {
     "columns": [
       {
@@ -93,10 +93,10 @@
       }
     ],
     "parameters": {
-      "Right": 7
+      "Right": 1
     },
     "nullable": [
-      null,
+      false,
       false,
       false,
       false,
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "786e9058595cc6791c10d329a81d1e85f92e6753615f4afbe819b2a3934e3263"
+  "hash": "cbde76c578534ade3c42c21b9458211442acd17833f14a80dced802e8ab8a61c"
 }

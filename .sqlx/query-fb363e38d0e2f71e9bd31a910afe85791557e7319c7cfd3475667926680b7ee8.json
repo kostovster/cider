@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   f.id AS \"id!: i64\",\n                   f.track_id AS \"track_id!: i64\",\n                   f.path,\n                   f.size_bytes AS \"size_bytes!: i64\",\n                   f.quality AS \"quality?: String\",\n                   f.parsed AS \"parsed?: String\",\n                   f.imported_at AS \"imported_at!: i64\",\n                   f.grab_id AS \"grab_id?: i64\"\n               FROM track_files f\n               JOIN tracks t ON t.id = f.track_id\n               JOIN grab_history g ON g.id = f.grab_id\n               JOIN _sqlx_migrations m ON m.version = ?1\n               WHERE g.album_id = t.album_id\n                 AND f.imported_at < unixepoch(m.installed_on)\n                 AND t.duration_ms IS NOT NULL\n                 AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = g.id)\n               ORDER BY t.album_id, f.id",
+  "query": "SELECT\n                   track_files.id AS \"id!: i64\",\n                   track_files.track_id AS \"track_id!: i64\",\n                   track_files.path,\n                   track_files.size_bytes AS \"size_bytes!: i64\",\n                   track_files.quality AS \"quality?: String\",\n                   track_files.parsed AS \"parsed?: String\",\n                   track_files.imported_at AS \"imported_at!: i64\",\n                   track_files.grab_id AS \"grab_id?: i64\"\n               FROM track_files WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "6029daaa75fd32db3636ebd50a9e23fc3fe534034ed99eaec17b4875f82b74e3"
+  "hash": "fb363e38d0e2f71e9bd31a910afe85791557e7319c7cfd3475667926680b7ee8"
 }

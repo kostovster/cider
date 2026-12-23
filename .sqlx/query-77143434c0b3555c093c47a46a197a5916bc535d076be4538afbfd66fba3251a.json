@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO track_files\n               (track_id, path, size_bytes, quality, parsed, imported_at, grab_id)\n           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\n           RETURNING\n               id AS \"id!: i64\",\n               track_id AS \"track_id!: i64\",\n               path,\n               size_bytes AS \"size_bytes!: i64\",\n               quality AS \"quality?: String\",\n               parsed AS \"parsed?: String\",\n               imported_at AS \"imported_at!: i64\",\n               grab_id AS \"grab_id?: i64\"",
+  "query": "SELECT\n                   track_files.id AS \"id!: i64\",\n                   track_files.track_id AS \"track_id!: i64\",\n                   track_files.path,\n                   track_files.size_bytes AS \"size_bytes!: i64\",\n                   track_files.quality AS \"quality?: String\",\n                   track_files.parsed AS \"parsed?: String\",\n                   track_files.imported_at AS \"imported_at!: i64\",\n                   track_files.grab_id AS \"grab_id?: i64\"\n               FROM track_files\n               JOIN tracks t ON t.id = track_files.track_id\n               JOIN grab_history g ON g.id = track_files.grab_id\n               JOIN _sqlx_migrations m ON m.version = ?1\n               WHERE g.album_id = t.album_id\n                 AND track_files.imported_at < unixepoch(m.installed_on)\n                 AND t.duration_ms IS NOT NULL\n                 AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = g.id)\n               ORDER BY t.album_id, track_files.id",
   "describe": {
     "columns": [
       {
@@ -93,10 +93,10 @@
       }
     ],
     "parameters": {
-      "Right": 7
+      "Right": 1
     },
     "nullable": [
-      null,
+      false,
       false,
       false,
       false,
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "67a6cd73200aec723f97455522e99e58ea65b1267140e43440388c367cca8e8b"
+  "hash": "77143434c0b3555c093c47a46a197a5916bc535d076be4538afbfd66fba3251a"
 }
