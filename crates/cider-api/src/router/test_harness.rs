@@ -52,7 +52,7 @@ pub async fn operator_requests(storage: &Storage) -> Vec<(Method, String)> {
     let registered = middleware::from_fn(|_request: Request<Body>, _next: Next| async {
         StatusCode::NO_CONTENT
     });
-    for (path, methods) in super::operator_routes().0 {
+    for (path, methods) in super::operator_routes() {
         let probe = Router::new()
             .route(path, methods.route_layer(registered.clone()))
             .with_state(state.clone());
