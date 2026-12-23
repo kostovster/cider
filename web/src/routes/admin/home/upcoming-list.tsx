@@ -20,6 +20,7 @@ import {
 } from "@/lib/upcoming";
 import { cn, unreachable } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { useOpenParts } from "@/hooks/useOpenParts";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
@@ -154,6 +155,7 @@ function Days({
   layout: Layout;
   onPick: (pick: Pick) => void;
 }) {
+  useMinuteTick();
   const progressOf = useRowProgress();
   return (
     <ol className={cn(layout === "desktop" && "divide-y divide-border")}>

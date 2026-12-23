@@ -8,6 +8,7 @@ import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { albumChip, notMonitored } from "@/lib/status";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { useOpenParts } from "@/hooks/useOpenParts";
 import { SectionHeading } from "@/components/blocks/detail-header";
 import { ListRow } from "@/components/blocks/list-row";
@@ -50,6 +51,7 @@ export function Releases({ artistName, shelves }: { artistName: string; shelves:
 }
 
 function Covers({ title, albums }: { title: string; albums: readonly AlbumView[] }) {
+  useMinuteTick();
   const items = useQueueContext();
   if (albums.length === 0) {
     return null;
