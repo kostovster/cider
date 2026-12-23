@@ -14,7 +14,7 @@ import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
 import { CalendarFeedButton, CalendarFeedRow } from "@/components/blocks/calendar-feed-dialog";
 import { LensChips } from "@/components/blocks/lens-chips";
-import { SetupWizardGate } from "@/components/blocks/setup-wizard";
+import { SetupWizardGate } from "@/components/blocks/setup-wizard-gate";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { PageHeader } from "@/components/primitives/page-header";
