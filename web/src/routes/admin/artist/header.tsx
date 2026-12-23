@@ -5,7 +5,7 @@ import type { AlbumView, ArtistDetailView } from "@/lib/api";
 import { formatCountOf, upperFirst, wholePercent } from "@/lib/format";
 import { artistInitial, newReleasesLine, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByArtist } from "@/lib/queueProgress";
-import { isMissing } from "@/lib/status";
+import { isMissing } from "@/lib/status/library";
 import { titlePath } from "@/lib/titlePath";
 import { DetailHeader } from "@/components/blocks/detail-header";
 import { useQueueContext } from "@/routes/admin/queueSocket";

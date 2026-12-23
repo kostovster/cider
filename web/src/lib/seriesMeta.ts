@@ -11,7 +11,7 @@ import {
 } from "@/lib/format";
 import { qualityTierLabel } from "@/lib/movieMeta";
 import { seasonName } from "@/lib/seasons";
-import { BEST_QUALITY } from "@/lib/status";
+import { BEST_QUALITY } from "@/lib/status/library";
 
 /** An episode's short code: "S2E9". */
 export function episodeCode(seasonNumber: number, episodeNumber: number): string {
