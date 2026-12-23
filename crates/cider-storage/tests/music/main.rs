@@ -8,117 +8,33 @@ use cider_core::{
 use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
 use cider_storage::repo::{
     ActivityFilter, ActivityKind, ActivityKinds, AlbumCounts, AlbumFill, AlbumTrackFacets,
-    AlbumUpdate, ArtistUpdate, ArtistWrite, DayOffset, EditionRewrite, EditionTrack, FileAdoption,
-    FolderOwnFile, KeptTrack, NewAlbum, NewArtist, NewMetadataProfile, NewTrack, NewTrackFile,
-    NewTrackHistory, PlannedTrack, RecordingFile, ShelfTotals, SourceTrack, StudioMonitoring,
-    TrackUpdate,
+    AlbumUpdate, ArtistUpdate, ArtistWrite, DayOffset, EditionTrack, FileAdoption, FolderOwnFile,
+    NewAlbum, NewArtist, NewMetadataProfile, NewTrack, NewTrackFile, NewTrackHistory, PlannedTrack,
+    RecordingFile, ShelfTotals, SourceTrack, StudioMonitoring, TrackUpdate,
 };
-use cider_storage::test_util::{self, Placement, TestStorage, at, grab_rows, storage};
+use cider_storage::test_util::{self, TestStorage, at, grab_rows, storage};
 use cider_storage::{
     AlbumEntry, AlbumFileCounts, AlbumMerge, AlbumTracks, BlocklistEntry, BlocklistKind,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, EntryGrab, GrabRecord, GrabTarget,
-    MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OnDelete, OneWorkPair, Reassignment,
-    Rejection, Replacement, SettledUnit, Storage, StorageError,
+    NewBlocklistEntry, NewGrab, NewGrabTrack, OnDelete, OneWorkPair, Reassignment, Rejection,
+    Replacement, SettledUnit, Storage, StorageError,
 };
 use jiff::Timestamp;
-use jiff::tz::{self, Offset};
+use jiff::tz;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::common::{
+    ALBUM_MB, ALBUM_MB_2, ALBUM_MB_3, ALBUM_MB_4, ARTIST_MB, Artists, DAY, Listing, MATCHER,
+    RECORDING_2, RECORDING_A, RECORDING_B, REWRITE_RELEASE, SECOND_ALBUM_MB, SECOND_ARTIST_MB,
+    THIRD_ALBUM_MB, TRACK_MB, UTC_DAYS, add_artist, album_listing, album_target, album_with_tracks,
+    artist_fixtures, edition_at, judged_grab, link_to_a_landed_grab, listed_album, matcher_entry,
+    mbid, monitored_album, new_album, new_artist, new_track, new_track_file, new_track_file_at,
+    refresh_candidate_ids, seed_album, seed_album_for_tracks, seed_artist, seed_edition_album,
+    seed_track, seed_two_albums, store_file, swap_rewrite, track_deleted, two_artists,
+};
+
+mod common;
 mod rejudged;
-
-fn mbid(s: &str) -> MbId {
-    MbId::try_from(s).expect("valid mbid")
-}
-
-// Metadata profiles are seeded by the migration, so the metadata-profile id is looked up there.
-async fn artist_fixtures(storage: &Storage) -> (i64, i64, i64) {
-    let placement = Placement::seed(
-        storage,
-        "/data/music",
-        test_util::quality_profile(
-            "Lossless",
-            MediaType::Music,
-            &[QualityTier::Flac],
-            QualityTier::Flac,
-        ),
-    )
-    .await;
-    // The migrations seed four metadata profiles; pick the first as the FK
-    // target rather than authoring one here.
-    let metadata = storage
-        .metadata_profiles()
-        .list()
-        .await
-        .expect("metadata profiles")
-        .first()
-        .expect("a seeded metadata profile")
-        .id;
-    (
-        placement.root_folder_id,
-        placement.quality_profile_id,
-        metadata,
-    )
-}
-
-fn new_artist(mb: &str, name: &str, root: i64, quality: i64, metadata: i64) -> NewArtist {
-    let placement = Placement {
-        root_folder_id: root,
-        quality_profile_id: quality,
-    };
-    NewArtist {
-        mb_id: Some(mbid(mb)),
-        path: Some(format!("/data/music/{name}")),
-        added_at: at(2_000),
-        ..test_util::new_artist(name, placement, metadata)
-    }
-}
-
-async fn seed_artist(storage: &Storage, mb: &str, name: &str) -> i64 {
-    let (root, quality, metadata) = artist_fixtures(storage).await;
-    storage
-        .artists()
-        .create(&new_artist(mb, name, root, quality, metadata))
-        .await
-        .expect("create artist")
-        .id
-}
-
-fn new_album(artist_id: i64, mb: &str, title: &str) -> NewAlbum {
-    NewAlbum {
-        artist_id,
-        mb_id: Some(mbid(mb)),
-        title: title.to_owned(),
-        release_type: ReleaseType::Album,
-        released_at: Some(at(1_000)),
-        monitored: true,
-    }
-}
-
-async fn seed_album(storage: &Storage, artist_id: i64, mb: &str, title: &str) -> i64 {
-    storage
-        .albums()
-        .create(&new_album(artist_id, mb, title))
-        .await
-        .expect("create album")
-        .id
-}
-
-fn new_track(album_id: i64, mb: Option<&str>, disc: u16, number: u16, title: &str) -> NewTrack {
-    NewTrack {
-        album_id,
-        mb_id: mb.map(mbid),
-        disc_number: disc,
-        track_number: number,
-        title: title.to_owned(),
-        duration_ms: Some(261_000),
-    }
-}
-
-const ARTIST_MB: &str = "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d";
-const ALBUM_MB: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
-const TRACK_MB: &str = "c5e2f0e7-7e2a-4b1e-9f1a-2c3d4e5f6a7b";
-// A further MusicBrainz recording id for the track-refill repo tests.
-const RECORDING_2: &str = "c5e2f0e7-7e2a-4b1e-9f1a-000000000002";
 
 #[tokio::test]
 async fn metadata_profile_create_round_trips_by_id() {
@@ -1174,18 +1090,6 @@ async fn album_delete_removes_the_row() {
     assert_eq!(None, repo.by_id(created.id).await.expect("by_id"));
 }
 
-// Two more release-group ids for the title-delete tests' extra albums.
-const SECOND_ALBUM_MB: &str = "1dc4c347-a1db-32aa-b14f-bc9cc507b843";
-const SECOND_ARTIST_MB: &str = "6e3c1a6d-6b9f-4a59-9b0a-3f0c2f1d4e02";
-const THIRD_ALBUM_MB: &str = "b1392450-e666-3926-a536-22c65f834433";
-
-const fn album_target(id: i64) -> GrabTarget {
-    GrabTarget {
-        kind: GrabTargetKind::Album,
-        id,
-    }
-}
-
 // An artist holding two albums, another artist holding one; each album has grab rows, as does a movie sharing the first album's id.
 struct MusicGrabLibrary {
     doomed_artist: i64,
@@ -1460,16 +1364,6 @@ async fn an_artist_delete_forgets_its_deleted_release_groups() {
         ),
         "the artist taking the freed id inherits no deleted release group",
     );
-}
-
-async fn add_artist(storage: &Storage, fixtures: (i64, i64, i64), mb: &str, name: &str) -> i64 {
-    let (root, quality, metadata) = fixtures;
-    storage
-        .artists()
-        .create(&new_artist(mb, name, root, quality, metadata))
-        .await
-        .expect("create artist")
-        .id
 }
 
 async fn reads_removed(storage: &Storage, artist: &str, release_group: &str) -> bool {
@@ -1829,17 +1723,6 @@ async fn album_set_cover_art_url_updates_the_stored_value() {
         .expect("set cover");
     let loaded = repo.by_id(created.id).await.expect("by_id").expect("some");
     assert_eq!(Some(url), loaded.cover_art_url);
-}
-
-fn monitored_album(artist_id: i64, title: &str, monitored: bool) -> NewAlbum {
-    NewAlbum {
-        artist_id,
-        mb_id: None,
-        title: title.to_owned(),
-        release_type: ReleaseType::Album,
-        released_at: None,
-        monitored,
-    }
 }
 
 #[tokio::test]
@@ -2380,9 +2263,6 @@ async fn album_artists_for_empty_input_returns_empty_map() {
     assert!(owners.is_empty());
 }
 
-const ALBUM_MB_2: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const ALBUM_MB_3: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-
 #[tokio::test]
 async fn album_list_track_facets_totals_have_per_album() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -2660,24 +2540,6 @@ async fn populate_edition_writes_nothing_on_an_album_that_holds_a_track() {
         ),
         "an album that already holds a track keeps it alone, on its standard edition, unstamped",
     );
-}
-
-fn new_track_file_at(
-    track_id: i64,
-    path: &str,
-    quality: Option<QualityTier>,
-    size_bytes: u64,
-    imported_secs: i64,
-) -> NewTrackFile {
-    NewTrackFile {
-        track_id,
-        path: path.to_owned(),
-        size_bytes,
-        quality,
-        parsed: None,
-        imported_at: at(imported_secs),
-        grab_id: None,
-    }
 }
 
 #[tokio::test]
@@ -3117,11 +2979,6 @@ async fn album_mark_tracks_refreshed_on_a_missing_album_is_a_no_op() {
     );
 }
 
-async fn seed_album_for_tracks(storage: &Storage) -> i64 {
-    let artist_id = seed_artist(storage, ARTIST_MB, "Radiohead").await;
-    seed_album(storage, artist_id, ALBUM_MB, "OK Computer").await
-}
-
 #[tokio::test]
 async fn track_create_round_trips_by_id() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -3397,30 +3254,6 @@ async fn track_delete_removes_the_row() {
     assert_eq!(None, repo.by_id(created.id).await.expect("by_id"));
 }
 
-struct TwoAlbums {
-    // `OK Computer`.
-    first: i64,
-    // `Airbag EP`.
-    second: i64,
-}
-
-async fn seed_two_albums(storage: &Storage) -> TwoAlbums {
-    let artist_id = seed_artist(storage, ARTIST_MB, "Radiohead").await;
-    TwoAlbums {
-        first: seed_album(storage, artist_id, ALBUM_MB, "OK Computer").await,
-        second: seed_album(storage, artist_id, ALBUM_MB_2, "Airbag EP").await,
-    }
-}
-
-async fn store_file(storage: &Storage, track_id: i64, path: &str) -> i64 {
-    storage
-        .track_files()
-        .insert(&new_track_file(track_id, path))
-        .await
-        .expect("seed file")
-        .id
-}
-
 fn adoption(file_id: i64, from_track_id: i64, folder: &str, source: SourceTrack) -> FileAdoption {
     FileAdoption {
         file_id,
@@ -3449,17 +3282,6 @@ async fn slots(storage: &Storage, album_id: i64) -> Vec<(u16, u16, String)> {
         .collect()
 }
 
-async fn refresh_candidate_ids(storage: &Storage, artist_id: i64) -> Vec<i64> {
-    storage
-        .albums()
-        .track_refresh_candidates(artist_id)
-        .await
-        .expect("refresh candidates")
-        .into_iter()
-        .map(|album| album.id)
-        .collect()
-}
-
 async fn owner_of(storage: &Storage, file_id: i64) -> i64 {
     storage
         .track_files()
@@ -3468,23 +3290,6 @@ async fn owner_of(storage: &Storage, file_id: i64) -> i64 {
         .expect("file lookup")
         .expect("the file exists")
         .track_id
-}
-
-async fn link_to_a_landed_grab(storage: &Storage, file_id: i64) -> i64 {
-    let grab_id: i64 = sqlx::query_scalar(
-        "INSERT INTO grab_history (release_id, title, download_client, status, grabbed_at)
-         VALUES ('rid-airbag-ep', 'Airbag EP', 1, 'imported', 2000) RETURNING id",
-    )
-    .fetch_one(storage.pool().write())
-    .await
-    .expect("landed grab");
-    sqlx::query("UPDATE track_files SET grab_id = ?1 WHERE id = ?2")
-        .bind(grab_id)
-        .bind(file_id)
-        .execute(storage.pool().write())
-        .await
-        .expect("link the file to its grab");
-    grab_id
 }
 
 // `(id, track_id, grab_id, imported_at)` of every track file, by id, read from the table itself.
@@ -3864,20 +3669,6 @@ async fn track_fill_album_writes_nothing_when_a_write_fails_and_the_retry_comple
     );
 }
 
-async fn seed_track(storage: &Storage) -> i64 {
-    let album_id = seed_album_for_tracks(storage).await;
-    storage
-        .tracks()
-        .create(&new_track(album_id, Some(TRACK_MB), 1, 5, "Karma Police"))
-        .await
-        .expect("create track")
-        .id
-}
-
-fn new_track_file(track_id: i64, path: &str) -> NewTrackFile {
-    new_track_file_at(track_id, path, Some(QualityTier::Flac), 41_000_000, 3_000)
-}
-
 #[tokio::test]
 async fn record_landed_rolls_back_every_write_when_one_fails() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -4175,65 +3966,8 @@ async fn a_settled_files_event_keeps_the_end_of_a_path_too_long_for_its_detail()
     );
 }
 
-const RECORDING_A: &str = "c5e2f0e7-7e2a-4b1e-9f1a-00000000000a";
-const RECORDING_B: &str = "c5e2f0e7-7e2a-4b1e-9f1a-00000000000b";
-const ALBUM_MB_4: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const ALBUM_MB_5: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const ALBUM_MB_6: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-
-struct Artists {
-    merging: i64,
-    other: i64,
-}
-
-struct Listing {
-    album: i64,
-    tracks: Vec<i64>,
-}
-
-async fn two_artists(storage: &Storage) -> Artists {
-    let (root, quality, metadata) = artist_fixtures(storage).await;
-    let mut ids = Vec::new();
-    for (mb, name) in [
-        (ARTIST_MB, "6th Borough Project"),
-        (SECOND_ARTIST_MB, "Gong"),
-    ] {
-        ids.push(
-            storage
-                .artists()
-                .create(&new_artist(mb, name, root, quality, metadata))
-                .await
-                .expect("artist")
-                .id,
-        );
-    }
-    Artists {
-        merging: ids[0],
-        other: ids[1],
-    }
-}
-
-async fn album_listing(
-    storage: &Storage,
-    artist_id: i64,
-    mb: &str,
-    title: &str,
-    recordings: &[Option<&str>],
-) -> Listing {
-    let album = seed_album(storage, artist_id, mb, title).await;
-    let mut tracks = Vec::new();
-    for (number, recording) in (1..).zip(recordings) {
-        tracks.push(
-            storage
-                .tracks()
-                .create(&new_track(album, *recording, 1, number, "Find Your Rhythm"))
-                .await
-                .expect("create track")
-                .id,
-        );
-    }
-    Listing { album, tracks }
-}
 
 #[tokio::test]
 async fn one_work_pairs_are_the_albums_carrying_the_same_recordings_one_to_one() {
@@ -4999,15 +4733,6 @@ async fn track_file_insert_with_unknown_track_violates_fk() {
     assert!(err.is_err(), "unknown track_id must violate the FK");
 }
 
-fn track_deleted(track_id: i64) -> NewTrackHistory {
-    NewTrackHistory {
-        track_id,
-        kind: TrackHistoryKind::Deleted,
-        release_title: None,
-        created_at: at(4_000),
-    }
-}
-
 async fn recorded_track_history(storage: &Storage, track_id: i64) -> Vec<NewTrackHistory> {
     storage
         .track_history()
@@ -5463,28 +5188,6 @@ async fn track_history_by_track_orders_newest_first() {
         .expect("newer");
     let listed = repo.by_track(track_id).await.expect("by_track");
     assert_eq!(vec![newer.id, older.id], vec![listed[0].id, listed[1].id]);
-}
-
-const DAY: i64 = 86_400;
-const UTC_DAYS: DayOffset = DayOffset::of(Offset::UTC);
-
-async fn album_with_tracks(
-    storage: &Storage,
-    artist_id: i64,
-    mb: &str,
-    count: u16,
-) -> (i64, Vec<i64>) {
-    let album = seed_album(storage, artist_id, mb, mb).await;
-    let mut tracks = Vec::new();
-    for number in 1..=count {
-        let track = storage
-            .tracks()
-            .create(&new_track(album, None, 1, number, &format!("t{number}")))
-            .await
-            .expect("track");
-        tracks.push(track.id);
-    }
-    (album, tracks)
 }
 
 async fn history_row(
@@ -6188,17 +5891,6 @@ async fn track_history_insert_with_unknown_track_violates_fk() {
     assert!(err.is_err(), "unknown track_id must violate the FK");
 }
 
-// Anchor the imported domain types so an unused-import lint does not mask a
-// genuine surface gap while the implementation is still red.
-#[allow(dead_code)]
-fn _domain_types_referenced(
-    _artist: Artist,
-    _album: Album,
-    _track: Track,
-    _profile: MetadataProfile,
-) {
-}
-
 #[tokio::test]
 async fn the_artist_count_covers_the_whole_library() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -6258,43 +5950,6 @@ async fn seed_album_shaped(
         }
     }
     album_id
-}
-
-// An album holding four tracks — `1-1` filed, `1-2`, `1-3` and `1-4` file-less — whose `1-3` and `1-4` the track refresh found off the standard edition.
-struct EditionAlbum {
-    album_id: i64,
-    filed: i64,
-    wanted: i64,
-    extra: i64,
-    rewanted: i64,
-}
-
-async fn seed_edition_album(storage: &Storage) -> EditionAlbum {
-    let album_id = seed_album_for_tracks(storage).await;
-    let tracks = storage.tracks();
-    let create = async |number: u16, title: &str| {
-        tracks
-            .create(&new_track(album_id, None, 1, number, title))
-            .await
-            .expect("track")
-            .id
-    };
-    let filed = create(1, "Airbag").await;
-    let wanted = create(2, "Paranoid Android").await;
-    let extra = create(3, "Polyethylene").await;
-    let rewanted = create(4, "Pearly").await;
-    storage
-        .track_files()
-        .insert(&new_track_file(filed, "/data/music/ok/01.flac"))
-        .await
-        .expect("file");
-    EditionAlbum {
-        album_id,
-        filed,
-        wanted,
-        extra,
-        rewanted,
-    }
 }
 
 async fn edition_candidate_ids(storage: &Storage, artist_id: i64) -> Vec<i64> {
@@ -6703,33 +6358,6 @@ async fn an_album_whose_every_track_is_optional_counts_them_all_and_misses_none(
     );
 }
 
-const MATCHER: MatcherVersion = MatcherVersion::new(6);
-
-async fn judged_grab(
-    storage: &Storage,
-    album_id: i64,
-    release: &str,
-    status: GrabStatus,
-) -> GrabRecord {
-    let handle = format!("hash-{release}");
-    let grab = storage
-        .grab_history()
-        .insert(&NewGrab {
-            external_id: Some(handle.clone()),
-            media_target: Some(album_target(album_id)),
-            status,
-            ..test_util::new_grab(release, "Radiohead - OK Computer", 2_000)
-        })
-        .await
-        .expect("the grab");
-    storage
-        .grab_history()
-        .stamp_matcher_version(1, &handle, album_id, MATCHER)
-        .await
-        .expect("the matcher's verdict is stamped");
-    grab
-}
-
 async fn blocklist_grab(storage: &Storage, grab: &GrabRecord, kind: cider_storage::BlocklistKind) {
     let written = storage
         .blocklist()
@@ -6742,10 +6370,6 @@ async fn blocklist_grab(storage: &Storage, grab: &GrabRecord, kind: cider_storag
         .await
         .expect("the entry is written");
     assert!(written, "the entry names a stored album");
-}
-
-const fn matcher_entry() -> cider_storage::BlocklistKind {
-    cider_storage::BlocklistKind::Matcher { version: MATCHER }
 }
 
 async fn judged_release_ids(storage: &Storage, album_id: i64) -> Vec<String> {
@@ -6918,101 +6542,6 @@ async fn populating_an_album_keeps_imported_verdicts_refusals_and_other_entries(
          another album keeps its own verdict and entry, the temporary and permanent entries \
          and the copy refused at its grab stay",
     );
-}
-
-const REWRITE_RELEASE: &str = "24036e7c-ef22-40db-a688-d30f2b9f4b44";
-
-fn edition_at(number: u16, title: &str, optional: bool) -> EditionTrack {
-    EditionTrack {
-        mb_id: None,
-        disc_number: 1,
-        track_number: number,
-        title: title.to_owned(),
-        duration_ms: None,
-        optional,
-    }
-}
-
-// An album populated with Airbag (1-1), Paranoid Android (1-2) and an optional
-// Bonus (1-3) the operator wanted; Airbag holds a file and an import row.
-struct ListedAlbum {
-    id: i64,
-    airbag: i64,
-    paranoid: i64,
-    bonus: i64,
-}
-
-async fn listed_album(storage: &Storage) -> ListedAlbum {
-    let artist_id = seed_artist(storage, ARTIST_MB, "Radiohead").await;
-    let id = seed_album(storage, artist_id, ALBUM_MB, "OK Computer").await;
-    storage
-        .tracks()
-        .populate_edition(
-            id,
-            &AlbumEdition::Standard,
-            &[
-                edition_at(1, "Airbag", false),
-                edition_at(2, "Paranoid Android", false),
-                edition_at(3, "Bonus", true),
-            ],
-            at(1_000),
-        )
-        .await
-        .expect("the album is populated");
-    let tracks = storage
-        .tracks()
-        .by_album(id)
-        .await
-        .expect("the tracks read");
-    let [airbag, paranoid, bonus] = [0, 1, 2].map(|index| tracks[index].id);
-    storage
-        .tracks()
-        .set_edition_extra(id, bonus, EditionExtra::Wanted)
-        .await
-        .expect("the operator wants the bonus track");
-    storage
-        .track_files()
-        .insert(&new_track_file(
-            airbag,
-            "/data/music/Radiohead/01 Airbag.flac",
-        ))
-        .await
-        .expect("Airbag's file");
-    storage
-        .track_history()
-        .insert(&NewTrackHistory {
-            track_id: airbag,
-            kind: TrackHistoryKind::Imported,
-            release_title: Some("Radiohead - OK Computer".to_owned()),
-            created_at: at(1_100),
-        })
-        .await
-        .expect("Airbag's import row");
-    ListedAlbum {
-        id,
-        airbag,
-        paranoid,
-        bonus,
-    }
-}
-
-// Bonus and Airbag swap places, Paranoid Android goes and Lucky comes.
-fn swap_rewrite(album: &ListedAlbum) -> EditionRewrite {
-    EditionRewrite {
-        edition: AlbumEdition::Release(mbid(REWRITE_RELEASE)),
-        kept: vec![
-            KeptTrack {
-                id: album.airbag,
-                to: edition_at(3, "Airbag", false),
-            },
-            KeptTrack {
-                id: album.bonus,
-                to: edition_at(1, "Bonus", true),
-            },
-        ],
-        dropped: vec![album.paranoid],
-        added: vec![edition_at(2, "Lucky", true)],
-    }
 }
 
 async fn slots_with_marks(
