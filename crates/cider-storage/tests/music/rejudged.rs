@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_core::{
     GrabStatus, GrabTargetKind, MediaType, QualityTier, ReleaseType, Track, TrackFile,
     TrackHistoryKind,
