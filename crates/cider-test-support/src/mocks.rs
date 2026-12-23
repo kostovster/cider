@@ -305,8 +305,6 @@ pub async fn failing_newznab_mock() -> MockServer {
 /// Panics if no routable private IPv4 interface address can be determined (the
 /// host has only loopback), since no SSRF-acceptable delivery target then exists,
 /// or if the wildcard listener cannot bind.
-// allow-reason: test-support setup; the bind / no-LAN failures are unrecoverable with no fallback and are documented in `# Panics`, mirroring the other mock builders that panic inside `MockServer::start`.
-#[allow(clippy::expect_used)]
 pub async fn webhook_mock_on_private_ip(hook_path: &str) -> (MockServer, String) {
     let ip = local_private_ipv4().expect(
         "a routable private (RFC 1918) IPv4 address is required so the production SSRF guard \
@@ -477,8 +475,6 @@ pub async fn plex_mock() -> MockServer {
 ///
 /// # Panics
 /// Panics when request recording is off, which a [`plex_mock`] server never is.
-// allow-reason: test-support assertion helper; recording is on by construction for a builder-started server, so a `None` is an unrecoverable harness defect documented in `# Panics`.
-#[allow(clippy::expect_used)]
 pub async fn plex_refreshed_section_paths(server: &MockServer) -> Vec<String> {
     server
         .received_requests()
@@ -549,8 +545,6 @@ pub async fn jellyfin_mock() -> MockServer {
 /// # Panics
 /// Panics when request recording is off, which a [`jellyfin_mock`] server
 /// never is.
-// allow-reason: test-support assertion helper; recording is on by construction for a builder-started server, so a `None` is an unrecoverable harness defect documented in `# Panics`.
-#[allow(clippy::expect_used)]
 pub async fn jellyfin_refreshed_item_paths(server: &MockServer) -> Vec<String> {
     server
         .received_requests()
@@ -710,8 +704,6 @@ pub fn nzbget_capture(file: &str) -> Value {
     capture(&NZBGET_CAPTURES, file)
 }
 
-// allow-reason: test-support fixture lookup; an unknown name or an unparseable capture is a harness defect with no fallback, documented in each caller's `# Panics`.
-#[allow(clippy::expect_used, clippy::panic)]
 fn capture(captures: &[(&str, &str)], file: &str) -> Value {
     let (_, text) = captures
         .iter()
@@ -946,8 +938,6 @@ pub struct SabnzbdDelete {
 ///
 /// # Panics
 /// Panics when request recording is off, which a SABnzbd mock never is.
-// allow-reason: test-support assertion helper; recording is on by construction for a SABnzbd mock, so a `None` is an unrecoverable harness defect documented in `# Panics`.
-#[allow(clippy::expect_used)]
 pub async fn sabnzbd_deletes(server: &MockServer) -> Vec<SabnzbdDelete> {
     server
         .received_requests()
@@ -1077,8 +1067,6 @@ pub struct NzbgetEdit {
 ///
 /// # Panics
 /// Panics when request recording is off, which an NZBGet mock never is.
-// allow-reason: test-support assertion helper; recording is on by construction for an NZBGet mock, so a `None` is an unrecoverable harness defect documented in `# Panics`.
-#[allow(clippy::expect_used)]
 pub async fn nzbget_edits(server: &MockServer) -> Vec<NzbgetEdit> {
     server
         .received_requests()

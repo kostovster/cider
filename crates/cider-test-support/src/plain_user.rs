@@ -1,7 +1,5 @@
 //! Running a test bound by file permissions, as cider runs.
 
-#![allow(clippy::expect_used)]
-
 use std::future::Future;
 
 use rustix::thread::{self, CapabilitySet};

@@ -3,6 +3,10 @@
 //! has to reach past a repo does so here, so no crate under test needs a raw
 //! `sqlx` handle of its own.
 
+// Every caller is a test: setup it cannot finish and an answer it cannot read must
+// panic that test. The settings in clippy.toml reach only code under `#[cfg(test)]`.
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
 pub mod activity_events;
 pub mod api_client;
 pub mod clock;
