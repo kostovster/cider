@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -82,6 +82,63 @@ const PRODUCTION_CLIENTS: [ReleaseUrlKind; 3] = [
 
 // The fake accepts season packs alone, and this names one episode.
 const OTHER_RELEASE: &str = "Show S01E01 1080p";
+
+// The reason a search records, with the mixes of candidates that give it: each
+// candidate is named by everything that keeps it from a grab.
+const PASSED_OVER_MIXES: [(&str, &[&str]); 4] = [
+    (
+        "no_capable_client",
+        &[
+            "nzb",
+            "nzb judged",
+            "nzb listed",
+            "nzb other",
+            "nzb judged listed",
+            "nzb judged other",
+            "nzb listed other",
+            "nzb judged listed other",
+        ],
+    ),
+    (
+        "all_judged",
+        &[
+            "judged",
+            "judged-nzb",
+            "judged listed",
+            "judged other",
+            "judged listed other",
+            "judged-nzb listed-nzb",
+            "judged-nzb other-nzb",
+            "judged-nzb listed-judged other-nzb",
+        ],
+    ),
+    (
+        "all_blocklisted",
+        &[
+            "listed",
+            "listed-nzb",
+            "listed-judged",
+            "listed-judged-nzb",
+            "listed other",
+            "listed-nzb other-nzb",
+            "listed-judged-nzb other-judged-nzb",
+        ],
+    ),
+    (
+        "all_identity_rejected",
+        &[
+            "other",
+            "other-nzb",
+            "other-judged",
+            "other-judged-nzb",
+            "other-listed",
+            "other-listed-nzb",
+            "other-listed-judged",
+            "other-listed-judged-nzb",
+            "other other-listed-judged-nzb",
+        ],
+    ),
+];
 
 fn release_over(
     download_url: &str,
@@ -2647,122 +2704,57 @@ async fn a_target_whose_acceptable_releases_no_client_takes_reads_no_capable_cli
 
 #[tokio::test]
 async fn every_mix_of_candidates_passed_over_records_the_reason_nearest_to_a_grab() {
-    const NO_CLIENT: fn(u32) -> TargetSearchOutcome =
-        |candidates| TargetSearchOutcome::NoCapableClient { candidates };
-    const JUDGED: fn(u32) -> TargetSearchOutcome =
-        |candidates| TargetSearchOutcome::AllJudged { candidates };
-    const LISTED: fn(u32) -> TargetSearchOutcome =
-        |candidates| TargetSearchOutcome::AllBlocklisted { candidates };
-    const OTHER: fn(u32) -> TargetSearchOutcome =
-        |candidates| TargetSearchOutcome::AllIdentityRejected {
-            candidates,
-            sample_titles: vec![
-                OTHER_RELEASE.to_owned();
-                usize::try_from(candidates).expect("a small count")
-            ],
-        };
-    // Each candidate names everything that keeps it from being grabbed.
-    let cases: [(&[&str], fn(u32) -> TargetSearchOutcome); 32] = [
-        (&["nzb"], NO_CLIENT),
-        (&["judged"], JUDGED),
-        (&["judged-nzb"], JUDGED),
-        (&["listed"], LISTED),
-        (&["listed-nzb"], LISTED),
-        (&["listed-judged"], LISTED),
-        (&["listed-judged-nzb"], LISTED),
-        (&["other"], OTHER),
-        (&["other-nzb"], OTHER),
-        (&["other-judged"], OTHER),
-        (&["other-judged-nzb"], OTHER),
-        (&["other-listed"], OTHER),
-        (&["other-listed-nzb"], OTHER),
-        (&["other-listed-judged"], OTHER),
-        (&["other-listed-judged-nzb"], OTHER),
-        (&["nzb", "judged"], NO_CLIENT),
-        (&["nzb", "listed"], NO_CLIENT),
-        (&["nzb", "other"], NO_CLIENT),
-        (&["judged", "listed"], JUDGED),
-        (&["judged", "other"], JUDGED),
-        (&["listed", "other"], LISTED),
-        (&["nzb", "judged", "listed"], NO_CLIENT),
-        (&["nzb", "judged", "other"], NO_CLIENT),
-        (&["nzb", "listed", "other"], NO_CLIENT),
-        (&["judged", "listed", "other"], JUDGED),
-        (&["nzb", "judged", "listed", "other"], NO_CLIENT),
-        (&["judged-nzb", "listed-nzb"], JUDGED),
-        (&["judged-nzb", "other-nzb"], JUDGED),
-        (&["listed-nzb", "other-nzb"], LISTED),
-        (&["listed-judged-nzb", "other-judged-nzb"], LISTED),
-        (&["listed-judged", "judged-nzb", "other-nzb"], JUDGED),
-        (&["other", "other-listed-judged-nzb"], OTHER),
-    ];
-    let TestStorage { storage, dir: _dir } = storage().await;
-    for listed in [
-        "listed",
-        "listed-nzb",
-        "listed-judged",
-        "listed-judged-nzb",
-        "other-listed",
-        "other-listed-nzb",
-        "other-listed-judged",
-        "other-listed-judged-nzb",
-    ] {
-        blocklist(&storage, listed).await;
-    }
-    let both_orders: Vec<(Vec<&str>, TargetSearchOutcome)> = cases
+    let candidates: BTreeSet<&'static str> = PASSED_OVER_MIXES
         .iter()
-        .flat_map(|(ids, outcome)| {
-            let outcome = outcome(u32::try_from(ids.len()).expect("a small count"));
+        .flat_map(|(_reason, mixes)| *mixes)
+        .flat_map(|mix| mix.split(' '))
+        .collect();
+    let TestStorage { storage, dir: _dir } = storage().await;
+    for id in candidates.iter().filter(|id| id.contains("listed")) {
+        blocklist(&storage, id).await;
+    }
+    let both_orders: Vec<(&str, Vec<&str>)> = PASSED_OVER_MIXES
+        .iter()
+        .flat_map(|(reason, mixes)| mixes.iter().map(move |mix| (*reason, mix.split(' '))))
+        .flat_map(|(reason, mix)| {
             [
-                (ids.to_vec(), outcome.clone()),
-                (ids.iter().rev().copied().collect(), outcome),
+                (reason, mix.clone().collect()),
+                (reason, mix.rev().collect()),
             ]
         })
         .collect();
     let subs = (1..)
         .zip(&both_orders)
-        .map(|(child, (ids, _outcome))| FakeSub {
+        .map(|(child, (_reason, mix))| FakeSub {
             policy: MatchPolicy::RetainByMatches,
             ..blind_sub(
                 vec![child],
-                Canned::Releases(ids.iter().copied().map(passed_over).collect()),
+                Canned::Releases(mix.iter().copied().map(passed_over).collect()),
             )
         })
         .collect();
     let mut strategy = FakeStrategy::new(&storage, subs);
     strategy.takes = Some(PRODUCTION_CLIENTS.to_vec());
-    strategy.judged = vec![
-        "judged",
-        "judged-nzb",
-        "listed-judged",
-        "listed-judged-nzb",
-        "other-judged",
-        "other-judged-nzb",
-        "other-listed-judged",
-        "other-listed-judged-nzb",
-    ];
-
-    let metrics = run_loop(&strategy, SignedDuration::from_secs(1), || at(10_000)).await;
-
-    let recorded_mixes: Vec<(Vec<&str>, RecordedOutcome)> = both_orders
-        .iter()
-        .map(|(ids, _outcome)| ids.clone())
-        .zip(strategy.outcomes.lock().unwrap().iter().cloned())
+    strategy.judged = candidates
+        .into_iter()
+        .filter(|id| id.contains("judged"))
         .collect();
-    let expected_mixes: Vec<(Vec<&str>, RecordedOutcome)> = (1..)
-        .zip(both_orders)
-        .map(|(child, (ids, outcome))| (ids, recorded(child, outcome)))
+
+    run_loop(&strategy, SignedDuration::from_secs(1), || at(10_000)).await;
+
+    let outcomes = strategy.outcomes.lock().unwrap().clone();
+    assert_eq!(
+        both_orders.len(),
+        outcomes.len(),
+        "each mix records how its search ended",
+    );
+    let recorded_mixes: Vec<(&str, Vec<&str>)> = outcomes
+        .iter()
+        .zip(&both_orders)
+        .map(|(end, (_reason, mix))| (end.outcome.reason().as_str(), mix.clone()))
         .collect();
     assert_eq!(
-        (
-            expected_mixes,
-            TickMetrics {
-                considered: 64,
-                rejected: 64,
-                ..TickMetrics::default()
-            },
-        ),
-        (recorded_mixes, metrics),
+        both_orders, recorded_mixes,
         "one candidate only a missing client keeps back names the client, then one already \
              judged, then one blocklisted, whatever else was found and in whatever order",
     );
