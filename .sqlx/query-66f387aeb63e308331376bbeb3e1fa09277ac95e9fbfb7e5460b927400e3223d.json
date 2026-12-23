@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   t.id AS \"id!: i64\",\n                   t.album_id AS \"album_id!: i64\",\n                   t.mb_id AS \"mb_id?: String\",\n                   t.disc_number AS \"disc_number!: i64\",\n                   t.track_number AS \"track_number!: i64\",\n                   t.title,\n                   t.duration_ms AS \"duration_ms?: i64\"\n               FROM tracks t\n               WHERE t.album_id = ?1 AND t.edition_extra IS NOT 'optional'\n                 AND (NOT ?2 OR NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id))\n               ORDER BY t.disc_number, t.track_number, t.id",
+  "query": "SELECT\n                   id AS \"id!: i64\",\n                   album_id AS \"album_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   disc_number AS \"disc_number!: i64\",\n                   track_number AS \"track_number!: i64\",\n                   title,\n                   duration_ms AS \"duration_ms?: i64\"\n               FROM tracks t\n               WHERE t.album_id = ?1 AND t.edition_extra IS NOT 'optional'\n                 AND (NOT ?2 OR NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id))\n               ORDER BY t.disc_number, t.track_number, t.id",
   "describe": {
     "columns": [
       {
@@ -94,5 +94,5 @@
       true
     ]
   },
-  "hash": "29a5549036600654b87827d38f63d2edbab36ec4ee25f6d67bc4a7f185c6cc75"
+  "hash": "66f387aeb63e308331376bbeb3e1fa09277ac95e9fbfb7e5460b927400e3223d"
 }
