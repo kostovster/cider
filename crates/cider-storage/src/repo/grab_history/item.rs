@@ -35,7 +35,7 @@ const FAILED_ITEM_RELEASES: &str = concat!(
     " AND g.finished_at > ?4 ORDER BY g.release_id"
 );
 
-impl<'a> GrabHistoryRepo<'a> {
+impl GrabHistoryRepo<'_> {
     /// Whether an open item grab covers track `track_id`.
     ///
     /// # Errors

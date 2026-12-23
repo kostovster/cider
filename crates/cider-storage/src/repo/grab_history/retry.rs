@@ -39,7 +39,7 @@ pub enum RetryScope {
     Artist(i64),
 }
 
-impl<'a> GrabHistoryRepo<'a> {
+impl GrabHistoryRepo<'_> {
     /// How many searches at once were asked for within [`RETRY_WINDOW`] of `now`
     /// for the title `grab` covers, the episode with the most for a series
     /// grab. `None` when it covers none: a grab made for no title, a series

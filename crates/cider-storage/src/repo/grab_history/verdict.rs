@@ -23,7 +23,7 @@ pub struct JudgedRelease {
     pub imported: bool,
 }
 
-impl<'a> GrabHistoryRepo<'a> {
+impl GrabHistoryRepo<'_> {
     /// Record that music matcher `matcher_version` judged the download on
     /// `download_client`'s handle `external_id` for album `album_id`: every
     /// terminal grab of that album on that `(client, handle)` pair carries the
