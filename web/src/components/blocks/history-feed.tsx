@@ -73,9 +73,10 @@ export function HistoryFeed({
 function HistoryRow({ row }: { row: HistoryEntry }) {
   const Icon = row.icon;
   return (
-    <li className="flex gap-3 px-4 py-3">
+    <li className="flex flex-wrap gap-x-3 px-4 py-3">
       <Icon className={cn("mt-0.5 size-4 shrink-0", row.iconClassName)} aria-hidden />
-      <div className="min-w-0 flex-1">
+      {/* Enlarged text leaves the words no room beside the day, which then takes a line. */}
+      <div className="min-w-0 flex-1 basis-[min(6rem,60%)]">
         <p className="text-body-m lg:text-body lg:font-medium">{row.title}</p>
         {row.release ? (
           <p className="truncate font-mono text-small text-muted-foreground" title={row.release}>
@@ -84,7 +85,10 @@ function HistoryRow({ row }: { row: HistoryEntry }) {
         ) : null}
         {row.detail ? <p className="text-small text-muted-foreground">{row.detail}</p> : null}
       </div>
-      <time dateTime={row.at} className="shrink-0 text-small text-muted-foreground tabular-nums">
+      <time
+        dateTime={row.at}
+        className="ml-auto shrink-0 text-small text-muted-foreground tabular-nums"
+      >
         {formatDayMonth(row.at)}
       </time>
     </li>
