@@ -10,6 +10,7 @@
 // `view` the same way.
 pub mod files;
 pub mod handlers;
+pub(crate) mod lists;
 pub mod manual_import;
 pub mod port;
 pub mod request;

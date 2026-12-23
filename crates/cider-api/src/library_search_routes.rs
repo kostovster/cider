@@ -231,7 +231,7 @@ impl Shelf<'_> {
                 };
                 let movies = storage.movies().list(&filter).await?;
                 let views =
-                    movie_routes::handlers::movie_views(storage, movies, in_flight, now).await?;
+                    movie_routes::lists::movie_views(storage, movies, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Movie))
             }
             Self::Series(library) => {
@@ -244,21 +244,20 @@ impl Shelf<'_> {
                     .await
                     .map_err(error::map_import_error)?;
                 let views =
-                    series_routes::handlers::series_views(storage, series, in_flight, now).await?;
+                    series_routes::lists::series_views(storage, series, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Series))
             }
             Self::Artists(library) => {
                 let artists = storage.artists().by_ids(&ids).await?;
-                let views = music_routes::handlers::artist_views(
-                    storage, *library, artists, in_flight, now,
-                )
-                .await?;
+                let views =
+                    music_routes::lists::artist_views(storage, *library, artists, in_flight, now)
+                        .await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Artist))
             }
             Self::Albums => {
                 let albums = storage.albums().list_with_artist(&ids).await?;
                 let views =
-                    music_routes::handlers::album_views(storage, albums, in_flight, now).await?;
+                    music_routes::lists::album_views(storage, albums, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Album))
             }
         }
