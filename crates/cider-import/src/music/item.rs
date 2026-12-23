@@ -12,14 +12,15 @@ use crate::landing;
 use crate::place::{self, Destination, Origin, Placed, Placement};
 use crate::reference;
 
-use super::own_length::{self, Asked};
+use super::folder::{AlbumContext, AlbumFolder};
+use super::import::{Landing, MusicImportPipeline};
+use super::matching::{self, AS_WRITTEN, LENGTH_TOLERANCE};
+use super::outcome::MusicImportOutcome;
+use super::own_length::{self, Asked, Listings};
 use super::parse::{self, MusicTags};
 use super::partial::{self, TookTrack};
 use super::settling::{Naming, TitlePlacement};
-use super::{
-    AS_WRITTEN, AlbumContext, AlbumFolder, LENGTH_TOLERANCE, Landing, Listings, MusicImportOutcome,
-    MusicImportPipeline, arrival, payload, tags,
-};
+use super::{arrival, payload, tags};
 
 // What the naming scheme writes between a track file name's number, its
 // compilation artist and its title.
@@ -583,7 +584,7 @@ async fn land_selected(
             },
         });
     }
-    pipeline.emit_album_events(&outcomes, now).await?;
+    pipeline.emit_album_events(&outcomes).await?;
     Ok(outcomes)
 }
 
@@ -658,7 +659,7 @@ fn name_stands_in(tags: &MusicTags) -> bool {
 }
 
 fn stored_length(claim: ItemClaim, tags: &MusicTags, track: &Track) -> StoredLength {
-    match (super::length_matches(tags.duration, track), claim) {
+    match (matching::length_matches(tags.duration, track), claim) {
         (Some(true), _) | (None, ItemClaim::Recording) => StoredLength::Lands,
         (Some(false), _) => StoredLength::Far,
         (None, ItemClaim::Title) => StoredLength::Refused,

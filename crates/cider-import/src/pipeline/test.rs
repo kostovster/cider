@@ -7,11 +7,12 @@ use cider_storage::NewMovieHistory;
 use cider_storage::test_util::{TestStorage, at, storage};
 
 use super::{
-    ImplausibleBitrate, ImportOutcome, ImportPipeline, Landing, MovieTitleKey, NewMovieFile,
-    best_title_year_match, choose_feature_file, import_detail, min_bytes_per_minute,
+    AtPath, ImplausibleBitrate, ImportOutcome, ImportPipeline, Landing, MovieTitleKey,
+    NewMovieFile, best_title_year_match, choose_feature_file, import_detail, min_bytes_per_minute,
     runtime_plausibility, year_filter,
 };
 use crate::AdoptionLock;
+use crate::landing::Paths;
 use crate::weigh::Supersession;
 
 use crate::fs::is_same_file;
@@ -508,23 +509,25 @@ async fn an_upgrade_leaves_a_replaced_file_whose_row_was_removed_meanwhile() {
     assert_eq!(replaced.id, newcomer.id, "the freed id is reused");
 
     ImportPipeline::new(&storage, &events, &[], AdoptionLock::default())
-        .land_file(
-            &movie,
-            &source,
-            &destination,
-            QualityTier::WebDl1080p,
-            Landing {
-                supersession: Supersession {
-                    superseded: vec![replaced],
-                    previous_quality: Some(QualityTier::WebDl720p),
-                    ..Supersession::beside(Vec::new())
+        .land_file(&Landing {
+            at: AtPath {
+                movie: &movie,
+                paths: Paths {
+                    source: &source,
+                    destination: &destination,
                 },
-                passed_over: &[],
-                grab_id: None,
-                monitors_movie: false,
+                now: at(4),
             },
-            at(4),
-        )
+            quality: QualityTier::WebDl1080p,
+            supersession: Supersession {
+                superseded: vec![replaced],
+                previous_quality: Some(QualityTier::WebDl720p),
+                ..Supersession::beside(Vec::new())
+            },
+            passed_over: &[],
+            grab_id: None,
+            monitors_movie: false,
+        })
         .await
         .expect("the upgrade lands");
 
