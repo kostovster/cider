@@ -13,6 +13,10 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## Unreleased
+
+- **The buttons "Watch in Plex" and "Listen in Plex" are gone**, on your own pages and in the request pages: cider brings the files, and playing them is left to Plex and Jellyfin. What cider does with Plex besides is as before: the library refresh after an import, the merge of albums Plex shows twice and the cleanup after watching. API: `plex-link` is gone under `/api/movies/{id}`, `/api/series/{id}`, `/api/artists/{id}`, `/api/albums/{id}`, `/api/request/browse/movies/{tmdb_id}` and `/api/request/browse/series/{tvdb_id}`; all six answer 404. No migration, nothing to do.
+
 ## v0.71.0
 
 This version runs migrations 0132, 0133, 0134 and 0135: take the snapshot above first.
