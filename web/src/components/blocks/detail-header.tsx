@@ -25,7 +25,7 @@ export const HEADER_ACTION =
 /** An icon-only header action from `lg`: 36 px square. */
 export const HEADER_ICON = "size-9 [&_svg:not([class*='size-'])]:size-4";
 // A header action below `lg`: a 44 px button that takes the row's free width. Its padding is
-// only the least it keeps, so the longest words stand beside three icons on a 375 px screen.
+// only the least it keeps, so the longest words stand beside the icons on a narrow phone.
 const PHONE_HEADER_ACTION =
   "h-11 flex-1 px-2 text-body-m font-medium has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-5";
 /** An icon-only header action below `lg`: 44 px square. */
