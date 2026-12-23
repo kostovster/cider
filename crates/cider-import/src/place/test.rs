@@ -1,8 +1,15 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use cider_core::{GrabTargetKind, MediaType, QualityTier, RootFolder, TrackFile};
+use cider_core::{
+    GrabTargetKind, MediaType, ProfileLanguage, QualityProfile, QualityTier, RootFolder,
+    SeriesStatus, TrackFile, TvdbId,
+};
 use cider_storage::test_util::{TestStorage, at, seed_title, storage};
-use cider_storage::{GrabTarget, NewTrack, NewTrackFile, Storage};
+use cider_storage::{
+    GrabTarget, NewEpisode, NewEpisodeFile, NewQualityProfile, NewRootFolder, NewSeason, NewSeries,
+    NewTrack, NewTrackFile, Storage,
+};
 use lofty::file::TaggedFileExt as _;
 use lofty::prelude::Accessor as _;
 use tempfile::TempDir;
@@ -12,7 +19,7 @@ use crate::music::tags::{SourceRelease, TitleTags};
 
 use super::{
     Destination, Origin, Placed, Placement, TitleFolder, TitleLevel, delete_from_library, home_of,
-    owning_root, place_one,
+    owning_root, place_one, season_files,
 };
 
 const ALBUM_ID: i64 = 9;
@@ -200,6 +207,40 @@ fn an_episode_never_goes_to_an_extras_folder() {
         ),
         "a season's extras name no season folder, however many they are",
     );
+}
+
+// B's files are newer than A's, and both folders hold two of the season's
+// episodes: the tie goes to the folder of the season's first episode.
+#[tokio::test]
+async fn a_season_file_counts_once_per_episode_in_episode_order() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let (series_id, [e1, e2, e3, e4]) = season_of_four(&storage).await;
+    let double = "/data/tv/Show/Season 1/Show - S01E01-E02.mkv";
+    let third = "/data/tv/Show/Season 01/Show - S01E03.mkv";
+    let fourth = "/data/tv/Show/Season 01/Show - S01E04.mkv";
+    record(&storage, double, 100, &[e1, e2]).await;
+    record(&storage, third, 200, &[e3]).await;
+    record(&storage, fourth, 300, &[e4]).await;
+
+    let siblings = season_files(&storage, series_id, 1)
+        .await
+        .expect("season files");
+    let home = TitleFolder::of(MediaType::Tv, Path::new(double), &["/data/tv"]).expect("home");
+    let destination = Destination::for_episode(
+        home,
+        &siblings,
+        Path::new("/data/tv/Show/Season 01/Show - S01E05.mkv"),
+    )
+    .expect("destination");
+    assert_eq!(
+        (
+            [double, double, third, fourth].map(PathBuf::from).to_vec(),
+            Path::new("/data/tv/Show/Season 1/Show - S01E05.mkv"),
+        ),
+        (siblings, destination.path()),
+        "each file once per episode it backs, in episode order; the tie keeps season 1's folder",
+    );
+    storage.close().await;
 }
 
 #[tokio::test]
@@ -654,6 +695,103 @@ fn root_folder(id: i64, path: &str, media_type: MediaType) -> RootFolder {
         created_at: at(id),
         copies_accepted_at: None,
     }
+}
+
+async fn season_of_four(storage: &Storage) -> (i64, [i64; 4]) {
+    let root = storage
+        .root_folders()
+        .create(&NewRootFolder {
+            path: "/data/tv".to_owned(),
+            media_type: MediaType::Tv,
+            created_at: at(1),
+        })
+        .await
+        .expect("root");
+    let profile = storage
+        .quality_profiles()
+        .create(&NewQualityProfile {
+            profile: QualityProfile {
+                name: "HD".to_owned(),
+                media_type: MediaType::Tv,
+                allowed: BTreeSet::from([QualityTier::WebDl1080p]),
+                preferred_order: vec![QualityTier::WebDl1080p],
+                upgrade_allowed: true,
+                cutoff: QualityTier::WebDl1080p,
+                language: ProfileLanguage::Any,
+            },
+            created_at: at(1),
+        })
+        .await
+        .expect("profile");
+    let series = storage
+        .series()
+        .create(&NewSeries {
+            tvdb_id: TvdbId::try_from(81_189_i64).expect("tvdb"),
+            tmdb_id: None,
+            imdb_id: None,
+            title: "Show".to_owned(),
+            original_title: None,
+            original_language: None,
+            year: Some(2008),
+            status: SeriesStatus::Continuing,
+            overview: None,
+            network: None,
+            poster_url: None,
+            backdrop_url: None,
+            quality_profile_id: profile.id,
+            root_folder_id: root.id,
+            path: None,
+            added_at: at(1),
+        })
+        .await
+        .expect("series");
+    let season = storage
+        .seasons()
+        .create(&NewSeason {
+            series_id: series.id,
+            number: 1,
+            monitored: true,
+        })
+        .await
+        .expect("season");
+    let mut episodes = [0; 4];
+    for (number, id) in (1..).zip(&mut episodes) {
+        *id = storage
+            .episodes()
+            .create(&NewEpisode {
+                series_id: series.id,
+                season_id: season.id,
+                number,
+                absolute_number: None,
+                title: None,
+                aired_at: None,
+                monitored: true,
+            })
+            .await
+            .expect("episode")
+            .id;
+    }
+    (series.id, episodes)
+}
+
+async fn record(storage: &Storage, path: &str, imported_at: i64, episodes: &[i64]) {
+    let file = storage
+        .episode_files()
+        .create(&NewEpisodeFile {
+            path: path.to_owned(),
+            size_bytes: 1,
+            quality: None,
+            parsed: None,
+            imported_at: at(imported_at),
+            grab_id: None,
+        })
+        .await
+        .expect("file row");
+    storage
+        .episode_files()
+        .attach(file.id, episodes)
+        .await
+        .expect("attach");
 }
 
 fn write(path: &Path, bytes: &[u8]) {

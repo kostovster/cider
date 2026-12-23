@@ -295,7 +295,7 @@ async fn an_import_refreshes_the_music_section_its_plex_client_carries() {
     seed_artist_and_album(&storage, &lib.path().to_string_lossy()).await;
     let provider = provider_with_tracks(vec![track_meta(1, 1, "Dogs")]);
     let _ = refresh_once(&storage, &provider, &NoopLibraryPublisher, at(10_000)).await;
-    let boot_plex = crate::movies::build_plex(
+    let boot_plex = crate::adapters::build_plex(
         &crate::config::PlexBlock {
             url: Some(server.uri()),
             token: Some(cider_common::config::SecretString::new(
@@ -353,7 +353,7 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_music_library() {
     seed_artist_and_album(&storage, &lib.path().to_string_lossy()).await;
     let provider = provider_with_tracks(vec![track_meta(1, 1, "Dogs")]);
     let _ = refresh_once(&storage, &provider, &NoopLibraryPublisher, at(10_000)).await;
-    let live_jellyfin = crate::movies::build_jellyfin(
+    let live_jellyfin = crate::adapters::build_jellyfin(
         &crate::config::JellyfinBlock {
             url: Some(server.uri()),
             api_key: Some(cider_common::config::SecretString::new(

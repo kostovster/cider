@@ -6,7 +6,7 @@
 use cider_core::{FailureReason, GrabStatus};
 use sqlx::SqliteConnection;
 
-use super::grab_history::{GrabTarget, TitleColumns};
+use super::grab_target::{GrabTarget, TitleColumns};
 use crate::error::StorageError;
 
 /// The grab targets one title delete removes.
@@ -139,8 +139,9 @@ mod test {
     use cider_core::{GrabStatus, GrabTargetKind};
 
     use crate::repo::blocklist::NewBlocklistEntry;
-    use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
+    use crate::repo::grab_history::{GrabbedBy, NewGrab};
     use crate::repo::grab_refusal::{NewGrabRefusal, Refusal};
+    use crate::repo::grab_target::GrabTarget;
     use crate::test_util::{TestStorage, seed_title, storage};
 
     #[tokio::test]
