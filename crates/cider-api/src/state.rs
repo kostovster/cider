@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::artwork::ArtworkCache;
 use crate::config_routes::cleanup::CleanupPort;
-use crate::config_routes::library_scan::ReviewDecisionLock;
+use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::credential_probe::CredentialProbe;
 use crate::movie_routes::MovieLibrary;
