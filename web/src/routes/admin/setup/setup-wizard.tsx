@@ -37,7 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { AddRootFolderDialog } from "@/routes/admin/settings/root-folders/RootFoldersGroup";
+import { AddRootFolderDialog } from "@/routes/admin/settings/root-folders/AddRootFolderDialog";
 import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";
