@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO request_monitoring (request_id, episode_id, switched_on_event_id)\n             SELECT ?1, asked.id, asked.switched_on\n               FROM (SELECT id, (SELECT max(event.id) FROM activity_event event\n               WHERE event.subject_kind = 'episode'\n                 AND event.subject_id = episodes.id\n                 AND event.kind = 'remonitored') AS switched_on\n                       FROM episodes\n                      WHERE id IN (SELECT value FROM json_each(?2))) asked\n              WHERE ?3 < asked.switched_on\n                 OR EXISTS (SELECT 1 FROM request_monitoring other\n                              JOIN requests ON requests.id = other.request_id\n                             WHERE other.episode_id = asked.id\n                               AND requests.status = 'approved'\n                               AND other.switched_on_event_id IS asked.switched_on)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b5640e39b629fc7667f8f82f3214e1ea7cd45601372432eed146835377baf4a0"
+}

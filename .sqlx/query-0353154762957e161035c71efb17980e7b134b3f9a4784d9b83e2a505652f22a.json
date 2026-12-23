@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR REPLACE INTO request_monitoring (request_id, episode_id, switched_on_event_id)\n         SELECT requests.id, gained.id, gained.switched_on\n           FROM (SELECT id, season_id, (SELECT max(event.id) FROM activity_event event\n               WHERE event.subject_kind = 'episode'\n                 AND event.subject_id = episodes.id\n                 AND event.kind = 'remonitored') AS switched_on\n                   FROM episodes WHERE series_id = ?1 AND monitored = 1) gained\n           JOIN requests ON requests.status = 'approved' AND requests.target_kind = 'series'\n            AND requests.target_tvdb_id = (SELECT tvdb_id FROM series WHERE id = ?1)\n          WHERE (gained.id IN (SELECT value FROM json_each(?2))\n                 AND EXISTS (SELECT 1 FROM request_monitoring season\n                              WHERE season.request_id = requests.id\n                                AND season.season_id = gained.season_id\n                                AND season.switched_on_event_id IS (SELECT max(event.id) FROM activity_event event\n               WHERE event.subject_kind = 'season'\n                 AND event.subject_id = gained.season_id\n                 AND event.kind = 'remonitored')))\n             OR (?3 < gained.switched_on AND requests.turned_on_new_seasons = 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0353154762957e161035c71efb17980e7b134b3f9a4784d9b83e2a505652f22a"
+}

@@ -7,7 +7,7 @@ use cider_core::{
 };
 use sqlx::SqliteConnection;
 
-use super::monitoring::{EPISODES, MOVIES, SEASONS};
+use super::monitoring::Subject;
 use crate::error::StorageError;
 use crate::repo::convert;
 use crate::repo::title_delete::{LeftDownload, RetiredGrab};
@@ -260,7 +260,9 @@ async fn stop_movie(
     others: &OtherRequests,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
     if others.approved.is_empty() {
-        MOVIES.switch_off(conn, request.id, &[movie_id]).await?;
+        Subject::Movie
+            .switch_off(conn, request.id, &[movie_id])
+            .await?;
         retire_movie_grabs(conn, request, movie_id).await
     } else {
         Ok(Vec::new())
@@ -304,8 +306,10 @@ async fn stop_series(
     })
     .await?;
     let episodes = super::episode_ids(conn, &asked).await?;
-    EPISODES.switch_off(conn, request.id, &episodes).await?;
-    SEASONS.switch_off(conn, request.id, &asked).await?;
+    Subject::Episode
+        .switch_off(conn, request.id, &episodes)
+        .await?;
+    Subject::Season.switch_off(conn, request.id, &asked).await?;
     if request.turned_on_new_seasons && !others.approved.iter().any(Option::is_none) {
         sqlx::query!(
             "UPDATE series SET monitors_new_seasons = 0 WHERE id = ?1",

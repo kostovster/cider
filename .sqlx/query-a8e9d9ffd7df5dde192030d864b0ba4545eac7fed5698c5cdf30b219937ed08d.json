@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(f.imported_at) AS \"at?: i64\" FROM track_files f\n                         JOIN tracks t ON t.id = f.track_id\n                         JOIN albums a ON a.id = t.album_id\n                        WHERE a.artist_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "at?: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a8e9d9ffd7df5dde192030d864b0ba4545eac7fed5698c5cdf30b219937ed08d"
+}
