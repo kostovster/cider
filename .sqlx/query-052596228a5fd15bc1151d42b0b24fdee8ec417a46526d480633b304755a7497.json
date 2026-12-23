@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO track_history (track_id, kind, release_title, created_at)\n                   SELECT t.id, ?2, ?3, ?4 FROM tracks t\n                    WHERE t.album_id = ?1\n                      AND (NOT ?5 OR (t.edition_extra IS NOT 'optional'\n                                      AND NOT EXISTS (SELECT 1 FROM track_files f\n                                                       WHERE f.track_id = t.id)))\n                      AND (?6 IS NULL OR EXISTS (SELECT 1 FROM grab_history g\n                                                  WHERE g.id = ?6 AND g.album_id = ?1))\n                      AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = ?6)\n                      AND NOT (?7 AND COALESCE((SELECT h.kind = ?2 AND h.release_title IS ?3\n                                                  FROM track_history h\n                                                 WHERE h.track_id = t.id\n                                                 ORDER BY h.created_at DESC, h.id DESC\n                                                 LIMIT 1), 0))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "052596228a5fd15bc1151d42b0b24fdee8ec417a46526d480633b304755a7497"
+}
