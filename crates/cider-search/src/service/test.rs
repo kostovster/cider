@@ -31,12 +31,9 @@ use jiff::Timestamp;
 use jiff::fmt::rfc2822;
 use jiff::tz::TimeZone;
 use url::{ParseError, Url};
-use wiremock::matchers::{
-    body_partial_json, body_string_contains, header, method, path, path_regex, query_param,
-};
+use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use crate::AdapterCache;
 use crate::adapters;
 use crate::album_match::{ExpectedAlbum, WantedTrack};
 use crate::error::SearchServiceError;
@@ -51,14 +48,14 @@ use crate::fixtures::{
     usenet_indexer_serving_the_nzb, verified_at, with_qbit, with_sabnzbd, with_soulseek,
 };
 use crate::orchestrator::{DialOutcome, DialledIndexer, RankedRelease, SearchTarget};
+use crate::routing::{ClientRouter, RoutedClient, StoredClients};
 use crate::scoring::{MatchScore, UnmatchedReason};
 use crate::service::fixtures::{album_candidate, usenet_candidate};
 
 use super::{
-    AlbumRequest, CandidatesFor, ClientRouter as _, GrabRelease, IndexerFailures, JudgedReleases,
-    MediaTarget, NZB_NEEDS_USENET_CLIENT, QueueItemView, QueueStateView, ReleaseOrigin,
-    ReleaseSearchView, RoutedClient, SearchService, SourceCauseView, StoredClients, TrackRequest,
-    VerifyFor, folder_display_name, resolve_queue_media,
+    AlbumRequest, CandidatesFor, GrabRelease, IndexerFailures, JudgedReleases, MediaTarget,
+    QueueItemView, QueueStateView, ReleaseOrigin, ReleaseSearchView, SearchService,
+    SourceCauseView, TrackRequest, VerifyFor, folder_display_name, resolve_queue_media,
 };
 
 const BASTILLE_ITALIAN: &str =
@@ -85,12 +82,6 @@ const ERROR_REPLY_REASON: &str =
     "indexer error: the indexer answered error 100: Incorrect user credentials";
 // The adapter sends exactly this `Cookie` on a grab.
 const RUTRACKER_COOKIE: &str = "bb_session=abc";
-// Link-local: refused whatever the operator's opt-in says.
-const ALWAYS_BLOCKED_CLIENT_URL: &str = "http://169.254.169.254:8080";
-// Refused until the operator turns on local-network addresses.
-const PRIVATE_CLIENT_URL: &str = "http://192.168.1.10:8080";
-// A public host; building its client dials nothing.
-const PUBLIC_CLIENT_URL: &str = "https://qbit.example";
 const ALBUM_COVER_MB: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 
 #[test]
@@ -2885,8 +2876,8 @@ async fn an_item_push_records_a_file_relative_to_the_download_s_content_path() {
         .with_priority(1)
         .mount(&torrent.qbit)
         .await;
-    let client = super::ClientRouter::route(
-        &super::StoredClients::new(storage.clone(), dialling_cache()),
+    let client = ClientRouter::route(
+        &StoredClients::new(storage.clone(), dialling_cache()),
         &ReleaseUrl::Magnet(
             "magnet:?xt=urn:btih:deadbeefdeadbeefdeadbeefdeadbeefdeadbeef".to_owned(),
         ),
@@ -2951,7 +2942,7 @@ async fn an_item_push_records_its_coverage_before_the_grab_is_released() {
     let album_id = seed_album_two_tracks(&storage).await;
     let track_2 = second_track(&storage, album_id).await;
     let torrent = item_torrent(&storage, "Compilation", &[(&["02 - Track 2.flac"], 10)]).await;
-    let router = super::StoredClients::new(storage.clone(), dialling_cache());
+    let router = StoredClients::new(storage.clone(), dialling_cache());
     let service = SearchService::new(&storage, dialling_cache());
 
     let pushed = service
@@ -3373,7 +3364,7 @@ async fn assert_listed_magnet_left_alone(file_prio_status: u16) {
     }
     answer_deletes(&qbit).await;
     with_qbit(&storage, &qbit).await;
-    let router = super::StoredClients::new(storage.clone(), dialling_cache());
+    let router = StoredClients::new(storage.clone(), dialling_cache());
 
     let pushed = SearchService::new(&storage, dialling_cache())
         .push_release(
@@ -3658,12 +3649,9 @@ impl DownloadClient for RefusesTheSelection {
 struct OneClient(Arc<dyn DownloadClient>);
 
 #[async_trait::async_trait]
-impl super::ClientRouter for OneClient {
-    async fn route(
-        &self,
-        _release_url: &ReleaseUrl,
-    ) -> Result<super::RoutedClient, SearchServiceError> {
-        Ok(super::RoutedClient {
+impl ClientRouter for OneClient {
+    async fn route(&self, _release_url: &ReleaseUrl) -> Result<RoutedClient, SearchServiceError> {
+        Ok(RoutedClient {
             id: 1,
             client: Arc::clone(&self.0),
         })
@@ -3683,7 +3671,7 @@ async fn a_usenet_series_pack_naming_no_file_downloads_whole() {
     let sabnzbd = sabnzbd_accepting("SABnzbd_nzo_1", 1).await;
     with_sabnzbd(&storage, &sabnzbd).await;
     let indexer = usenet_indexer_serving_the_nzb(&storage).await;
-    let router = super::StoredClients::new(storage.clone(), dialling_cache());
+    let router = StoredClients::new(storage.clone(), dialling_cache());
 
     let pushed = SearchService::new(&storage, dialling_cache())
         .push_release(
@@ -4066,7 +4054,7 @@ async fn push_usenet(
                 hint: None,
                 nzb,
             },
-            &super::StoredClients::new(storage.clone(), dialling_cache()),
+            &StoredClients::new(storage.clone(), dialling_cache()),
             100,
         )
         .await
@@ -5861,18 +5849,6 @@ async fn manual_grab_of_a_slsk_release_without_a_soulseek_client_is_rejected() {
     storage.close().await;
 }
 
-#[test]
-fn an_nzb_release_names_the_usenet_clients_it_needs() {
-    let nzb = ReleaseUrl::NzbFile {
-        url: Url::parse("http://indexer.example/get/1.nzb").expect("nzb url parses"),
-        content: None,
-    };
-    assert_eq!(
-        format!("no enabled download client can service this release: {NZB_NEEDS_USENET_CLIENT}"),
-        super::unserviceable_release_message(&nzb),
-    );
-}
-
 #[tokio::test]
 async fn manual_grab_of_a_torrent_still_routes_to_qbittorrent() {
     // With both clients enabled, a magnet/torrent
@@ -7579,61 +7555,6 @@ async fn classification_fails_closed_when_two_indexers_share_the_host() {
 }
 
 #[tokio::test]
-async fn a_usenet_grab_with_no_usenet_client_is_refused_before_any_fetch() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    with_qbit(&storage, &qbit_add_mock().await).await;
-    let indexer = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(NZB_BYTES, "application/x-nzb"))
-        .expect(0)
-        .mount(&indexer)
-        .await;
-    create_indexer_of_kind(
-        &storage,
-        "usenet",
-        TrackerKind::Newznab,
-        format!("{}/api", indexer.uri()),
-    )
-    .await;
-
-    let err = SearchService::new(&storage, dialling_cache())
-        .grab(
-            &GrabRelease {
-                release_id: "rid".to_owned(),
-                title: "The.Matrix.1999.1080p.WEB-DL-FLUX".to_owned(),
-                download_url: format!("{}/getnzb/1.nzb?apikey=k", indexer.uri()),
-                indexer: Some("usenet".to_owned()),
-            },
-            None,
-            None,
-            100,
-        )
-        .await
-        .expect_err("no enabled client takes an NZB");
-
-    assert!(
-        matches!(
-            cider_common::error::CiderError::from(err),
-            cider_common::error::CiderError::BadRequest(reason)
-                if reason == "no enabled download client can service this release: an .nzb \
-                                  release needs an enabled SABnzbd or NZBGet download client"
-        ),
-        "the grab is a 400 naming the clients an NZB needs",
-    );
-    assert!(
-        storage
-            .grab_history()
-            .list()
-            .await
-            .expect("list")
-            .is_empty(),
-        "a refused grab records nothing",
-    );
-    // The indexer's `expect(0)` verifies on drop: the NZB was never fetched.
-    storage.close().await;
-}
-
-#[tokio::test]
 async fn grab_fetches_the_nzb_and_sends_its_bytes() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let sabnzbd = sabnzbd_accepting("SABnzbd_nzo_1", 1).await;
@@ -7712,7 +7633,7 @@ async fn a_loop_grab_sends_the_nzb_its_search_checked_without_fetching_it_again(
                 hint: None,
                 nzb: release.nzb.clone(),
             },
-            &super::StoredClients::new(storage.clone(), dialling_cache()),
+            &StoredClients::new(storage.clone(), dialling_cache()),
             100,
         )
         .await
@@ -7731,234 +7652,6 @@ async fn a_loop_grab_sends_the_nzb_its_search_checked_without_fetching_it_again(
     );
     // The indexer's mock expects one request: the check's, never a second at the grab.
     storage.close().await;
-}
-
-#[tokio::test]
-async fn a_newznab_release_routes_to_sabnzbd_beside_qbittorrent() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let qbittorrent = MockServer::builder().start().await;
-    with_qbit(&storage, &qbittorrent).await;
-    let sabnzbd = sabnzbd_accepting("SABnzbd_nzo_1", 1).await;
-    let sab_id = with_sabnzbd(&storage, &sabnzbd).await;
-    let indexer = usenet_indexer_serving_the_nzb(&storage).await;
-
-    grab_the_nzb(&storage, &indexer).await;
-
-    assert_eq!(
-        vec![sab_id],
-        grabbed_on(&storage).await,
-        "the NZB went to SABnzbd"
-    );
-    assert!(
-        qbittorrent
-            .received_requests()
-            .await
-            .expect("recorded")
-            .is_empty(),
-        "qBittorrent, the lower id, is never asked",
-    );
-    storage.close().await;
-}
-
-#[tokio::test]
-async fn a_newznab_release_routes_to_nzbget_when_it_is_the_lowest_usenet_client() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let nzbget = nzbget_accepting().await;
-    let nzbget_id = with_nzbget(&storage, &nzbget).await;
-    let sabnzbd = sabnzbd_accepting("SABnzbd_nzo_1", 0).await;
-    with_sabnzbd(&storage, &sabnzbd).await;
-    let indexer = usenet_indexer_serving_the_nzb(&storage).await;
-
-    let ack = grab_the_nzb(&storage, &indexer).await;
-
-    // Job 11, the first 16 hex of the SHA-256 of its NZB file name.
-    assert_eq!(
-        grabbed_as("11:7d30fdb5f53b11e9"),
-        ack,
-        "the lower-id NZBGet takes the job"
-    );
-    assert_eq!(
-        vec![nzbget_id],
-        grabbed_on(&storage).await,
-        "the grab is recorded on NZBGet"
-    );
-    storage.close().await;
-}
-
-#[tokio::test]
-async fn two_usenet_clients_route_to_the_lowest_id() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let first = sabnzbd_accepting("SABnzbd_nzo_first", 1).await;
-    let first_id = with_sabnzbd(&storage, &first).await;
-    let second = sabnzbd_accepting("SABnzbd_nzo_second", 0).await;
-    with_sabnzbd(&storage, &second).await;
-    let indexer = usenet_indexer_serving_the_nzb(&storage).await;
-
-    let ack = grab_the_nzb(&storage, &indexer).await;
-
-    assert_eq!(
-        grabbed_as("SABnzbd_nzo_first"),
-        ack,
-        "the lower-id SABnzbd takes the job"
-    );
-    assert_eq!(
-        vec![first_id],
-        grabbed_on(&storage).await,
-        "the grab is recorded on the lower-id SABnzbd"
-    );
-    storage.close().await;
-}
-
-// Password mode with no username or password: permitted, but it does not build.
-fn qbit_without_login() -> NewDownloadClient {
-    NewDownloadClient {
-        auth_kind: DownloadClientAuthKind::Password,
-        ..qbit_row(PUBLIC_CLIENT_URL)
-    }
-}
-
-fn qbit_row(url: &str) -> NewDownloadClient {
-    test_util::new_download_client(
-        &format!("qbit at {url}"),
-        DownloadClientKind::Qbittorrent,
-        url,
-    )
-}
-
-#[tokio::test]
-async fn a_grab_whose_lowest_capable_client_is_egress_blocked_lands_on_the_next() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    storage
-        .download_clients()
-        .create(&qbit_row(ALWAYS_BLOCKED_CLIENT_URL))
-        .await
-        .expect("create the blocked client");
-    let server = qbit_add_mock().await;
-    with_qbit(&storage, &server).await;
-
-    let ack = SearchService::new(&storage, dialling_cache())
-        .grab(
-            &GrabRelease {
-                release_id: "rid".to_owned(),
-                title: "The.Matrix.1999.1080p.WEB-DL-FLUX".to_owned(),
-                download_url: "magnet:?xt=urn:btih:deadbeef".to_owned(),
-                indexer: None,
-            },
-            None,
-            None,
-            100,
-        )
-        .await
-        .map(|ack| ack.external_id);
-
-    assert_eq!(
-        (Ok(Some(QBIT_HASH.to_owned())), vec![2]),
-        (
-            ack.map_err(|err| err.to_string()),
-            grabbed_on(&storage).await
-        ),
-        "the grab passes over the blocked client 1 and lands on client 2",
-    );
-    storage.close().await;
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Routed {
-    To(i64),
-    EgressBlocked,
-    Unbuildable,
-    Other(String),
-}
-
-fn routed(outcome: &Result<RoutedClient, SearchServiceError>) -> Routed {
-    match outcome {
-        Ok(chosen) => Routed::To(chosen.id),
-        Err(SearchServiceError::EgressBlocked(_)) => Routed::EgressBlocked,
-        Err(SearchServiceError::Download(DownloadError::Rejected { .. })) => Routed::Unbuildable,
-        Err(other) => Routed::Other(other.to_string()),
-    }
-}
-
-// A flip of the opt-in between the two routes would let the private row
-// build; one router keeps the verdict its first route read.
-#[tokio::test]
-async fn a_router_answers_accepts_any_exactly_when_a_route_lands_and_takes_each_verdict_once() {
-    let magnet = ReleaseUrl::Magnet("magnet:?xt=urn:btih:deadbeef".to_owned());
-    let cases = [
-        (
-            "blocked, permitted",
-            vec![qbit_row(PRIVATE_CLIENT_URL), qbit_row(PUBLIC_CLIENT_URL)],
-        ),
-        ("blocked alone", vec![qbit_row(PRIVATE_CLIENT_URL)]),
-        (
-            "unbuildable, permitted",
-            vec![qbit_without_login(), qbit_row(PUBLIC_CLIENT_URL)],
-        ),
-        ("unbuildable alone", vec![qbit_without_login()]),
-    ];
-    let mut seen = Vec::new();
-    for (case, rows) in cases {
-        let TestStorage { storage, dir: _dir } = storage().await;
-        for row in &rows {
-            storage
-                .download_clients()
-                .create(row)
-                .await
-                .expect("create client");
-        }
-        let policy = EgressPolicy::new(false);
-        let router = StoredClients::new(storage.clone(), AdapterCache::with_policy(policy.clone()));
-
-        let accepts = router
-            .accepts_any(ReleaseUrlKind::Magnet)
-            .await
-            .expect("the rows read");
-        let first = router.route(&magnet).await;
-        policy.set_allow_private(true);
-        let second = router.route(&magnet).await;
-        let same_client = match (&first, &second) {
-            (Ok(first), Ok(second)) => Arc::ptr_eq(&first.client, &second.client),
-            _ => true,
-        };
-        seen.push((case, accepts, routed(&first), routed(&second), same_client));
-        storage.close().await;
-    }
-
-    assert_eq!(
-        vec![
-            (
-                "blocked, permitted",
-                true,
-                Routed::To(2),
-                Routed::To(2),
-                true
-            ),
-            (
-                "blocked alone",
-                false,
-                Routed::EgressBlocked,
-                Routed::EgressBlocked,
-                true
-            ),
-            (
-                "unbuildable, permitted",
-                true,
-                Routed::To(2),
-                Routed::To(2),
-                true
-            ),
-            (
-                "unbuildable alone",
-                false,
-                Routed::Unbuildable,
-                Routed::Unbuildable,
-                true
-            ),
-        ],
-        seen,
-        "accepts_any is false exactly when the route fails, and a second route of one \
-             router answers what the first did, with the same client",
-    );
 }
 
 #[tokio::test]
@@ -9510,57 +9203,6 @@ async fn a_refused_address_is_the_whole_read_s_error() {
     storage.close().await;
 }
 
-// An NZBGet that takes one NZB as job 11 and then lists it.
-async fn nzbget_accepting() -> MockServer {
-    let server = MockServer::start().await;
-    // Assembled: NZBGet's reply to an append and its group list after it.
-    Mock::given(method("POST"))
-        .and(body_partial_json(serde_json::json!({"method": "append"})))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"version": "1.1", "result": 11})),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(
-            serde_json::json!({"method": "listgroups"}),
-        ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "version": "1.1",
-            "result": [{
-                "NZBID": 11,
-                "NZBName": "The.Matrix.1999.1080p.WEB-DL-FLUX",
-                "NZBFilename": "The.Matrix.1999.1080p.WEB-DL-FLUX.nzb",
-                "Kind": "NZB",
-                "Category": "cider",
-                "Status": "QUEUED",
-                "FileSizeLo": 4400,
-                "FileSizeHi": 0,
-                "RemainingSizeLo": 4400,
-                "RemainingSizeHi": 0
-            }]
-        })))
-        .mount(&server)
-        .await;
-    server
-}
-
-async fn with_nzbget(storage: &Storage, server: &MockServer) -> i64 {
-    storage
-        .download_clients()
-        .create(&NewDownloadClient {
-            auth_kind: DownloadClientAuthKind::Password,
-            username: Some("nzbget".to_owned()),
-            password: Some("nzbget-pass".to_owned()),
-            ..test_util::new_download_client("nzbget", DownloadClientKind::Nzbget, &server.uri())
-        })
-        .await
-        .expect("create client")
-        .id
-}
-
 struct ItemTorrent {
     download_url: String,
     prio: Arc<std::sync::Mutex<Vec<String>>>,
@@ -9683,7 +9325,7 @@ async fn push_item(
     album_id: i64,
     track_id: i64,
 ) -> Result<cider_storage::GrabRecord, super::PushError> {
-    let router = super::StoredClients::new(storage.clone(), dialling_cache());
+    let router = StoredClients::new(storage.clone(), dialling_cache());
     SearchService::new(storage, dialling_cache())
         .push_release(
             super::PushRequest {
@@ -9820,7 +9462,7 @@ async fn push_episode_pack(
     series_id: i64,
     episode_ids: Vec<i64>,
 ) -> Result<cider_storage::GrabRecord, super::PushError> {
-    let router = super::StoredClients::new(storage.clone(), dialling_cache());
+    let router = StoredClients::new(storage.clone(), dialling_cache());
     SearchService::new(storage, dialling_cache())
         .push_release(
             super::PushRequest {

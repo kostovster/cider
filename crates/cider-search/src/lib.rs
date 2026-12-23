@@ -22,6 +22,7 @@ mod orchestrator;
 mod probe;
 mod release_order;
 mod removal;
+mod routing;
 mod scoring;
 mod service;
 mod torrent_meta;
@@ -46,18 +47,19 @@ pub use probe::{
     probe_download_client, probe_indexer, probe_slskd, probe_stored_indexer,
 };
 pub use removal::remove_from_client;
+pub use routing::{ClientRouter, RoutedClient, StoredClients, unserviceable_release_message};
 pub use scoring::{
     MarkerScope, MatchScore, ReleaseSignals, TierSource, UnmatchedReason, score, unmatched_reason,
 };
 #[cfg(feature = "test-util")]
 pub use service::ReleaseViewParts;
 pub use service::{
-    AlbumCandidates, AlbumRequest, CandidatesFor, ClientRouter, Diagnosed, ErrorCause, FailedLeg,
-    GrabAck, GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget,
-    PeerFolder, PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView,
-    ReleaseOrigin, ReleaseSearchView, ReleaseView, RoutedClient, ScoreView, SearchService,
-    SkippedSourceView, SourceCauseView, StoredClients, TargetedSearch, TrackRequest, TrackSearch,
-    UnmatchedRelease, VerifyFor, classify_release_for_indexer, default_profile,
-    joins_torrent_fan_out, parse_release_url, peer_file_folder, peer_folder, rank_releases,
-    resolve_release_content_for_indexer, searched_for, unserviceable_release_message,
+    AlbumCandidates, AlbumRequest, CandidatesFor, Diagnosed, ErrorCause, FailedLeg, GrabAck,
+    GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget, PeerFolder,
+    PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView, ReleaseOrigin,
+    ReleaseSearchView, ReleaseView, ScoreView, SearchService, SkippedSourceView, SourceCauseView,
+    TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor,
+    classify_release_for_indexer, default_profile, joins_torrent_fan_out, parse_release_url,
+    peer_file_folder, peer_folder, rank_releases, resolve_release_content_for_indexer,
+    searched_for,
 };
