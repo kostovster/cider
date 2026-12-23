@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use cider_core::{QualityTier, ReleaseProtocol};
-use cider_download::ReleaseUrl;
+use cider_download::{ReleaseUrl, WantedFiles};
 use cider_indexers::{IndexerId, Release};
 use cider_storage::test_util::{TestStorage, storage};
 use jiff::Timestamp;
@@ -104,6 +104,126 @@ async fn rank_releases_puts_a_clean_copy_before_a_multi_one_of_equal_score() {
         "a picker lists a clean copy before a MULTi one of equal score and quality",
     );
     storage.close().await;
+}
+
+#[tokio::test]
+async fn a_release_is_served_with_its_wire_fields_alone() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let blocklist = storage
+        .blocklist()
+        .release_ids()
+        .await
+        .expect("the blocklist reads");
+    let view = super::ReleaseView::from_ranked(
+        &usenet_4k("Dune.2021.2160p.WEB-DL.DDP5.1-CCC"),
+        &HashMap::from([(IndexerId::new(1), "primary".to_owned())]),
+        &blocklist,
+        super::Barred::AnyEntry,
+    );
+
+    assert_eq!(
+        concat!(
+            r#"{"release_id":"584920d807af1de23c1c0f56f6c0b17132d7f17493ce3d903577d625da7a3953","#,
+            r#""title":"Dune.2021.2160p.WEB-DL.DDP5.1-CCC","#,
+            r#""download_url":"https://indexer.invalid/Dune.2021.2160p.WEB-DL.DDP5.1-CCC.nzb","#,
+            r#""size_bytes":1,"quality":"WebDl2160p","published_at":0,"categories":[],"#,
+            r#""served_by":"primary","indexers":["primary"],"#,
+            r#""score":{"total":1040,"components":{"availability":20,"source":20,"tier":1000}},"#,
+            r#""pack":false,"blocklisted":false}"#,
+        ),
+        serde_json::to_string(&view).expect("the view serialises"),
+        "the served text holds the wire fields in their order and nothing of the grab's own",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_release_is_served_with_the_word_of_the_tier_it_ranked_on() {
+    const WORDS: [(Option<QualityTier>, &str); 20] = [
+        (None, "Unknown"),
+        (Some(QualityTier::Unknown), "Unknown"),
+        (Some(QualityTier::Sdtv), "Sdtv"),
+        (Some(QualityTier::WebDl480p), "WebDl480p"),
+        (Some(QualityTier::BluRay480p), "BluRay480p"),
+        (Some(QualityTier::UnknownSource720p), "UnknownSource720p"),
+        (Some(QualityTier::WebDl720p), "WebDl720p"),
+        (Some(QualityTier::BluRay720p), "BluRay720p"),
+        (Some(QualityTier::UnknownSource1080p), "UnknownSource1080p"),
+        (Some(QualityTier::WebDl1080p), "WebDl1080p"),
+        (Some(QualityTier::BluRay1080p), "BluRay1080p"),
+        (Some(QualityTier::UnknownSource2160p), "UnknownSource2160p"),
+        (Some(QualityTier::WebDl2160p), "WebDl2160p"),
+        (Some(QualityTier::BluRay2160p), "BluRay2160p"),
+        (Some(QualityTier::Flac), "Flac"),
+        (Some(QualityTier::Mp3_320), "Mp3_320"),
+        (Some(QualityTier::Mp3_V0), "Mp3_V0"),
+        (Some(QualityTier::Vorbis_High), "Vorbis_High"),
+        (Some(QualityTier::Aac_256), "Aac_256"),
+        (Some(QualityTier::AudioOther), "AudioOther"),
+    ];
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let blocklist = storage
+        .blocklist()
+        .release_ids()
+        .await
+        .expect("the blocklist reads");
+
+    let served = WORDS.map(|(tier, _word)| {
+        let ranked = RankedRelease {
+            tier,
+            ..usenet_4k("Dune.2021.2160p.WEB-DL.DDP5.1-CCC")
+        };
+        serde_json::to_value(super::ReleaseView::from_ranked(
+            &ranked,
+            &HashMap::new(),
+            &blocklist,
+            super::Barred::AnyEntry,
+        ))
+        .expect("the view serialises")["quality"]
+            .take()
+    });
+
+    assert_eq!(
+        WORDS.map(|(_tier, word)| serde_json::Value::from(word)),
+        served
+    );
+    storage.close().await;
+}
+
+#[test]
+fn only_a_pack_fallback_candidate_is_served_as_a_pack() {
+    let served = |view: super::ReleaseView| {
+        serde_json::to_value(view).expect("the view serialises")["pack"].take()
+    };
+    let candidate = || album_candidate("one", "magnet:?xt=urn:btih:one");
+    let wanted = WantedFiles::one("Animals/01 - Track 1.flac".to_owned());
+
+    assert_eq!(
+        [false, false, false, true, true].map(serde_json::Value::from),
+        [
+            candidate(),
+            super::ReleaseView {
+                audio_extensions: Some(BTreeSet::from(["flac".to_owned()])),
+                ..candidate()
+            },
+            super::ReleaseView {
+                track_file: Some("02 - Pigs.flac".to_owned()),
+                ..candidate()
+            },
+            super::ReleaseView {
+                pack: true,
+                ..candidate()
+            },
+            super::ReleaseView {
+                pack: true,
+                pack_files: Some(wanted),
+                ..candidate()
+            },
+        ]
+        .map(served),
+        "a whole release, an album folder and a track copy are no pack; a pack is one \
+         whether it is taken whole or in part",
+    );
 }
 
 fn usenet_4k(title: &str) -> RankedRelease {
