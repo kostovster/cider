@@ -57,11 +57,11 @@ use crate::config_routes::indexers::{
 };
 use crate::config_routes::jellyfin_settings;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
-use crate::config_routes::library_scan::port::ScanReviewExecutor;
-use crate::config_routes::library_scan::{
+use crate::config_routes::library_scan::handlers::{
     apply_scan_review, get_scan_review_item, list_scan_review, list_scan_review_files, scan_status,
     search_scan_review, start_scan,
 };
+use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::config_routes::metadata_settings::{
     get_metadata_settings, test_metadata_settings, update_metadata_settings,
 };
