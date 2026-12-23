@@ -72,3 +72,50 @@ impl TitleColumns {
         }
     }
 }
+
+#[cfg(test)]
+mod test {
+    use cider_core::GrabTargetKind;
+
+    use super::GrabTarget;
+    use crate::test_util::{TestStorage, seed_title, storage};
+
+    #[tokio::test]
+    async fn a_grab_row_cannot_name_two_titles() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        for (kind, id) in [(GrabTargetKind::Movie, 7), (GrabTargetKind::Album, 5)] {
+            seed_title(&storage, GrabTarget { kind, id }).await;
+        }
+        let mut refusals = Vec::new();
+        for (table, row) in [
+            (
+                "grab_history",
+                "INSERT INTO grab_history
+                     (release_id, title, download_client, status, grabbed_at, movie_id, album_id)
+                 VALUES ('rid', 'Release', 1, 'grabbed', 1, 7, 5)",
+            ),
+            (
+                "download_blocklist",
+                "INSERT INTO download_blocklist
+                     (release_id, reason, blocklisted_at, movie_id, album_id)
+                 VALUES ('rid', 'unusable', 1, 7, 5)",
+            ),
+            (
+                "grab_refusal",
+                "INSERT INTO grab_refusal (release_id, reason, refused_at, movie_id, album_id)
+                 VALUES ('rid', 'refused', 1, 7, 5)",
+            ),
+        ] {
+            let refused = sqlx::query(row)
+                .execute(storage.pool().write())
+                .await
+                .expect_err("a row naming a movie and an album is refused");
+            refusals.push(refused.to_string().contains(&format!("{table}_one_target")));
+        }
+        assert_eq!(
+            vec![true; 3],
+            refusals,
+            "each table's CHECK refuses a row naming two titles",
+        );
+    }
+}
