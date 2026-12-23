@@ -5,27 +5,14 @@ import { toast } from "sonner";
 import { Ellipsis, Plus, Trash2 } from "lucide-react";
 
 import { api, ApiError } from "@/lib/api";
-import type {
-  CreateRootFolderRequest,
-  LibraryMediaView,
-  RootFolderHardlinkView,
-  RootFolderView,
-} from "@/lib/api";
-import {
-  dotJoin,
-  formatBytes,
-  formatClock,
-  formatCountOf,
-  formatList,
-  formatUnixDayMonth,
-} from "@/lib/format";
+import type { CreateRootFolderRequest, LibraryMediaView, RootFolderView } from "@/lib/api";
+import { formatBytes, formatUnixDayMonth } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status";
-import { cn, unreachable } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { useRootFoldersChanged } from "@/hooks/useRootFoldersChanged";
-import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -62,6 +49,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  useAcceptCopies,
+  useDeleteRootFolder,
+} from "@/routes/admin/settings/root-folders/root-actions";
+import {
+  checkedAt,
+  checkedText,
+  clientReason,
+  copies,
+  costSentence,
+  deleteRefusal,
+  rootLine,
+  storedHere,
+} from "@/routes/admin/settings/root-folders/root-words";
 
 const DEFAULT_MEDIA_TYPE: LibraryMediaView = "movies";
 
@@ -77,110 +78,6 @@ const BAD_REQUEST = 400;
 
 const LIBRARY_PATH = settingsSection("library").path;
 const ROOT_PAGE = `${LIBRARY_PATH}/root-folders`;
-
-function storedHere(folder: RootFolderView): string {
-  return formatCountOf(folder.title_count, MEDIA[folder.media_type]);
-}
-
-function freeSpace(folder: RootFolderView): string | null {
-  return folder.free_bytes === null ? null : `${formatBytes(folder.free_bytes)} free`;
-}
-
-function rootLine(folder: RootFolderView): string {
-  return dotJoin([
-    MEDIA[folder.media_type].label,
-    storedHere(folder),
-    formatBytes(folder.size_bytes),
-    freeSpace(folder),
-  ]);
-}
-
-function clientReason(check: RootFolderHardlinkView): string {
-  const downloads = check.downloads === null ? "" : ` (${check.downloads})`;
-  switch (check.state) {
-    case "linked":
-      return check.downloads === null
-        ? "same filesystem as its downloads"
-        : `downloads in ${check.downloads}, same filesystem`;
-    case "copies":
-    case "copies_accepted":
-      return `different filesystem than ${check.client}'s downloads${downloads}`;
-    case "untested":
-      return check.reason ?? "not tested";
-    default:
-      return unreachable(check.state, `unknown hardlink state: ${JSON.stringify(check.state)}`);
-  }
-}
-
-function copies(folder: RootFolderView): boolean {
-  return folder.state === "ready" && folder.hardlink.some((check) => check.state === "copies");
-}
-
-function costSentence(folder: RootFolderView): string {
-  const clients = folder.hardlink
-    .filter((check) => check.state === "copies")
-    .map((check) => check.client);
-  const verb = clients.length === 1 ? "downloads" : "download";
-  return `${formatList(clients)} ${verb} to another filesystem, so each import here is a full copy.`;
-}
-
-function deleteRefusal(folder: RootFolderView): string | null {
-  if (folder.title_count === 0) {
-    return null;
-  }
-  const verb = folder.title_count === 1 ? "is" : "are";
-  return `${storedHere(folder)} ${verb} stored here. Move them to another root folder or delete them first.`;
-}
-
-function checkedAt(folders: readonly RootFolderView[]): number | null {
-  return folders.find((folder) => folder.hardlink_checked_at !== null)?.hardlink_checked_at ?? null;
-}
-
-function checkedText(at: number): string {
-  return `${formatUnixDayMonth(at)}, ${formatClock(at)}`;
-}
-
-function useAcceptCopies() {
-  const rootFoldersChanged = useRootFoldersChanged();
-  return useMutation({
-    mutationFn: (folder: RootFolderView) => api.acceptRootFolderCopies(folder.id),
-    onSuccess: (_, folder) => {
-      toast.success(`Copies accepted for ${folder.path}`);
-    },
-    onSettled: rootFoldersChanged,
-  });
-}
-
-function useDeleteRootFolder() {
-  const rootFoldersChanged = useRootFoldersChanged();
-  const { confirm, dialog } = useConfirmDialog();
-  // False after a cancel, or a Close on a refused delete.
-  const remove = async (
-    folder: RootFolderView,
-    returnFocus?: (deleted: boolean) => HTMLElement | null,
-  ): Promise<boolean> => {
-    try {
-      await confirm({
-        title: "Delete root folder?",
-        description: `${folder.path} leaves the root folders. Files on disk are not removed.`,
-        confirmLabel: "Delete",
-        action: () => api.deleteRootFolder(folder.id),
-        ...(returnFocus === undefined ? {} : { returnFocus }),
-      });
-      toast.success("Root folder removed");
-      return true;
-    } catch (err) {
-      if (!(err instanceof ConfirmCancelledError)) {
-        throw err;
-      }
-      return false;
-    } finally {
-      // A refused delete may still mean the list moved on, so refresh however it ends.
-      await rootFoldersChanged();
-    }
-  };
-  return { remove, dialog };
-}
 
 function RootMenu({
   folder,
