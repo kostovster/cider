@@ -13,6 +13,22 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.71.1
+
+Nothing to do. This version runs no migration and changes no setting.
+
+- **cider refuses a movie or episode file that is far shorter than the title, before it replaces anything.** v0.71.0 judged a downloaded movie by its size alone, so a clip of a few minutes in a large file could pass as the better copy of a whole movie and replace it. cider now reads from the file's header how long it is, and refuses it when that is less than half of:
+  - the movie's runtime, whether you hold the movie or not. A movie with no known runtime is held to the file the copy would replace.
+  - the file an episode's copy would replace. cider knows no runtime for an episode, so one you hold no file of is taken at any length, as before.
+- This holds for the copies cider picks and for the ones you pick in the release list. A refused copy places, replaces and deletes nothing in the library. Its download ends as failed ("Only 6 of 107 minutes long"), its release is blocklisted for good, and it leaves the download client while "Remove failed downloads from the client" is on. The search goes on as after any failed download.
+- **A length cider cannot read** (an AVI, WMV, TS or MOV file, an MP4 without sound, a damaged header): a copy cider picked then never replaces a file you hold and ends as failed with "Its length couldn't be checked". It still lands where you hold nothing, and a copy you pick yourself goes on as before.
+- The same goes when the length of the file you hold cannot be read, but for a movie whose runtime is known. **If you hold episodes as AVI, WMV or TS files** and "Allow upgrades" is on, every better copy cider downloads for them by itself is refused: pick the copy in the release list, which replaces your file, or stop monitoring the episode.
+- cider believes the length a header states, so a file whose header lies is not caught. The check of a movie's size stays beside this one.
+- Nothing already in your library is touched, and the library scan and music work as before. A file that v0.71.0 replaced stays replaced: "Get another copy" on the short one deletes it, blocks its release and searches again.
+- If you use scripts: the reason of a grab or a blocklist entry can be two new sentences, "completed download's video is only 6 of 107 minutes long", with its own numbers, and "completed download's video length could not be checked against the file it would replace".
+
+**To go back to v0.71.0**, start its image; the database stays as it is.
+
 ## v0.71.0
 
 This version runs migrations 0132, 0133, 0134 and 0135: take the snapshot above first.

@@ -20,6 +20,7 @@ use jiff::Timestamp;
 use cider_api::EventHub;
 use cider_download::QueueState;
 use cider_events::EventBus;
+use cider_import::settle::fingerprint::Program;
 use cider_import::tv::{SeriesGrab, TvImportOutcome, TvImportPipeline};
 use cider_import::{AdoptionLock, ImportError};
 use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
@@ -27,7 +28,7 @@ use cider_metadata::{Freshness, SeriesMetadataProviderCore, SeriesMetadataProvid
 use cider_requests::SeriesListing;
 use cider_storage::{EpisodeFailure, GrabRecord, Storage, StorageError};
 
-use cider_core::{FailureReason, MediaType};
+use cider_core::{FailureReason, LengthRefusal, MediaType};
 
 use crate::acquire::{self, ClaimedGrab, LoopClaim, import_loop, loop_claim};
 use crate::reconcile::{Refused, UnusableContent};
@@ -49,6 +50,7 @@ pub struct TvCollaborators {
     events: Arc<EventBus>,
     notifiers: Vec<Arc<dyn LibraryNotifier>>,
     adoptions: AdoptionLock,
+    lengths: Option<Program>,
 }
 
 impl TvCollaborators {
@@ -72,11 +74,21 @@ impl TvCollaborators {
             events,
             notifiers: crate::movies::media_servers(plex, jellyfin),
             adoptions,
+            lengths: None,
         }
     }
 
+    /// These collaborators reading an imported file's length through `program`.
+    /// With none, no download cider chose replaces a held file.
+    #[must_use]
+    pub fn measured_by(mut self, program: Option<Program>) -> Self {
+        self.lengths = program;
+        self
+    }
+
     /// Assemble the collaborators directly from their parts. Test-only seam.
-    /// Plex and Jellyfin stay unconfigured.
+    /// Plex and Jellyfin stay unconfigured, and the tests' stand-in answers
+    /// lengths.
     #[cfg(test)]
     #[must_use]
     pub(super) fn from_parts(
@@ -92,6 +104,9 @@ impl TvCollaborators {
             events,
             notifiers: Vec::new(),
             adoptions: AdoptionLock::default(),
+            lengths: Some(Program::new(
+                cider_test_support::media_files::LENGTH_CHILD.into(),
+            )),
         }
     }
 
@@ -154,6 +169,7 @@ impl TvCollaborators {
             &self.notifiers,
             self.adoptions.clone(),
         )
+        .measured_by(self.lengths.as_ref())
     }
 
     /// The running webhook bus.
@@ -333,6 +349,8 @@ enum GrabDisposition<'grab> {
     Imported,
     // Retire the grab as a failure — a series pack that matched nothing wanted.
     Retire(&'grab ClaimedSeriesGrab),
+    // Retire the grab as unusable: nothing landed and a file's length refused it.
+    RefuseLength(&'grab ClaimedSeriesGrab, LengthRefusal),
     // Leave the grab `grabbed`: nothing landed beside a file whose episode has
     // no row yet (a later tick lands it once the row appears), an untargeted
     // download the loop must not judge, or a conflict that is not the release's
@@ -435,6 +453,9 @@ fn classify_grab<'grab>(
     {
         return GrabDisposition::Leave;
     }
+    if let Some(refusal) = outcomes.iter().find_map(length_refusal) {
+        return GrabDisposition::RefuseLength(grab, refusal);
+    }
     // A re-grab whose wanted episodes already hold their file (a byte-identical
     // skip, or a held file this one does not replace) while its remaining files
     // simply do not belong — a stray other-series file, one carrying no
@@ -469,6 +490,13 @@ fn classify_grab<'grab>(
         return GrabDisposition::Retire(grab);
     }
     GrabDisposition::Leave
+}
+
+const fn length_refusal(outcome: &TvImportOutcome) -> Option<LengthRefusal> {
+    match outcome {
+        TvImportOutcome::LengthRefused { refusal, .. } => Some(*refusal),
+        _ => None,
+    }
 }
 
 // `outcomes` is non-empty: the retire path only reaches here once every file was judged.
@@ -529,6 +557,17 @@ async fn retire_after_import(
         }
         GrabDisposition::Retire(grab) => {
             retire_nothing_landed(&collaborators.storage, grab, outcomes, external_id, now).await;
+        }
+        GrabDisposition::RefuseLength(grab, refusal) => {
+            let content = UnusableContent::Length(refusal);
+            retire_unusable(
+                &collaborators.storage,
+                &grab.record,
+                content,
+                external_id,
+                now,
+            )
+            .await;
         }
         GrabDisposition::Leave => {}
     }
@@ -747,6 +786,14 @@ fn log_outcomes(external_id: &str, outcomes: &[TvImportOutcome]) {
                 "tv import kept the episodes' held file"
             );
         }
+        if let TvImportOutcome::LengthRefused { source, refusal } = outcome {
+            tracing::info!(
+                external_id,
+                source,
+                ?refusal,
+                "tv import refused a file for its length and kept the episodes' held file"
+            );
+        }
     }
     let imported = outcomes
         .iter()
@@ -779,19 +826,21 @@ mod test {
     use cider_search::AdapterCache;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
-        GrabTarget, NewDownloadClient, NewEpisode, NewEpisodeHistory, NewGrab, NewSeason, NewSeries,
+        GrabTarget, NewDownloadClient, NewEpisode, NewEpisodeHistory, NewGrab, NewSeason,
+        NewSeries, QualityProfileUpdate,
     };
-    use cider_test_support::FakeDownloadClient;
     use cider_test_support::fake_series_metadata::FakeSeriesMetadataProvider;
     use cider_test_support::file_grab_link::{FileTable, file_grab_links, forget_file_row};
     use cider_test_support::mocks::{
         nzbget_capture, nzbget_client_row, nzbget_mock_serving, sabnzbd_capture,
         sabnzbd_client_row, sabnzbd_mock_serving,
     };
+    use cider_test_support::{FakeDownloadClient, media_files};
     use jiff::Timestamp;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
     use tempfile::TempDir;
     use url::Url;
     use wiremock::MockServer;
@@ -1963,6 +2012,129 @@ mod test {
             "a download the import can never use is retired as unusable, not left open forever",
         );
         storage.close().await;
+    }
+
+    // Each episode of `held` holds a 100-minute SDTV file, which the download's
+    // WEB-DL 1080p copies would replace; those of `short` are 6 minutes long.
+    async fn tick_over_copies(held: &[u16], short: &[u16], copies: &[u16]) -> ShortCopies {
+        let (storage, series_id, episodes, dirs) = seeded_tv(2).await;
+        let series = storage
+            .series()
+            .by_id(series_id)
+            .await
+            .expect("the series reads")
+            .expect("the series");
+        let profile = test_util::quality_profile(
+            "P",
+            MediaType::Tv,
+            &[QualityTier::WebDl1080p, QualityTier::Sdtv],
+            QualityTier::WebDl1080p,
+        );
+        storage
+            .quality_profiles()
+            .update(series.quality_profile_id, &QualityProfileUpdate { profile })
+            .await
+            .expect("the profile update")
+            .expect("the profile");
+        let mut files = Vec::new();
+        for number in held {
+            let path = dirs.0.path().join(format!(
+                "Series/Season 01/Series - S01E{number:02} SDTV.mkv"
+            ));
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+            std::fs::write(&path, b"held").expect("write the held file");
+            let row = storage
+                .episode_files()
+                .create(&test_util::episode_file(
+                    path.display().to_string(),
+                    4,
+                    Some(QualityTier::Sdtv),
+                    None,
+                    at(1),
+                ))
+                .await
+                .expect("the held row");
+            storage
+                .episode_files()
+                .attach(row.id, &[episodes[usize::from(number - 1)]])
+                .await
+                .expect("the held file's episode");
+            files.push(path);
+        }
+        seed_series_grab(&storage, series_id, &episodes, "hash-copies", "rid-copies").await;
+        let names: Vec<String> = copies
+            .iter()
+            .map(|number| format!("Series.S01E{number:02}.1080p.WEB-DL.mkv"))
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (client, dl) = completed_download("hash-copies", "Series.S01.1080p.WEB-DL", &refs);
+        for number in short {
+            let copy = dl.path().join(format!(
+                "Series.S01.1080p.WEB-DL/Series.S01E{number:02}.1080p.WEB-DL.mkv"
+            ));
+            let length = media_files::stated_length(Some(Duration::from_mins(6)));
+            std::fs::write(copy, length).expect("write the short copy");
+        }
+
+        import_completed_with_client(&tv_collaborators(&storage), 1, &client)
+            .await
+            .expect("import tick");
+
+        let grab = storage
+            .grab_history()
+            .by_external_id("hash-copies")
+            .await
+            .expect("grab lookup")
+            .expect("grab row");
+        let verdict = ShortCopies {
+            status: grab.status,
+            reason: grab.failure_reason,
+            is_blocklisted: is_blocklisted(&storage, "rid-copies").await,
+            held: files.iter().map(|path| path.exists()).collect(),
+        };
+        storage.close().await;
+        verdict
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ShortCopies {
+        status: GrabStatus,
+        reason: Option<String>,
+        is_blocklisted: bool,
+        // Whether each held file is still on disk.
+        held: Vec<bool>,
+    }
+
+    #[tokio::test]
+    async fn a_series_download_of_a_far_shorter_episode_retires_and_blocklists_its_grab() {
+        for copies in [&[1][..], &[1, 2]] {
+            assert_eq!(
+                ShortCopies {
+                    status: GrabStatus::Failed,
+                    reason: Some(
+                        "completed download's video is only 6 of 100 minutes long".to_owned()
+                    ),
+                    is_blocklisted: true,
+                    held: vec![true, true],
+                },
+                tick_over_copies(&[1, 2], copies, copies).await,
+                "nothing landed, so the release is at fault: {copies:?}",
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pack_that_lands_beside_a_far_shorter_episode_is_imported() {
+        assert_eq!(
+            ShortCopies {
+                status: GrabStatus::Imported,
+                reason: None,
+                is_blocklisted: false,
+                held: vec![true, false],
+            },
+            tick_over_copies(&[1, 2], &[1], &[1, 2]).await,
+            "the whole episode replaced its file and the short one replaced nothing",
+        );
     }
 
     #[tokio::test]

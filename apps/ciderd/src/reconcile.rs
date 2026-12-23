@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use cider_common::redact;
-use cider_core::{FailureReason, GrabTargetKind};
+use cider_core::{FailureReason, GrabTargetKind, LengthRefusal};
 use cider_download::{DownloadClientKind, TransferFailures};
 use cider_search::{
     AdapterCache, ErrorCause, QueueItemView, QueueStateView, SearchService, SearchServiceError,
@@ -134,6 +134,8 @@ pub enum UnusableContent {
     NoVideoFile,
     /// Its movie file is too small for the movie's runtime at its resolution.
     TooSmallForRuntime,
+    /// Its movie or episode file was refused for how long it is.
+    Length(LengthRefusal),
 }
 
 impl UnusableContent {
@@ -142,6 +144,7 @@ impl UnusableContent {
             Self::NoWantedEpisode => FailureReason::NoWantedEpisode,
             Self::NoVideoFile => FailureReason::NoVideoFile,
             Self::TooSmallForRuntime => FailureReason::TooSmallForRuntime,
+            Self::Length(refusal) => FailureReason::VideoLength(refusal),
         }
     }
 }

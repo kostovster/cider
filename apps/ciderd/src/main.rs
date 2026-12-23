@@ -50,6 +50,7 @@ use cider_api::{ApiKeyVerifier, EventHub, RouterDeps, TrustConfig};
 use cider_common::config::CookieSecureMode;
 use cider_common::settings_validation::EgressPolicy;
 use cider_common::{config::load_toml, signal::shutdown_signal, tracing as cider_tracing};
+use cider_import::settle::fingerprint::Program;
 use cider_metadata::tmdb::TmdbProvider;
 use cider_storage::Storage;
 
@@ -380,6 +381,18 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     let refile_turns = adoptions.clone();
     let split_turns = adoptions.clone();
 
+    // A file's length and fingerprint are read in a child copy of this binary,
+    // never here.
+    let program = std::env::current_exe()
+        .inspect_err(|err| {
+            tracing::warn!(
+                error = %err,
+                "ciderd's own path did not read, so the movie and TV imports replace no held file by themselves, and the library scan and the re-judge of recorded files compare no audio by fingerprint",
+            );
+        })
+        .ok()
+        .map(Program::new);
+
     // Movie-library collaborators (TMDB + Plex + the bus). `None` when TMDB has
     // no key: the movie surface stays unwired and its routes / tools fail closed.
     let collaborators = tmdb
@@ -394,6 +407,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
                 jellyfin.clone(),
                 adoptions.clone(),
             )
+            .measured_by(program.clone())
         })
         .map_or_else(
             || {
@@ -429,7 +443,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         plex.as_ref(),
         jellyfin.as_ref(),
         &adoptions,
-    );
+    )
+    .map(|tv| Arc::new(tv.measured_by(program.clone())));
     // The REST `cider_api::SeriesLibrary` port; the unsize coercion happens at
     // the typed binding (no `as` cast). `None` when no series-metadata provider
     // is configured, leaving the surface failing closed.
@@ -506,19 +521,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // router wires and the background scan engine spawned below (one pipeline, two
     // trait objects).
     let scan_review_decisions = ReviewDecisionLock::default();
-    // Fingerprints decode in a child copy of this binary, never here.
-    let ciderd = std::env::current_exe()
-        .inspect_err(|err| {
-            tracing::warn!(
-                error = %err,
-                "ciderd's own path did not read, so the library scan and the re-judge of recorded files compare no audio by fingerprint",
-            );
-        })
-        .ok();
-    let fingerprints = ciderd
-        .clone()
-        .map(cider_import::settle::fingerprint::Program::new);
-    let rejudge_fingerprints = ciderd.map(cider_import::settle::fingerprint::Program::new);
     let scan_pipeline = Arc::new(library_scan_pipeline::CiderScanPipeline::new(
         storage.clone(),
         Arc::clone(&event_bus),
@@ -527,7 +529,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             movie: collaborators.clone(),
             tv: tv_collaborators.clone(),
             music: music_collaborators.clone(),
-            fingerprints,
+            fingerprints: program.clone(),
         },
         adoptions,
         scan_review_decisions.clone(),
@@ -701,7 +703,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             music
                 .rejudge_recorded_files(
                     library.as_ref(),
-                    rejudge_fingerprints.as_ref(),
+                    program.as_ref(),
                     &stopping,
                     Timestamp::now(),
                 )
@@ -829,7 +831,7 @@ fn build_tv_collaborators(
     plex: Option<&Arc<cider_mediaserver::PlexClient>>,
     jellyfin: Option<&Arc<cider_mediaserver::JellyfinClient>>,
     adoptions: &cider_import::AdoptionLock,
-) -> Option<Arc<TvCollaborators>> {
+) -> Option<TvCollaborators> {
     tmdb.map(|tmdb| {
         TvCollaborators::build(
             storage.clone(),
@@ -848,7 +850,7 @@ fn build_tv_collaborators(
         },
         |tv_collaborators| {
             tracing::info!("tv library + import + rss sync configured");
-            Some(Arc::new(tv_collaborators))
+            Some(tv_collaborators)
         },
     )
 }
