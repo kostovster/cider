@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::DownloadError;
 
-use super::SlskdCall;
+use super::call::{self, SlskdCall};
 
 // slskd 0.26.2 words a file's enqueue failure in one of two forms: this one
 // for a file it already holds a live transfer of (an album grabbed again finds
@@ -73,7 +73,7 @@ impl BatchEnqueued {
         if refused.is_empty() {
             Ok(())
         } else {
-            Err(super::not_queued(&refused, files))
+            Err(call::not_queued(&refused, files))
         }
     }
 }

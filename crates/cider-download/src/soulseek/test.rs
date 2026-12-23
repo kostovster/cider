@@ -15,9 +15,10 @@ use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::address::{AlbumFolder, PeerFile, last_component};
+use super::call::PEER_SILENT;
 use super::{
-    DiskReport, FILE_NOT_LISTED, FOLDER_NOT_LISTED, FileOutcome, PEER_SILENT, SlskAddress,
-    SoulseekClient, is_audio,
+    DiskReport, FILE_NOT_LISTED, FOLDER_NOT_LISTED, FileOutcome, SlskAddress, SoulseekClient,
+    is_audio,
 };
 use crate::client::{
     Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
