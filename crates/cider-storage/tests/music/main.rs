@@ -24,6 +24,8 @@ use jiff::Timestamp;
 use jiff::tz::{self, Offset};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+mod rejudged;
+
 fn mbid(s: &str) -> MbId {
     MbId::try_from(s).expect("valid mbid")
 }
