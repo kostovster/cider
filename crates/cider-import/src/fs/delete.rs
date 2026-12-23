@@ -5,7 +5,7 @@ use std::error::Error as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::roots::{self, ReachableRoot};
+use super::roots::ReachableRoots;
 use super::{self as fs, FileIdentity, FileOpError};
 
 /// A library file to delete as a copy, and the file its content stays in.
@@ -97,13 +97,10 @@ pub async fn delete_partial_within_roots(
 }
 
 fn delete_within_roots_blocking(roots: Vec<PathBuf>, paths: &[PathBuf]) -> Result<(), FileOpError> {
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(roots::reachable_root_blocking)
-        .collect();
+    let roots = ReachableRoots::resolve_blocking(roots);
     let targets = paths
         .iter()
-        .map(|path| roots::target_within_blocking(&reachable, path))
+        .map(|path| roots.target_blocking(path))
         .collect::<Result<Vec<_>, _>>()?;
     targets.into_iter().flatten().try_for_each(|target| {
         tracing::info!(path = %target.display(), "deleting a library file from disk");
@@ -154,16 +151,14 @@ fn delete_beside_kept_blocking(
         doomed.stays(copy, kept, &refusal);
         return Ok(false);
     }
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(roots::reachable_root_blocking)
-        .collect();
-    roots::target_within_blocking(&reachable, copy).and_then(|target| {
-        target.map_or(Ok(false), |target| {
-            doomed.deleting(&target, kept);
-            delete_blocking(&target).map(|()| true)
+    ReachableRoots::resolve_blocking(roots)
+        .target_blocking(copy)
+        .and_then(|target| {
+            target.map_or(Ok(false), |target| {
+                doomed.deleting(&target, kept);
+                delete_blocking(&target).map(|()| true)
+            })
         })
-    })
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::music::tags::{self, RetagError, TitleTags};
 
-use super::roots::{self, ReachableRoot};
+use super::roots::ReachableRoots;
 use super::staging::{self, CopyCheck, FileStamp};
 use super::{self as fs, FileIdentity, FileOpError, temp_name};
 
@@ -191,10 +191,7 @@ fn stage_moves_blocking(
     roots: Vec<PathBuf>,
     moves: &[Move],
 ) -> Result<Vec<PendingReplacement>, FileOpError> {
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(roots::reachable_root_blocking)
-        .collect();
+    let roots = ReachableRoots::resolve_blocking(roots);
     let replaced = moves
         .iter()
         .enumerate()
@@ -203,7 +200,7 @@ fn stage_moves_blocking(
             (!repeated)
                 .then_some(())
                 .ok_or_else(|| fs::destination_exists(&each.to))
-                .and_then(|()| roots::destination_within_blocking(&reachable, &each.to))
+                .and_then(|()| roots.destination_blocking(&each.to))
                 .and_then(|()| standing_replacement_blocking(each))
         })
         .collect::<Result<Vec<_>, _>>()?;

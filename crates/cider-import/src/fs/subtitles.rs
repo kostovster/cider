@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::roots::{self, ReachableRoot};
+use super::roots::ReachableRoots;
 use super::{self as fs, FileOpError, leftover};
 
 const SUBTITLE_EXTENSIONS: [&str; 8] = ["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi"];
@@ -45,10 +45,7 @@ fn move_subtitles_blocking(
     if folder == home && stem == new_stem {
         return Ok(true);
     }
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(roots::reachable_root_blocking)
-        .collect();
+    let roots = ReachableRoots::resolve_blocking(roots);
     match std::fs::read_dir(folder) {
         Ok(entries) => {
             let mut settled = true;
@@ -67,8 +64,8 @@ fn move_subtitles_blocking(
                     continue;
                 }
                 let dest = home.join(format!("{new_stem}{rest}"));
-                roots::destination_within_blocking(&reachable, &dest)?;
-                let Some(source) = roots::target_within_blocking(&reachable, &path)? else {
+                roots.destination_blocking(&dest)?;
+                let Some(source) = roots.target_blocking(&path)? else {
                     continue;
                 };
                 if let Some(leftover) = leftover::leftover_blocking(source, dest) {

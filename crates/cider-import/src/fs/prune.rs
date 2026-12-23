@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use cider_core::AudioFormat;
 
 use super::leftover::{self, Leftover};
-use super::roots::{self, ReachableRoot};
+use super::roots::ReachableRoots;
 use super::{self as fs, FileOpError};
 
 // Plex reads it beside the media it names, so a prune never deletes or moves it.
@@ -66,13 +66,10 @@ pub async fn prune_empty_folders(
         return Ok(());
     };
     fs::blocking(&context, move || {
-        let reachable: Vec<ReachableRoot> = roots
-            .into_iter()
-            .filter_map(roots::reachable_root_blocking)
-            .collect();
+        let roots = ReachableRoots::resolve_blocking(roots);
         emptied
             .iter()
-            .try_for_each(|each| prune_upwards_blocking(&reachable, None, each))
+            .try_for_each(|each| prune_upwards_blocking(&roots, None, each))
     })
     .await
 }
@@ -82,14 +79,11 @@ fn prune_emptied_folders_blocking(
     home: &Path,
     emptied: &[EmptiedFolder],
 ) -> Result<(), FileOpError> {
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(roots::reachable_root_blocking)
-        .collect();
+    let roots = ReachableRoots::resolve_blocking(roots);
     match std::fs::canonicalize(home) {
         Ok(home) => emptied
             .iter()
-            .try_for_each(|each| prune_upwards_blocking(&reachable, Some(&home), each)),
+            .try_for_each(|each| prune_upwards_blocking(&roots, Some(&home), each)),
         Err(err) => {
             tracing::warn!(home = %home.display(), error = %err, "the title folder cannot be resolved; no emptied folder is pruned");
             Ok(())
@@ -100,7 +94,7 @@ fn prune_emptied_folders_blocking(
 // From the emptied folder up to its top, until one is kept; with no `home`
 // a folder goes only while it holds nothing.
 fn prune_upwards_blocking(
-    roots: &[ReachableRoot],
+    roots: &ReachableRoots,
     home: Option<&Path>,
     emptied: &EmptiedFolder,
 ) -> Result<(), FileOpError> {
@@ -120,7 +114,7 @@ fn prune_upwards_blocking(
 
 // `true` when the folder is gone afterwards.
 fn prune_folder_blocking(
-    roots: &[ReachableRoot],
+    roots: &ReachableRoots,
     home: Option<&Path>,
     folder: &Path,
 ) -> Result<bool, FileOpError> {
@@ -135,13 +129,11 @@ fn prune_folder_blocking(
 }
 
 fn prune_resolved_blocking(
-    roots: &[ReachableRoot],
+    roots: &ReachableRoots,
     home: Option<&Path>,
     resolved: &Path,
 ) -> Result<bool, FileOpError> {
-    let prunable = roots.iter().any(|root| root.holds_folder(resolved))
-        && roots.iter().all(|root| root.canonical != resolved)
-        && home.is_none_or(|home| !home.starts_with(resolved));
+    let prunable = roots.may_prune(resolved) && home.is_none_or(|home| !home.starts_with(resolved));
     prunable
         .then(|| leftovers_blocking(resolved, home))
         .flatten()

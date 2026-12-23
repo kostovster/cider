@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::roots::{self, ReachableRoot};
+use super::roots::ReachableRoots;
 use super::{self as fs, FileOpError};
 
 // No cider walk or media server reads a file of this ending as audio.
@@ -25,12 +25,9 @@ pub async fn link_aside(roots: Vec<PathBuf>, path: PathBuf) -> Result<PathBuf, F
 }
 
 fn link_aside_blocking(roots: Vec<PathBuf>, path: &Path) -> Result<PathBuf, FileOpError> {
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(roots::reachable_root_blocking)
-        .collect();
-    let target =
-        roots::target_within_blocking(&reachable, path)?.ok_or_else(|| FileOpError::Io {
+    let target = ReachableRoots::resolve_blocking(roots)
+        .target_blocking(path)?
+        .ok_or_else(|| FileOpError::Io {
             path: path.display().to_string(),
             source: io::Error::from(io::ErrorKind::NotFound),
         })?;
