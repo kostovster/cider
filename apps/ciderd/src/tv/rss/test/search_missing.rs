@@ -31,10 +31,11 @@ async fn search_series_missing_now_grabs_every_missing_episode() {
         .expect("the seeded series is derived-monitored");
 
     let summary = rss::search_series_missing_now(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         &series,
         at(10_000),
     )
@@ -66,10 +67,11 @@ async fn search_series_missing_now_counts_one_error_when_its_indexers_cannot_be_
     let logged_before = capture.text().matches(LOGGED).count();
 
     let summary = rss::search_series_missing_now(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        ),
         &series,
         at(10_000),
     )
@@ -134,13 +136,11 @@ async fn search_missing_over_a_series_ends_at_its_aggregate_budget() {
         .await;
     seed_indexer(&storage, "primary", &indexer).await;
     let client = FakeDownloadClient::new();
-    let cache = dialling_cache();
-    let strategy = TvAcquisition::new(
+    let strategy = TvAcquisition::new(series_grabs(
         &storage,
-        &cache,
         &bus,
         Arc::new(ClientList::qbittorrent(1, client.clone())),
-    )
+    ))
     .await
     .expect("the indexer list loads");
     let series = storage
@@ -222,13 +222,11 @@ async fn search_missing_keeps_the_answering_indexers_release_when_another_hangs(
         .await;
     seed_indexer(&storage, "hanging", &hanging).await;
     let client = FakeDownloadClient::new();
-    let cache = dialling_cache();
-    let strategy = TvAcquisition::new(
+    let strategy = TvAcquisition::new(series_grabs(
         &storage,
-        &cache,
         &bus,
         Arc::new(ClientList::qbittorrent(1, client.clone())),
-    )
+    ))
     .await
     .expect("the indexer list loads");
     let series = storage
@@ -297,13 +295,11 @@ async fn the_season_pack_pass_stops_at_a_spent_budget() {
     seed_indexer(&storage, "spending", &spending).await;
     let next = tv_newznab_mock(RELEASE_TITLE, RELEASE_MAGNET).await;
     seed_indexer(&storage, "next", &next).await;
-    let cache = dialling_cache();
-    let strategy = TvAcquisition::new(
+    let strategy = TvAcquisition::new(series_grabs(
         &storage,
-        &cache,
         &bus,
         Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
-    )
+    ))
     .await
     .expect("the indexer list loads");
     let series = storage
@@ -364,10 +360,11 @@ async fn search_series_missing_now_reports_an_indexer_list_failure_as_errored() 
     storage.close().await;
 
     let summary = rss::search_series_missing_now(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         &series,
         at(10_000),
     )
@@ -406,10 +403,11 @@ async fn search_series_missing_now_reports_a_blocklist_read_failure_as_errored()
     cider_test_support::drop_table(&storage, "download_blocklist").await;
 
     let summary = rss::search_series_missing_now(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         &series,
         at(10_000),
     )
@@ -466,10 +464,11 @@ async fn search_series_missing_now_is_a_noop_when_nothing_is_missing() {
         .expect("series");
 
     let summary = rss::search_series_missing_now(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         &series,
         at(10_000),
     )

@@ -2,6 +2,7 @@
 //! every episode it covers.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 
@@ -23,6 +24,108 @@ use super::acquisition;
 use super::plan;
 use crate::acquire;
 use crate::acquire::ClientRouter;
+
+/// What a series is searched and grabbed through: the store, the bus a grab is
+/// announced on, the shared adapters and the clients a release is routed over.
+#[derive(Clone)]
+pub struct SeriesGrabs {
+    storage: Storage,
+    adapter_cache: AdapterCache,
+    events: EventBus,
+    router: Arc<dyn ClientRouter>,
+}
+
+impl SeriesGrabs {
+    pub const fn new(
+        storage: Storage,
+        adapter_cache: AdapterCache,
+        events: EventBus,
+        router: Arc<dyn ClientRouter>,
+    ) -> Self {
+        Self {
+            storage,
+            adapter_cache,
+            events,
+            router,
+        }
+    }
+
+    pub const fn storage(&self) -> &Storage {
+        &self.storage
+    }
+
+    pub fn search_service(&self) -> SearchService<'_> {
+        SearchService::new(&self.storage, self.adapter_cache.clone())
+    }
+
+    pub fn router(&self) -> &dyn ClientRouter {
+        self.router.as_ref()
+    }
+
+    // The one grab row back-links the `Grabbed` row of every episode it covers, so
+    // the open-grab freeze gate joins each through to its status. A release with
+    // no coverage (a title naming no season) downloads whole for the series.
+    pub async fn grab(
+        &self,
+        series: &Series,
+        release: &GrabRelease,
+        by: GrabbedBy,
+        now: Timestamp,
+        coverage: Option<SeasonCoverage>,
+    ) -> Result<GrabRecord, ImportError> {
+        let covered = coverage.as_ref().map(SeasonCoverage::ids);
+        let target = covered.as_ref().map_or(
+            PushTarget::Title {
+                link: GrabTarget {
+                    kind: GrabTargetKind::Series,
+                    id: series.id,
+                },
+                pack: FileSelection::Whole,
+            },
+            |episode_ids| PushTarget::EpisodePack {
+                series_id: series.id,
+                episode_ids: episode_ids.clone(),
+            },
+        );
+        let grab = {
+            // The serving indexer's label routes a cookie-tracker `.torrent`
+            // through its session. `pushed` keeps the grab registering until this
+            // block ends, so the coverage the TV loop's claim reads as the grab's
+            // scope is written first.
+            let pushed = self
+                .search_service()
+                .push_release(
+                    PushRequest {
+                        release,
+                        fetch_by_label: true,
+                        target,
+                        by,
+                        hint: None,
+                        nzb: None,
+                    },
+                    self.router(),
+                    now.as_second(),
+                )
+                .await
+                .map_err(acquire::map_push_error)?;
+            if let Some(covered) = &covered {
+                record_series_grab_coverage(
+                    &self.storage,
+                    covered,
+                    pushed.grab.id,
+                    &release.title,
+                    now,
+                )
+                .await?;
+            }
+            pushed.grab
+        };
+        if let Some(coverage) = coverage {
+            coverage.announce(&self.events, series, &release.title);
+        }
+        Ok(grab)
+    }
+}
 
 // One rule for a missing episode's grab and a better copy's alike: the episode
 // and every sibling its release names (`is_sibling`) that is still missing, or
@@ -54,68 +157,6 @@ where
             .chain(improved)
             .collect(),
     ))
-}
-
-// The one grab row back-links the `Grabbed` row of every episode it covers, so
-// the open-grab freeze gate joins each through to its status. A release with
-// no coverage (a title naming no season) downloads whole for the series.
-// allow-reason: a grab threads the storage + bus seams, the adapter cache its `.torrent` fetch is checked through, the client router, the series, the release, who chose it and its coverage; a wrapper struct would only relocate the arity.
-#[allow(clippy::too_many_arguments)]
-pub async fn grab_series_release(
-    storage: &Storage,
-    events: &EventBus,
-    adapter_cache: &AdapterCache,
-    router: &dyn ClientRouter,
-    series: &Series,
-    release: &GrabRelease,
-    by: GrabbedBy,
-    now: Timestamp,
-    coverage: Option<SeasonCoverage>,
-) -> Result<GrabRecord, ImportError> {
-    let covered = coverage.as_ref().map(SeasonCoverage::ids);
-    let target = covered.as_ref().map_or(
-        PushTarget::Title {
-            link: GrabTarget {
-                kind: GrabTargetKind::Series,
-                id: series.id,
-            },
-            pack: FileSelection::Whole,
-        },
-        |episode_ids| PushTarget::EpisodePack {
-            series_id: series.id,
-            episode_ids: episode_ids.clone(),
-        },
-    );
-    let grab = {
-        // The serving indexer's label routes a cookie-tracker `.torrent`
-        // through its session. `pushed` keeps the grab registering until this
-        // block ends, so the coverage the TV loop's claim reads as the grab's
-        // scope is written first.
-        let pushed = SearchService::new(storage, adapter_cache.clone())
-            .push_release(
-                PushRequest {
-                    release,
-                    fetch_by_label: true,
-                    target,
-                    by,
-                    hint: None,
-                    nzb: None,
-                },
-                router,
-                now.as_second(),
-            )
-            .await
-            .map_err(acquire::map_push_error)?;
-        if let Some(covered) = &covered {
-            record_series_grab_coverage(storage, covered, pushed.grab.id, &release.title, now)
-                .await?;
-        }
-        pushed.grab
-    };
-    if let Some(coverage) = coverage {
-        coverage.announce(events, series, &release.title);
-    }
-    Ok(grab)
 }
 
 // The one `EpisodeGrabbed` of a grab of `release_title` for `series`, naming the

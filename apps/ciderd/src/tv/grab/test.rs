@@ -14,13 +14,13 @@ use url::Url;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::acquire::ClientList;
-use crate::acquire::test_support::{dialling_cache, quiet_bus};
+use crate::acquire::test_support::quiet_bus;
 use crate::tv::test_support::{
     ROKU_PROMETHEUS, SEASON_PACK_TITLE, pack_candidate, seed_great_greek_myths, seed_series,
-    seed_span_series,
+    seed_span_series, series_grabs,
 };
 
-use super::{SeasonCoverage, grab_series_release};
+use super::SeasonCoverage;
 
 // A season pack grabbed via the MANUAL / ranked-picker path
 // (which records only the grab_history row, not per-episode coverage) must
@@ -261,11 +261,12 @@ async fn an_episode_grab_admits_no_import_tick_until_its_coverage_is_recorded() 
     let client = FakeDownloadClient::new();
     let probe = RegistrationProbe::spawn(&storage, &client);
 
-    grab_series_release(
+    series_grabs(
         &storage,
         &bus,
-        &dialling_cache(),
-        &ClientList::qbittorrent(1, client.clone()),
+        Arc::new(ClientList::qbittorrent(1, client.clone())),
+    )
+    .grab(
         &series,
         &GrabRelease::from(&pack_candidate(
             "episode",
@@ -301,11 +302,12 @@ async fn a_season_pack_grab_admits_no_import_tick_until_its_coverage_is_recorded
     let client = FakeDownloadClient::new();
     let probe = RegistrationProbe::spawn(&storage, &client);
 
-    grab_series_release(
+    series_grabs(
         &storage,
         &bus,
-        &dialling_cache(),
-        &ClientList::qbittorrent(1, client.clone()),
+        Arc::new(ClientList::qbittorrent(1, client.clone())),
+    )
+    .grab(
         &series,
         &GrabRelease::from(&pack_candidate("pack", "Series.S01.1080p.WEB-DL", false)),
         GrabbedBy::Cider,

@@ -26,10 +26,11 @@ async fn two_indexers_do_not_both_grab_the_same_episode() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -102,10 +103,11 @@ async fn an_episode_tie_across_indexers_goes_by_title() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -146,15 +148,14 @@ async fn one_release_two_indexers_answer_is_one_candidate_of_both() {
     seed_indexer(&storage, "alpha", &alpha).await;
     seed_indexer(&storage, "beta", &beta).await;
     let client = FakeDownloadClient::new();
-    let cache = dialling_cache();
-    let strategy = TvAcquisition::new(
+    let grabs = series_grabs(
         &storage,
-        &cache,
         &bus,
         Arc::new(ClientList::qbittorrent(1, client.clone())),
-    )
-    .await
-    .expect("the indexer list loads");
+    );
+    let strategy = TvAcquisition::new(grabs.clone())
+        .await
+        .expect("the indexer list loads");
     let series = storage
         .series()
         .list_monitored()
@@ -187,15 +188,7 @@ async fn one_release_two_indexers_answer_is_one_candidate_of_both() {
             .collect::<Vec<_>>(),
     );
 
-    rss_sync_once(
-        &storage,
-        &cache,
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
-        no_throttle(),
-        || at(10_000),
-    )
-    .await;
+    rss_sync_once(grabs, no_throttle(), || at(10_000)).await;
     let grabs = storage.grab_history().list().await.expect("grab rows");
     let labels: Vec<Option<String>> = grabs.into_iter().map(|grab| grab.indexer).collect();
     assert_eq!(1, client.enqueued_count());
@@ -233,10 +226,11 @@ async fn an_indexer_whose_session_cannot_be_read_is_left_out_of_the_episode_sear
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -294,10 +288,7 @@ async fn the_episode_merge_prefers_usenet_on_a_tie() {
     let sab = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        torrent_and_usenet_clients(&qbit, &sab),
+        series_grabs(&storage, &bus, torrent_and_usenet_clients(&qbit, &sab)),
         no_throttle(),
         || at(10_000),
     )
@@ -332,10 +323,11 @@ async fn an_unbuildable_indexer_is_skipped_and_the_tick_still_grabs() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -381,10 +373,11 @@ async fn an_indexer_listing_no_category_is_not_dialled_for_an_episode() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -445,10 +438,11 @@ async fn a_sitting_out_indexer_is_not_dialled_by_the_tick() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -496,10 +490,11 @@ async fn an_indexer_rate_limited_mid_tick_is_not_dialled_again_that_tick() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -574,10 +569,11 @@ async fn a_tick_whose_only_tv_source_sits_out_for_a_probe_cleared_cause_counts_n
         .expect("store the failed probe");
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -638,10 +634,11 @@ async fn an_episode_whose_only_source_sits_out_rate_limited_records_no_source_av
         .expect("a rate limit");
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -684,10 +681,11 @@ async fn an_episode_search_no_indexer_answered_is_a_search_error() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -723,10 +721,11 @@ async fn tick_with_no_indexers_is_a_noop() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -755,10 +754,11 @@ async fn tick_with_only_a_soulseek_indexer_is_a_noop() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -820,10 +820,11 @@ async fn a_merged_episode_release_is_grabbed_under_the_indexer_serving_its_link(
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )

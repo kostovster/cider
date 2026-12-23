@@ -36,9 +36,9 @@ fn uhd_release(release_id: &str, title: &str) -> ReleaseView {
     release
 }
 
-async fn planned_subs(strategy: &TvAcquisition<'_>, seeking: Seeking) -> Vec<TvSub> {
+async fn planned_subs(strategy: &TvAcquisition, seeking: Seeking) -> Vec<TvSub> {
     let series = strategy
-        .storage
+        .storage()
         .series()
         .by_id(1)
         .await
@@ -63,13 +63,11 @@ async fn a_named_episode_another_run_grabbed_since_the_plan_is_not_covered_again
     let indexer = ranked_tv_indexer(&[]).await;
     seed_indexer(&storage, "primary", &indexer).await;
     let (bus, _disp) = quiet_bus();
-    let cache = dialling_cache();
-    let strategy = TvAcquisition::new(
+    let strategy = TvAcquisition::new(series_grabs(
         &storage,
-        &cache,
         &bus,
         Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
-    )
+    ))
     .await
     .expect("the strategy");
     let subs = planned_subs(&strategy, Seeking::BetterCopies).await;
@@ -112,13 +110,11 @@ async fn a_failed_span_grab_backs_off_no_episode_it_left_to_another_run() {
     let indexer = ranked_tv_indexer(&[]).await;
     seed_indexer(&storage, "primary", &indexer).await;
     let (bus, _disp) = quiet_bus();
-    let cache = dialling_cache();
-    let strategy = TvAcquisition::new(
+    let strategy = TvAcquisition::new(series_grabs(
         &storage,
-        &cache,
         &bus,
         Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
-    )
+    ))
     .await
     .expect("the strategy");
     let subs = planned_subs(&strategy, Seeking::Missing).await;
@@ -172,10 +168,11 @@ async fn multi_episode_take(release: &str) -> MultiEpisodeTake {
     let mut enqueued = [0; 2];
     for (tick, secs) in [10_000, 20_000].into_iter().enumerate() {
         rss_sync_once(
-            &storage,
-            &dialling_cache(),
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
+            series_grabs(
+                &storage,
+                &bus,
+                Arc::new(ClientList::qbittorrent(1, client.clone())),
+            ),
             no_throttle(),
             || at(secs),
         )
@@ -263,10 +260,11 @@ async fn a_multi_episode_release_with_an_imported_episode_is_grabbed_once_for_th
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -310,10 +308,11 @@ async fn a_multi_episode_release_adds_no_row_to_an_episode_already_in_flight() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -345,10 +344,11 @@ async fn a_multi_episode_release_records_no_row_on_an_unmonitored_episode() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -379,10 +379,11 @@ async fn a_multi_episode_release_does_not_cover_a_missing_episode_it_does_not_na
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -416,10 +417,11 @@ async fn single_episode_releases_each_cover_only_their_own_episode() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -451,10 +453,11 @@ async fn a_spelled_season_and_episode_release_covers_only_its_episode() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -488,10 +491,11 @@ async fn search_missing_grabs_a_multi_episode_release_once() {
         .expect("the seeded series is monitored");
 
     let summary = rss::search_series_missing_now(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         &series,
         at(10_000),
     )
@@ -566,10 +570,11 @@ async fn grab_completing_before_it_is_recorded(count: u16, indexer: &MockServer)
     });
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )

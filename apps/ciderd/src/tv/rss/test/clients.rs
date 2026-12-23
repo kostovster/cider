@@ -8,6 +8,7 @@ use crate::acquire::ClientRouter;
 use crate::acquire::shared::test::{
     ALWAYS_BLOCKED_CLIENT_URL, SOULSEEK_URL, qbit_adds, recorded_clients, seed_client,
 };
+use crate::acquire::test_support::dialling_cache;
 use crate::tv::rss::rss_sync_tick;
 
 use super::*;
@@ -155,10 +156,11 @@ async fn the_season_pack_pass_skips_usenet_packs_without_a_usenet_client() {
     let qbit = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, qbit.clone())),
+        series_grabs(
+            &storage,
+            &bus,
+            Arc::new(ClientList::qbittorrent(1, qbit.clone())),
+        ),
         no_throttle(),
         || at(10_000),
     )
@@ -221,10 +223,7 @@ async fn pack_tick_with(
     let season_id = storage.episodes().by_series(1).await.expect("episodes")[0].season_id;
 
     let metrics = rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        Arc::new(router),
+        series_grabs(&storage, &bus, Arc::new(router)),
         no_throttle(),
         || at(10_000),
     )
@@ -298,10 +297,7 @@ async fn the_season_pack_pass_asks_usenet_indexers_first_with_a_usenet_client() 
     let sab = FakeDownloadClient::new();
 
     rss_sync_once(
-        &storage,
-        &dialling_cache(),
-        &bus,
-        torrent_and_usenet_clients(&qbit, &sab),
+        series_grabs(&storage, &bus, torrent_and_usenet_clients(&qbit, &sab)),
         no_throttle(),
         || at(10_000),
     )

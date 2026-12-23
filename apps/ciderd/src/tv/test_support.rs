@@ -1,15 +1,29 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use cider_core::{
     LanguageCode, MediaType, QualityProfile, QualityTier, ReleaseProtocol, SeriesStatus,
 };
+use cider_events::EventBus;
 use cider_search::{ReleaseView, ReleaseViewParts, ScoreView};
 use cider_storage::test_util::{self, Placement, at};
 use cider_storage::{NewEpisode, NewSeason, NewSeries, SearchCycle, Storage};
 
+use crate::acquire::ClientRouter;
+use crate::acquire::test_support::dialling_cache;
+use crate::tv::grab::SeriesGrabs;
+
 pub const SERIES_TITLE: &str = "Breaking Bad";
 pub const RELEASE_MAGNET: &str = "magnet:?xt=urn:btih:bb03e07deadbeefcafef00dba5eba11feedfaced";
 pub const SEASON_PACK_TITLE: &str = "Breaking.Bad.S03.1080p.WEB-DL.x264-FLUX";
+
+// The adapters of a search over `storage` dial the tests' own servers.
+pub fn series_grabs<C>(storage: &Storage, events: &EventBus, clients: Arc<C>) -> SeriesGrabs
+where
+    C: ClientRouter + 'static,
+{
+    SeriesGrabs::new(storage.clone(), dialling_cache(), events.clone(), clients)
+}
 
 pub fn hd_profile() -> QualityProfile {
     test_util::quality_profile(
