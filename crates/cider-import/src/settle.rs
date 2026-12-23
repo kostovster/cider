@@ -4,14 +4,13 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom};
+use std::io::{self, BufReader, Read as _};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_core::{AudioAttributes, MbId, MediaType, QualityProfile, QualityTier, Resolution};
-use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
-use lofty::probe::Probe;
+use lofty::file::FileType;
 
 use crate::fs::{self, FileOpError};
 use crate::{landing, naming};
@@ -23,6 +22,7 @@ pub(crate) mod child;
 // `fingerprint::Program`, `fingerprint::answer`.
 pub mod fingerprint;
 mod matroska;
+mod mp4;
 pub(crate) mod video;
 mod watched;
 
@@ -443,35 +443,24 @@ fn header_length_blocking(
     path: &Path,
 ) -> Option<Duration> {
     let mut magic = [0; matroska::EBML_MAGIC.len()];
-    match reader
-        .read_exact(&mut magic)
-        .and_then(|()| reader.seek(SeekFrom::Start(0)))
-    {
-        Ok(_start) if magic == matroska::EBML_MAGIC => {
+    let stated = match reader.read_exact(&mut magic) {
+        Ok(()) if magic == matroska::EBML_MAGIC => {
             matroska::stated_length_blocking(&mut reader, len)
-                .inspect_err(|err| {
-                    tracing::debug!(path = %path.display(), error = ?err, "no Matroska length");
-                })
-                .ok()
         }
-        Ok(_start) => mp4_length_blocking(reader, path),
+        Ok(()) if matches!(FileType::from_path(path), Some(FileType::Mp4)) => {
+            mp4::stated_length_blocking(&mut reader, len)
+        }
+        Ok(()) => return None,
         Err(err) => {
             tracing::debug!(path = %path.display(), error = %err, "no media length: the file's first bytes did not read");
-            None
+            return None;
         }
-    }
-}
-
-fn mp4_length_blocking(reader: BufReader<WatchedFile>, path: &Path) -> Option<Duration> {
-    Probe::with_file_type(reader, FileType::from_path(path)?)
-        .read()
+    };
+    stated
         .inspect_err(|err| {
-            tracing::debug!(path = %path.display(), error = %err, "no media length: the file did not read");
+            tracing::debug!(path = %path.display(), error = ?err, "no media length: the header states none");
         })
         .ok()
-        .filter(|tagged| matches!(tagged.file_type(), FileType::Mp4))
-        .map(|tagged| tagged.properties().duration())
-        .filter(|length| !length.is_zero())
 }
 
 #[cfg(test)]
@@ -1246,23 +1235,20 @@ mod test {
     }
 
     #[tokio::test]
-    async fn an_mp4_gives_its_audio_tracks_length() {
+    async fn an_mp4_gives_the_length_its_movie_header_states() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("Heat (1995).mp4");
         let length = Duration::from_millis(6_123_456);
-        let mp4 = cider_test_support::media_files::mp4_with_audio_track(length).expect("mp4");
-        std::fs::write(&path, mp4).expect("write mp4");
-        assert_eq!(Some(length), media_length(&path).await.expect("read"));
-    }
-
-    #[tokio::test]
-    async fn an_mp4_with_no_audio_track_has_no_length() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("Heat (1995).mp4");
-        let length = Duration::from_millis(6_123_456);
-        let mp4 = cider_test_support::media_files::mp4_with_video_track_only(length).expect("mp4");
-        std::fs::write(&path, mp4).expect("write mp4");
-        assert_eq!(None, media_length(&path).await.expect("read"));
+        let with_sound = cider_test_support::media_files::mp4_with_audio_track(length);
+        let silent = cider_test_support::media_files::mp4_with_video_track_only(length);
+        for (name, mp4) in [("Heat (1995).mp4", with_sound), ("Heat (1995).m4v", silent)] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, mp4.expect("mp4")).expect("write mp4");
+            assert_eq!(
+                Some(length),
+                media_length(&path).await.expect("read"),
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]

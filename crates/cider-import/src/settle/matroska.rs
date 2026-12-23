@@ -23,12 +23,13 @@ const FIRST_BYTE_MASK: u16 = 0x00FF;
 const MAX_ELEMENTS: usize = 64;
 const MAX_SKIPPED_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_INFO_BYTES: u64 = 64 * 1024;
-const MAX_LENGTH: Duration = Duration::from_hours(7 * 24);
+/// The longest length believed of a video file's header.
+pub const MAX_LENGTH: Duration = Duration::from_hours(7 * 24);
 const HALF_A_MILLISECOND: Duration = Duration::from_micros(500);
 const SHORT_FLOAT_BYTES: u64 = 4;
 const LONG_FLOAT_BYTES: u64 = 8;
 
-/// Why a Matroska file states no length.
+/// Why a video file states no length.
 #[derive(Debug, thiserror::Error)]
 pub enum Unread {
     /// A seek to an element of the header failed.
@@ -37,7 +38,7 @@ pub enum Unread {
     /// A read of the header failed, a short file included.
     #[error("a read of the header failed")]
     Read(#[source] io::Error),
-    /// The header is not a segment whose Info states a length within bounds.
+    /// The header is not of the container, or states no length within bounds.
     #[error("the header states no length within bounds")]
     Malformed,
 }

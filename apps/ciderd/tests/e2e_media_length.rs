@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used)]
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -9,9 +10,12 @@ use cider_test_support::media_files::{FILM_MKV, FILM_MP4, SHORT_MKV};
 use proptest::prelude::{ProptestConfig, any, prop_assert, proptest};
 
 const FILM: Duration = Duration::from_mins(100);
-const FILES: [(&str, &[u8]); 2] = [("film.mkv", FILM_MKV), ("film.mp4", FILM_MP4)];
-// The headers lie within it in both files.
-const HEADER_REACH: usize = 1024;
+// Each file with where the header that states its length lies: the MKV's leads
+// it, the MP4's follows the media data.
+const FILES: [(&str, &[u8], Range<usize>); 2] = [
+    ("film.mkv", FILM_MKV, 0..1_024),
+    ("film.mp4", FILM_MP4, 11_013..11_129),
+];
 
 #[tokio::test]
 async fn the_child_answers_the_length_of_an_encoders_file() {
@@ -58,15 +62,16 @@ proptest! {
     fn a_mutated_or_cut_file_ends_at_most_the_child(
         file in 0..FILES.len(),
         flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..8),
-        cut in any::<usize>(),
+        cut in any::<Option<usize>>(),
     ) {
-        let (name, bytes) = FILES[file];
+        let (name, bytes, header) = &FILES[file];
         let mut bytes = bytes.to_vec();
         for (at, value) in flips {
-            let index = at % bytes.len().min(HEADER_REACH);
-            bytes[index] = value;
+            bytes[header.start + at % header.len()] = value;
         }
-        bytes.truncate(bytes.len() - cut % (bytes.len() / 2));
+        if let Some(cut) = cut {
+            bytes.truncate(bytes.len() - cut % (bytes.len() / 2));
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

@@ -400,22 +400,31 @@ fn element(id: &[u8], body: &[u8]) -> Result<Vec<u8>, TryFromIntError> {
 
 fn mp4(handler: [u8; 4], length: Duration) -> Result<Vec<u8>, TryFromIntError> {
     let mdia = [media_header(length)?, handler_reference(handler)?].concat();
-    let moov = atom(*b"moov", &atom(*b"trak", &atom(*b"mdia", &mdia)?)?)?;
+    let track = atom(*b"trak", &atom(*b"mdia", &mdia)?)?;
+    let moov = atom(*b"moov", &[movie_header(length)?, track].concat())?;
     let ftyp = atom(*b"ftyp", &[BRAND.as_slice(), &[0; 4], &BRAND].concat())?;
     Ok([ftyp, moov].concat())
 }
 
+fn movie_header(length: Duration) -> Result<Vec<u8>, TryFromIntError> {
+    atom(*b"mvhd", &[timing(length)?, vec![0; 80]].concat())
+}
+
 fn media_header(length: Duration) -> Result<Vec<u8>, TryFromIntError> {
+    let body = [timing(length)?.as_slice(), &UNDETERMINED_LANGUAGE, &[0; 2]].concat();
+    atom(*b"mdhd", &body)
+}
+
+// How the movie's and a track's header open: version, flags and dates, then the
+// length in the timescale's units.
+fn timing(length: Duration) -> Result<Vec<u8>, TryFromIntError> {
     let units = u32::try_from(length.as_millis())?;
-    let body = [
+    Ok([
         [0; 12].as_slice(),
         &TIMESCALE_PER_SECOND.to_be_bytes(),
         &units.to_be_bytes(),
-        &UNDETERMINED_LANGUAGE,
-        &[0; 2],
     ]
-    .concat();
-    atom(*b"mdhd", &body)
+    .concat())
 }
 
 fn handler_reference(handler: [u8; 4]) -> Result<Vec<u8>, TryFromIntError> {
