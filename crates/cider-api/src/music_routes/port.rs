@@ -324,9 +324,8 @@ pub trait ArtistLibrary: Send + Sync {
     async fn search_artist(&self, artist_id: i64) -> Result<ReleaseSearchView, ImportError>;
 
     /// Grab a chosen release for one album, only the album's files of one the
-    /// pack fallback chose, and record it. Returns the client-side handle id
-    /// when the client reports one, or `None` when the artist or the album is
-    /// absent or the album is another artist's.
+    /// pack fallback chose. Returns the client-side handle, or `None` when the
+    /// artist has no such album.
     ///
     /// # Errors
     /// [`ImportError::NoDownloadClient`] when none is enabled,
