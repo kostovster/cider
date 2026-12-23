@@ -243,23 +243,30 @@ async fn a_series_failure_names_the_episode_or_the_season_its_grab_covered() {
 }
 
 #[tokio::test]
-async fn an_arrival_names_its_one_episode() {
+async fn an_arrival_names_its_one_episode_or_its_one_season() {
     let TestStorage { storage, dir: _dir } = storage().await;
-    let (_, _, episodes) = seed_series(&storage, "Tulsa King", 3).await;
-    episode_event(&storage, episodes[0], EpisodeHistoryKind::Imported, TENTH).await;
-    for episode in &episodes[1..] {
-        episode_event(
-            &storage,
-            *episode,
-            EpisodeHistoryKind::Imported,
-            TENTH + DAY,
-        )
-        .await;
+    let (series, _, episodes) = seed_series(&storage, "Tulsa King", 3).await;
+    let special = special_of(&storage, series).await;
+    for (day, landed) in [
+        (0, vec![episodes[0]]),
+        (1, vec![episodes[1], episodes[2]]),
+        (2, vec![episodes[0], special]),
+    ] {
+        for episode in landed {
+            episode_event(
+                &storage,
+                episode,
+                EpisodeHistoryKind::Imported,
+                TENTH + day * DAY,
+            )
+            .await;
+        }
     }
 
     assert_eq!(
         vec![
             (DayAbout::Title, arrived(2)),
+            (DayAbout::Season(2), arrived(2)),
             (episode_one(episodes[0]), arrived(1)),
         ],
         every_day(&storage, DayShow::Arrived)
