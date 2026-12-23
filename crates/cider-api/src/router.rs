@@ -99,13 +99,16 @@ use crate::music_routes::handlers::albums::{
     delete_album, get_album, grab_album, list_albums, lookup_albums, refresh_album, search_album,
     search_album_missing, set_album_monitored, set_track_monitored,
 };
+use crate::music_routes::handlers::artists::{
+    artist_history, delete_artist, search_artist, search_artist_missing,
+};
 use crate::music_routes::handlers::metadata_profiles::{
     create_metadata_profile, delete_metadata_profile, list_metadata_profiles,
     update_metadata_profile,
 };
 use crate::music_routes::handlers::{
-    self as music_handlers, add_artist, add_to_artist, artist_history, delete_artist, get_artist,
-    list_artists, lookup_artists, search_artist, search_artist_missing, update_artist,
+    self as music_handlers, add_artist, add_to_artist, get_artist, list_artists, lookup_artists,
+    update_artist,
 };
 use crate::music_routes::manual_import::{
     list_manual_import_downloads, list_manual_import_files, manual_import,
