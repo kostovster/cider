@@ -10,12 +10,11 @@ use lofty::flac::FlacFile;
 use lofty::id3::v2::Id3v2Tag;
 use lofty::mpeg::MpegFile;
 use lofty::ogg::VorbisComments;
-use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor as _, TagExt as _};
 use lofty::tag::{ItemKey, Tag, TagType};
 use tempfile::TempDir;
 
-use crate::audio_fixtures::{self, atom, minimal_m4a};
+use crate::audio_fixtures::{self, RECORDING, atom, flac_with_extras, minimal_m4a};
 use crate::music::parse::read_tags;
 
 use super::{
@@ -23,7 +22,6 @@ use super::{
     write_title_tags_blocking,
 };
 
-const RECORDING: &str = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
 const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
 const SOURCE_RELEASE_MARKS: [(&str, &str); 13] = [
     ("BARCODE", "5056391741133"),
@@ -610,26 +608,6 @@ fn refused_as_mp4(atoms: &[u8]) -> bool {
         verify_audio_blocking(&path, &path),
         Err(RetagError::AudioChanged)
     )
-}
-
-fn flac_with_extras(dir: &TempDir) -> PathBuf {
-    let path = dir.path().join("02 - Sonic Bloom.flac");
-    std::fs::write(&path, audio_fixtures::flac_stream()).expect("flac");
-    let mut tag = Tag::new(TagType::VorbisComments);
-    tag.set_title("Sonic Bloom (Instrumental)".to_owned());
-    tag.set_artist("Camo & Krooked, TC".to_owned());
-    tag.set_album("Old Folder Name".to_owned());
-    tag.set_comment("ripped from the original CD".to_owned());
-    tag.insert_text(ItemKey::ReplayGainTrackGain, "-6.20 dB".to_owned());
-    tag.push_picture(
-        Picture::unchecked(b"\x89PNG art".to_vec())
-            .pic_type(PictureType::CoverFront)
-            .mime_type(MimeType::Png)
-            .build(),
-    );
-    tag.save_to_path(&path, WriteOptions::default())
-        .expect("flac tags");
-    path
 }
 
 fn chunk_offsets(bytes: &[u8]) -> Vec<usize> {
