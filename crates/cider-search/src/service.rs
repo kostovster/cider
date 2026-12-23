@@ -2181,15 +2181,19 @@ impl<'a> SearchService<'a> {
         kept: &[ReleaseView],
         matched_at: i64,
     ) -> Result<(), SearchServiceError> {
-        for view in kept {
-            if let Some(matched) = &view.soulseek_match {
-                self.storage
-                    .soulseek_expectations()
-                    .upsert(&view.release_id, matched, matched_at)
-                    .await?;
-            }
-        }
-        Ok(())
+        let matches: Vec<(&str, &SoulseekMatch)> = kept
+            .iter()
+            .filter_map(|view| {
+                view.soulseek_match
+                    .as_ref()
+                    .map(|matched| (view.release_id.as_str(), matched))
+            })
+            .collect();
+        self.storage
+            .soulseek_expectations()
+            .record(&matches, matched_at)
+            .await
+            .map_err(SearchServiceError::from)
     }
 
     // Runs under the API clamp; Soulseek, the one leg needing longer, has a path of its own.
@@ -10917,9 +10921,11 @@ mod test {
         with_soulseek(&storage, &slskd).await;
         storage
             .soulseek_expectations()
-            .upsert(
-                &super::release_id_of_url("slsk://peer/Album"),
-                &folder_match(2, "Album"),
+            .record(
+                &[(
+                    &super::release_id_of_url("slsk://peer/Album"),
+                    &folder_match(2, "Album"),
+                )],
                 100,
             )
             .await
@@ -11050,7 +11056,7 @@ mod test {
         let key = super::release_id_of_url("slsk://peer/Album");
         storage
             .soulseek_expectations()
-            .upsert(&key, &folder_match(2, "Album"), 100)
+            .record(&[(&key, &folder_match(2, "Album"))], 100)
             .await
             .expect("persist the match-time expectation");
 
@@ -11270,6 +11276,67 @@ mod test {
         storage.close().await;
     }
 
+    #[tokio::test]
+    async fn an_album_search_records_every_folder_it_matched() {
+        const PEERS: [&str; 3] = ["anna", "boris", "clara"];
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let answers = PEERS.map(|peer| {
+            serde_json::json!({
+                "username": peer, "hasFreeUploadSlot": true, "uploadSpeed": 1000, "queueLength": 0,
+                "files": [
+                    {"filename": format!(r"{peer}\Some\Album\01 One.flac"), "size": 100},
+                    {"filename": format!(r"{peer}\Some\Album\02 Two.flac"), "size": 100}
+                ]
+            })
+        });
+        let server = slskd_finding(serde_json::json!(answers)).await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+
+        let found = SearchService::new(&storage, dialling_cache())
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &test_util::quality_profile(
+                    "music",
+                    MediaType::Music,
+                    &[QualityTier::Flac],
+                    QualityTier::Flac,
+                ),
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .expect("the album leg");
+
+        let mut links: Vec<String> = found
+            .kept
+            .into_iter()
+            .map(|copy| copy.download_url)
+            .collect();
+        links.sort();
+        let mut recorded = Vec::new();
+        for link in &links {
+            recorded.push(
+                storage
+                    .soulseek_expectations()
+                    .get(&super::release_id_of_url(link))
+                    .await
+                    .expect("the expectation reads"),
+            );
+        }
+        assert_eq!(
+            PEERS
+                .map(|peer| Some(folder_match(2, &format!(r"{peer}\Some\Album"))))
+                .to_vec(),
+            recorded,
+            "each offered folder is recorded under its own link: {links:?}",
+        );
+        storage.close().await;
+    }
+
     async fn slskd_batch_bodies(server: &MockServer) -> Vec<serde_json::Value> {
         server
             .received_requests()
@@ -11341,7 +11408,7 @@ mod test {
         let other_key = super::release_id_of_url("slsk://peer/OtherAlbum");
         storage
             .soulseek_expectations()
-            .upsert(&other_key, &folder_match(2, "OtherAlbum"), 100)
+            .record(&[(&other_key, &folder_match(2, "OtherAlbum"))], 100)
             .await
             .expect("persist the other folder's expectation");
 
@@ -14455,6 +14522,11 @@ mod test {
 
     // A mocked slskd whose every search settles at once with no results.
     async fn settled_slskd_mock() -> MockServer {
+        slskd_finding(serde_json::json!([])).await
+    }
+
+    // A mocked slskd whose every search settles at once with these peers' answers.
+    async fn slskd_finding(responses: serde_json::Value) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v0/searches"))
@@ -14466,7 +14538,7 @@ mod test {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "id": "search",
                 "isComplete": true,
-                "responses": []
+                "responses": responses
             })))
             .mount(&server)
             .await;
@@ -14911,9 +14983,11 @@ mod test {
             .to_owned();
         storage
             .soulseek_expectations()
-            .upsert(
-                &super::release_id_of_url(&link),
-                &SoulseekMatch::one_file(folder),
+            .record(
+                &[(
+                    &super::release_id_of_url(&link),
+                    &SoulseekMatch::one_file(folder),
+                )],
                 100,
             )
             .await

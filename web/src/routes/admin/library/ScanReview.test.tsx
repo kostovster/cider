@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse, ws } from "msw";
+import { useLocation } from "react-router";
 import { Toaster } from "sonner";
 
 import type {
@@ -91,6 +92,10 @@ function renderReview(search = "") {
     </>,
     [`${SCAN_REVIEW_PATH}${search}`],
   );
+}
+
+function Address() {
+  return <p>url {useLocation().search}</p>;
 }
 
 function selectedTitle(): Promise<HTMLElement> {
@@ -272,6 +277,24 @@ describe("Scan review on desktop", () => {
     await user.keyboard("s");
     expect(await screen.findByText("Skipped Liquid Spirit")).toBeInTheDocument();
     await expectSelected("Crème 2 la crème (Summertape)");
+  });
+
+  it("moves back to the new last folder when the last one is decided, and keeps it in the URL", async () => {
+    stubDesktop();
+    serveReview();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <ScanReview />
+        <Address />
+      </>,
+      [`${SCAN_REVIEW_PATH}?item=221`],
+    );
+
+    await expectSelected("Older");
+    await user.keyboard("s");
+    await expectSelected("Crème 2 la crème (Summertape)");
+    expect(await screen.findByText("url ?item=215")).toBeInTheDocument();
   });
 
   it("counts the files an album already held and says it is monitored", async () => {
@@ -707,6 +730,7 @@ describe("Scan review links", () => {
   it.each([
     ["a decided folder", "?item=201", "Already decided"],
     ["no folder", "?item=999", "No such folder"],
+    ["no number", "?item=oldest", "No such folder"],
   ])("says a link names %s and offers nothing to decide", async (_case, search, notice) => {
     stubDesktop();
     const bodies = serveLongQueue();

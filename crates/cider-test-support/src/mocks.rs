@@ -294,7 +294,7 @@ pub async fn failing_newznab_mock() -> MockServer {
 /// deliver to, returning the server plus the URL to register it under.
 ///
 /// A loopback-bound mock is no use here: the production SSRF guard
-/// ([`cider_events::SafeWebhookUrl`]) rejects `127.0.0.1` as loopback even with
+/// (cider-events' `SafeWebhookUrl`) rejects `127.0.0.1` as loopback even with
 /// `allow_private`. Register the subscriber with
 /// this URL with `webhooks_settings.allow_private` on to exercise real delivery.
 ///

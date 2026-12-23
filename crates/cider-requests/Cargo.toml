@@ -16,7 +16,6 @@ cider-events = { path = "../cider-events" }
 async-trait = { workspace = true }
 jiff = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
