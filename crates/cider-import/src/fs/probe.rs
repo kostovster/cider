@@ -1,11 +1,8 @@
 //! Whether a downloads folder and a library folder share a hard link.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::temp_name::TMP_COUNTER;
-use super::{self as fs, FileOpError, staging};
+use super::{self as fs, FileOpError, staging, temp_name};
 
 // Deliberately does NOT contain `TMP_MARKER`, so a probe artefact is never mistaken for a staging temp and is never touched by `cleanup_orphan_tmps`.
 const PROBE_MARKER: &str = ".cider-hardlink-probe.";
@@ -63,15 +60,7 @@ pub async fn probe_hardlink(downloads_dir: &Path, root_folder: &Path) -> Hardlin
 }
 
 fn probe_temp_name() -> String {
-    let pid = std::process::id();
-    let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::from(d.subsec_nanos()));
-    let rand = counter
-        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        .wrapping_add(nanos);
-    format!("{PROBE_MARKER}{pid}.{rand:016x}")
+    format!("{PROBE_MARKER}{}", temp_name::unique_suffix())
 }
 
 // A path is registered only *after* the probe has created that file, never before.

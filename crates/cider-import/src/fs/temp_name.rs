@@ -18,15 +18,23 @@ const TMP_SEPARATOR: &str = ".";
 const TMP_RAND_HEX_DIGITS: usize = 16;
 
 // Mixed into temp suffixes so two staged files created in the same nanosecond by the same process still differ.
-pub(super) static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Build the temporary staging path for a final destination: the same path with
 /// a `.tmp.<pid>.<rand>` suffix appended to the file name.
-///
-/// The pid + process-local counter + nanosecond clock make collisions between
-/// concurrent stagers or across a restart vanishingly unlikely.
 #[must_use]
 pub(super) fn temp_path_for(dst_final: &Path) -> PathBuf {
+    let mut name = dst_final
+        .file_name()
+        .map(std::ffi::OsString::from)
+        .unwrap_or_default();
+    name.push(format!("{TMP_MARKER}{}", unique_suffix()));
+    dst_final.with_file_name(name)
+}
+
+/// `<pid>.<16 hex digits>`; the process id, a counter and the clock keep two
+/// apart, in one process and across a restart.
+pub(super) fn unique_suffix() -> String {
     let pid = std::process::id();
     let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
@@ -35,13 +43,7 @@ pub(super) fn temp_path_for(dst_final: &Path) -> PathBuf {
     let rand = counter
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add(nanos);
-    let suffix = format!("{TMP_MARKER}{pid}{TMP_SEPARATOR}{rand:0TMP_RAND_HEX_DIGITS$x}");
-    let mut name = dst_final
-        .file_name()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_default();
-    name.push(suffix);
-    dst_final.with_file_name(name)
+    format!("{pid}{TMP_SEPARATOR}{rand:0TMP_RAND_HEX_DIGITS$x}")
 }
 
 // A real library file like `Film.2024.tmp.1080p.mkv` merely *contains* `.tmp.` and must never be deleted — and release-derived committed names can contain `.tmp.`, so a substring match would delete cider's own imports.
