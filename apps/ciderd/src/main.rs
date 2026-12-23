@@ -4,6 +4,7 @@ mod acquire;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
+mod child;
 mod cleanup;
 mod config;
 mod credential_probe;
@@ -16,6 +17,7 @@ mod library_loops;
 mod library_publisher;
 mod library_scan;
 mod library_scan_pipeline;
+mod media_length;
 mod movies;
 mod music;
 mod orphan_sweep;
@@ -55,6 +57,7 @@ use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
+use crate::media_length::Request as MediaLengthRequest;
 use crate::movies::MovieCollaborators;
 use crate::tv::TvCollaborators;
 
@@ -119,6 +122,9 @@ enum Command {
     /// Fingerprint one audio file for the server, in a child process of its own.
     #[command(name = cider_import::settle::fingerprint::SUBCOMMAND, hide = true)]
     Fingerprint(FingerprintRequest),
+    /// Read one video file's length for the server, in a child process of its own.
+    #[command(name = cider_import::length::SUBCOMMAND, hide = true)]
+    MediaLength(MediaLengthRequest),
     /// Print what the boot re-judge of recorded album files would do, planned
     /// on a private copy of the database; safe beside a running cider, and
     /// nothing in the data directory or the library is changed.
@@ -129,6 +135,7 @@ fn main() -> Result<()> {
     let mut cli = Cli::parse();
     match cli.command.take() {
         Some(Command::Fingerprint(request)) => request.run(),
+        Some(Command::MediaLength(request)) => request.run(),
         Some(Command::Apikey(command)) => run(&cli, Some(command)),
         Some(Command::RejudgePlan) => print_rejudge_plan(&cli),
         None => run(&cli, None),
@@ -146,8 +153,8 @@ fn print_rejudge_plan(cli: &Cli) -> Result<()> {
         .block_on(music::print_rejudge_plan(cfg))
 }
 
-// The fingerprint child never comes here: it starts no tracing and loads no
-// config, as its standard output carries only its answer.
+// A child asked about one file never comes here: it starts no tracing and loads
+// no config, as its standard output carries only its answer.
 fn run(cli: &Cli, apikey: Option<ApiKeyCommand>) -> Result<()> {
     cider_tracing::init(SERVICE_NAME, cider_tracing::CIDERD_FILTER_DIRECTIVES);
     let (cfg, trust) = cli.load_config()?;

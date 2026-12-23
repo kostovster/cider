@@ -12,7 +12,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The `ciderd` binary, whose hidden subcommands each read one file in a child
 /// process.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Program {
     binary: PathBuf,
 }

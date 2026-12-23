@@ -1,0 +1,82 @@
+#![allow(clippy::expect_used)]
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use cider_import::length;
+use cider_import::settle::fingerprint::Program;
+use cider_test_support::media_files::{FILM_MKV, FILM_MP4, SHORT_MKV};
+use proptest::prelude::{ProptestConfig, any, prop_assert, proptest};
+
+const FILM: Duration = Duration::from_mins(100);
+const FILES: [(&str, &[u8]); 2] = [("film.mkv", FILM_MKV), ("film.mp4", FILM_MP4)];
+// The headers lie within it in both files.
+const HEADER_REACH: usize = 1024;
+
+#[tokio::test]
+async fn the_child_answers_the_length_of_an_encoders_file() {
+    for (name, bytes, expected) in [
+        ("film.mkv", FILM_MKV, Some(FILM)),
+        ("film.mp4", FILM_MP4, Some(FILM)),
+        ("film.m4v", FILM_MP4, Some(FILM)),
+        ("short.mkv", SHORT_MKV, Some(Duration::from_mins(6))),
+        ("cut.mp4", &FILM_MP4[..128], None),
+        ("other.avi", b"RIFF\x08\0\0\0AVI LIST".as_slice(), None),
+    ] {
+        assert_eq!(expected, length_of(name, bytes).await, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_or_a_binary_that_is_gone_answers_no_length() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let film = dir.path().join("film.mkv");
+    std::fs::write(&film, FILM_MKV).expect("write the film");
+
+    assert_eq!(
+        (None, None),
+        (
+            length::of(&ciderd(), &dir.path().join("gone.mkv")).await,
+            length::of(&Program::new(dir.path().join("no-such-ciderd")), &film).await,
+        ),
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn a_mutated_or_cut_file_ends_at_most_the_child(
+        file in 0..FILES.len(),
+        flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..8),
+        cut in any::<usize>(),
+    ) {
+        let (name, bytes) = FILES[file];
+        let mut bytes = bytes.to_vec();
+        for (at, value) in flips {
+            let index = at % bytes.len().min(HEADER_REACH);
+            bytes[index] = value;
+        }
+        bytes.truncate(bytes.len() - cut % (bytes.len() / 2));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let answered = runtime.block_on(length_of(name, &bytes));
+        prop_assert!(
+            answered.is_none_or(|length| !length.is_zero()),
+            "a mutated file gives no length or a real one: {answered:?}"
+        );
+    }
+}
+
+async fn length_of(name: &str, bytes: &[u8]) -> Option<Duration> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).expect("write the video");
+    length::of(&ciderd(), &path).await
+}
+
+fn ciderd() -> Program {
+    Program::new(PathBuf::from(env!("CARGO_BIN_EXE_ciderd")))
+}
