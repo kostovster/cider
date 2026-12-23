@@ -62,8 +62,9 @@ pub struct AlbumFileAggregate {
     pub total_size_bytes: u64,
     /// The most recent import time across those files, when any exist.
     pub latest_imported_at: Option<Timestamp>,
-    /// The quality tier carried by the most files, the higher-ranked
-    /// [`QualityTier`] on a tie; `None` when no file is classified.
+    /// The quality tier carried by the most files; on a tie, the one declared
+    /// later in [`QualityTier`], an order that does not rank audio by quality.
+    /// `None` when no file is classified.
     pub dominant_quality: Option<QualityTier>,
 }
 
