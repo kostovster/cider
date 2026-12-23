@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_core::{AudioAttributes, MbId, MediaType, QualityProfile, QualityTier, Resolution};
-use lofty::file::FileType;
 
 use crate::fs::{self, FileOpError};
 use crate::{landing, naming};
@@ -26,7 +25,9 @@ mod mp4;
 pub(crate) mod video;
 mod watched;
 
-pub use video::{VideoRow, episode_better_copy, held_tiers};
+pub use video::{VideoRow, episode_better_copy, held_tiers, movie_better_copy};
+
+const TIMED_CONTAINERS: [&str; 5] = ["mkv", "webm", "mp4", "m4v", "3gp"];
 
 pub(crate) const AUDIO_LENGTH_BAR: Duration = Duration::from_secs(3);
 const VIDEO_LENGTH_BAR_DIVISOR: NonZeroU32 = match NonZeroU32::new(100) {
@@ -437,20 +438,32 @@ fn stated_length_blocking(path: &Path) -> io::Result<Option<Duration>> {
     watch.failure().map_or(Ok(length), Err)
 }
 
+// The containers whose header cider reads a length from, by the file's name: the
+// one list, which the reader below goes by too.
+pub(crate) fn states_a_length(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| {
+            TIMED_CONTAINERS
+                .iter()
+                .any(|timed| timed.eq_ignore_ascii_case(extension))
+        })
+}
+
 fn header_length_blocking(
     mut reader: BufReader<WatchedFile>,
     len: u64,
     path: &Path,
 ) -> Option<Duration> {
+    if !states_a_length(path) {
+        return None;
+    }
     let mut magic = [0; matroska::EBML_MAGIC.len()];
     let stated = match reader.read_exact(&mut magic) {
         Ok(()) if magic == matroska::EBML_MAGIC => {
             matroska::stated_length_blocking(&mut reader, len)
         }
-        Ok(()) if matches!(FileType::from_path(path), Some(FileType::Mp4)) => {
-            mp4::stated_length_blocking(&mut reader, len)
-        }
-        Ok(()) => return None,
+        Ok(()) => mp4::stated_length_blocking(&mut reader, len),
         Err(err) => {
             tracing::debug!(path = %path.display(), error = %err, "no media length: the file's first bytes did not read");
             return None;
@@ -473,13 +486,14 @@ mod test {
     use cider_core::{
         AudioAttributes, MbId, MediaType, ProfileLanguage, QualityProfile, QualityTier, Resolution,
     };
+    use cider_test_support::media_files::{FILM_MKV, FILM_MP4};
     use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
 
     use crate::naming;
 
     use super::{
         Claim, Heard, Judged, Judgement, NamedTier, SlotCopy, Winner, effective_tier, judge,
-        media_length, named_tier, winner_of,
+        media_length, named_tier, states_a_length, winner_of,
     };
 
     const VOCAL: &str = "0f6a5e3c-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
@@ -1263,6 +1277,32 @@ mod test {
                 Some(length),
                 media_length(&path).await.expect("read"),
                 "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_length_is_read_of_exactly_the_containers_the_pages_go_by() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (extension, whole, states_one) in [
+            ("mkv", FILM_MKV, true),
+            ("WebM", FILM_MKV, true),
+            ("mp4", FILM_MP4, true),
+            ("M4V", FILM_MP4, true),
+            ("3gp", FILM_MP4, true),
+            ("mov", FILM_MP4, false),
+            ("avi", FILM_MKV, false),
+            ("wmv", FILM_MKV, false),
+            ("ts", FILM_MKV, false),
+            ("m2ts", FILM_MKV, false),
+        ] {
+            let path = dir.path().join(format!("Heat (1995).{extension}"));
+            std::fs::write(&path, whole).expect("write the video");
+            let length = media_length(&path).await.expect("read");
+            assert_eq!(
+                (states_one, states_one),
+                (states_a_length(&path), length.is_some()),
+                "{extension}",
             );
         }
     }

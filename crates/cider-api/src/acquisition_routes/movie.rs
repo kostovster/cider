@@ -136,9 +136,7 @@ async fn better_copy(
         })?
         .profile;
     let files = storage.movie_files().by_movie(movie.id).await?;
-    Ok(profile
-        .best_held(settle::held_tiers(&files))
-        .and_then(|best| profile.better_copy(best).ok()))
+    Ok(settle::movie_better_copy(&profile, &files, movie))
 }
 
 // A movie holding a file is sought only for a better copy, which is owed no
@@ -665,6 +663,16 @@ mod tests {
         held: QualityTier,
         in_cinemas_at: Option<Timestamp>,
     ) -> TrackedMovie {
+        held_movie_as(storage, held, in_cinemas_at, "mkv", None).await
+    }
+
+    async fn held_movie_as(
+        storage: &Storage,
+        held: QualityTier,
+        in_cinemas_at: Option<Timestamp>,
+        extension: &str,
+        runtime_minutes: Option<u16>,
+    ) -> TrackedMovie {
         let placement = Placement::seed(
             storage,
             "/data/movies",
@@ -684,6 +692,7 @@ mod tests {
             .movies()
             .create(&NewMovie {
                 in_cinemas_at,
+                runtime_minutes,
                 ..test_util::new_movie(603, "The Matrix", placement)
             })
             .await
@@ -693,7 +702,7 @@ mod tests {
             .movie_files()
             .insert(&NewMovieFile {
                 movie_id: id,
-                path: "/data/movies/The Matrix (1999)/The Matrix (1999).mkv".to_owned(),
+                path: format!("/data/movies/The Matrix (1999)/The Matrix (1999).{extension}"),
                 size_bytes: 13,
                 quality: held,
                 added_at: at(2),
@@ -765,6 +774,49 @@ mod tests {
             "a Blu-ray 1080p file under a 4K cutoff is searched for a better copy a day after \
              its last search, on its page and in the list alike",
         );
+    }
+
+    // A movie with a stored runtime is held to that, whatever file it holds.
+    #[tokio::test]
+    async fn a_held_movie_whose_container_states_no_length_seeks_a_better_copy_only_by_its_runtime()
+    {
+        for (extension, runtime, seeks) in [
+            ("avi", None, false),
+            ("WMV", None, false),
+            ("ts", None, false),
+            ("m2ts", None, false),
+            ("mov", None, false),
+            ("avi", Some(136), true),
+            ("mkv", None, true),
+            ("mp4", None, true),
+            ("M4V", None, true),
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let below_cutoff = QualityTier::BluRay1080p;
+            let tracked =
+                held_movie_as(&storage, below_cutoff, Some(at(1)), extension, runtime).await;
+
+            let view = status_of_movie(&storage, tracked.movie.id, 13 * HOUR).await;
+            let schedule = listed(&storage, &tracked, &HashSet::new(), 13 * HOUR)
+                .await
+                .expect("a monitored movie is listed");
+
+            let verdict = if seeks {
+                AcquisitionVerdict::Upgrading
+            } else {
+                AcquisitionVerdict::Complete
+            };
+            assert_eq!(
+                (verdict, seeks, seeks, seeks),
+                (
+                    view.verdict,
+                    view.next_search_at.is_some(),
+                    schedule.next_search.is_some(),
+                    schedule.seeks_better_copy,
+                ),
+                "{extension}, {runtime:?}",
+            );
+        }
     }
 
     #[tokio::test]

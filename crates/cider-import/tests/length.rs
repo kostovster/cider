@@ -42,6 +42,8 @@ const LENGTHLESS: [LengthAnswer; 3] = [
 const PAST_THE_CHILD_LIMIT: Duration = Duration::from_secs(31);
 // What the stand-in adds to the name of a file it hangs on.
 const HANGS: &str = ".hangs";
+// What it adds to the name of a file whose bytes it cannot read.
+const ASKED: &str = ".asked";
 const HELD_FILM: &str = "Heat (1999) SDTV.mkv";
 const NEW_FILM: &str = "Heat (1999) WEBDL-480p.mkv";
 const EBML_DURATION: [u8; 3] = [0x44, 0x89, 0x88];
@@ -957,7 +959,7 @@ fn on_disk(folder: &Path) -> BTreeMap<String, String> {
         .into_iter()
         .flatten()
         .map(|entry| entry.expect("an entry").path())
-        .filter(|path| !name_of(path).ends_with(HANGS))
+        .filter(|path| !name_of(path).ends_with(HANGS) && !name_of(path).ends_with(ASKED))
         .map(|path| {
             let content = std::fs::read_to_string(&path).expect("the file reads");
             let tag = content.split(' ').next().unwrap_or_default().to_owned();

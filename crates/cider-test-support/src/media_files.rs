@@ -120,7 +120,7 @@ pub enum LengthAnswer {
     Garbled,
     /// The reader panics on the file.
     Panics,
-    /// The file's bytes do not read.
+    /// The file's bytes do not read; the child adds a line to `<file>.asked`.
     Fails,
     /// No answer comes; the child leaves `<file>.hangs` once it runs.
     Hangs,

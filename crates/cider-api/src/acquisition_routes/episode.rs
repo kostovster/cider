@@ -438,10 +438,14 @@ mod tests {
     // The episode holds a Blu-ray 1080p file, below the seeded TV profile's
     // WEB-DL 1080p cutoff.
     async fn hold_below_cutoff(storage: &Storage, episode_id: i64) {
+        hold_below_cutoff_as(storage, episode_id, "mkv").await;
+    }
+
+    async fn hold_below_cutoff_as(storage: &Storage, episode_id: i64, extension: &str) {
         let file = storage
             .episode_files()
             .create(&test_util::episode_file(
-                format!("/data/tv/Breaking Bad/Season 02/Breaking Bad - {episode_id}.mkv"),
+                format!("/data/tv/Breaking Bad/Season 02/Breaking Bad - {episode_id}.{extension}"),
                 900_000_000,
                 Some(QualityTier::BluRay1080p),
                 None,
@@ -497,6 +501,49 @@ mod tests {
             "an aired, monitored episode below its cutoff is upgrading, searched again a day \
              after its last search",
         );
+    }
+
+    #[tokio::test]
+    async fn a_held_episode_whose_container_states_no_length_seeks_no_better_copy() {
+        for (extension, seeks) in [
+            ("avi", false),
+            ("wmv", false),
+            ("TS", false),
+            ("m2ts", false),
+            ("mov", false),
+            ("mkv", true),
+            ("mp4", true),
+            ("m4v", true),
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let (series_id, _season, [episode, _sibling]) = series(&storage, HOUR).await;
+            hold_below_cutoff_as(&storage, episode, extension).await;
+            let episodes = storage
+                .episodes()
+                .by_series_with_file_presence(series_id)
+                .await
+                .expect("the series' episodes");
+            let now = at(13 * HOUR);
+
+            let (verdict, _gates, next, _tier) = schedule_of(&storage, episode, 13 * HOUR).await;
+            let seeking = super::seeking_better_copies(&storage, series_id, &episodes, now)
+                .await
+                .expect("the series page's note");
+            let wants = super::wants_better_copy(&storage, series_id, &episodes, now)
+                .await
+                .expect("whether the series is still wanted");
+
+            let expected = if seeks {
+                AcquisitionVerdict::Upgrading
+            } else {
+                AcquisitionVerdict::Complete
+            };
+            assert_eq!(
+                (expected, seeks, seeks, seeks),
+                (verdict, next.is_some(), seeking.contains(&episode), wants),
+                "{extension}",
+            );
+        }
     }
 
     #[tokio::test]

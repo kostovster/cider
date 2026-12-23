@@ -24,7 +24,7 @@ use crate::fs::{self, Duplicate, FileIdentity, Move, PendingReplacement};
 use crate::pipeline::ImportOutcome;
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
 use crate::tv::TvImportOutcome;
-use crate::{landing, naming};
+use crate::{landing, length, naming};
 
 const EXTRAS_FOLDERS: [&str; 9] = [
     "extras",
@@ -299,8 +299,10 @@ where
 }
 
 /// The better copy `episode` may take under `profile` over the files of `held`
-/// that back it, weighed as an import of that episode alone weighs them;
-/// `None` when it keeps them.
+/// that back it, weighed as an import of that episode alone weighs them.
+///
+/// `None` when it keeps them, one of a container that states no length among
+/// them included.
 pub fn episode_better_copy(
     profile: &QualityProfile,
     held: &[HeldEpisodeFile],
@@ -311,9 +313,49 @@ pub fn episode_better_copy(
         .filter(|held| held.episodes.contains(&episode))
         .map(|held| held.file.clone())
         .collect();
+    better_copy(profile, &backing).filter(|_better| could_state_theirs(profile, &backing))
+}
+
+/// The better copy `movie` may take under `profile` over its files `held`.
+///
+/// `None` when it keeps them, one of a container that states no length among
+/// them included, but for a movie with a stored runtime.
+pub fn movie_better_copy(
+    profile: &QualityProfile,
+    held: &[MovieFile],
+    movie: &Movie,
+) -> Option<BetterCopy> {
+    better_copy(profile, held).filter(|_better| {
+        length::stored_runtime(movie).is_some() || could_state_theirs(profile, held)
+    })
+}
+
+fn better_copy<Row>(profile: &QualityProfile, held: &[Row]) -> Option<BetterCopy>
+where
+    Row: VideoRow,
+{
     profile
-        .best_held(held_tiers(&backing))
+        .best_held(held_tiers(held))
         .and_then(|best| profile.better_copy(best).ok())
+}
+
+// Whether each file a better copy would replace is of a container that states a
+// length, which the import would hold the copy to. No file is opened.
+fn could_state_theirs<Row>(profile: &QualityProfile, held: &[Row]) -> bool
+where
+    Row: VideoRow,
+{
+    held.iter()
+        .filter(|row| gives_way(profile, *row))
+        .all(|row| settle::states_a_length(Path::new(row.path())))
+}
+
+/// Whether a better copy under `profile` replaces `row`'s file.
+pub fn gives_way<Row>(profile: &QualityProfile, row: &Row) -> bool
+where
+    Row: VideoRow,
+{
+    !is_extra(Path::new(row.path())) && profile.ranks(row_tier(row))
 }
 
 /// The `copy_settled` events of a file landed at `landed`: one `replaced` per

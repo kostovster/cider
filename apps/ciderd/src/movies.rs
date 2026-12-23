@@ -1220,9 +1220,7 @@ async fn movie_want(storage: &Storage, movie_id: i64) -> Result<Option<LeafWant>
         None
     } else {
         let profile = reference::quality_profile(storage, tracked.movie.quality_profile_id).await?;
-        profile
-            .best_held(settle::held_tiers(&files))
-            .and_then(|best| profile.better_copy(best).ok())
+        settle::movie_better_copy(&profile, &files, &tracked.movie)
     };
     // The availability gate runs downstream in `search_movie`, so the wanted
     // check treats it as open (`gate_satisfied = true`): a file-less,
@@ -2308,6 +2306,43 @@ mod search_loop_test {
             }
             storage.close().await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_movie_held_in_a_container_that_states_no_length_is_neither_asked_nor_searched() {
+        for (extension, runtime, sought, asked) in [
+            ("avi", None, 0, false),
+            ("mkv", None, 0, true),
+            ("avi", Some(120), 1, false),
+        ] {
+            let lib = TempDir::new().expect("library dir");
+            let TestStorage { storage, dir: _db } = storage().await;
+            let root_path = lib.path().to_string_lossy();
+            let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
+            let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime).await;
+            let tier = QualityTier::WebDl720p;
+            let held = hold_file_as(&storage, lib.path(), movie_id, tier, extension).await;
+            std::fs::write(&held, LengthAnswer::Fails.file_end()).expect("write the held file");
+            let _indexer = indexer_offering(&storage, &[(HD_COPY, 80)]).await;
+            let _qbit = qbit_taking(&storage, HD_COPY).await;
+
+            let tick =
+                movie_search_once(&quiet_collaborators(&storage), no_throttle(), || at(10_000))
+                    .await;
+
+            assert_eq!(
+                (sought, sought, asked),
+                (tick.considered, tick.grabbed, 0 < times_asked(&held)),
+                "{extension}, {runtime:?}",
+            );
+            storage.close().await;
+        }
+    }
+
+    // How often the stand-in was asked for the length of a file it cannot read.
+    fn times_asked(file: &Path) -> usize {
+        std::fs::read_to_string(format!("{}.asked", file.display()))
+            .map_or(0, |asked| asked.lines().count())
     }
 
     #[tokio::test]
@@ -4494,7 +4529,19 @@ mod search_loop_test {
 
     // A file of `tier` the movie holds on disk, named as the import names it.
     async fn hold_file(storage: &Storage, lib: &Path, movie_id: i64, tier: QualityTier) -> PathBuf {
-        let held = lib.join(format!("Test Movie (2024)/Test Movie (2024) {tier:?}.mkv"));
+        hold_file_as(storage, lib, movie_id, tier, "mkv").await
+    }
+
+    async fn hold_file_as(
+        storage: &Storage,
+        lib: &Path,
+        movie_id: i64,
+        tier: QualityTier,
+        extension: &str,
+    ) -> PathBuf {
+        let held = lib.join(format!(
+            "Test Movie (2024)/Test Movie (2024) {tier:?}.{extension}"
+        ));
         std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
         std::fs::write(&held, b"the held copy").expect("write the held file");
         storage

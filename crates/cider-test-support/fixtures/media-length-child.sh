@@ -7,7 +7,10 @@ case "$end" in
   "") printf 6000000 ;;
   length=garbled) printf 'no length' ;;
   length=panic) kill -ABRT $$ ;;
-  length=failure) exit 1 ;;
+  length=failure)
+    echo asked >> "$3.asked"
+    exit 1
+    ;;
   length=hang)
     : > "$3.hangs"
     exec sleep 120

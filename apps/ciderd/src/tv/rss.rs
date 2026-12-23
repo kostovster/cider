@@ -5925,8 +5925,10 @@ mod test {
         folder: &Path,
         (number, episode): (u16, i64),
         length: LengthAnswer,
+        extension: &str,
     ) -> PathBuf {
-        let path = folder.join(format!("Breaking Bad - S03E{number:02} - WEBDL-1080p.mkv"));
+        let name = format!("Breaking Bad - S03E{number:02} - WEBDL-1080p.{extension}");
+        let path = folder.join(name);
         std::fs::write(&path, length.file_end()).expect("write the held file");
         let row = test_util::episode_file(
             path.display().to_string(),
@@ -5956,7 +5958,7 @@ mod test {
             let TestStorage { storage, dir: _dir } = storage().await;
             let folder = TempDir::new().expect("the library");
             let episodes = seed_series_in(&storage, 81189, &[7], four_k_profile(), None).await;
-            let held = hold_on_disk(&storage, folder.path(), (7, episodes[0]), length).await;
+            let held = hold_on_disk(&storage, folder.path(), (7, episodes[0]), length, "mkv").await;
             let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
             seed_indexer(&storage, "primary", &indexer).await;
             let client = FakeDownloadClient::new();
@@ -5978,6 +5980,42 @@ mod test {
         }
     }
 
+    // The other episode is missing, and its release names the held one too.
+    #[tokio::test]
+    async fn an_episode_held_in_a_container_that_states_no_length_is_neither_asked_nor_searched() {
+        const DOUBLE: &str = "Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX";
+        for (extension, asked) in [("avi", false), ("mkv", true)] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let folder = TempDir::new().expect("the library");
+            let episodes = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+            let fails = LengthAnswer::Fails;
+            let e7 = (7, episodes[0]);
+            let held = hold_on_disk(&storage, folder.path(), e7, fails, extension).await;
+            let indexer = ranked_tv_indexer(&[(DOUBLE, UHD_MAGNET)]).await;
+            seed_indexer(&storage, "primary", &indexer).await;
+            let client = FakeDownloadClient::new();
+
+            let tick = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+            assert_eq!(
+                (1, 0, asked),
+                (
+                    tick.considered,
+                    client.enqueued_count(),
+                    0 < times_asked(&held),
+                ),
+                "{extension}: only the missing episode is searched, and the one release lands \
+                 on the held one too",
+            );
+        }
+    }
+
+    // How often the stand-in was asked for the length of a file it cannot read.
+    fn times_asked(file: &Path) -> usize {
+        std::fs::read_to_string(format!("{}.asked", file.display()))
+            .map_or(0, |asked| asked.lines().count())
+    }
+
     // One file for both episodes lands on both, so the import would refuse it
     // for the held one's file.
     #[tokio::test]
@@ -5994,9 +6032,9 @@ mod test {
                 let episodes =
                     seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
                 if holds_the_first {
-                    hold_on_disk(&storage, folder.path(), (7, episodes[0]), WHOLE).await;
+                    hold_on_disk(&storage, folder.path(), (7, episodes[0]), WHOLE, "mkv").await;
                 }
-                hold_on_disk(&storage, folder.path(), (8, episodes[1]), length).await;
+                hold_on_disk(&storage, folder.path(), (8, episodes[1]), length, "mkv").await;
                 let indexer = ranked_tv_indexer(&[(DOUBLE, UHD_MAGNET)]).await;
                 seed_indexer(&storage, "primary", &indexer).await;
                 let client = FakeDownloadClient::new();

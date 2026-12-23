@@ -117,10 +117,10 @@ where
     };
     for row in held {
         let path = Path::new(row.path());
-        let is_replaced = !video::is_extra(path)
-            && profile.ranks(video::row_tier(row))
-            && fs::identity(path).await?.is_some();
-        if is_replaced && ruler.length_of(path).await?.is_none() {
+        if !video::gives_way(profile, row) || fs::identity(path).await?.is_none() {
+            continue;
+        }
+        if !settle::states_a_length(path) || ruler.length_of(path).await?.is_none() {
             return Ok(false);
         }
     }
