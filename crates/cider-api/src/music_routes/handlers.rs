@@ -22,12 +22,12 @@ use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::music_routes::request::{
-    AddArtistAlbumRequest, AddArtistRequest, AlbumLookupParams, ArtistListParams,
-    ArtistLookupParams, GetStudioAlbumsRequest, UpdateArtistRequest,
+    AddArtistAlbumRequest, AddArtistRequest, ArtistListParams, ArtistLookupParams,
+    GetStudioAlbumsRequest, UpdateArtistRequest,
 };
 use crate::music_routes::view::{
-    AlbumCandidateView, AlbumView, ArtistCandidateView, ArtistDetailView, ArtistView,
-    StudioAlbumsView, TrackHistoryView,
+    AlbumView, ArtistCandidateView, ArtistDetailView, ArtistView, StudioAlbumsView,
+    TrackHistoryView,
 };
 
 // The module paths are the names openapi.rs and router.rs list the handlers by.
@@ -116,41 +116,6 @@ pub async fn lookup_artists(
                 let library = held.get(&candidate.mb_id).copied();
                 ArtistCandidateView::new(candidate, library)
             })
-            .collect(),
-    ))
-}
-
-/// `GET /api/albums/lookup` — search MusicBrainz for album (release-group)
-/// candidates, each carrying the artist-credit the add flow resolves the
-/// parent artist from.
-#[utoipa::path(
-    get,
-    path = "/api/albums/lookup",
-    tag = "artists",
-    params(AlbumLookupParams),
-    responses(
-        (status = 200, description = "Metadata candidates", body = [AlbumCandidateView]),
-        (status = 502, description = "Metadata provider failure"),
-        (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
-)]
-pub async fn lookup_albums(
-    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
-    State(storage): State<Storage>,
-    params: AppQuery<AlbumLookupParams>,
-) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
-    let params = params.into_inner();
-    let candidates = require(library)?
-        .lookup_albums(&params.query)
-        .await
-        .map_err(map_import_error)?;
-    let standings = library_ref::albums(&storage, &candidates).await?;
-    Ok(Json(
-        candidates
-            .into_iter()
-            .zip(standings)
-            .map(|(candidate, standing)| AlbumCandidateView::new(candidate, standing))
             .collect(),
     ))
 }

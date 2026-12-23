@@ -205,7 +205,7 @@ pub struct SeriesApiDoc;
 #[openapi(paths(
     crate::music_routes::handlers::list_artists,
     crate::music_routes::handlers::lookup_artists,
-    crate::music_routes::handlers::lookup_albums,
+    crate::music_routes::handlers::albums::lookup_albums,
     crate::music_routes::handlers::get_artist,
     crate::music_routes::handlers::albums::get_album,
     crate::music_routes::handlers::albums::delete_album,

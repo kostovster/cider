@@ -15,6 +15,7 @@ use cider_storage::Storage;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
+use crate::library_ref;
 use crate::library_state::InFlight;
 use crate::movie_routes::error::map_import_error;
 use crate::music_routes::handlers::require;
@@ -23,9 +24,12 @@ use crate::music_routes::port::{ArtistLibrary, TrackWantOutcome};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::music_routes::request::{
-    AlbumListParams, GrabAlbumRequest, SetAlbumMonitoredRequest, SetTrackMonitoredRequest,
+    AlbumListParams, AlbumLookupParams, GrabAlbumRequest, SetAlbumMonitoredRequest,
+    SetTrackMonitoredRequest,
 };
-use crate::music_routes::view::{AlbumDetailView, AlbumListItemView, AlbumRescanView, AlbumView};
+use crate::music_routes::view::{
+    AlbumCandidateView, AlbumDetailView, AlbumListItemView, AlbumRescanView, AlbumView,
+};
 
 /// `POST /api/artists/{id}/albums/{album_id}/grab` acknowledgement: the
 /// client-side handle id of the enqueued release, when the client reported one.
@@ -34,6 +38,41 @@ pub struct GrabAck {
     /// Client-side handle id (a qBittorrent info-hash, a SABnzbd `nzo_id`, an
     /// NZBGet `<NZBID>:<digest>` or a Soulseek batch id), or `null` when the client reported none.
     pub external_id: Option<String>,
+}
+
+/// `GET /api/albums/lookup` — search MusicBrainz for album (release-group)
+/// candidates, each carrying the artist-credit the add flow resolves the
+/// parent artist from.
+#[utoipa::path(
+    get,
+    path = "/api/albums/lookup",
+    tag = "artists",
+    params(AlbumLookupParams),
+    responses(
+        (status = 200, description = "Metadata candidates", body = [AlbumCandidateView]),
+        (status = 502, description = "Metadata provider failure"),
+        (status = 503, description = "Music library disabled")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn lookup_albums(
+    State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
+    params: AppQuery<AlbumLookupParams>,
+) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
+    let params = params.into_inner();
+    let candidates = require(library)?
+        .lookup_albums(&params.query)
+        .await
+        .map_err(map_import_error)?;
+    let standings = library_ref::albums(&storage, &candidates).await?;
+    Ok(Json(
+        candidates
+            .into_iter()
+            .zip(standings)
+            .map(|(candidate, standing)| AlbumCandidateView::new(candidate, standing))
+            .collect(),
+    ))
 }
 
 /// `GET /api/albums/{id}` — fetch one album's full detail (tracks, file
