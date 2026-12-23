@@ -613,10 +613,11 @@ describe("useAutosaveSwitch", () => {
 
   it("does not take a confirm with checkboxes, since nothing would read their answers", () => {
     expectTypeOf(TURN_ON).toExtend<ConfirmSpec>();
-    expectTypeOf({ ...TURN_ON, checkboxLabel: "Also clear history" }).not.toExtend<ConfirmSpec>();
+    const checkbox = { label: "Also clear history", checked: false };
+    expectTypeOf({ ...TURN_ON, checkbox }).not.toExtend<ConfirmSpec>();
     expectTypeOf({
       ...TURN_ON,
-      extraCheckboxLabel: "Also clear history",
+      extraCheckbox: { label: "Also clear history", detail: "For good" },
     }).not.toExtend<ConfirmSpec>();
   });
 
