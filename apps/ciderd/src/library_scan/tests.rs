@@ -4,13 +4,12 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::slice;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use cider_core::{MediaType, QualityTier, RootFolder};
+use cider_core::{MediaType, QualityTier};
 use cider_metadata::MetadataError;
 use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd, ScanPhase};
 use cider_storage::test_util::{Placement, TestStorage, new_movie, storage};
@@ -20,10 +19,12 @@ use tempfile::TempDir;
 
 use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
 
+use super::waits::MAX_CONSECUTIVE_DEFERRALS;
+use super::walk::ScanUnit;
+use super::walk::tests::walk;
 use super::{
-    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, MAX_CONSECUTIVE_DEFERRALS, POLL,
-    SCAN_MAX_UNITS_PER_TICK, ScanError, ScanPipeline, ScanUnit, TickOutcome, Unanswered,
-    UnitVerdict, build_unit, walk_root,
+    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, SCAN_MAX_UNITS_PER_TICK,
+    ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict,
 };
 
 const RUN_START: i64 = 1_000;
@@ -209,121 +210,6 @@ async fn end_scan(storage: &Storage) {
         .expect("end the scan");
 }
 
-struct Walked {
-    units: Vec<ScanUnit>,
-    non_utf8: Vec<PathBuf>,
-}
-
-// Every unit under `root`.
-fn walk(root: &Path, media: MediaType) -> Walked {
-    let root = RootFolder {
-        id: 1,
-        path: root.to_string_lossy().into_owned(),
-        media_type: media,
-        created_at: Timestamp::now(),
-        copies_accepted_at: None,
-    };
-    let roots = slice::from_ref(&root);
-    let walked = walk_root(&root, roots, Path::new(""));
-    Walked {
-        units: walked
-            .left
-            .into_iter()
-            .map(|key| build_unit(key, media, roots))
-            .collect(),
-        non_utf8: walked.non_utf8,
-    }
-}
-
-#[test]
-fn walk_enumerates_a_movie_file_as_its_own_unit() {
-    // Movie grain: the match unit key IS the movie file.
-    let root = TempDir::new().expect("tempdir");
-    let film = root.path().join("Film (2020)");
-    fs::create_dir_all(&film).expect("mkdir");
-    fs::write(film.join("Film (2020) Bluray-1080p.mkv"), b"x").expect("write");
-
-    let result = walk(root.path(), MediaType::Movies);
-    assert_eq!(1, result.units.len(), "one movie file is one match unit");
-}
-
-#[test]
-fn walk_groups_a_series_directory_as_one_unit() {
-    // TV grain: the series directory is one unit regardless of episode count
-    // (a 24-episode series is searched once, not 24 times).
-    let root = TempDir::new().expect("tempdir");
-    let season = root.path().join("Show (2019)").join("Season 01");
-    fs::create_dir_all(&season).expect("mkdir");
-    for ep in 1..=3 {
-        fs::write(season.join(format!("S01E0{ep} - Title.mkv")), b"x").expect("write");
-    }
-
-    let result = walk(root.path(), MediaType::Tv);
-    assert_eq!(
-        1,
-        result.units.len(),
-        "a multi-episode series directory is one match unit"
-    );
-}
-
-#[test]
-fn walk_collects_every_episode_file_under_the_series_unit() {
-    let root = TempDir::new().expect("tempdir");
-    let season = root.path().join("Show (2019)").join("Season 01");
-    fs::create_dir_all(&season).expect("mkdir");
-    for ep in 1..=3 {
-        fs::write(season.join(format!("S01E0{ep} - Title.mkv")), b"x").expect("write");
-    }
-
-    let result = walk(root.path(), MediaType::Tv);
-    let unit = result.units.first().expect("one unit");
-    assert_eq!(
-        3,
-        unit.files.len(),
-        "every leaf episode file is adopted under the series unit"
-    );
-}
-
-#[test]
-fn walk_excludes_non_media_files_from_a_unit() {
-    // The walk pre-filters leaf files the same way the import
-    // path does — a companion .nfo / .txt is not an importable leaf.
-    let root = TempDir::new().expect("tempdir");
-    let film = root.path().join("Film (2020)");
-    fs::create_dir_all(&film).expect("mkdir");
-    fs::write(film.join("Film (2020) Bluray-1080p.mkv"), b"x").expect("write");
-    fs::write(film.join("Film (2020).nfo"), b"x").expect("write");
-
-    let result = walk(root.path(), MediaType::Movies);
-    let files: Vec<String> = result.units.into_iter().flat_map(|u| u.files).collect();
-    assert!(
-        !files
-            .iter()
-            .any(|p| Path::new(p).extension().is_some_and(|e| e == "nfo")),
-        "the walk pre-filter drops non-media companion files",
-    );
-}
-
-#[test]
-fn walk_skips_and_counts_non_utf8_paths() {
-    // A non-UTF-8 leaf name cannot be stored in the
-    // TEXT path columns without a lossy-coercion UNIQUE hazard, so it is
-    // skipped and counted at the walk, never adopted.
-    let root = TempDir::new().expect("tempdir");
-    let film = root.path().join("Film (2020)");
-    fs::create_dir_all(&film).expect("mkdir");
-    let mut bad = film.into_os_string();
-    bad.push(std::ffi::OsStr::from_bytes(b"/\xff\xfe.mkv"));
-    fs::write(PathBuf::from(&bad), b"x").expect("write non-utf8");
-
-    let result = walk(root.path(), MediaType::Movies);
-    assert_eq!(
-        1,
-        result.non_utf8.len(),
-        "a non-UTF-8 leaf is skipped and counted, never adopted"
-    );
-}
-
 #[tokio::test]
 async fn a_music_root_walks_and_resumes_in_path_order() {
     // By component `Artist/Album` comes before `Artist A/Album`; as strings
@@ -504,61 +390,6 @@ fn an_unanswered_reason_is_bounded() {
         reason.chars().count() <= DEFERRAL_REASON_MAX_CHARS + 1,
         "the reason is bounded (+1 for the truncation mark), got {} chars",
         reason.chars().count(),
-    );
-}
-
-#[test]
-fn a_unit_lists_its_files_in_path_order() {
-    let root = TempDir::new().expect("tempdir");
-    let album = root.path().join("Artist").join("Album");
-    for disc in ["CD1 Bonus", "CD1"] {
-        fs::create_dir_all(album.join(disc)).expect("mkdir");
-        fs::write(album.join(disc).join("01.flac"), b"x").expect("write");
-    }
-
-    let unit = build_unit(album.to_string_lossy().into_owned(), MediaType::Music, &[]);
-
-    assert_eq!(
-        vec![
-            album.join("CD1").join("01.flac"),
-            album.join("CD1 Bonus").join("01.flac")
-        ],
-        unit.file_paths(),
-        "`CD1/01.flac` comes before `CD1 Bonus/01.flac`, by path component",
-    );
-}
-
-#[test]
-fn walk_survives_a_deep_directory_chain() {
-    // The walk is iterative (explicit stack), so
-    // a pathologically deep directory chain is traversed without one stack
-    // frame per level — a recursive walk risks a stack-overflow abort that
-    // would leave the run 'running' and crash-loop the daemon on restart.
-    // Build as deep a chain as the platform's path limit allows and assert
-    // the walk returns rather than aborting the thread.
-    let root = TempDir::new().expect("tempdir");
-    let mut deep = root.path().to_path_buf();
-    let mut depth = 0;
-    while depth < 3_000 {
-        let next = deep.join("a");
-        if fs::create_dir(&next).is_err() {
-            break;
-        }
-        deep = next;
-        depth += 1;
-    }
-    assert!(
-        depth > 100,
-        "expected a genuinely deep chain, built {depth}"
-    );
-    // May fail if the leaf path exceeds the path limit; the walk-returns
-    // assertion below is the point, not that this specific leaf is found.
-    let _ = fs::write(deep.join("Film (2020) Bluray-1080p.mkv"), b"x");
-
-    let result = walk(root.path(), MediaType::Movies);
-    assert!(
-        result.units.len() <= 1,
-        "the iterative walk completes over a deep chain without overflowing"
     );
 }
 
@@ -802,8 +633,8 @@ async fn a_disk_lost_during_a_tick_never_makes_the_run_skip_its_folders() {
 
 #[tokio::test]
 async fn finalize_fires_once_per_scan_not_per_unit() {
-    // The scan-grain side effects (Plex refresh, music events)
-    // run once at completion, never per file — asserted via the fake's
+    // The scan-grain side effect, the media servers' refresh,
+    // runs once at completion, never per file — asserted via the fake's
     // finalize counter against a multi-unit scan that completes in one tick.
     let (engine, _dir, pipeline) = engine_with(Arc::new(FakePipeline::default())).await;
     let lib = TempDir::new().expect("tempdir");
@@ -1652,6 +1483,56 @@ async fn a_unit_deferred_past_the_cap_fails_the_run_naming_the_unit() {
 }
 
 #[tokio::test]
+async fn an_unanswered_wait_counts_the_ticks_of_one_unit_alone() {
+    let pipeline = Arc::new(FakePipeline {
+        defer_first: AtomicUsize::new(3),
+        ..FakePipeline::default()
+    });
+    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let lib = TempDir::new().expect("tempdir");
+    write_movie_files(lib.path(), 2);
+    add_root(&engine.storage, lib.path(), MediaType::Movies).await;
+    start_scan(&engine.storage).await;
+
+    engine.scan_tick(1_100).await.expect("the first film waits");
+    engine.scan_tick(1_200).await.expect("it waits again");
+    let first = hub.scan_deferral().deferred;
+    fs::remove_dir_all(lib.path().join("Film 00")).expect("the first film goes away");
+    engine
+        .scan_tick(1_300)
+        .await
+        .expect("the second film waits");
+
+    assert_eq!(
+        (2, 1),
+        (first, hub.scan_deferral().deferred),
+        "the second film's wait takes over nothing of the first one's",
+    );
+}
+
+#[tokio::test]
+async fn a_wait_for_a_setting_counts_from_one_once_its_words_change() {
+    let staged = two_root_scan(
+        FakePipeline::unconfigured(&[MediaType::Movies]),
+        2,
+        2 * SCAN_MAX_UNITS_PER_TICK + 1,
+    )
+    .await;
+
+    let mut counts = Vec::new();
+    for now in 1_100..1_104 {
+        staged.engine.scan_tick(now).await.expect("tick");
+        counts.push(staged.hub.scan_deferral().deferred);
+    }
+
+    assert_eq!(
+        vec![1, 2, 1, 2],
+        counts,
+        "two ticks while the series are scanned, two after the last of them",
+    );
+}
+
+#[tokio::test]
 async fn an_unconfigured_provider_defers_past_the_cap_without_failing_the_run() {
     // The cap exists to end a wedged CONFIGURED provider. An operator
     // who has not supplied a key yet has nothing that could time out, so the
@@ -2054,7 +1935,7 @@ async fn two_root_scan(
     }
 }
 
-// A second engine over the same database with a fresh watch and hub: what a
+// A second engine over the same database with a fresh hub and no waits: what a
 // restart mid-run leaves behind, the durable cursor being all that survives.
 fn restarted(
     engine: &LibraryScanEngine,
