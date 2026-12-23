@@ -485,7 +485,7 @@ fn to_search_result(view: &ReleaseView) -> SearchResult {
         size_bytes: view.size_bytes,
         seeders: view.seeders,
         score_total: view.score.total,
-        quality: view.quality.clone(),
+        quality: view.quality.as_str().to_owned(),
         published_at: view.published_at,
         tracker: Some(view.served_by.clone()),
     }
