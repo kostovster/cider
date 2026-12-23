@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   series_id AS \"series_id!: i64\",\n                   season_id AS \"season_id!: i64\",\n                   number AS \"number!: i64\",\n                   absolute_number AS \"absolute_number?: i64\",\n                   title AS \"title?: String\",\n                   aired_at AS \"aired_at?: i64\",\n                   monitored AS \"monitored!: bool\"\n               FROM episodes WHERE id = ?1",
+  "query": "SELECT\n                   episodes.id AS \"id!: i64\",\n                   episodes.series_id AS \"series_id!: i64\",\n                   episodes.season_id AS \"season_id!: i64\",\n                   episodes.number AS \"number!: i64\",\n                   episodes.absolute_number AS \"absolute_number?: i64\",\n                   episodes.title AS \"title?: String\",\n                   episodes.aired_at AS \"aired_at?: i64\",\n                   episodes.monitored AS \"monitored!: bool\"\n               FROM episodes WHERE id = ?1",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "727d2d0b82219cc14edc7b604c6bcbe5aad8ef60dddb21fd35a08d0cb331a3db"
+  "hash": "819b47f6df1857b0ce41f776af59d50bf581dbeaa930cb4680523e8be6fe28b3"
 }

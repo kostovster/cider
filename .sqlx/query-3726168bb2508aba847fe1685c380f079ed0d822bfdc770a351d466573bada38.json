@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE episodes\n                   SET title = COALESCE(?2, title),\n                       aired_at = COALESCE(?3, aired_at),\n                       monitored = COALESCE(?4, monitored)\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   series_id AS \"series_id!: i64\",\n                   season_id AS \"season_id!: i64\",\n                   number AS \"number!: i64\",\n                   absolute_number AS \"absolute_number?: i64\",\n                   title AS \"title?: String\",\n                   aired_at AS \"aired_at?: i64\",\n                   monitored AS \"monitored!: bool\"",
+  "query": "UPDATE episodes\n                   SET title = COALESCE(?2, title),\n                       aired_at = COALESCE(?3, aired_at),\n                       monitored = COALESCE(?4, monitored)\n                 WHERE id = ?1\n               RETURNING\n                   episodes.id AS \"id!: i64\",\n                   episodes.series_id AS \"series_id!: i64\",\n                   episodes.season_id AS \"season_id!: i64\",\n                   episodes.number AS \"number!: i64\",\n                   episodes.absolute_number AS \"absolute_number?: i64\",\n                   episodes.title AS \"title?: String\",\n                   episodes.aired_at AS \"aired_at?: i64\",\n                   episodes.monitored AS \"monitored!: bool\"",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "98b1d7858d7bdb5e76d90ad1df0db530f74cda20bbf28a029e9d71749277f285"
+  "hash": "3726168bb2508aba847fe1685c380f079ed0d822bfdc770a351d466573bada38"
 }
