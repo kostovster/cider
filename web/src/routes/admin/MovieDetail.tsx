@@ -5,7 +5,6 @@ import {
   CircleCheck,
   CircleX,
   Download,
-  Ellipsis,
   Eye,
   EyeOff,
   Film,
@@ -25,7 +24,6 @@ import {
   type QualityProfileView,
 } from "@/lib/api";
 import { failureLabel } from "@/lib/failure-reasons";
-import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, fileName } from "@/lib/format";
 import { runtimeLabel, searchStartsNote } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
@@ -41,8 +39,7 @@ import {
   DetailHeader,
   DetailRoute,
   FindReleasesButton,
-  HEADER_ICON,
-  PHONE_HEADER_ICON,
+  HeaderMenu,
   PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
@@ -51,17 +48,10 @@ import { MovieEditDialog } from "@/components/blocks/movie-edit-dialog";
 import { QueryBand, type BandQuery } from "@/components/blocks/query-band";
 import { ReleasePickerDialog } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import {
-  About,
   BlockedReleasesRow,
   BlocklistedBand,
   Details,
@@ -182,16 +172,18 @@ function MovieHeader({
           phone: <span className="text-body-m font-medium">{state.sentence}</span>,
           detail: state.detail,
         }}
+        menu={<MovieMenu actions={actions} />}
         actions={<MovieActionRow actions={actions} phone={false} />}
         phoneActions={<MovieActionRow actions={actions} phone />}
         note={
           gate === null ? null : searchStartsNote(gate, { monitored: movie.monitored, cadenceSecs })
         }
+        alerts={<MovieAlerts actions={actions} />}
+        about={{ text: movie.overview }}
         back={{ label: "Movies", to: "/admin/movies" }}
         phoneTitle="section"
         spacing="video"
       />
-      <MovieAlerts actions={actions} />
       <QueryBand query={facts.settings} fallbackMessage="Couldn't read how often cider searches.">
         {() => null}
       </QueryBand>
@@ -231,12 +223,6 @@ function MovieSections({
         <MovieHistory movieId={movie.id} />
         {held && acquisition.data ? (
           <BlockedReleasesRow movie={movie} blocked={acquisition.data.blocklisted_total} />
-        ) : null}
-        {movie.overview ? (
-          <>
-            <SectionHeading title="About" spacing="video" />
-            <About overview={movie.overview} />
-          </>
         ) : null}
       </div>
       {phone ? null : <aside>{facets}</aside>}
@@ -313,51 +299,33 @@ function useMovieActions(movie: MovieView) {
 
 type MovieActions = ReturnType<typeof useMovieActions>;
 
-function MovieMenu({ actions, phone }: { actions: MovieActions; phone: boolean }) {
+function MovieMenu({ actions }: { actions: MovieActions }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="icon"
-          className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
-          aria-label="More movie actions"
-        >
-          <Ellipsis />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {phone && actions.searchable ? (
-          <DropdownMenuItem onSelect={actions.handleFindReleases}>
-            <FindReleasesIcon />
-            {FIND_RELEASES}
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuItem onSelect={actions.handleEdit}>
-          <Pencil />
-          Edit
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={actions.monitor.isPending}
-          onSelect={() => actions.monitor.mutate()}
-        >
-          {actions.monitored ? <EyeOff /> : <Eye />}
-          {actions.monitored ? "Stop monitoring" : "Monitor"}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={actions.refresh.isPending}
-          onSelect={() => actions.refresh.mutate()}
-        >
-          <RefreshCw />
-          Refresh metadata
-        </DropdownMenuItem>
-        {/* handleDelete settles its own failures in the delete dialog. */}
-        <DropdownMenuItem variant="destructive" onSelect={() => void actions.handleDelete()}>
-          <Trash2 />
-          Delete movie
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <HeaderMenu label="More movie actions">
+      <DropdownMenuItem onSelect={actions.handleEdit}>
+        <Pencil />
+        Edit
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={actions.monitor.isPending}
+        onSelect={() => actions.monitor.mutate()}
+      >
+        {actions.monitored ? <EyeOff /> : <Eye />}
+        {actions.monitored ? "Stop monitoring" : "Monitor"}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={actions.refresh.isPending}
+        onSelect={() => actions.refresh.mutate()}
+      >
+        <RefreshCw />
+        Refresh metadata
+      </DropdownMenuItem>
+      {/* handleDelete settles its own failures in the delete dialog. */}
+      <DropdownMenuItem variant="destructive" onSelect={() => void actions.handleDelete()}>
+        <Trash2 />
+        Delete movie
+      </DropdownMenuItem>
+    </HeaderMenu>
   );
 }
 
@@ -374,8 +342,7 @@ function MovieActionRow({ actions, phone }: { actions: MovieActions; phone: bool
           onAct={() => search.mutate()}
         />
       ) : null}
-      <FindReleasesButton phone={phone} leads={!searchable} onFind={handleFindReleases} />
-      <MovieMenu actions={actions} phone={phone} />
+      <FindReleasesButton phone={phone} onFind={handleFindReleases} />
     </>
   );
 }

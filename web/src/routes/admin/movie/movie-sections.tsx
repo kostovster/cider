@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, ChevronRight, FileVideo, Trash2 } from "lucide-react";
@@ -382,23 +382,5 @@ export function Details({
         <ExternalLinks movie={movie} />
       </Fact>
     </dl>
-  );
-}
-
-/** The synopsis, three lines until More opens it. */
-export function About({ overview }: { overview: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <p className={cn("text-body-m lg:text-body", !open && "line-clamp-3")}>{overview}</p>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
-        className="-mt-2 inline-flex min-h-11 min-w-11 items-center text-small font-medium text-link lg:mt-1 lg:min-h-0 lg:min-w-0 lg:text-body"
-      >
-        {open ? "Less" : "More"}
-      </button>
-    </div>
   );
 }

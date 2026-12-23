@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Ellipsis, RefreshCw, Search, Tags, Trash2, Tv } from "lucide-react";
+import { RefreshCw, Search, Tags, Trash2, Tv } from "lucide-react";
 
 import {
   api,
@@ -16,7 +16,6 @@ import {
   type SeriesView,
 } from "@/lib/api";
 import { failureLabel } from "@/lib/failure-reasons";
-import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { dotJoin, formatBytes, wholePercent } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
@@ -50,8 +49,7 @@ import {
   DetailHeader,
   DetailRoute,
   FindReleasesButton,
-  HEADER_ICON,
-  PHONE_HEADER_ICON,
+  HeaderMenu,
   PrimaryAction,
   ReadFailed,
   SectionHeading,
@@ -63,13 +61,7 @@ import { SeriesAliasesDialog } from "@/components/blocks/series-aliases-dialog";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { useArrival } from "@/components/primitives/trail-context";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { NewSeasonsCard } from "@/routes/admin/series/new-seasons";
@@ -138,16 +130,18 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
           sentence: <HeldLine series={series} owned={owned} />,
           detail: toCome.length > 0 ? toCome : null,
         }}
+        menu={<SeriesMenu actions={actions} />}
         actions={
           <SeriesActionRow series={series} actions={actions} phone={false} onFind={setTarget} />
         }
         phoneActions={
           <SeriesActionRow series={series} actions={actions} phone onFind={setTarget} />
         }
+        alerts={<SeriesAlerts actions={actions} />}
+        about={{ text: series.overview }}
         back={{ label: "Series", to: "/admin/series" }}
         spacing="video"
       />
-      <SeriesAlerts actions={actions} />
       {detail.new_seasons ? (
         <NewSeasonsCard seriesId={series.id} newSeasons={detail.new_seasons} />
       ) : null}
@@ -536,48 +530,26 @@ function useSeriesActions(series: SeriesView) {
 
 type SeriesActions = ReturnType<typeof useSeriesActions>;
 
-function SeriesMenu({
-  className,
-  actions,
-  onFind,
-}: {
-  className: string;
-  actions: SeriesActions;
-  // Only where the row draws no Find releases of its own.
-  onFind?: () => void;
-}) {
+function SeriesMenu({ actions }: { actions: SeriesActions }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className={className} aria-label="More actions">
-          <Ellipsis />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {onFind === undefined ? null : (
-          <DropdownMenuItem onSelect={onFind}>
-            <FindReleasesIcon />
-            {FIND_RELEASES}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem
-          onSelect={() => actions.refresh.mutate()}
-          disabled={actions.refresh.isPending}
-        >
-          <RefreshCw />
-          Refresh metadata
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={actions.openNames}>
-          <Tags />
-          Release names
-        </DropdownMenuItem>
-        {/* handleDelete never rejects: a failed delete stays in its dialog. */}
-        <DropdownMenuItem variant="destructive" onSelect={() => void actions.handleDelete()}>
-          <Trash2 />
-          Delete series
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <HeaderMenu label="More actions">
+      <DropdownMenuItem
+        onSelect={() => actions.refresh.mutate()}
+        disabled={actions.refresh.isPending}
+      >
+        <RefreshCw />
+        Refresh metadata
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={actions.openNames}>
+        <Tags />
+        Release names
+      </DropdownMenuItem>
+      {/* handleDelete never rejects: a failed delete stays in its dialog. */}
+      <DropdownMenuItem variant="destructive" onSelect={() => void actions.handleDelete()}>
+        <Trash2 />
+        Delete series
+      </DropdownMenuItem>
+    </HeaderMenu>
   );
 }
 
@@ -593,11 +565,9 @@ function SeriesActionRow({
   onFind: (target: ReleaseTarget) => void;
 }): ReactNode {
   const { search } = actions;
-  const missing = series.missing_episodes > 0;
-  const handleFind = () => onFind({ kind: "series", id: series.id });
   return (
     <>
-      {missing ? (
+      {series.missing_episodes > 0 ? (
         <PrimaryAction
           phone={phone}
           icon={Search}
@@ -606,12 +576,7 @@ function SeriesActionRow({
           onAct={() => search.mutate()}
         />
       ) : null}
-      <FindReleasesButton phone={phone} leads={!missing} onFind={handleFind} />
-      <SeriesMenu
-        className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
-        actions={actions}
-        {...(phone && missing ? { onFind: handleFind } : {})}
-      />
+      <FindReleasesButton phone={phone} onFind={() => onFind({ kind: "series", id: series.id })} />
     </>
   );
 }

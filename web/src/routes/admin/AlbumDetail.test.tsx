@@ -846,7 +846,7 @@ describe("AlbumDetail actions", () => {
 
     await loaded();
     expect(rowNames()).toEqual([worded, "Manual import", "More album actions"]);
-    expect(screen.getByRole("button", { name: worded })).toHaveClass("h-11", "flex-1");
+    expect(screen.getByRole("button", { name: worded })).toHaveClass("min-h-11");
     expect(screen.getByRole("button", { name: "Manual import" })).toHaveClass("size-11");
     expect(await menuLines(user)).toEqual(menu);
   });

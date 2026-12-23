@@ -982,7 +982,7 @@ describe("ArtistDetail actions", () => {
     await loaded();
     const search = screen.getByRole("button", { name: "Search missing" });
     const menu = screen.getByRole("button", { name: "More actions" });
-    expect(search).toHaveClass("h-11", "flex-1");
+    expect(search).toHaveClass("min-h-11");
     expect(menu).toHaveClass("size-11");
     expect([...(menu.parentElement?.children ?? [])]).toEqual([search, menu]);
   });
