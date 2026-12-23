@@ -21,6 +21,7 @@
 
 mod editions;
 pub(crate) mod query;
+mod wire;
 
 use std::collections::HashSet;
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -29,9 +30,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
 use cider_core::{
-    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
-    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, MbId, ReleaseType,
-    TrackMetadata,
+    AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata, ArtistMetadataSearchResult, Editions,
+    MbId, TrackMetadata,
 };
 use cider_http::client::{Builder, RedirectPolicy};
 use cider_http::rate_limit::{BucketConfig, PerHostBucket};
@@ -41,7 +41,6 @@ use url::Url;
 
 use crate::cache::TtlCache;
 use crate::provider_http::{self, Requester, Status, StatusTable};
-use crate::util;
 use crate::{
     Freshness, MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings,
 };
@@ -105,8 +104,6 @@ const INC_ARTIST_LOOKUP: &str = "genres+url-rels";
 const INC_RECORDING_RELEASES: &str = "releases+media";
 const INC_RELEASE_LISTINGS: &str = "recordings";
 const INC_RELEASE_GROUP_LOOKUP: &str = "artist-credits+releases";
-const RELATION_WIKIDATA: &str = "wikidata";
-const WIKIDATA_ENTITY_PREFIX: &str = "https://www.wikidata.org/wiki/";
 const SEARCH_LIMIT: &str = "25";
 // Upper bound on rows per browse page — MusicBrainz's browse maximum.
 const BROWSE_LIMIT: &str = "100";
@@ -120,9 +117,6 @@ const MAX_RELEASE_GROUPS: usize = 1_000;
 // artists; a longer one is a hostile response, and its overflow is dropped.
 const MAX_ARTIST_CREDIT_ENTRIES: usize = 64;
 
-// A real track length never approaches a day, so this is far above any genuine value while bounding a hostile/garbage response.
-const MAX_DURATION_MS: i64 = 24 * 60 * 60 * 1_000;
-
 // MusicBrainz's statuses: an unknown MBID, and its throttle signals (503 is
 // the dominant one, 429 the secondary).
 const STATUSES: StatusTable = &[
@@ -133,14 +127,6 @@ const STATUSES: StatusTable = &[
 
 const RELEASE_STATUS_OFFICIAL: &str = "Official";
 const RELEASE_STATUS_WITHDRAWN: &str = "Withdrawn";
-
-const PRIMARY_ALBUM: &str = "Album";
-const PRIMARY_EP: &str = "EP";
-const PRIMARY_SINGLE: &str = "Single";
-// A present secondary type overrides the primary mapping where it is more specific (a "Compilation" album is a [`ReleaseType::Compilation`]).
-const SECONDARY_COMPILATION: &str = "Compilation";
-const SECONDARY_LIVE: &str = "Live";
-const SECONDARY_SOUNDTRACK: &str = "Soundtrack";
 
 /// Static configuration for the MusicBrainz provider, built once at startup.
 #[derive(Debug, Clone)]
@@ -321,7 +307,10 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
         );
         let value = self.http.get_json(&url).await?;
         let page: MbArtistSearch = provider_http::decode(value, "artist search")?;
-        page.artists.into_iter().map(to_search_result).collect()
+        page.artists
+            .into_iter()
+            .map(wire::to_search_result)
+            .collect()
     }
 
     async fn search_release_group(
@@ -336,7 +325,7 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
         let page: MbReleaseGroupSearch = provider_http::decode(value, "release-group search")?;
         page.release_groups
             .into_iter()
-            .map(to_album_search_result)
+            .map(wire::to_album_search_result)
             .collect()
     }
 
@@ -366,13 +355,13 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
     ) -> Result<Option<ReleaseGroupLookup>, MetadataError> {
         let lookup = self.fetch_release_group(release_group).await?;
         let credited = lookup.credited_artists().contains(artist);
-        to_release_group_lookup(lookup).map(|lookup| credited.then_some(lookup))
+        wire::to_release_group_lookup(lookup).map(|lookup| credited.then_some(lookup))
     }
 
     async fn release_group(&self, mb_id: &MbId) -> Result<ReleaseGroupLookup, MetadataError> {
         self.release_groups
             .get_or_fetch(mb_id.clone(), Freshness::Cached, || async {
-                to_release_group_lookup(self.fetch_release_group(mb_id).await?)
+                wire::to_release_group_lookup(self.fetch_release_group(mb_id).await?)
             })
             .await
     }
@@ -487,7 +476,7 @@ impl MusicBrainzProvider {
         );
         let value = self.http.get_json(&url).await?;
         let artist: MbArtist = provider_http::decode(value, "artist lookup")?;
-        to_artist_metadata(artist)
+        wire::to_artist_metadata(artist)
     }
 
     async fn fetch_artist_release_groups(
@@ -518,7 +507,7 @@ impl MusicBrainzProvider {
             }
         }
         if complete {
-            groups.into_iter().map(to_album_metadata).collect()
+            groups.into_iter().map(wire::to_album_metadata).collect()
         } else {
             // Pages shorter than `BROWSE_LIMIT` can leave a count within the bound
             // unreached after the last page; what they held is not the whole list.
@@ -550,7 +539,7 @@ impl MusicBrainzProvider {
         }
         Self::rank_editions(&releases)
             .into_iter()
-            .map(to_edition_summary)
+            .map(wire::to_edition_summary)
             .collect::<Result<Vec<_>, _>>()
             .map(Editions::new)
     }
@@ -565,7 +554,7 @@ impl MusicBrainzProvider {
         );
         let release_value = self.http.get_json(&release_url).await?;
         let detail: MbReleaseDetail = provider_http::decode(release_value, "release detail")?;
-        Ok(to_tracks(detail))
+        Ok(wire::to_tracks(detail))
     }
 
     async fn recording(&self, recording: &MbId) -> Result<Kept<RecordingLengths>, MetadataError> {
@@ -590,13 +579,13 @@ impl MusicBrainzProvider {
         let value = self.http.get_json(&url).await?;
         provider_http::decode::<MbRecordingLookup>(value, "recording lookup").map(|lookup| {
             RecordingLengths {
-                own: clamp_duration_ms(lookup.length),
+                own: wire::clamp_duration_ms(lookup.length),
                 listed: lookup
                     .releases
                     .into_iter()
                     .flat_map(|release| release.media)
                     .flat_map(|medium| medium.tracks)
-                    .filter_map(|track| clamp_duration_ms(track.length))
+                    .filter_map(|track| wire::clamp_duration_ms(track.length))
                     .collect(),
             }
         })
@@ -626,7 +615,7 @@ impl MusicBrainzProvider {
                 provider_http::decode(value, "release listing browse")?;
             let last_page = page.releases.is_empty();
             read += page.releases.len();
-            tracks.extend(page.releases.into_iter().flat_map(to_tracks));
+            tracks.extend(page.releases.into_iter().flat_map(wire::to_tracks));
             if last_page || page.release_count <= read {
                 break;
             }
@@ -665,199 +654,6 @@ fn check_release_group_page(
                 })
             })
     }
-}
-
-// A hostile or buggy upstream must not store a malformed id.
-fn parse_mbid(raw: String, context: &str) -> Result<MbId, MetadataError> {
-    MbId::try_from(raw).map_err(|err| MetadataError::Malformed {
-        detail: format!("{context}: {err}"),
-    })
-}
-
-fn to_search_result(
-    artist: MbArtistSearchRow,
-) -> Result<ArtistMetadataSearchResult, MetadataError> {
-    Ok(ArtistMetadataSearchResult {
-        mb_id: parse_mbid(artist.inner.id, "artist search mbid")?,
-        name: util::clamp_title(artist.inner.name),
-        sort_name: opt_text(artist.inner.sort_name),
-        disambiguation: opt_text(artist.inner.disambiguation),
-        country: opt_text(artist.inner.country),
-    })
-}
-
-fn to_artist_metadata(artist: MbArtist) -> Result<ArtistMetadata, MetadataError> {
-    let wikidata_qid = extract_wikidata_qid(&artist.relations);
-    Ok(ArtistMetadata {
-        mb_id: parse_mbid(artist.id, "artist lookup mbid")?,
-        name: util::clamp_title(artist.name),
-        sort_name: opt_text(artist.sort_name),
-        disambiguation: opt_text(artist.disambiguation),
-        country: opt_text(artist.country),
-        genres: util::cap_genres(artist.genres.into_iter().map(|genre| genre.name).collect()),
-        wikidata_qid,
-    })
-}
-
-fn extract_wikidata_qid(relations: &[MbRelation]) -> Option<String> {
-    relations
-        .iter()
-        .filter(|relation| relation.relation_type.as_deref() == Some(RELATION_WIKIDATA))
-        .find_map(|relation| {
-            let resource = relation.url.as_ref()?.resource.as_deref()?;
-            resource
-                .strip_prefix(WIKIDATA_ENTITY_PREFIX)
-                .filter(|qid| !qid.is_empty())
-                .map(str::to_owned)
-        })
-}
-
-fn to_album_search_result(
-    row: MbCreditedReleaseGroup,
-) -> Result<AlbumMetadataSearchResult, MetadataError> {
-    let credit = album_credit(row.artist_credit);
-    Ok(AlbumMetadataSearchResult {
-        mb_id: parse_mbid(row.group.id, "release-group search mbid")?,
-        title: util::clamp_title(row.group.title),
-        release_type: map_release_type(
-            row.group.primary_type.as_deref(),
-            &row.group.secondary_types,
-        ),
-        year: row
-            .group
-            .first_release_date
-            .as_deref()
-            .and_then(parse_partial_year),
-        credit,
-    })
-}
-
-fn album_credit(credits: Vec<MbArtistCredit>) -> Option<AlbumCredit> {
-    let line = util::clamp_title(join_artist_credit(&credits));
-    let artists = credits
-        .into_iter()
-        .take(MAX_ARTIST_CREDIT_ENTRIES)
-        .filter_map(credited_artist)
-        .collect();
-    AlbumCredit::new(line, artists)
-}
-
-// An entry whose artist id is not canonical stays in the credit line but is
-// no add key, so it is left out rather than failing the page.
-fn credited_artist(credit: MbArtistCredit) -> Option<CreditedArtist> {
-    let mb_id = MbId::try_from(credit.artist?.id).ok()?;
-    opt_text(Some(credit.name)).map(|name| CreditedArtist { mb_id, name })
-}
-
-fn to_release_group_lookup(
-    lookup: MbReleaseGroupLookup,
-) -> Result<ReleaseGroupLookup, MetadataError> {
-    let listed_for = if lookup.is_on_artist_pages() {
-        lookup.credited_artists()
-    } else {
-        Vec::new()
-    };
-    to_album_metadata(lookup.credited.group).map(|album| ReleaseGroupLookup { album, listed_for })
-}
-
-fn to_album_metadata(group: MbReleaseGroup) -> Result<AlbumMetadata, MetadataError> {
-    Ok(AlbumMetadata {
-        mb_id: parse_mbid(group.id, "release-group mbid")?,
-        title: util::clamp_title(group.title),
-        release_type: map_release_type(group.primary_type.as_deref(), &group.secondary_types),
-        year: group
-            .first_release_date
-            .as_deref()
-            .and_then(parse_partial_year),
-    })
-}
-
-fn to_edition_summary(release: &MbRelease) -> Result<EditionSummary, MetadataError> {
-    parse_mbid(release.id.clone(), "edition mbid").map(|id| EditionSummary {
-        id,
-        media_track_counts: release
-            .media
-            .iter()
-            .map(|medium| medium.track_count)
-            .collect(),
-    })
-}
-
-fn to_tracks(release: MbReleaseDetail) -> Vec<TrackMetadata> {
-    let mut tracks = Vec::new();
-    for medium in release.media {
-        let disc_number = medium.position;
-        for track in medium.tracks {
-            // A non-canonical recording id is optional metadata, not a reason to
-            // fail the whole album: validate it and drop it to `None` if bad.
-            let recording_mbid = track
-                .recording
-                .and_then(|recording| recording.id)
-                .and_then(|raw| MbId::try_from(raw).ok());
-            tracks.push(TrackMetadata {
-                mb_id: recording_mbid,
-                disc_number,
-                track_number: parse_track_number(track.number.as_deref(), track.position),
-                title: util::clamp_title(track.title),
-                artist_credit: util::clamp_title(join_artist_credit(&track.artist_credit)),
-                duration_ms: clamp_duration_ms(track.length),
-            });
-        }
-    }
-    tracks
-}
-
-fn map_release_type(primary: Option<&str>, secondary: &[String]) -> ReleaseType {
-    if secondary.iter().any(|s| s == SECONDARY_SOUNDTRACK) {
-        return ReleaseType::Soundtrack;
-    }
-    if secondary.iter().any(|s| s == SECONDARY_LIVE) {
-        return ReleaseType::Live;
-    }
-    if secondary.iter().any(|s| s == SECONDARY_COMPILATION) {
-        return ReleaseType::Compilation;
-    }
-    match primary {
-        Some(PRIMARY_ALBUM) => ReleaseType::Album,
-        Some(PRIMARY_EP) => ReleaseType::Ep,
-        Some(PRIMARY_SINGLE) => ReleaseType::Single,
-        _ => ReleaseType::Other,
-    }
-}
-
-fn join_artist_credit(credits: &[MbArtistCredit]) -> String {
-    let mut out = String::new();
-    for credit in credits.iter().take(MAX_ARTIST_CREDIT_ENTRIES) {
-        out.push_str(&credit.name);
-        out.push_str(&credit.joinphrase);
-    }
-    out
-}
-
-fn clamp_duration_ms(length: Option<i64>) -> Option<i64> {
-    length.filter(|&ms| (0..=MAX_DURATION_MS).contains(&ms))
-}
-
-fn parse_track_number(number: Option<&str>, position: u16) -> u16 {
-    number
-        .and_then(|raw| raw.parse::<u16>().ok())
-        .unwrap_or(position)
-}
-
-// TMDB's full-date parser would drop a bare-year value, so this reads only the leading 4-digit year.
-fn parse_partial_year(raw: &str) -> Option<u16> {
-    let year_part = raw.split('-').next()?;
-    if year_part.len() != 4 || !year_part.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    year_part.parse::<u16>().ok()
-}
-
-fn opt_text(value: Option<String>) -> Option<String> {
-    value
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-        .map(util::clamp_title)
 }
 
 // The MBID is decoded as a raw `String` and validated into [`MbId`] at the mapping boundary (`parse_mbid`), so a non-canonical upstream id surfaces as [`MetadataError::Malformed`] rather than requiring cider-core's `serde` feature here.
