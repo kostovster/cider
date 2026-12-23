@@ -3,10 +3,16 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::{delete, get};
 use cider_common::error::CiderError;
 use cider_storage::{BlocklistEntry, BlocklistKind, Storage};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_BLOCKLIST: &str = "/api/blocklist";
+const ROUTE_BLOCKLIST_BY_RELEASE: &str = "/api/blocklist/{release_id}";
 
 /// Read view of a download-blocklist entry.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -82,6 +88,12 @@ impl From<BlocklistEntry> for BlocklistEntryView {
             expires_at,
         }
     }
+}
+
+pub(crate) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_BLOCKLIST, get(list_blocklist))
+        .route(ROUTE_BLOCKLIST_BY_RELEASE, delete(delete_blocklist_entry))
 }
 
 /// `GET /api/blocklist` — list every blocklisted release, most recent first.

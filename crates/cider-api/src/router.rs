@@ -23,13 +23,13 @@ use cider_search::AdapterCache;
 use cider_storage::Storage;
 use tower_http::limit::RequestBodyLimitLayer;
 
-use crate::activity_routes::{self, list_activity};
+use crate::activity_routes;
 use crate::artwork::ArtworkCache;
 use crate::auth_routes::{
     self, bootstrap, bootstrap_status, change_my_password, login, logout, require_admin,
     require_admin_either, require_csrf, require_either, require_session,
 };
-use crate::blocklist_routes::{delete_blocklist_entry, list_blocklist};
+use crate::blocklist_routes;
 use crate::calendar_routes;
 use crate::calendar_routes::ical::calendar_ics;
 use crate::config_routes::browse_settings::{get_browse_settings, update_browse_settings};
@@ -79,7 +79,7 @@ use crate::config_routes::webhooks::{
 };
 use crate::config_routes::webhooks_settings::{get_webhooks_settings, update_webhooks_settings};
 use crate::credential_probe::CredentialProbe;
-use crate::fs_routes::browse;
+use crate::fs_routes;
 use crate::home_routes;
 use crate::library_search_routes;
 use crate::me_routes::me;
@@ -88,10 +88,7 @@ use crate::music_routes::{self, ArtistLibrary};
 use crate::operator_routes::OperatorRoutes;
 use crate::request_routes::{self, BrowseProvider, RequestOps, admin};
 use crate::restart::RestartTrigger;
-use crate::search_routes::{
-    get_queue_item, grab, list_queue, pause_queue_item, remove_queue_item, resume_queue_item,
-    search,
-};
+use crate::search_routes;
 use crate::series_routes::{self, SeriesLibrary};
 use crate::state::{ApiKeyVerifier, ApiState, SecurityStatus};
 use crate::trust::TrustConfig;
@@ -160,25 +157,12 @@ const ROUTE_DOWNLOAD_CLIENT_BY_ID: &str = "/api/download-clients/{id}";
 const ROUTE_DOWNLOAD_CLIENT_TEST: &str = "/api/download-clients/{id}/test";
 const ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED: &str = "/api/download-clients/test";
 
-const ROUTE_SEARCH: &str = "/api/search";
-const ROUTE_GRAB: &str = "/api/grab";
-const ROUTE_QUEUE: &str = "/api/queue";
-const ROUTE_QUEUE_BY_ID: &str = "/api/queue/{id}";
-const ROUTE_QUEUE_PAUSE: &str = "/api/queue/{id}/pause";
-const ROUTE_QUEUE_RESUME: &str = "/api/queue/{id}/resume";
-
 // Public iCal feed — mounted on the OUTER router (token-authed via `?token=`), not under the api-key layer, since calendar apps cannot send `X-API-Key`.
 const ROUTE_CALENDAR_ICS: &str = "/api/calendar.ics";
 
 const ROUTE_ME: &str = "/api/me";
 // Reachable by BOTH the operator admin SPA and the public request portal via `require_either` (any authenticated session OR api key); a GET, so CSRF-exempt.
 const ROUTE_ARTWORK: &str = "/api/artwork";
-
-const ROUTE_HOME: &str = "/api/home";
-const ROUTE_DOWNLOADS: &str = "/api/downloads";
-const ROUTE_LIBRARY_SEARCH: &str = "/api/library/search";
-
-const ROUTE_FS_BROWSE: &str = "/api/fs/browse";
 
 const ROUTE_ROOT_FOLDERS: &str = "/api/root-folders";
 const ROUTE_ROOT_FOLDER_BY_ID: &str = "/api/root-folders/{id}";
@@ -191,11 +175,6 @@ const ROUTE_WEBHOOKS: &str = "/api/webhooks";
 const ROUTE_WEBHOOK_BY_ID: &str = "/api/webhooks/{id}";
 const ROUTE_WEBHOOK_TEST: &str = "/api/webhooks/{id}/test";
 const ROUTE_WEBHOOK_RECENT: &str = "/api/webhooks/{id}/recent";
-
-const ROUTE_ACTIVITY: &str = "/api/activity";
-const ROUTE_ACTIVITY_DAYS: &str = "/api/activity/days";
-const ROUTE_BLOCKLIST: &str = "/api/blocklist";
-const ROUTE_BLOCKLIST_BY_RELEASE: &str = "/api/blocklist/{release_id}";
 
 /// The collaborators the router's routes use.
 pub struct RouterDeps {
@@ -511,17 +490,9 @@ fn operator_routes() -> OperatorRoutes {
             ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED,
             post(test_unsaved_download_client),
         )
-        .route(ROUTE_SEARCH, get(search))
-        .route(ROUTE_GRAB, post(grab))
-        .route(ROUTE_QUEUE, get(list_queue))
-        .route(
-            ROUTE_QUEUE_BY_ID,
-            get(get_queue_item).delete(remove_queue_item),
-        )
-        .route(ROUTE_QUEUE_PAUSE, post(pause_queue_item))
-        .route(ROUTE_QUEUE_RESUME, post(resume_queue_item))
+        .merge(search_routes::operator_routes())
         .merge(movie_routes::operator_routes())
-        .route(ROUTE_FS_BROWSE, get(browse))
+        .merge(fs_routes::operator_routes())
         .route(
             ROUTE_ROOT_FOLDERS,
             get(list_root_folders).post(create_root_folder),
@@ -550,22 +521,10 @@ fn operator_routes() -> OperatorRoutes {
         )
         .route(ROUTE_WEBHOOK_TEST, post(test_webhook))
         .route(ROUTE_WEBHOOK_RECENT, get(recent_webhook))
-        .route(ROUTE_ACTIVITY, get(list_activity))
-        .route(
-            ROUTE_ACTIVITY_DAYS,
-            get(activity_routes::list_activity_days),
-        )
-        .route(ROUTE_BLOCKLIST, get(list_blocklist))
-        .route(
-            ROUTE_BLOCKLIST_BY_RELEASE,
-            axum::routing::delete(delete_blocklist_entry),
-        )
-        .route(ROUTE_HOME, get(home_routes::home))
-        .route(ROUTE_DOWNLOADS, get(home_routes::downloads))
-        .route(
-            ROUTE_LIBRARY_SEARCH,
-            get(library_search_routes::search_library),
-        )
+        .merge(activity_routes::operator_routes())
+        .merge(blocklist_routes::operator_routes())
+        .merge(home_routes::operator_routes())
+        .merge(library_search_routes::operator_routes())
         .merge(series_routes::operator_routes())
         .merge(calendar_routes::operator_routes())
         .merge(music_routes::operator_routes())
