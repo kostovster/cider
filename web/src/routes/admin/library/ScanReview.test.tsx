@@ -15,7 +15,7 @@ import type {
 import { App } from "@/App";
 import { createAppQueryClient } from "@/lib/queryClient";
 import { queryKeys } from "@/lib/queryKeys";
-import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
+import { SCAN_REVIEW_PATH } from "@/lib/pages";
 import { server } from "@/test/server";
 import { renderWithProviders, testQueryClient } from "@/test/render";
 import { stubDesktop } from "@/test/music";

@@ -1,7 +1,7 @@
 /**
- * The scan review screen's route and the facts its copy is written from: what a
- * row's folder is called, why a candidate matched, the tags a file carries and
- * what a kept refusal left out.
+ * The facts the scan review screen's copy is written from: what a row's folder is
+ * called, why a candidate matched, the tags a file carries and what a kept refusal
+ * left out.
  */
 
 import type { LucideIcon } from "lucide-react";
@@ -10,9 +10,6 @@ import { z } from "zod";
 import type { FileTagsView, MatchWhy, ReviewItemView, ReviewRefusalView } from "@/lib/api";
 import { formatCountOf, formatDuration, formatList, upperFirst, wholePercent } from "@/lib/format";
 import { MEDIA, TITLE_LIBRARY } from "@/lib/libraryMedia";
-
-/** The review screen's route, reachable from the wizard and the Settings card. */
-export const SCAN_REVIEW_PATH = "/admin/library/review";
 
 /** The search that selects one review row, kept in the URL so a reload reopens it. */
 export function itemSearch(id: number): string {

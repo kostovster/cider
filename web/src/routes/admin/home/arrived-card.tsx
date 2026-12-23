@@ -5,6 +5,7 @@ import { ChevronRight, Clock } from "lucide-react";
 import type { HomeView } from "@/lib/api";
 import { arrivedLine, arrivedTotal, type ArrivedSeries } from "@/lib/arrived";
 import { formatCount, formatUnixWeekdayDay, isToday } from "@/lib/format";
+import { downloadsPath } from "@/lib/pages";
 import { episodeCode } from "@/lib/seriesMeta";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,6 @@ import type { Layout } from "@/hooks/useLayout";
 import { Artwork } from "@/components/primitives/artwork";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 
-const IMPORTED_HISTORY = "/admin/downloads?history=imported#history";
 const TITLE = "Arrived this week";
 
 const FOCUS_RING = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
@@ -100,7 +100,7 @@ export function ArrivedCard({ arrived, layout }: { arrived: HomeView["arrived"];
   return (
     <section aria-labelledby={titleId} className={CARD_SURFACE}>
       <Link
-        to={IMPORTED_HISTORY}
+        to={downloadsPath({ part: "history", filter: "imported" })}
         className={cn(
           "flex min-h-14 items-center gap-3 rounded-[inherit] px-4 py-2 focus-visible:ring-inset max-lg:min-h-16 max-lg:py-2.5",
           FOCUS_RING,
