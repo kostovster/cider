@@ -5,13 +5,13 @@
 
 use std::collections::HashMap;
 
-use cider_core::{Album, AlbumEdition, GrabTargetKind, MbId, QualityTier, ReleaseType};
+use cider_core::{Album, AlbumEdition, GrabTargetKind, MbId, ReleaseType};
 use jiff::Timestamp;
 use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
 use super::convert::{
-    datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb, str_to_mb_opt, str_to_quality_opt,
-    unix_to_datetime, unix_to_datetime_opt, write_error,
+    datetime_to_unix, i64_to_u32, str_to_mb, str_to_mb_opt, unix_to_datetime, unix_to_datetime_opt,
+    write_error,
 };
 use super::grab_history::GrabTarget;
 use super::search_outcome::{self, CycleItems, SearchCycle};
@@ -19,7 +19,9 @@ use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
-pub use self::holdings::{AlbumCounts, AlbumTrackFacets, ShelfTotals, StudioMonitoring};
+pub use self::holdings::{
+    AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, ShelfTotals, StudioMonitoring,
+};
 
 mod holdings;
 
@@ -82,26 +84,6 @@ pub struct AlbumUpdate {
 pub struct AlbumTitle {
     pub title: String,
     pub artist: String,
-}
-
-/// The imported files backing an album's tracks, summed up: the file count, the
-/// total size, the most recent import time and the dominant quality tier.
-///
-/// `dominant_quality` is the classified tier carried by the most files; a file
-/// whose `quality` column is NULL casts no vote. A frequency tie is broken
-/// deterministically in favour of the higher-ranked [`QualityTier`] (its derived
-/// `Ord`), so the result never depends on row order. An album whose files are
-/// all unclassified (or that has no files) reports `None`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AlbumFileAggregate {
-    /// Total imported files across the album's tracks.
-    pub track_file_count: u32,
-    /// Summed size of those files, in bytes.
-    pub total_size_bytes: u64,
-    /// The most recent import time across those files, when any exist.
-    pub latest_imported_at: Option<Timestamp>,
-    /// The quality tier carried by the most files, when any file is classified.
-    pub dominant_quality: Option<QualityTier>,
 }
 
 /// An album with its owning artist's display name.
@@ -682,63 +664,6 @@ impl AlbumRepo<'_> {
         .collect()
     }
 
-    /// Track-file aggregates for `album_ids`: the file count, summed size, most
-    /// recent import time, and dominant quality tier over every file backing an
-    /// album's tracks, keyed by `album_id`.
-    ///
-    /// The classified tier carried by the most files wins, a
-    /// frequency tie going to the higher-ranked [`QualityTier`] (its derived
-    /// `Ord`) so the result is order-independent. A file whose `quality` column is
-    /// NULL still counts toward the file count / size / latest-import roll-up but
-    /// casts no dominance vote; an album whose files are all unclassified reports
-    /// `None`. An album with no files (or one not in the database) has no entry in
-    /// the returned map; the caller defaults its aggregate. An empty `album_ids`
-    /// slice returns an empty map without touching the database.
-    ///
-    /// # Errors
-    /// [`StorageError::MalformedData`] on an unrecognised stored quality tier or a
-    /// count / size / timestamp that does not fit its domain type, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn list_file_aggregates_for_albums(
-        &self,
-        album_ids: &[i64],
-    ) -> Result<HashMap<i64, AlbumFileAggregate>, StorageError> {
-        if album_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let mut builder = QueryBuilder::new(
-            "SELECT t.album_id, tf.quality, COUNT(*) AS files, \
-                 COALESCE(SUM(tf.size_bytes), 0) AS size, \
-                 MAX(tf.imported_at) AS latest \
-             FROM track_files tf \
-             JOIN tracks t ON tf.track_id = t.id \
-             WHERE t.album_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in album_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY t.album_id, tf.quality");
-        let rows = builder
-            .build_query_as::<(i64, Option<String>, i64, i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
-
-        let mut builders: HashMap<i64, AggregateBuilder> = HashMap::new();
-        for (album_id, quality, files, size, latest) in rows {
-            let files = i64_to_u32(files, "album file count")?;
-            let size = i64_to_u64(size)?;
-            let latest = unix_to_datetime(latest, "latest imported_at")?;
-            let quality = str_to_quality_opt(quality, "track_files")?;
-            let acc = builders.entry(album_id).or_default();
-            acc.add(files, size, latest, quality);
-        }
-        Ok(builders
-            .into_iter()
-            .map(|(album_id, acc)| (album_id, acc.finish()))
-            .collect())
-    }
-
     /// Apply a partial update, writing only the fields it names, and return the
     /// stored row, or `None` if no row has `id`.
     ///
@@ -812,52 +737,6 @@ impl AlbumRepo<'_> {
                 .map(|searched_at| (row.id, searched_at))
         })
         .collect()
-    }
-
-    /// The ids of the monitored albums missing a wanted track's file that hold
-    /// a file or want that track alone, in id order.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn item_fill_candidates(&self) -> Result<Vec<i64>, StorageError> {
-        sqlx::query_scalar(super::with_sql!(concat {
-            "SELECT a.id FROM albums a
-              WHERE a.monitored = 1
-                AND EXISTS (SELECT 1 FROM tracks t
-                             WHERE t.album_id = a.id
-                               AND ", WANTED_TRACK, "
-                               AND NOT EXISTS (SELECT 1 FROM track_files f
-                                                WHERE f.track_id = t.id))
-                AND (EXISTS (SELECT 1 FROM tracks t JOIN track_files f ON f.track_id = t.id
-                              WHERE t.album_id = a.id)
-                     OR (SELECT COUNT(*) FROM tracks t
-                          WHERE t.album_id = a.id AND ", WANTED_TRACK, ") = 1)
-              ORDER BY a.id"
-        }))
-        .fetch_all(self.pool.read())
-        .await
-        .map_err(StorageError::from)
-    }
-
-    /// The ids of the albums holding a file, on any track, while a track that
-    /// makes its album wanted holds none, monitored or not, in id order.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn holding_files_missing_wanted(&self) -> Result<Vec<i64>, StorageError> {
-        Ok(super::with_sql!(sqlx::query_scalar {
-            r#"SELECT a.id AS "id!: i64" FROM albums a
-               WHERE EXISTS (SELECT 1 FROM tracks t
-                               JOIN track_files f ON f.track_id = t.id
-                              WHERE t.album_id = a.id)
-                 AND EXISTS (SELECT 1 FROM tracks t
-                              WHERE t.album_id = a.id AND "# + WANTED_TRACK + r#"
-                                AND NOT EXISTS (SELECT 1 FROM track_files f
-                                                 WHERE f.track_id = t.id))
-               ORDER BY a.id"#
-        })
-        .fetch_all(self.pool.read())
-        .await?)
     }
 
     /// When the automatic search last searched album `id`; `None` when it
@@ -1280,43 +1159,6 @@ impl AlbumRepo<'_> {
             monitored: row.monitored,
             cover_art_url: row.cover_art_url,
         })
-    }
-}
-
-#[derive(Default)]
-struct AggregateBuilder {
-    track_file_count: u32,
-    total_size_bytes: u64,
-    latest_imported_at: Option<Timestamp>,
-    dominant: Option<(QualityTier, u32)>,
-}
-
-impl AggregateBuilder {
-    fn add(&mut self, files: u32, size: u64, latest: Timestamp, quality: Option<QualityTier>) {
-        self.track_file_count = self.track_file_count.saturating_add(files);
-        self.total_size_bytes = self.total_size_bytes.saturating_add(size);
-        self.latest_imported_at = Some(
-            self.latest_imported_at
-                .map_or(latest, |current| current.max(latest)),
-        );
-        if let Some(tier) = quality {
-            let wins = match self.dominant {
-                Some((best_tier, best_files)) => (files, tier) > (best_files, best_tier),
-                None => true,
-            };
-            if wins {
-                self.dominant = Some((tier, files));
-            }
-        }
-    }
-
-    fn finish(self) -> AlbumFileAggregate {
-        AlbumFileAggregate {
-            track_file_count: self.track_file_count,
-            total_size_bytes: self.total_size_bytes,
-            latest_imported_at: self.latest_imported_at,
-            dominant_quality: self.dominant.map(|(tier, _files)| tier),
-        }
     }
 }
 
