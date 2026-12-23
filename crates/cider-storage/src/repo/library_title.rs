@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 use cider_core::{MbId, SearchName, TmdbId};
-use jiff::Timestamp;
 
 use super::album::{self, AlbumRepo};
 use super::convert;
@@ -122,61 +121,6 @@ impl<'a> LibraryTitleRepo<'a> {
                 .await
                 .map(|facets| holding(facets, |facet| facet.have)),
         }
-    }
-
-    /// When the newest file of title `id` landed, a special's and an optional
-    /// track's included; `None` while it has no file.
-    ///
-    /// # Errors
-    /// [`StorageError::MalformedData`] on a time out of range, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn newest_landing(
-        &self,
-        kind: LibraryTitleKind,
-        id: i64,
-    ) -> Result<Option<Timestamp>, StorageError> {
-        let landed =
-            match kind {
-                LibraryTitleKind::Movie => sqlx::query_scalar!(
-                    r#"SELECT MAX(added_at) AS "at?: i64" FROM movie_files WHERE movie_id = ?1"#,
-                    id,
-                )
-                .fetch_one(self.pool.read())
-                .await,
-                LibraryTitleKind::Series => {
-                    sqlx::query_scalar!(
-                        r#"SELECT MAX(f.imported_at) AS "at?: i64" FROM episode_files f
-                         JOIN episode_file_episodes x ON x.episode_file_id = f.id
-                         JOIN episodes e ON e.id = x.episode_id
-                        WHERE e.series_id = ?1"#,
-                        id,
-                    )
-                    .fetch_one(self.pool.read())
-                    .await
-                }
-                LibraryTitleKind::Artist => {
-                    sqlx::query_scalar!(
-                        r#"SELECT MAX(f.imported_at) AS "at?: i64" FROM track_files f
-                         JOIN tracks t ON t.id = f.track_id
-                         JOIN albums a ON a.id = t.album_id
-                        WHERE a.artist_id = ?1"#,
-                        id,
-                    )
-                    .fetch_one(self.pool.read())
-                    .await
-                }
-                LibraryTitleKind::Album => {
-                    sqlx::query_scalar!(
-                        r#"SELECT MAX(f.imported_at) AS "at?: i64" FROM track_files f
-                         JOIN tracks t ON t.id = f.track_id
-                        WHERE t.album_id = ?1"#,
-                        id,
-                    )
-                    .fetch_one(self.pool.read())
-                    .await
-                }
-            }?;
-        convert::unix_to_datetime_opt(landed, "newest landing")
     }
 
     /// The library's movie of each TMDB id in `tmdb_ids`; an id it lacks has no
