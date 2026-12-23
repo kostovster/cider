@@ -20,7 +20,7 @@ use std::fs::{DirEntry, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cider_core::AudioFormat;
@@ -28,12 +28,9 @@ use cider_core::AudioFormat;
 use crate::music::tags::{self, RetagError, TitleTags};
 
 pub(crate) mod compare;
+pub(crate) mod temp_name;
 
 pub use cider_common::path::sanitise_component;
-
-/// The most bytes staging adds to a library file name.
-pub(crate) const STAGING_SUFFIX_MAX_BYTES: usize =
-    TMP_MARKER.len() + PID_MAX_DIGITS + TMP_SEPARATOR.len() + TMP_RAND_HEX_DIGITS;
 
 // The link count of an inode no other name shares.
 const SOLE_LINK: u64 = 1;
@@ -51,23 +48,11 @@ const SET_ASIDE_SUFFIX: &str = ".set-aside";
 
 const SET_ASIDE_COUNTERS: usize = 99;
 
-const TMP_MARKER: &str = ".tmp.";
-
 // Deliberately does NOT contain `TMP_MARKER`, so a probe artefact is never mistaken for a staging temp and is never touched by `cleanup_orphan_tmps`.
 const PROBE_MARKER: &str = ".cider-hardlink-probe.";
 
-// The digits of the largest `u32`, the widest pid a staging suffix carries.
-const PID_MAX_DIGITS: usize = 10;
-
-const TMP_SEPARATOR: &str = ".";
-
-const TMP_RAND_HEX_DIGITS: usize = 16;
-
 // Maximum byte length of a whole path (Linux `PATH_MAX`).
 const MAX_PATH_BYTES: usize = 4096;
-
-// Mixed into temp suffixes so two staged files created in the same nanosecond by the same process still differ.
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Errors raised by the filesystem operations.
 #[derive(Debug, thiserror::Error)]
@@ -534,7 +519,7 @@ fn stage_release_blocking(items: &[(PathBuf, PathBuf)]) -> Result<StagedRelease,
         committed: false,
     };
     for (src, dst_final) in items {
-        let dst_tmp = temp_path_for(dst_final);
+        let dst_tmp = temp_name::temp_path_for(dst_final);
         hardlink_or_copy_blocking(src, &dst_tmp, CopyCheck::Unchecked)?;
         staged.items.push((dst_tmp, dst_final.clone()));
     }
@@ -669,7 +654,7 @@ fn is_orphan_tmp(
     let is_tmp = path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(is_mint_temp_name);
+        .is_some_and(temp_name::is_mint_temp_name);
     if !is_tmp {
         return false;
     }
@@ -679,56 +664,6 @@ fn is_orphan_tmp(
         .ok()
         .and_then(|modified| now.duration_since(modified).ok())
         .is_some_and(|age| age >= older_than)
-}
-
-// A real library file like `Film.2024.tmp.1080p.mkv` merely *contains* `.tmp.` and must never be deleted — and release-derived committed names can contain `.tmp.`, so a substring match would delete cider's own imports.
-fn is_mint_temp_name(name: &str) -> bool {
-    let Some((rest, hex)) = name.rsplit_once('.') else {
-        return false;
-    };
-    let hex_ok = hex.len() == 16
-        && hex
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    if !hex_ok {
-        return false;
-    }
-    let Some((original, pid)) = rest.rsplit_once('.') else {
-        return false;
-    };
-    if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
-        return false;
-    }
-    // The mint is a suffix appended to a non-empty original file name, so the
-    // part before the pid must itself end in `.tmp` with a real name before it
-    // (`.tmp` is [`TMP_MARKER`] without its trailing separator dot).
-    original
-        .strip_suffix(".tmp")
-        .is_some_and(|stem| !stem.is_empty())
-}
-
-/// Build the temporary staging path for a final destination: the same path with
-/// a `.tmp.<pid>.<rand>` suffix appended to the file name.
-///
-/// The pid + process-local counter + nanosecond clock make collisions between
-/// concurrent stagers or across a restart vanishingly unlikely.
-#[must_use]
-pub fn temp_path_for(dst_final: &Path) -> PathBuf {
-    let pid = std::process::id();
-    let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::from(d.subsec_nanos()));
-    let rand = counter
-        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        .wrapping_add(nanos);
-    let suffix = format!("{TMP_MARKER}{pid}{TMP_SEPARATOR}{rand:0TMP_RAND_HEX_DIGITS$x}");
-    let mut name = dst_final
-        .file_name()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_default();
-    name.push(suffix);
-    dst_final.with_file_name(name)
 }
 
 /// Whether a built path stays within `MAX_PATH_BYTES`.
@@ -1151,7 +1086,7 @@ fn destination_exists(path: &Path) -> FileOpError {
 // The staged copy's path.
 fn stage_move_blocking(each: &Move) -> Result<PathBuf, FileOpError> {
     tracing::info!(from = %each.from.display(), to = %each.to.display(), retagged = each.retag.is_some(), "placing a file in its title folder");
-    let tmp = temp_path_for(&each.to);
+    let tmp = temp_name::temp_path_for(&each.to);
     each.retag
         .as_ref()
         .map_or_else(
@@ -1603,7 +1538,7 @@ fn settle_leftover_blocking(leftover: &Leftover) -> Result<(), FileOpError> {
         }
         Leftover::MoveInto { from, to } => {
             tracing::info!(from = %from.display(), to = %to.display(), "moving a leftover into its title folder");
-            let tmp = temp_path_for(to);
+            let tmp = temp_name::temp_path_for(to);
             hardlink_or_copy_blocking(from, &tmp, CopyCheck::SourceUnchanged)
                 .and_then(|()| {
                     commit_blocking(&tmp, to).inspect_err(|_err| remove_staged_blocking(&tmp))
@@ -1696,7 +1631,7 @@ pub enum HardlinkProbe {
 
 fn probe_temp_name() -> String {
     let pid = std::process::id();
-    let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let counter = temp_name::TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::from(d.subsec_nanos()));

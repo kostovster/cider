@@ -11,15 +11,14 @@ use tempfile::TempDir;
 use crate::audio_fixtures;
 use crate::music::tags::{SourceRelease, TitleTags};
 
+use super::temp_name::temp_path_for;
 use super::{
     CopyCheck, Duplicate, EmptiedFolder, FileOpError, FileStamp, HardlinkProbe, MAX_PATH_BYTES,
-    Move, PROBE_MARKER, STAGING_SUFFIX_MAX_BYTES, StagedMoves, TMP_MARKER, TMP_RAND_HEX_DIGITS,
-    TMP_SEPARATOR, cleanup_orphan_tmps, commit_blocking, commit_replacements,
+    Move, PROBE_MARKER, StagedMoves, cleanup_orphan_tmps, commit_blocking, commit_replacements,
     copy_unchanged_blocking, delete_copy_within_roots, delete_partial_within_roots,
     delete_second_name, delete_within_roots, discard_replacements, exists, file_stamp_blocking,
     hardlink_or_copy_blocking, identity, link_aside, move_subtitles, path_within_limit,
     probe_hardlink, prune_emptied_folders, stage_and_commit, stage_moves, stage_release_blocking,
-    temp_path_for,
 };
 
 fn has_probe_leftover(dir: &std::path::Path) -> bool {
@@ -820,41 +819,6 @@ fn idempotent_retry_skips_when_sha_matches_via_destination_exists() {
     assert_eq!(b"same-bytes".to_vec(), fs::read(&final_path).expect("read"));
 }
 
-#[test]
-fn mint_temp_name_matches_only_the_exact_suffix() {
-    // Positive: the real `temp_path_for` shape (16 lowercase hex, digit pid).
-    assert!(super::is_mint_temp_name(
-        "Movie.mkv.tmp.99.deadbeefdeadbeef"
-    ));
-    assert!(super::is_mint_temp_name("A.tmp.1.0123456789abcdef"));
-    // Decoys: a bare `.tmp.` substring inside a real library name.
-    assert!(!super::is_mint_temp_name("Film.2024.tmp.1080p.mkv"));
-    assert!(!super::is_mint_temp_name("Movie.tmp.backup.mkv"));
-    // Near-misses on each field.
-    assert!(!super::is_mint_temp_name("X.tmp.99.notahexstring"));
-    assert!(
-        !super::is_mint_temp_name("X.tmp.99.deadbeefdeadbee"),
-        "15 hex is too short"
-    );
-    assert!(
-        !super::is_mint_temp_name("X.tmp.99.deadbeefdeadbeef0"),
-        "17 hex is too long"
-    );
-    assert!(
-        !super::is_mint_temp_name("X.tmp.abc.deadbeefdeadbeef"),
-        "pid must be digits"
-    );
-    assert!(
-        !super::is_mint_temp_name("X.tmp.99.DEADBEEFDEADBEEF"),
-        "hex mint is lowercase"
-    );
-    assert!(
-        !super::is_mint_temp_name(".tmp.99.deadbeefdeadbeef"),
-        "original name is empty"
-    );
-    assert!(!super::is_mint_temp_name("no-marker-at-all.mkv"));
-}
-
 #[tokio::test]
 async fn cleanup_keeps_a_file_that_merely_contains_the_tmp_substring() {
     // Over-match guard: a real library file whose name merely CONTAINS
@@ -916,47 +880,6 @@ async fn cleanup_on_missing_root_errors() {
         .await
         .expect_err("missing root");
     assert!(matches!(err, FileOpError::Io { .. }), "got {err:?}");
-}
-
-#[test]
-fn temp_path_carries_marker_and_keeps_directory() {
-    let final_path = PathBuf::from("/lib/Movie (2024)/Movie.mkv");
-    let tmp = temp_path_for(&final_path);
-    assert_eq!(final_path.parent(), tmp.parent(), "stays in final dir");
-    let name = tmp
-        .file_name()
-        .expect("name")
-        .to_string_lossy()
-        .into_owned();
-    assert!(name.starts_with("Movie.mkv.tmp."), "marker present: {name}");
-}
-
-#[test]
-fn a_temp_suffix_never_outgrows_its_bound() {
-    let tmp = temp_path_for(&PathBuf::from("/lib/x.mkv"));
-    let name = tmp.file_name().expect("name").len();
-    assert!(
-        name - "x.mkv".len() <= STAGING_SUFFIX_MAX_BYTES,
-        "the suffix of {tmp:?} fits"
-    );
-    assert_eq!(
-        STAGING_SUFFIX_MAX_BYTES,
-        format!(
-            "{TMP_MARKER}{}{TMP_SEPARATOR}{:0TMP_RAND_HEX_DIGITS$x}",
-            u32::MAX,
-            u64::MAX
-        )
-        .len(),
-        "the bound is the longest pid and counter the suffix can carry"
-    );
-}
-
-#[test]
-fn temp_paths_are_unique_per_call() {
-    let final_path = PathBuf::from("/lib/x.mkv");
-    let a = temp_path_for(&final_path);
-    let b = temp_path_for(&final_path);
-    assert_ne!(a, b, "two staged temps for one final path must differ");
 }
 
 #[test]
