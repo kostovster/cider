@@ -11,7 +11,7 @@ export type LinkedRow =
 export type RowChoice =
   LinkedRow | { kind: "row"; item: ReviewItemView; index: number } | { kind: "empty" };
 
-/** The folder last on screen and where the queue listed it then. */
+/** The folder last on screen and where the queue listed it then, `null` where it did not. */
 export interface ShownRow {
   id: number;
   listedAt: number | null;
@@ -36,8 +36,9 @@ function queueIndex({ listed, wanted, before, linked }: ChoiceInput): number | n
 
 /**
  * The folder to show: the one the URL names, else the oldest. One that leaves the queue
- * while on screen hands over to the folder now in its place, a linked one to the oldest.
- * `linked` answers only for a named folder that is neither listed nor just left the queue.
+ * while on screen hands over to the folder now in its place, the last one to the new last,
+ * a linked one to the oldest. `linked` answers only for a named folder that is neither listed
+ * nor just left the queue.
  */
 export function chooseRow(input: ChoiceInput): RowChoice {
   const index = queueIndex(input);

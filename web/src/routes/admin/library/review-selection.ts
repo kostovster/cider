@@ -18,7 +18,10 @@ import {
 const DECIDED = 409;
 const NO_LINKED_ROW = -1;
 
-/** The moves to the folders beside the one shown; `null` at an end of the queue. */
+/**
+ * The moves to the folders beside the one shown; `null` at an end of the listed folders, and
+ * both `null` for a linked folder the queue does not list.
+ */
 export interface Neighbours {
   previous: (() => void) | null;
   next: (() => void) | null;
@@ -26,7 +29,10 @@ export interface Neighbours {
 
 const NO_NEIGHBOURS: Neighbours = { previous: null, next: null };
 
-/** What the screen shows; `place` is a folder's place in words, "2 of 5". */
+/**
+ * What the screen shows; `place` is a folder's place in words, "2 of 5", or the screen's title
+ * for a linked folder the queue does not list.
+ */
 export type Selection =
   | Exclude<RowChoice, { kind: "row" }>
   | { kind: "row"; item: ReviewItemView; place: string; neighbours: Neighbours };
