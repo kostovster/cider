@@ -52,12 +52,14 @@ pub use config_routes::cleanup::{
 };
 pub use config_routes::download_settings::{DownloadSettingsView, UpdateDownloadSettingsRequest};
 pub use config_routes::indexer_settings::{IndexerSettingsView, UpdateIndexerSettingsRequest};
+pub use config_routes::library_scan::view::{
+    AlbumAdoption, FileTagsView, REVIEW_FILES_LISTED, ReviewFileView, ReviewFilesView,
+    ReviewRefusalView, UnrecordedCause, UnrecordedFile,
+};
 pub use config_routes::library_scan::{
-    AdoptionOutcome, Agreement, AlbumAdoption, FileTagsView, FolderView, MatchWhy,
-    NullScanReviewExecutor, REVIEW_FILES_LISTED, ReviewCandidate, ReviewDecisionRequest,
-    ReviewDecisionView, ReviewFileView, ReviewFilesView, ReviewItemView, ReviewPage,
-    ReviewPageParams, ReviewRefusalView, ReviewSearch, ScanReviewError, ScanReviewExecutor,
-    ScanStatusView, UnrecordedCause, UnrecordedFile, YearAgreement,
+    AdoptionOutcome, Agreement, FolderView, MatchWhy, NullScanReviewExecutor, ReviewCandidate,
+    ReviewDecisionRequest, ReviewDecisionView, ReviewItemView, ReviewPage, ReviewPageParams,
+    ReviewSearch, ScanReviewError, ScanReviewExecutor, ScanStatusView, YearAgreement,
 };
 pub use config_routes::metadata_settings::{MetadataSettingsView, UpdateMetadataSettingsRequest};
 pub use config_routes::plex_settings::{PlexSettingsView, UpdatePlexSettingsRequest};
