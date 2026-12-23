@@ -2,9 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cider_common::base_url::BaseUrl;
-use cider_core::{
-    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, MbId, ReleaseType,
-};
+use cider_core::{AlbumMetadata, MbId, ReleaseType};
 use cider_http::test_util;
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -12,7 +10,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 use super::{INC_RELEASE_GROUP_LOOKUP, MAX_RELEASE_PAGES, MusicBrainzConfig, MusicBrainzProvider};
 use crate::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings};
 
-const ARTIST_MBID: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
+pub const ARTIST_MBID: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
 pub const RG_MBID: &str = "b1392450-e666-3926-a536-22c65f834433";
 pub const RG_MBID_B: &str = "1b022e01-4da6-387b-8658-8678046e4cef";
 const RG_MBID_C: &str = "3c1e5d2a-7b49-4f0e-9a6d-8e2f4b7c1d05";
@@ -20,14 +18,6 @@ pub const RELEASE_MBID: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 pub const RELEASE_MBID_B: &str = "c0d8e1a2-3b4c-5d6e-7f80-91a2b3c4d5e6";
 const RECORDING_MBID: &str = "f970f1e0-0be9-4fa8-9f3d-6a8d9c3f8e2a";
 const UA: &str = "cider/0.1.0 (+https://github.com/kostovster/cider; test@example.com)";
-const ANASSA_RG_MBID: &str = "bdcdf1bc-b979-4489-8aa2-e01200ba358d";
-const BILLA_QAUSE_MBID: &str = "a6c6350d-8502-4488-acd2-7695710e783b";
-const DRIPS_ZACHEER_MBID: &str = "c451b649-9889-417b-a40b-4e1a107b78ff";
-const MODERATOR_MBID: &str = "ca021a3e-be81-499b-b225-3c77cf944aea";
-const MONONOME_MBID: &str = "02a2123f-b901-4bed-9b33-ee114ed79018";
-const AMAZING_RG_MBID: &str = "53ba962d-e7f2-458a-a7fe-af3d9ae510ed";
-const VOLTAGE_MBID: &str = "cabad801-2306-46e0-a01d-dc1fd030f1d9";
-const SHY_FX_MBID: &str = "ee459bd7-9768-4cc2-9452-a09700c4aeaa";
 
 pub fn mbid(raw: &str) -> MbId {
     MbId::try_from(raw).expect("fixture mbid")
@@ -48,7 +38,7 @@ pub fn provider_for(server: &MockServer) -> MusicBrainzProvider {
 // Fast enough that re-acquiring a token before each retried attempt does not add real wall-clock waits, so a persistent-5xx assertion stays fast and non-flaky.
 const FAST_REFILL: Duration = Duration::from_millis(5);
 
-fn provider_fast_refill(server: &MockServer) -> MusicBrainzProvider {
+pub fn provider_fast_refill(server: &MockServer) -> MusicBrainzProvider {
     MusicBrainzProvider::create_with_refill(
         config_for(server),
         test_util::fast_retry(3),
@@ -107,44 +97,6 @@ fn assert_one_per_window(expected: usize, start: Instant, arrivals: &Mutex<Vec<I
         );
         floor += SPACING_REFILL;
     }
-}
-
-fn artist_search_body() -> serde_json::Value {
-    serde_json::json!({
-        "created": "2024-01-01T00:00:00.000Z",
-        "count": 2,
-        "offset": 0,
-        "artists": [
-            {
-                "id": ARTIST_MBID,
-                "name": "Radiohead",
-                "sort-name": "Radiohead",
-                "disambiguation": "UK rock band",
-                "country": "GB",
-                "score": 100
-            },
-            {
-                "id": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
-                "name": "Sparse Artist",
-                "score": 50
-            }
-        ]
-    })
-}
-
-fn artist_lookup_body() -> serde_json::Value {
-    serde_json::json!({
-        "id": ARTIST_MBID,
-        "name": "Radiohead",
-        "sort-name": "Radiohead",
-        "disambiguation": "UK rock band",
-        "country": "GB",
-        "type": "Group",
-        "genres": [
-            { "name": "alternative rock", "count": 12 },
-            { "name": "art rock", "count": 7 }
-        ]
-    })
 }
 
 fn release_group_browse_body() -> serde_json::Value {
@@ -220,29 +172,6 @@ pub fn single_artist_release_body() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn search_artist_maps_candidates() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/ws/2/artist"))
-        .and(query_param("fmt", "json"))
-        .and(query_param("query", "radiohead"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(artist_search_body()))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let provider = provider_for(&server);
-    let results = provider.search_artist("radiohead").await.expect("search");
-    assert_eq!(2, results.len());
-    assert_eq!(ARTIST_MBID, results[0].mb_id.as_str());
-    assert_eq!("Radiohead", results[0].name);
-    assert_eq!(Some("GB".to_owned()), results[0].country);
-    // The sparse row deserialises with only the mandatory fields present.
-    assert_eq!("Sparse Artist", results[1].name);
-    assert_eq!(None, results[1].country);
-    assert_eq!(None, results[1].sort_name);
-}
-
-#[tokio::test]
 async fn request_url_puts_fmt_json_first() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -280,31 +209,6 @@ async fn search_artist_empty_results_is_ok_empty_vec() {
     let provider = provider_for(&server);
     let results = provider.search_artist("nothing").await.expect("search");
     assert!(results.is_empty());
-}
-
-#[tokio::test]
-async fn get_artist_by_mbid_maps_full_record() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/ws/2/artist/{ARTIST_MBID}")))
-        .and(query_param("fmt", "json"))
-        .and(query_param("inc", "genres+url-rels"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(artist_lookup_body()))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let provider = provider_for(&server);
-    let artist = provider
-        .get_artist_by_mbid(&mbid(ARTIST_MBID))
-        .await
-        .expect("lookup");
-    assert_eq!(ARTIST_MBID, artist.mb_id.as_str());
-    assert_eq!("Radiohead", artist.name);
-    assert_eq!(Some("UK rock band".to_owned()), artist.disambiguation);
-    assert_eq!(
-        vec!["alternative rock".to_owned(), "art rock".to_owned()],
-        artist.genres,
-    );
 }
 
 #[tokio::test]
@@ -582,122 +486,6 @@ async fn a_page_repeating_a_release_group_already_read_fails_the_browse() {
 }
 
 #[tokio::test]
-async fn release_group_lookup_maps_the_album() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/ws/2/release-group/{RG_MBID}")))
-        .and(query_param("fmt", "json"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": RG_MBID,
-            "title": "OK Computer",
-            "primary-type": "Album",
-            "secondary-types": [],
-            "first-release-date": "1997-05-21",
-            "artist-credit": [{ "name": "Radiohead", "artist": { "id": ARTIST_MBID } }],
-            "releases": [{ "id": RELEASE_MBID, "status": "Official" }]
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let lookup = provider_for(&server)
-        .release_group(&mbid(RG_MBID))
-        .await
-        .expect("lookup");
-    assert_eq!(
-        ReleaseGroupLookup {
-            album: AlbumMetadata {
-                mb_id: mbid(RG_MBID),
-                title: "OK Computer".to_owned(),
-                release_type: ReleaseType::Album,
-                year: Some(1997),
-            },
-            listed_for: vec![mbid(ARTIST_MBID)],
-        },
-        lookup,
-        "the lookup maps the release group's id, title, type and first-release year, and names \
-             the artist whose page lists it",
-    );
-}
-
-#[tokio::test]
-async fn a_looked_up_release_group_is_listed_only_as_the_artist_page_view_lists_it() {
-    let bootleg = Some("Bootleg");
-    let cases = [
-        (vec![], true),
-        (vec![Some("Official")], true),
-        (vec![Some("Withdrawn")], true),
-        (vec![bootleg, Some("Official")], true),
-        (vec![bootleg], false),
-        (vec![Some("Promotion")], false),
-        (vec![Some("Pseudo-Release"), bootleg], false),
-        (vec![Some("Cancelled")], false),
-        (vec![None, None], true),
-        (vec![None, bootleg], true),
-        (vec![bootleg; 25], false),
-    ];
-    for (statuses, listed) in cases {
-        let server = MockServer::start().await;
-        let releases: Vec<serde_json::Value> = statuses
-            .iter()
-            .map(|status| serde_json::json!({ "id": RELEASE_MBID, "status": status }))
-            .collect();
-        Mock::given(method("GET"))
-            .and(path(format!("/ws/2/release-group/{RG_MBID}")))
-            .and(query_param("inc", INC_RELEASE_GROUP_LOOKUP))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "id": RG_MBID,
-                "title": "OK Computer",
-                "artist-credit": [{ "name": "Radiohead", "artist": { "id": ARTIST_MBID } }],
-                "releases": releases,
-            })))
-            .expect(2)
-            .mount(&server)
-            .await;
-        let provider = provider_fast_refill(&server);
-
-        let by_id = provider
-            .release_group(&mbid(RG_MBID))
-            .await
-            .expect("the lookup answers");
-        let credited = provider
-            .credited_release_group(&mbid(ARTIST_MBID), &mbid(RG_MBID))
-            .await
-            .expect("the lookup answers")
-            .expect("the group credits the artist");
-
-        assert_eq!(
-            (listed, listed, false),
-            (
-                by_id.is_listed_for(&mbid(ARTIST_MBID)),
-                credited.is_listed_for(&mbid(ARTIST_MBID)),
-                by_id.is_listed_for(&mbid(VA_MBID)),
-            ),
-            "releases of status {statuses:?}, for the credited artist and for another",
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_release_group_lookup_without_its_releases_is_malformed() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/ws/2/release-group/{RG_MBID}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": RG_MBID,
-            "title": "OK Computer"
-        })))
-        .mount(&server)
-        .await;
-
-    let answer = provider_for(&server).release_group(&mbid(RG_MBID)).await;
-
-    assert!(
-        matches!(answer, Err(MetadataError::Malformed { .. })),
-        "a missing release list never reads as a group with no release, got {answer:?}",
-    );
-}
-
-#[tokio::test]
 async fn release_group_unknown_mbid_is_not_found() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -817,174 +605,6 @@ async fn credited_release_group_unknown_mbid_is_not_found() {
     assert!(
         matches!(err, MetadataError::NotFound),
         "a 404 on the credited lookup is NotFound, got {err:?}",
-    );
-}
-
-// Canonical MusicBrainz *Various Artists* entity id (the VA-compilation artist-credit target).
-const VA_MBID: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
-
-fn release_group_search_body() -> serde_json::Value {
-    serde_json::json!({
-        "count": 3,
-        "offset": 0,
-        "release-groups": [
-            {
-                "id": RG_MBID,
-                "title": "OK Computer",
-                "primary-type": "Album",
-                "first-release-date": "1997-05-21",
-                "artist-credit": [
-                    { "name": "Radiohead", "artist": { "id": ARTIST_MBID, "name": "Radiohead" } }
-                ],
-                "score": 100
-            },
-            {
-                "id": "1b022e01-4da6-387b-8658-8678046e4cef",
-                "title": "Now That's Music",
-                "primary-type": "Album",
-                "secondary-types": ["Compilation"],
-                "first-release-date": "2001",
-                "artist-credit": [
-                    { "name": "Various Artists", "artist": { "id": VA_MBID, "name": "Various Artists" } }
-                ],
-                "score": 90
-            },
-            {
-                "id": "c0d8e1a2-3b4c-5d6e-7f80-91a2b3c4d5e6",
-                "title": "Creditless Row",
-                "primary-type": "EP",
-                "score": 10
-            }
-        ]
-    })
-}
-
-#[tokio::test]
-async fn search_release_group_maps_candidates_with_artist_credit() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/ws/2/release-group"))
-        .and(query_param("fmt", "json"))
-        .and(query_param("query", "ok computer"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(release_group_search_body()))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let provider = provider_for(&server);
-    let results = provider
-        .search_release_group("ok computer")
-        .await
-        .expect("search");
-    assert_eq!(
-        vec![
-            AlbumMetadataSearchResult {
-                mb_id: mbid(RG_MBID),
-                title: "OK Computer".to_owned(),
-                release_type: ReleaseType::Album,
-                year: Some(1997),
-                credit: sole_credit(ARTIST_MBID, "Radiohead"),
-            },
-            // A VA compilation credits the canonical Various Artists entity,
-            // and the Compilation secondary type overrides the Album primary.
-            AlbumMetadataSearchResult {
-                mb_id: mbid(RG_MBID_B),
-                title: "Now That's Music".to_owned(),
-                release_type: ReleaseType::Compilation,
-                year: Some(2001),
-                credit: sole_credit(VA_MBID, "Various Artists"),
-            },
-            // A creditless row maps with no credit rather than failing the
-            // page.
-            AlbumMetadataSearchResult {
-                mb_id: mbid(RELEASE_MBID_B),
-                title: "Creditless Row".to_owned(),
-                release_type: ReleaseType::Ep,
-                year: None,
-                credit: None,
-            },
-        ],
-        results,
-        "each row maps with its release kind, year and credit",
-    );
-}
-
-fn credited(mb_id: &str, name: &str) -> CreditedArtist {
-    CreditedArtist {
-        mb_id: mbid(mb_id),
-        name: name.to_owned(),
-    }
-}
-
-fn sole_credit(mb_id: &str, name: &str) -> Option<AlbumCredit> {
-    AlbumCredit::new(name.to_owned(), vec![credited(mb_id, name)])
-}
-
-#[tokio::test]
-async fn search_release_group_maps_every_artist_credit() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/ws/2/release-group"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "count": 2,
-            "offset": 0,
-            "release-groups": [
-                {
-                    "id": ANASSA_RG_MBID,
-                    "title": "Anassa",
-                    "primary-type": "EP",
-                    "first-release-date": "2023-08-18",
-                    "artist-credit": [
-                        { "name": "Billa Qause", "joinphrase": " • ", "artist": { "id": BILLA_QAUSE_MBID } },
-                        { "name": "Drips Zacheer", "joinphrase": " • ", "artist": { "id": DRIPS_ZACHEER_MBID } },
-                        { "name": "Moderator", "joinphrase": " • ", "artist": { "id": MODERATOR_MBID } },
-                        { "name": "Mononome", "joinphrase": "", "artist": { "id": MONONOME_MBID } }
-                    ]
-                },
-                {
-                    "id": AMAZING_RG_MBID,
-                    "title": "Amazing",
-                    "primary-type": "Single",
-                    "first-release-date": "2022-05-11",
-                    "artist-credit": [
-                        { "name": "Voltage", "joinphrase": " & ", "artist": { "id": VOLTAGE_MBID } },
-                        { "name": "Shy FX", "joinphrase": " feat. ", "artist": { "id": SHY_FX_MBID } },
-                        { "name": "Agent Sasco", "joinphrase": "", "artist": { "id": "not-an-mbid" } }
-                    ]
-                }
-            ]
-        })))
-        .mount(&server)
-        .await;
-    let results = provider_for(&server)
-        .search_release_group("anassa")
-        .await
-        .expect("search");
-    assert_eq!(
-        vec![
-            AlbumCredit::new(
-                "Billa Qause • Drips Zacheer • Moderator • Mononome".to_owned(),
-                vec![
-                    credited(BILLA_QAUSE_MBID, "Billa Qause"),
-                    credited(DRIPS_ZACHEER_MBID, "Drips Zacheer"),
-                    credited(MODERATOR_MBID, "Moderator"),
-                    credited(MONONOME_MBID, "Mononome"),
-                ],
-            ),
-            // The credit line keeps an entry whose id is not canonical; the
-            // artists leave it out.
-            AlbumCredit::new(
-                "Voltage & Shy FX feat. Agent Sasco".to_owned(),
-                vec![
-                    credited(VOLTAGE_MBID, "Voltage"),
-                    credited(SHY_FX_MBID, "Shy FX"),
-                ],
-            ),
-        ],
-        results
-            .into_iter()
-            .map(|row| row.credit)
-            .collect::<Vec<_>>(),
-        "each row credits every artist with a canonical id, in credit order",
     );
 }
 

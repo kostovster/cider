@@ -469,3 +469,6 @@ fn opt_text(value: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
         .map(util::clamp_title)
 }
+
+#[cfg(test)]
+mod test;
