@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use cider_core::{FailureReason, GrabStatus, GrabTargetKind};
 #[cfg(feature = "crypto")]
 use sqlx::SqliteConnection;
-use sqlx::{Executor, QueryBuilder, Row as _, Sqlite};
+use sqlx::{Executor, Sqlite};
 
 use super::grab_target::{GrabTarget, TitleColumns};
 use crate::error::StorageError;
@@ -378,7 +378,8 @@ impl<'a> GrabHistoryRepo<'a> {
     /// empty slice returns an empty map without touching the database.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure, or
+    /// [`StorageError::Json`] if the handles cannot be encoded,
+    /// [`StorageError::Query`] on a query failure, or
     /// [`StorageError::MalformedData`] on a row naming more than one title.
     pub async fn media_targets_for(
         &self,
@@ -387,32 +388,32 @@ impl<'a> GrabHistoryRepo<'a> {
         if external_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT external_id, movie_id, series_id, album_id, id, grabbed_at \
-             FROM grab_history WHERE external_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in external_ids {
-            separated.push_bind(id);
-        }
-        builder.push(") ORDER BY status = ");
-        builder.push_bind(GrabStatus::Grabbed.as_str());
-        builder.push(" DESC, grabbed_at DESC, id DESC");
-        let rows = builder.build().fetch_all(self.pool.read()).await?;
+        let external_ids = serde_json::to_string(external_ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", external_id AS "external_id!: String",
+                      movie_id AS "movie_id?: i64", series_id AS "series_id?: i64",
+                      album_id AS "album_id?: i64"
+               FROM grab_history
+               WHERE external_id IN (SELECT value FROM json_each(?1))
+               ORDER BY status = ?2 DESC, grabbed_at DESC, id DESC"#,
+            external_ids,
+            GrabStatus::Grabbed.as_str(),
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         let mut resolved: HashMap<String, GrabTarget> = HashMap::new();
         for row in rows {
-            let external_id: String = row.try_get("external_id")?;
-            if resolved.contains_key(&external_id) {
+            if resolved.contains_key(&row.external_id) {
                 continue;
             }
             let target = TitleColumns {
-                movie: row.try_get("movie_id")?,
-                series: row.try_get("series_id")?,
-                album: row.try_get("album_id")?,
+                movie: row.movie_id,
+                series: row.series_id,
+                album: row.album_id,
             }
-            .target("grab_history", row.try_get("id")?)?;
+            .target("grab_history", row.id)?;
             if let Some(target) = target {
-                resolved.insert(external_id, target);
+                resolved.insert(row.external_id, target);
             }
         }
         Ok(resolved)
@@ -869,7 +870,8 @@ impl<'a> GrabHistoryRepo<'a> {
     /// without touching the database.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
+    /// [`StorageError::Json`] if the handles cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
     pub async fn retired_handles(
         &self,
         download_client: i64,
@@ -884,7 +886,8 @@ impl<'a> GrabHistoryRepo<'a> {
     /// series, with no other on it imported since that one was made.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
+    /// [`StorageError::Json`] if the handles cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
     pub async fn retired_video_handles(
         &self,
         download_client: i64,
@@ -903,38 +906,31 @@ impl<'a> GrabHistoryRepo<'a> {
         if external_ids.is_empty() {
             return Ok(HashSet::new());
         }
-        // A variable-length `IN (…)` list cannot be a `query!` macro; every id is
-        // still bound, never interpolated.
-        let mut builder = QueryBuilder::new(
-            "SELECT external_id, status, movie_id IS NOT NULL OR series_id IS NOT NULL AS video, \
-                    status = ",
-        );
-        builder.push_bind(GrabStatus::Imported.as_str());
-        builder.push(
-            " AND finished_at >= MAX(grabbed_at) OVER (PARTITION BY external_id) AS imported_since \
-             FROM grab_history WHERE download_client = ",
-        );
-        builder.push_bind(download_client);
-        builder.push(" AND external_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in external_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") ORDER BY grabbed_at DESC, id DESC");
-        let rows = builder.build().fetch_all(self.pool.read()).await?;
+        let external_ids = serde_json::to_string(external_ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT external_id AS "external_id!: String", status,
+                      movie_id IS NOT NULL OR series_id IS NOT NULL AS "video!: bool",
+                      status = ?3 AND finished_at >= MAX(grabbed_at)
+                          OVER (PARTITION BY external_id) AS "imported_since?: bool"
+               FROM grab_history
+               WHERE download_client = ?1
+                 AND external_id IN (SELECT value FROM json_each(?2))
+               ORDER BY grabbed_at DESC, id DESC"#,
+            download_client,
+            external_ids,
+            GrabStatus::Imported.as_str(),
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         let mut newest: HashMap<String, (String, bool)> = HashMap::new();
         let mut imported_since = HashSet::new();
         for row in rows {
-            let external_id: String = row.try_get("external_id")?;
-            if row
-                .try_get::<Option<bool>, _>("imported_since")?
-                .unwrap_or(false)
-            {
-                imported_since.insert(external_id.clone());
+            if row.imported_since.unwrap_or(false) {
+                imported_since.insert(row.external_id.clone());
             }
             newest
-                .entry(external_id)
-                .or_insert((row.try_get("status")?, row.try_get("video")?));
+                .entry(row.external_id)
+                .or_insert((row.status, row.video));
         }
         Ok(newest
             .into_iter()
