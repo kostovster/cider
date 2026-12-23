@@ -23,10 +23,12 @@
 -- added in it, and of such a title what was switched on in it. A movie added then
 -- was added monitored, with no event, so it is the approval's while none speaks of
 -- it. Anything else has no row, and taking the request back leaves it as it is.
--- New seasons is the approval's whenever it added the series, for chosen seasons
--- too: 0134 switched it on because a season was monitored, which the approval had
--- done, so taking the request back leaves no series behind that fetches its later
--- seasons for nobody. No season, episode or movie changes its monitoring.
+-- New seasons is the approval's when it added the series, for chosen seasons only
+-- while no season is monitored but those it switched on: 0134 then switched it on
+-- because of them alone, so taking the request back leaves no series behind that
+-- fetches its later seasons for nobody. With another season monitored, by whomever,
+-- the switch stays as it is when the request goes. No season, episode or movie
+-- changes its monitoring.
 --
 -- ROLLBACK: an older image does not read the table or the columns. Restore the
 -- pre-upgrade snapshot, or, with ciderd stopped, run only this version's steps of
@@ -111,10 +113,6 @@ UPDATE requests
              AND series.added_at BETWEEN approval.began_at AND approval.over_at
  WHERE requests.id = approval.request_id AND approval.target_kind = 'series';
 
-UPDATE requests
-   SET turned_on_new_seasons = 1
- WHERE added_series_id IN (SELECT id FROM series WHERE monitors_new_seasons = 1);
-
 INSERT INTO request_monitoring (request_id, movie_id, switched_on_event_id)
 SELECT requests.id, movies.id, NULL
   FROM requests
@@ -148,5 +146,20 @@ SELECT requests.id, episodes.id, max(event.id)
  WHERE CASE WHEN requests.season_partial IS NULL THEN seasons.number <> 0
             ELSE seasons.number IN (SELECT value FROM json_each(requests.season_partial)) END
  GROUP BY requests.id, episodes.id;
+
+UPDATE requests
+   SET turned_on_new_seasons = 1
+ WHERE added_series_id IN (SELECT id FROM series WHERE monitors_new_seasons = 1)
+   AND (season_partial IS NULL
+        OR NOT EXISTS (
+            SELECT 1 FROM seasons
+             WHERE seasons.series_id = requests.added_series_id AND seasons.monitored = 1
+               AND NOT EXISTS (
+                   SELECT 1 FROM request_monitoring own
+                    WHERE own.request_id = requests.id AND own.season_id = seasons.id
+                      AND own.switched_on_event_id = (
+                          SELECT max(event.id) FROM activity_event event
+                           WHERE event.subject_kind = 'season' AND event.subject_id = seasons.id
+                             AND event.kind = 'remonitored'))));
 
 DROP TABLE approval;

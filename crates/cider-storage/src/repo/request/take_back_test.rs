@@ -894,6 +894,55 @@ async fn what_the_series_gained_since_the_approval_goes_off_with_what_brought_it
     );
 }
 
+// Migration 0135 credits New seasons to a request for chosen seasons approved before it.
+#[tokio::test]
+async fn a_season_gained_outside_the_chosen_ones_goes_with_the_request_that_brought_it() {
+    let mut ended = Vec::new();
+    for also_asked in [false, true] {
+        let home = Household::new().await;
+        let series = home.series(SERIES, &[(2, false, vec![false])]).await;
+        home.set_new_seasons(series, true).await;
+        let request = home
+            .ask(home.member, series_target(SERIES), Some(&[2]))
+            .await;
+        home.approve(request, added(series)).await;
+        sqlx::query("UPDATE requests SET turned_on_new_seasons = 1")
+            .execute(home.storage.pool().write())
+            .await
+            .expect("the switch is the request's");
+        home.refresh(series, &[(2, 1), (3, 1)]).await;
+        if also_asked {
+            let other = home
+                .ask(home.other, series_target(SERIES), Some(&[3]))
+                .await;
+            home.approve(other, found(series)).await;
+        }
+        let covered = home.episodes(series, 3).await;
+        let grab = home.grab(a_series(series), "hash", 1_600, &covered).await;
+
+        let outcome = home.take_back(request).await;
+
+        ended.push((
+            outcome == taken_back(TitleChange::Removed(series), &["hash"]),
+            home.flags(series).await,
+            home.grab_ended(grab).await,
+        ));
+    }
+    assert_eq!(
+        vec![
+            (true, vec![], retired()),
+            (
+                false,
+                vec![(2, false, vec![false]), (3, true, vec![true])],
+                open(),
+            ),
+        ],
+        ended,
+        "the season New seasons brought goes with its download and leaves the series to nobody, \
+         unless another approved request asks for it",
+    );
+}
+
 #[tokio::test]
 async fn a_season_new_seasons_brought_goes_off_after_the_operator_set_that_switch() {
     for on in [false, true] {

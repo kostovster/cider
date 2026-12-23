@@ -7,7 +7,7 @@ use cider_core::{
 };
 use sqlx::SqliteConnection;
 
-use super::monitoring::Subject;
+use super::monitoring::{self, Subject};
 use crate::error::StorageError;
 use crate::repo::convert;
 use crate::repo::title_delete::{LeftDownload, RetiredGrab};
@@ -299,16 +299,19 @@ async fn stop_series(
     series_id: i64,
     others: &OtherRequests,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
-    let asked = super::season_ids(conn, series_id, |number| {
-        cider_core::asks_for_season(request.partial.as_ref(), number)
+    let brought = monitoring::seasons_brought(conn, request.id).await?;
+    let its_own = super::season_ids(conn, series_id, |number| {
+        (cider_core::asks_for_season(request.partial.as_ref(), number) || brought.contains(&number))
             && !others.cover_season(number)
     })
     .await?;
-    let episodes = super::episode_ids(conn, &asked).await?;
+    let episodes = super::episode_ids(conn, &its_own).await?;
     Subject::Episode
         .switch_off(conn, request.id, &episodes)
         .await?;
-    Subject::Season.switch_off(conn, request.id, &asked).await?;
+    Subject::Season
+        .switch_off(conn, request.id, &its_own)
+        .await?;
     if request.turned_on_new_seasons && !others.approved.iter().any(Option::is_none) {
         sqlx::query!(
             "UPDATE series SET monitors_new_seasons = 0 WHERE id = ?1",
@@ -317,18 +320,18 @@ async fn stop_series(
         .execute(&mut *conn)
         .await?;
     }
-    retire_series_grabs(conn, request, series_id, &serde_json::to_string(&asked)?).await
+    retire_series_grabs(conn, request, series_id, &serde_json::to_string(&its_own)?).await
 }
 
 // A grab cider made since the decision goes when it covers only episodes of the
-// seasons `asked`, one of them switched off and none still wanted. One the
+// seasons `its_own`, one of them switched off and none still wanted. One the
 // operator picked stays, and so does one that covers an episode of another
 // season or records no episode.
 async fn retire_series_grabs(
     conn: &mut SqliteConnection,
     request: &Request,
     series_id: i64,
-    asked: &str,
+    its_own: &str,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
     let reason = FailureReason::RequestTakenBack.to_string();
     let failed = GrabStatus::Failed.as_str();
@@ -358,7 +361,7 @@ async fn retire_series_grabs(
         grabbed,
         since,
         covers,
-        asked,
+        its_own,
     )
     .fetch_all(&mut *conn)
     .await

@@ -9779,6 +9779,55 @@ mod test {
         pool.close().await;
     }
 
+    // Season 1 was on beside the one asked for, or season 2 itself was switched
+    // on again after the approval.
+    #[tokio::test]
+    async fn a_season_somebody_else_monitors_keeps_new_seasons_from_a_request_for_chosen_ones() {
+        for theirs in [
+            vec![],
+            vec![
+                "UPDATE seasons SET monitored = 0
+                  WHERE series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+                "UPDATE seasons SET monitored = 1 WHERE number = 2
+                    AND series_id = (SELECT id FROM series WHERE tvdb_id = 81189)",
+            ],
+        ] {
+            let dir = TempDir::new().expect("a temp dir is created");
+            let pool = approved_requests_pool(&dir).await;
+            seed(
+                &pool,
+                &["UPDATE requests SET season_partial = '[2]' WHERE target_tvdb_id = 81189"],
+            )
+            .await;
+            seed(&pool, &theirs).await;
+
+            run(&pool).await.expect("the migration applies");
+            let turned_on = approvals(&pool).await[2].2;
+            let (id, requester): (i64, i64) = sqlx::query_as(
+                "SELECT id, request_user_id FROM requests WHERE target_tvdb_id = 81189",
+            )
+            .fetch_one(pool.read())
+            .await
+            .expect("the request");
+            RequestRepo::new(&pool)
+                .take_back(id, requester)
+                .await
+                .expect("the request is taken back");
+
+            let follows: Option<bool> =
+                sqlx::query_scalar("SELECT monitors_new_seasons FROM series WHERE tvdb_id = 81189")
+                    .fetch_optional(pool.read())
+                    .await
+                    .expect("the switch reads");
+            assert_eq!(
+                (false, Some(true)),
+                (turned_on, follows),
+                "the switch is not the request's to take along: {theirs:?}",
+            );
+            pool.close().await;
+        }
+    }
+
     #[tokio::test]
     async fn every_request_keeps_its_id_and_no_later_one_is_given_the_id_of_another() {
         let dir = TempDir::new().expect("a temp dir is created");

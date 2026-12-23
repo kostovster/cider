@@ -2,9 +2,12 @@
 //! season or episode, with the newest switch to on it had then, none for one that
 //! arrived monitored. The request's until somebody switches it on again.
 
+use std::collections::HashSet;
+
 use sqlx::SqliteConnection;
 
 use crate::error::StorageError;
+use crate::repo::convert;
 
 // A checked query whose `switched_on(kind, table, column)` reads the newest
 // switch to on of the item `table.column` names.
@@ -153,6 +156,31 @@ impl Subject {
         .map(|_done| ())
         .map_err(StorageError::from)
     }
+}
+
+/// The numbers of the seasons request `request_id` put on or put an episode of
+/// on, one it never asked for included: New seasons brings those.
+///
+/// # Errors
+/// [`StorageError::Query`] on a query failure, or
+/// [`StorageError::MalformedData`] on a number out of range.
+pub async fn seasons_brought(
+    conn: &mut SqliteConnection,
+    request_id: i64,
+) -> Result<HashSet<u16>, StorageError> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT seasons.number AS "number!: i64"
+             FROM request_monitoring own
+             LEFT JOIN episodes ON episodes.id = own.episode_id
+             JOIN seasons ON seasons.id = COALESCE(own.season_id, episodes.season_id)
+            WHERE own.request_id = ?1"#,
+        request_id,
+    )
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|number| convert::i64_to_u16(number, "number"))
+    .collect()
 }
 
 /// The newest event, to tell the switches made after it.

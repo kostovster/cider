@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT seasons.number AS \"number!: i64\"\n             FROM request_monitoring own\n             LEFT JOIN episodes ON episodes.id = own.episode_id\n             JOIN seasons ON seasons.id = COALESCE(own.season_id, episodes.season_id)\n            WHERE own.request_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "number!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e6922834a90fda5f39cb21b31bd6ded35c48a6dc1447952a2750fe38ad8d41b7"
+}
