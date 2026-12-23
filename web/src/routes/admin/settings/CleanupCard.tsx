@@ -1,20 +1,15 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Navigate } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { Controller, useWatch, type Control } from "react-hook-form";
-import { z } from "zod";
+import { Controller, useWatch } from "react-hook-form";
 import { Eye, TriangleAlert } from "lucide-react";
 
-import { api } from "@/lib/api";
 import type { CleanupAccount, CleanupSettingsView } from "@/lib/api";
 import { formatCount, formatCountOf } from "@/lib/format";
 import { cleanupMode, type CleanupMode } from "@/lib/cleanup";
-import { queryKeys } from "@/lib/queryKeys";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { factChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
-import { useSettingsForm } from "@/hooks/useSettingsForm";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { PageHeader } from "@/components/primitives/page-header";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
@@ -29,11 +24,7 @@ import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/setting
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  useCleanupQueries,
-  type CleanupQueries,
-  type Runs,
-} from "@/routes/admin/settings/cleanup/cleanup-queries";
+import { useCleanupQueries, type Runs } from "@/routes/admin/settings/cleanup/cleanup-queries";
 import {
   MODE_LABELS,
   cadenceLead,
@@ -50,6 +41,11 @@ import {
   RunReportButton,
   RunStanding,
 } from "@/routes/admin/settings/cleanup/run-report";
+import {
+  useCleanupEdit,
+  type CleanupEdit,
+  type FormControl,
+} from "@/routes/admin/settings/cleanup/useCleanupForm";
 import { useRunReport } from "@/routes/admin/settings/cleanup/useRunReport";
 
 const MODES = (["off", "report", "delete"] as const).map((value) => ({
@@ -75,29 +71,6 @@ const QUORUM_RULE_CAPTIONS = {
 } as const satisfies Record<QuorumRule, string>;
 
 const LIBRARY_PATH = settingsSection("library").path;
-
-const schema = z.object({
-  mode: z.enum(["off", "report", "delete"]),
-  scheduleTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM (24-hour)"),
-  marginHours: z.string().regex(/^[1-9]\d*$/, "At least 1 hour"),
-  accountIds: z.array(z.string()),
-  quorumRule: z.enum(["half", "any_two"]),
-});
-
-type FormValues = z.input<typeof schema>;
-
-// Thrown when the stored mode left Delete watched after the form loaded it.
-class ModeChangedElsewhere extends Error {}
-
-function toValues(settings: CleanupSettingsView): FormValues {
-  return {
-    mode: cleanupMode(settings),
-    scheduleTime: settings.schedule_time,
-    marginHours: String(settings.margin_hours),
-    accountIds: settings.watch_accounts.map((account) => String(account.id)),
-    quorumRule: settings.watch_quorum_rule,
-  };
-}
 
 function QuorumBox({
   quorum,
@@ -162,84 +135,6 @@ function SummaryRow({ label, children }: { label: string; children: ReactNode })
     </div>
   );
 }
-
-function useKnownAccounts({ settings, runs, accounts }: CleanupQueries): CleanupAccount[] {
-  const saved = settings.data?.watch_accounts;
-  return useMemo<CleanupAccount[]>(() => {
-    const byId = new Map<number, string>();
-    for (const account of saved ?? []) byId.set(account.id, account.name);
-    for (const account of runs.data?.[0]?.report.accounts ?? []) byId.set(account.id, account.name);
-    for (const account of accounts.data ?? []) byId.set(account.id, account.name);
-    return [...byId.entries()]
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [saved, runs.data, accounts.data]);
-}
-
-function useCleanupForm(
-  queries: CleanupQueries,
-  knownAccounts: CleanupAccount[],
-  afterSave: () => void,
-) {
-  const queryClient = useQueryClient();
-  // The stored mode the Delete watched confirm was accepted over, until the form's mode
-  // leaves Delete watched, a save or a discard.
-  const confirmedOver = useRef<CleanupMode | null>(null);
-  const cleanupForm = useSettingsForm({
-    guardId: "library.cleanup",
-    guardLabel: "Watched-media cleanup",
-    schema,
-    query: queries.settings,
-    toValues,
-    fetchFresh: () => api.getCleanupSettings(),
-    save: (values, fresh) => {
-      const stored = cleanupMode(fresh);
-      // Moving the stored row into Delete watched needs a confirm given over that stored mode.
-      if (values.mode === "delete" && stored !== "delete" && confirmedOver.current !== stored) {
-        // Fire-and-forget is safe: invalidateQueries never rejects.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupSettings() });
-        throw new ModeChangedElsewhere(
-          `Cleanup was switched to ${MODE_LABELS[stored]} elsewhere. Discard to load it, then choose Delete watched again.`,
-        );
-      }
-      const nameFor = new Map(knownAccounts.map((account) => [String(account.id), account.name]));
-      return api.updateCleanupSettings({
-        enabled: values.mode !== "off",
-        report_only: values.mode !== "delete",
-        cadence: fresh.cadence,
-        schedule_time: values.scheduleTime,
-        weekday: fresh.weekday ?? null,
-        margin_hours: Number(values.marginHours),
-        watch_accounts: values.accountIds.map((id) => ({
-          id: Number(id),
-          name: nameFor.get(id) ?? id,
-        })),
-        watch_quorum_rule: values.quorumRule,
-      });
-    },
-    invalidate: [queryKeys.cleanupSettings()],
-    onSaved: () => {
-      confirmedOver.current = null;
-      afterSave();
-    },
-    mapServerError: (err) => (err instanceof ModeChangedElsewhere ? { mode: err.message } : null),
-  });
-  return { cleanupForm, confirmedOver };
-}
-
-function useCleanupEdit(queries: CleanupQueries, afterSave: () => void = () => undefined) {
-  const knownAccounts = useKnownAccounts(queries);
-  const { cleanupForm, confirmedOver } = useCleanupForm(queries, knownAccounts, afterSave);
-  const discard = () => {
-    confirmedOver.current = null;
-    cleanupForm.discard();
-  };
-  return { queries, knownAccounts, cleanupForm, confirmedOver, discard };
-}
-
-type CleanupEdit = ReturnType<typeof useCleanupEdit>;
-
-type FormControl = Control<FormValues, unknown, z.output<typeof schema>>;
 
 function AccountsPicker({
   control,
