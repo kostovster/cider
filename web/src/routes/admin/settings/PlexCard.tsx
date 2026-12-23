@@ -16,6 +16,7 @@ import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { EditPaneRow, RowSection } from "@/components/blocks/edit-pane";
 import { useEditPane } from "@/components/blocks/edit-pane-state";
 import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
+import { SavedPill } from "@/components/blocks/saved-pill";
 import { ClearableSecretField } from "@/components/blocks/secret-field";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD } from "@/components/blocks/settings-row";
@@ -40,7 +41,7 @@ import {
   useConnectionCheck,
   type ServerProbed,
 } from "@/routes/admin/settings/connection-check";
-import { CheckReason, KvRow, SavedPill } from "@/routes/admin/settings/connection-rows";
+import { CheckReason, KvRow } from "@/routes/admin/settings/connection-rows";
 import { RestartSaveBar, SettingsLoad } from "@/routes/admin/settings/restart-form";
 import { useRestartSettingsForm } from "@/routes/admin/settings/useRestartSettingsForm";
 

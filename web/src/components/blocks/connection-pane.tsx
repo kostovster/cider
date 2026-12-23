@@ -2,6 +2,7 @@ import { useId, useState, type ComponentProps, type ReactNode, type Ref } from "
 import { Plug } from "lucide-react";
 
 import { HomeNetworkAsk } from "@/components/blocks/home-network-ask";
+import { SavedPill } from "@/components/blocks/saved-pill";
 import { SecretField } from "@/components/blocks/secret-field";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { DESKTOP_ROW_ACTION, PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
@@ -18,7 +19,6 @@ import { useLayout } from "@/hooks/useLayout";
 import { asksForHome, type ProbeResult } from "@/lib/normalizeProbe";
 import { factChip, probeChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
-import { SavedPill } from "@/routes/admin/settings/connection-rows";
 
 /**
  * A credential in an editor: a stored one reads Saved with Replace, which opens
