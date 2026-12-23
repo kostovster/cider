@@ -15,7 +15,7 @@ use super::convert::{
     datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb, str_to_mb_opt, str_to_quality_opt,
     unix_to_datetime, unix_to_datetime_opt, write_error,
 };
-use super::grab_history::GrabTarget;
+use super::grab_target::GrabTarget;
 use super::search_outcome::{self, CycleItems, SearchCycle};
 use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;

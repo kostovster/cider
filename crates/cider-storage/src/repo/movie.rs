@@ -15,7 +15,7 @@ use super::convert::{
     str_to_language_opt, str_to_quality_opt, str_to_url_opt, tmdb_to_i64, u16_to_i64_opt,
     unix_to_datetime, unix_to_datetime_opt, url_to_string_opt, write_error,
 };
-use super::grab_history::GrabTarget;
+use super::grab_target::GrabTarget;
 use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
