@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import {
   ConfirmCancelledError,
   useConfirmDialog,
-  type ConfirmOptions,
+  type PlainConfirm,
 } from "@/components/primitives/confirm-dialog";
 import { RowError } from "@/components/primitives/row-error";
 import { Segment } from "@/components/primitives/segment";
@@ -358,7 +358,7 @@ function deleteConfirm({
   settings: CleanupSettingsView;
   values: FormValues;
   runs: readonly CleanupRunView[];
-}): ConfirmOptions {
+}): PlainConfirm {
   const quorum = quorumOf(settings, accountIds, quorumRule);
   const ticked = formatCountOf(accountIds.length, { one: "account", many: "accounts" });
   const who = quorum === null ? "the ticked accounts" : `${formatCount(quorum)} of the ${ticked}`;

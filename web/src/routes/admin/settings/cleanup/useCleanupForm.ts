@@ -51,7 +51,7 @@ interface ModeChoice {
   stored: CleanupMode;
   select: (mode: CleanupMode) => void;
   // Asks before Delete watched is chosen; a rejection keeps the mode.
-  confirmDelete: () => Promise<unknown>;
+  confirmDelete: () => Promise<void>;
 }
 
 /**
