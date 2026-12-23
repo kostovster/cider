@@ -841,6 +841,8 @@ async fn openapi_json_handler() -> Result<Json<serde_json::Value>, StatusCode> {
 
 #[cfg(test)]
 pub(crate) mod test_harness;
+#[cfg(test)]
+mod tier_test;
 
 #[cfg(test)]
 mod test {
