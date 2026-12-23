@@ -126,23 +126,23 @@ function RowFailure({ entry, unblocking }: { entry: BlocklistEntryView; unblocki
 function DesktopRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking: Unblocking }) {
   return (
     <li className="border-t border-border first:border-t-0">
-      <div className="grid min-h-16 grid-cols-[minmax(0,1fr)_auto_84px] items-center gap-x-3 gap-y-1 px-4 py-2.5 xl:grid-cols-[minmax(0,1fr)_196px_128px_84px]">
-        <div className="min-w-0 max-xl:col-span-2">
+      <div className="grid min-h-16 grid-cols-[minmax(0,1fr)_196px_128px_84px] items-center gap-x-3 gap-y-1 px-4 py-2.5 @max-[44rem]:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0">
           <Target entry={entry} />
           <p className="font-mono text-small wrap-anywhere text-muted-foreground">
             <ReleaseName name={releaseName(entry)} />
           </p>
         </div>
-        <div className="min-w-0 text-small">
-          <p>{failureLabel(entry.reason)}</p>
-          {entry.indexer == null ? null : (
-            <p className="wrap-anywhere text-muted-foreground">{entry.indexer}</p>
-          )}
+        <div className="contents text-small @max-[44rem]:flex @max-[44rem]:flex-wrap @max-[44rem]:justify-between @max-[44rem]:gap-x-3">
+          <div className="min-w-0">
+            <p className="wrap-anywhere">{failureLabel(entry.reason)}</p>
+            {entry.indexer == null ? null : (
+              <p className="wrap-anywhere text-muted-foreground">{entry.indexer}</p>
+            )}
+          </div>
+          <span className="text-muted-foreground tabular-nums">{fate(entry, "desktop")}</span>
         </div>
-        <span className="text-small text-muted-foreground tabular-nums max-xl:self-start">
-          {fate(entry, "desktop")}
-        </span>
-        <span className="flex justify-end max-xl:col-start-3 max-xl:row-span-2 max-xl:row-start-1">
+        <span className="flex justify-end @max-[44rem]:col-start-2 @max-[44rem]:row-span-2 @max-[44rem]:row-start-1">
           <UnblockButton entry={entry} unblocking={unblocking} layout="desktop" />
         </span>
       </div>
@@ -162,8 +162,8 @@ function PhoneRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking
           <p className="truncate font-mono text-caption text-muted-foreground">
             {releaseName(entry)}
           </p>
-          <p className="text-small text-muted-foreground">
-            {failureLabel(entry.reason)} · {fate(entry, "phone")}
+          <p className="text-small wrap-break-word text-muted-foreground">
+            {failureLabel(entry.reason)} ·{fate(entry, "phone")}
           </p>
         </div>
         <UnblockButton entry={entry} unblocking={unblocking} layout="phone" />
@@ -376,7 +376,7 @@ export function Blocklist() {
           const next = Math.min(left, BLOCKLIST_PAGE);
           return (
             <div className={CARD_SURFACE}>
-              <ul role="list" aria-label="Blocked releases">
+              <ul role="list" aria-label="Blocked releases" className="@container">
                 {rows.map((entry) => (
                   <Row key={entry.release_id} entry={entry} unblocking={unblocking} />
                 ))}

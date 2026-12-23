@@ -74,13 +74,7 @@ function HomeContent() {
         <h2 id={comingId} className="text-subsection font-semibold lg:mr-auto">
           Next 4 weeks
         </h2>
-        <LensChips
-          label="Show"
-          lenses={next.chips}
-          value={next.lens}
-          onChange={next.setLens}
-          className="lg:flex-wrap"
-        />
+        <LensChips label="Show" lenses={next.chips} value={next.lens} onChange={next.setLens} />
       </div>
       <UpcomingList
         next={next.query}
