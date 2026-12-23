@@ -19,11 +19,12 @@ use tempfile::TempDir;
 
 use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
 
+use super::waits::MAX_CONSECUTIVE_DEFERRALS;
 use super::walk::ScanUnit;
 use super::walk::tests::walk;
 use super::{
-    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, MAX_CONSECUTIVE_DEFERRALS, POLL,
-    SCAN_MAX_UNITS_PER_TICK, ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict,
+    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, SCAN_MAX_UNITS_PER_TICK,
+    ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict,
 };
 
 const RUN_START: i64 = 1_000;
@@ -1934,7 +1935,7 @@ async fn two_root_scan(
     }
 }
 
-// A second engine over the same database with a fresh watch and hub: what a
+// A second engine over the same database with a fresh hub and no waits: what a
 // restart mid-run leaves behind, the durable cursor being all that survives.
 fn restarted(
     engine: &LibraryScanEngine,

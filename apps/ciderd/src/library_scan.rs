@@ -19,7 +19,7 @@ use cider_storage::{RootFolderStats, Storage, StorageError};
 use jiff::Timestamp;
 
 use self::position::{ClosedFolder, RootPosition, ScanPosition};
-use self::waits::DeferralWatch;
+use self::waits::Waits;
 use self::walk::{ScanUnit, WalkedRoot};
 
 mod position;
@@ -34,11 +34,6 @@ pub const SCAN_MAX_UNITS_PER_TICK: usize = 10;
 
 // Units one tick passes over as already decided. They ask no provider; the bound is for the tick's length and for what a restart looks at again.
 const SCAN_MAX_UNITS_PASSED_PER_TICK: usize = 200;
-
-// Consecutive deferrals of one unit before the run fails. Each retry re-runs the unit's
-// provider calls, so a timing-out provider stretches the ceiling to minutes; a wedged
-// provider still ends as a FAILED run, never a `running` scan that never moves.
-const MAX_CONSECUTIVE_DEFERRALS: usize = 30;
 
 // How often a root that waits for a setting, or that was passed over as gone or closed, is looked at again. A look re-walks the root's whole directory tree, so one per drain tick is ~40x the I/O.
 const POLL: Duration = Duration::from_secs(2);
@@ -79,9 +74,9 @@ pub enum UnitVerdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deferral {
     /// A **configured** provider failed to answer. Transient and per-unit, so the
-    /// unit is retried — but bounded: [`MAX_CONSECUTIVE_DEFERRALS`] consecutive
-    /// retries of the same unit fail the run rather than leaving a `running`
-    /// scan whose counters never move. The tick stops at it, because the very
+    /// unit is retried — but bounded: [`waits::MAX_CONSECUTIVE_DEFERRALS`]
+    /// consecutive retries of the same unit fail the run rather than leaving a
+    /// `running` scan whose counters never move. The tick stops at it, because the very
     /// next unit is likely to hit the same failing provider.
     Unanswered(Unanswered),
     /// No metadata provider is configured for this media type at all. The
@@ -219,8 +214,8 @@ pub enum ScanError {
     /// data.
     #[error("{0}")]
     Config(String),
-    /// One match unit was deferred [`MAX_CONSECUTIVE_DEFERRALS`] times in a row
-    /// because its metadata provider never answered. The run fails rather than
+    /// One match unit was deferred [`waits::MAX_CONSECUTIVE_DEFERRALS`] times in
+    /// a row because its metadata provider never answered. The run fails rather than
     /// staying `running` with frozen counters forever.
     #[error(
         "scan unit {unit} deferred {attempts} times waiting on the metadata provider: {reason}"
@@ -242,7 +237,7 @@ pub struct LibraryScanEngine {
     storage: Storage,
     hub: EventHub,
     pipeline: Arc<dyn ScanPipeline>,
-    deferrals: Arc<std::sync::Mutex<DeferralWatch>>,
+    waits: Arc<Waits>,
     waiting_probe_at: Arc<AtomicI64>,
 }
 
@@ -253,9 +248,9 @@ impl LibraryScanEngine {
     pub fn new(storage: Storage, hub: EventHub, pipeline: Arc<dyn ScanPipeline>) -> Self {
         Self {
             storage,
+            waits: Arc::new(Waits::new(hub.clone())),
             hub,
             pipeline,
-            deferrals: Arc::new(std::sync::Mutex::new(DeferralWatch::default())),
             waiting_probe_at: Arc::new(AtomicI64::new(i64::MIN)),
         }
     }
@@ -277,7 +272,7 @@ impl LibraryScanEngine {
         if run.state != ScanPhase::Running {
             // Idle / terminal: nothing is waiting on a provider, so the live
             // deferral state must not keep reporting a wait that ended.
-            self.clear_deferral();
+            self.waits.clear_deferral();
             return Ok(outcome);
         }
 
@@ -378,15 +373,15 @@ impl LibraryScanEngine {
                                 }
                             }
                             confident += 1;
-                            self.note_verdict(key);
+                            self.waits.note_verdict(key);
                         }
                         UnitVerdict::NeedsReview => {
                             needs_review += 1;
-                            self.note_verdict(key);
+                            self.waits.note_verdict(key);
                         }
                         UnitVerdict::NoMatch => {
                             no_match += 1;
-                            self.note_verdict(key);
+                            self.waits.note_verdict(key);
                         }
                         // Every deferral leaves `position` at the unit so it is
                         // retried, and counts it toward neither limit — the unit
@@ -395,7 +390,7 @@ impl LibraryScanEngine {
                             // Held, not propagated: the units decided earlier this
                             // tick already wrote their rows, so their counters and
                             // the cursor must commit before the run fails.
-                            exhausted = self.note_unanswered(key, reason.as_str()).err();
+                            exhausted = self.waits.note_unanswered(key, &reason).err();
                             deferred += 1;
                             unanswered += 1;
                             at.unanswered();
@@ -436,17 +431,17 @@ impl LibraryScanEngine {
             // walk, was resume-guard-skipped, or the run moved past it. A wedged
             // unit always ends its tick WITH a deferral, so this cannot reset the
             // cap out from under one.
-            self.clear_unanswered();
+            self.waits.clear_unanswered();
         }
         let waiting_on = position.waiting_on();
         // A tick that is failing the run ends the wait with it — there is
         // nothing left to resume from. Any other tick reports every root the
         // walk has stepped over, whether or not this one probed them.
         let waiting = if exhausted.is_some() || waiting_on.is_empty() {
-            self.clear_unconfigured();
+            self.waits.clear_unconfigured();
             ScanDeferral::default()
         } else {
-            self.note_unconfigured(waits::waiting_message(
+            self.waits.note_unconfigured(waits::waiting_message(
                 &waiting_on,
                 waits::rest_of_scan(&position),
             ))
@@ -486,7 +481,7 @@ impl LibraryScanEngine {
         outcome.more_remaining = more_remaining;
 
         if !more_remaining {
-            self.clear_deferral();
+            self.waits.clear_deferral();
             self.pipeline.finalize().await;
             self.storage
                 .scan_run()
@@ -612,7 +607,7 @@ pub async fn run_library_scan_loop(engine: Arc<LibraryScanEngine>) {
             Err(err) => {
                 // Any tick failure ends the run, including one raised while a
                 // deferral streak was live — the wait is over either way.
-                engine.clear_deferral();
+                engine.waits.clear_deferral();
                 tracing::error!(error = %err, "[scan] tick failed; marking the run failed");
                 let _ = engine
                     .storage

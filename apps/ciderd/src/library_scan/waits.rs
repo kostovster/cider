@@ -1,22 +1,36 @@
 //! What a running library scan waits for: a metadata provider that does not
 //! answer, and a setting that is missing.
 
-use cider_api::ScanDeferral;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use cider_api::{EventHub, ScanDeferral};
 
 use super::position::ScanPosition;
-use super::{LibraryScanEngine, MAX_CONSECUTIVE_DEFERRALS, ScanError};
+use super::{ScanError, Unanswered};
+
+// Consecutive deferrals of one unit before the run fails. Each retry re-runs the unit's
+// provider calls, so a timing-out provider stretches the ceiling to minutes; a wedged
+// provider still ends as a FAILED run, never a `running` scan that never moves.
+pub const MAX_CONSECUTIVE_DEFERRALS: usize = 30;
 
 // Log one deferral line on entry and every Nth retry after it, instead of one per 2s tick.
 const DEFERRAL_LOG_EVERY: usize = 10;
 
 // Lives in the engine (not the DB): it describes this process's retry loop, and a restart legitimately starts the counts over.
-#[derive(Debug, Default)]
-pub struct DeferralWatch {
-    unit: Option<String>,
+pub struct Waits {
+    hub: EventHub,
+    unanswered: Mutex<Option<UnansweredWait>>,
+    unconfigured: Mutex<Option<UnconfiguredWait>>,
+}
+
+struct UnansweredWait {
+    unit: String,
     attempts: usize,
-    // Held so the wait can be logged on transition rather than on a repeating sample.
-    waiting: Option<String>,
-    waiting_ticks: usize,
+}
+
+struct UnconfiguredWait {
+    message: String,
+    ticks: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,21 +60,29 @@ pub fn waiting_message(reasons: &[&str], rest: RestOfScan) -> String {
     format!("{}. {rest}", reasons.join("; "))
 }
 
-impl LibraryScanEngine {
-    // Resets when a different unit defers (the previous one got past whatever stalled it).
-    pub(super) fn note_unanswered(&self, unit: &str, reason: &str) -> Result<(), ScanError> {
-        let mut watch = match self.deferrals.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if watch.unit.as_deref() != Some(unit) {
-            watch.unit = Some(unit.to_owned());
-            watch.attempts = 0;
+impl Waits {
+    pub const fn new(hub: EventHub) -> Self {
+        Self {
+            hub,
+            unanswered: Mutex::new(None),
+            unconfigured: Mutex::new(None),
         }
-        watch.attempts += 1;
-        let attempts = watch.attempts;
-        drop(watch);
+    }
 
+    // Counts from one when a different unit defers (the previous one got past whatever stalled it).
+    pub fn note_unanswered(&self, unit: &str, reason: &Unanswered) -> Result<(), ScanError> {
+        let mut wait = lock(&self.unanswered);
+        let attempts = wait
+            .as_ref()
+            .filter(|wait| wait.unit == unit)
+            .map_or(1, |wait| wait.attempts + 1);
+        *wait = Some(UnansweredWait {
+            unit: unit.to_owned(),
+            attempts,
+        });
+        drop(wait);
+
+        let reason = reason.as_str();
         self.hub.set_scan_deferral(ScanDeferral {
             deferred: i64::try_from(attempts).unwrap_or(i64::MAX),
             waiting_on: Some(reason.to_owned()),
@@ -85,21 +107,19 @@ impl LibraryScanEngine {
     }
 
     // Logged on **transition** only, never once per Nth tick: an unconfigured wait does not clear on its own, so a sampled line would repeat until the operator acted.
-    pub(super) fn note_unconfigured(&self, message: String) -> ScanDeferral {
-        let mut watch = match self.deferrals.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let entered = watch.waiting.as_deref() != Some(message.as_str());
-        if entered {
-            watch.waiting = Some(message.clone());
-            watch.waiting_ticks = 0;
-        }
-        watch.waiting_ticks += 1;
-        let ticks = watch.waiting_ticks;
-        drop(watch);
+    pub fn note_unconfigured(&self, message: String) -> ScanDeferral {
+        let mut wait = lock(&self.unconfigured);
+        let ticks = wait
+            .as_ref()
+            .filter(|wait| wait.message == message)
+            .map_or(1, |wait| wait.ticks + 1);
+        *wait = Some(UnconfiguredWait {
+            message: message.clone(),
+            ticks,
+        });
+        drop(wait);
 
-        if entered {
+        if ticks == 1 {
             tracing::warn!(
                 waiting_on = %message,
                 "[scan] waiting on metadata settings that are not configured",
@@ -112,17 +132,16 @@ impl LibraryScanEngine {
     }
 
     // Another unit's verdict says nothing about the one still owed an answer, and clearing on it would reset the cap every time unrelated work landed — a wedged unit could then defer forever in bounded-looking bursts.
-    pub(super) fn note_verdict(&self, unit: &str) {
-        let watched = match self.deferrals.lock() {
-            Ok(guard) => guard.unit.as_deref() == Some(unit),
-            Err(poisoned) => poisoned.into_inner().unit.as_deref() == Some(unit),
-        };
+    pub fn note_verdict(&self, unit: &str) {
+        let watched = lock(&self.unanswered)
+            .as_ref()
+            .is_some_and(|wait| wait.unit == unit);
         if watched {
             self.clear_unanswered_wait();
         }
     }
 
-    pub(super) fn clear_deferral(&self) {
+    pub fn clear_deferral(&self) {
         self.clear_unconfigured();
         self.clear_unanswered();
         self.hub.set_scan_deferral(ScanDeferral::default());
@@ -134,26 +153,18 @@ impl LibraryScanEngine {
         self.hub.set_scan_deferral(ScanDeferral::default());
     }
 
-    pub(super) fn clear_unanswered(&self) {
-        let mut watch = match self.deferrals.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        watch.unit = None;
-        watch.attempts = 0;
+    pub fn clear_unanswered(&self) {
+        *lock(&self.unanswered) = None;
     }
 
-    pub(super) fn clear_unconfigured(&self) {
-        let mut watch = match self.deferrals.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let was_waiting = watch.waiting.take().is_some();
-        watch.waiting_ticks = 0;
-        drop(watch);
-
+    pub fn clear_unconfigured(&self) {
+        let was_waiting = lock(&self.unconfigured).take().is_some();
         if was_waiting {
             tracing::info!("[scan] no longer waiting on unconfigured metadata settings");
         }
     }
+}
+
+fn lock<Wait>(wait: &Mutex<Wait>) -> MutexGuard<'_, Wait> {
+    wait.lock().unwrap_or_else(PoisonError::into_inner)
 }
