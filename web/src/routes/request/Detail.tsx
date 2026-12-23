@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import type { UseMutationResult } from "@tanstack/react-query";
-import { Play } from "lucide-react";
 
-import { usePortalPlexLink } from "@/hooks/usePlexLink";
 import {
   useCreateMovieRequest,
   useCreateSeriesRequest,
@@ -12,7 +10,6 @@ import {
 } from "@/hooks/useRequestPortal";
 import { useRequestedNotice } from "@/hooks/useRequestedNotice";
 import { runtimeLabel } from "@/lib/movieMeta";
-import { OPEN_IN_PLEX, plexAnchor, type PlexListing } from "@/lib/plexLink";
 import {
   isConflict,
   isPortalOff,
@@ -251,44 +248,11 @@ function useAsk<Body>(create: UseMutationResult<RequestView, unknown, Body>, onA
 }
 
 const REQUEST_BUTTON = "h-11 border border-transparent px-4 text-body-m font-medium max-lg:w-full";
-// A page has one primary action, and what can still be asked for is what the visitor lacks.
-function WatchInPlex({
-  kind,
-  listing,
-  primary,
-  className,
-}: {
-  kind: PortalKind;
-  listing: PlexListing | null;
-  primary: boolean;
-  className?: string;
-}) {
-  return listing === null ? null : (
-    <div className={className}>
-      <Button
-        asChild
-        variant={primary ? "default" : "outline"}
-        className={cn(REQUEST_BUTTON, !primary && "border-input")}
-      >
-        <a {...plexAnchor(listing, navigator)}>
-          <Play />
-          {OPEN_IN_PLEX[kind]}
-        </a>
-      </Button>
-    </div>
-  );
-}
-
 const SWITCH_BUTTON =
   "mt-1 h-11 px-0 text-body-m text-link hover:bg-transparent max-lg:w-full lg:mt-3 lg:h-auto lg:py-0 lg:text-small";
 
 function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
   const { ask, pending, failure } = useAsk(useCreateMovieRequest());
-  const listing = usePortalPlexLink({
-    kind: "movie",
-    id: movie.tmdb_id,
-    onDisk: movie.state === "have",
-  });
   const facts = [KIND_LABEL.movie, ...(movie.year != null ? [String(movie.year)] : [])];
   const runtime = movie.runtime_minutes != null ? [runtimeLabel(movie.runtime_minutes)] : [];
 
@@ -304,7 +268,6 @@ function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
     >
       <div className="mt-6 flex flex-col gap-4">
         <MovieState movie={movie} />
-        <WatchInPlex kind="movie" listing={listing} primary={!movie.requestable} />
         {movie.requestable ? (
           <div>
             <Button
@@ -533,8 +496,6 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
     setPicked(null);
   };
   const { ask, pending, failure } = useAsk(useCreateSeriesRequest(), handleWholeSeries);
-  const watchable = series.episodes !== null && series.episodes.ready > 0;
-  const listing = usePortalPlexLink({ kind: "series", id: series.tvdb_id, onDisk: watchable });
 
   const regular = series.season_states.filter((s) => s.number !== SPECIALS);
   const free = regular.filter((s) => s.requestable).map((s) => s.number);
@@ -606,7 +567,6 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
       }
     >
       <SeriesState series={series} closed={offer === "state"} />
-      <WatchInPlex kind="series" listing={listing} primary={offer === "state"} className="mt-4" />
       {requestBlock}
     </TitlePage>
   );
