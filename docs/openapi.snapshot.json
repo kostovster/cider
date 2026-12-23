@@ -6295,80 +6295,6 @@
           }
         ]
       },
-      "PlexLinkView": {
-        "description": "Where a title opens in Plex.",
-        "oneOf": [
-          {
-            "properties": {
-              "app_url": {
-                "description": "The title in the Plex app of an iPhone or iPad.",
-                "type": "string"
-              },
-              "kind": {
-                "enum": [
-                  "listed"
-                ],
-                "type": "string"
-              },
-              "web_url": {
-                "description": "The title in Plex's web app.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "web_url",
-              "app_url",
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Plex does not list the title yet: a file of it landed so lately that\nPlex may still scan for it, so ask again.",
-            "properties": {
-              "kind": {
-                "enum": [
-                  "not_listed_yet"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Plex does not list the title.",
-            "properties": {
-              "kind": {
-                "enum": [
-                  "not_listed"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "No Plex is connected, or none of its libraries is chosen for the\ntitle's kind.",
-            "properties": {
-              "kind": {
-                "enum": [
-                  "not_connected"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          }
-        ]
-      },
       "PlexSectionKind": {
         "description": "The cider library a Plex section's media belongs to — which section field\nit can fill.",
         "enum": [
@@ -12452,50 +12378,6 @@
         ]
       }
     },
-    "/api/albums/{id}/plex-link": {
-      "get": {
-        "operationId": "album_plex_link",
-        "parameters": [
-          {
-            "description": "Album id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlexLinkView"
-                }
-              }
-            },
-            "description": "Where it opens, or why it does not"
-          },
-          "404": {
-            "description": "No such album, or no track of it on disk"
-          },
-          "502": {
-            "description": "Plex failure"
-          }
-        },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "`GET /api/albums/{id}/plex-link` — where an album with a track on disk\nopens in Plex.",
-        "tags": [
-          "albums"
-        ]
-      }
-    },
     "/api/albums/{id}/refresh": {
       "post": {
         "description": "Duplicate copies are deleted, and files replaced or moved into the album's\nfolder, as the library scan settles them.",
@@ -13298,50 +13180,6 @@
           }
         ],
         "summary": "`GET /api/artists/{id}/history` — an artist's track history, newest first.",
-        "tags": [
-          "artists"
-        ]
-      }
-    },
-    "/api/artists/{id}/plex-link": {
-      "get": {
-        "operationId": "artist_plex_link",
-        "parameters": [
-          {
-            "description": "Artist id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlexLinkView"
-                }
-              }
-            },
-            "description": "Where it opens, or why it does not"
-          },
-          "404": {
-            "description": "No such artist, or nothing by them on disk"
-          },
-          "502": {
-            "description": "Plex failure"
-          }
-        },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "`GET /api/artists/{id}/plex-link` — where an artist with an album on disk\nopens in Plex.",
         "tags": [
           "artists"
         ]
@@ -16591,50 +16429,6 @@
         ]
       }
     },
-    "/api/movies/{id}/plex-link": {
-      "get": {
-        "operationId": "movie_plex_link",
-        "parameters": [
-          {
-            "description": "Movie id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlexLinkView"
-                }
-              }
-            },
-            "description": "Where it opens, or why it does not"
-          },
-          "404": {
-            "description": "No such movie, or no file of it"
-          },
-          "502": {
-            "description": "Plex failure"
-          }
-        },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "`GET /api/movies/{id}/plex-link` — where a movie on disk opens in Plex.",
-        "tags": [
-          "movies"
-        ]
-      }
-    },
     "/api/movies/{id}/refresh": {
       "post": {
         "operationId": "refresh_movie",
@@ -17438,52 +17232,6 @@
         ]
       }
     },
-    "/api/request/browse/movies/{tmdb_id}/plex-link": {
-      "get": {
-        "operationId": "browse_movie_plex_link",
-        "parameters": [
-          {
-            "description": "TMDB movie id",
-            "in": "path",
-            "name": "tmdb_id",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlexLinkView"
-                }
-              }
-            },
-            "description": "Where it opens, or why it does not"
-          },
-          "400": {
-            "description": "The id is not a TMDB id"
-          },
-          "401": {
-            "description": "No active request session"
-          },
-          "404": {
-            "description": "Nothing of it on disk"
-          },
-          "502": {
-            "description": "Plex failure"
-          }
-        },
-        "summary": "`GET /api/request/browse/movies/{tmdb_id}/plex-link` — where a movie on\ndisk opens in Plex.",
-        "tags": [
-          "request-portal"
-        ]
-      }
-    },
     "/api/request/browse/series": {
       "get": {
         "operationId": "browse_series",
@@ -17569,52 +17317,6 @@
           }
         },
         "summary": "`GET /api/request/browse/series/{tvdb_id}` — full series detail with its\nseason list.",
-        "tags": [
-          "request-portal"
-        ]
-      }
-    },
-    "/api/request/browse/series/{tvdb_id}/plex-link": {
-      "get": {
-        "operationId": "browse_series_plex_link",
-        "parameters": [
-          {
-            "description": "TVDB series id",
-            "in": "path",
-            "name": "tvdb_id",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlexLinkView"
-                }
-              }
-            },
-            "description": "Where it opens, or why it does not"
-          },
-          "400": {
-            "description": "The id is not a TVDB id"
-          },
-          "401": {
-            "description": "No active request session"
-          },
-          "404": {
-            "description": "No regular episode of it on disk"
-          },
-          "502": {
-            "description": "Plex failure"
-          }
-        },
-        "summary": "`GET /api/request/browse/series/{tvdb_id}/plex-link` — where a series with\nan episode on disk opens in Plex.",
         "tags": [
           "request-portal"
         ]
@@ -19061,50 +18763,6 @@
           }
         ],
         "summary": "`GET /api/series/{id}/owned-files` — how many files, and how many bytes, a\ndelete of the series with `delete_files` would remove.",
-        "tags": [
-          "series"
-        ]
-      }
-    },
-    "/api/series/{id}/plex-link": {
-      "get": {
-        "operationId": "series_plex_link",
-        "parameters": [
-          {
-            "description": "Series id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlexLinkView"
-                }
-              }
-            },
-            "description": "Where it opens, or why it does not"
-          },
-          "404": {
-            "description": "No such series, or no regular episode of it on disk"
-          },
-          "502": {
-            "description": "Plex failure"
-          }
-        },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "`GET /api/series/{id}/plex-link` — where a series with an episode on disk\nopens in Plex.",
         "tags": [
           "series"
         ]

@@ -35,12 +35,12 @@ import { movieReleasesSubject, pickReplaces } from "@/lib/releaseHeading";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
-import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
   DetailHeader,
   DetailRoute,
+  FindReleasesButton,
   HEADER_ICON,
   PHONE_HEADER_ICON,
   PrimaryAction,
@@ -48,7 +48,6 @@ import {
 } from "@/components/blocks/detail-header";
 import { HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
 import { MovieEditDialog } from "@/components/blocks/movie-edit-dialog";
-import { PlexAndReleases } from "@/components/blocks/plex-button";
 import { QueryBand, type BandQuery } from "@/components/blocks/query-band";
 import { ReleasePickerDialog } from "@/components/blocks/release-picker";
 import { ContentContainer } from "@/components/primitives/content-container";
@@ -285,17 +284,11 @@ function useDeleteMovie(movie: MovieView) {
 
 function useMovieActions(movie: MovieView) {
   const mutations = useMovieMutations(movie);
-  const plexListing = usePlexLink({
-    kind: "movie",
-    id: movie.id,
-    onDisk: movie.last_imported_at != null,
-  });
   const { handleDelete, dialog } = useDeleteMovie(movie);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   return {
     ...mutations,
-    plexListing,
     // Served only while the search seeks the movie, for a file or for a better copy.
     searchable: movie.next_search_at !== null,
     monitored: movie.monitored,
@@ -369,7 +362,7 @@ function MovieMenu({ actions, phone }: { actions: MovieActions; phone: boolean }
 }
 
 function MovieActionRow({ actions, phone }: { actions: MovieActions; phone: boolean }) {
-  const { searchable, search, plexListing, handleFindReleases } = actions;
+  const { searchable, search, handleFindReleases } = actions;
   return (
     <>
       {searchable ? (
@@ -381,13 +374,7 @@ function MovieActionRow({ actions, phone }: { actions: MovieActions; phone: bool
           onAct={() => search.mutate()}
         />
       ) : null}
-      <PlexAndReleases
-        phone={phone}
-        kind="movie"
-        listing={plexListing}
-        leads={!searchable}
-        onFind={handleFindReleases}
-      />
+      <FindReleasesButton phone={phone} leads={!searchable} onFind={handleFindReleases} />
       <MovieMenu actions={actions} phone={phone} />
     </>
   );

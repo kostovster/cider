@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
 
-import { PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import {
@@ -784,112 +783,5 @@ describe("Portal detail palette A contrast", () => {
       const note = screen.getByText(word);
       expectText(`${word} season note`, classesOf(note), surfaceOf(note));
     }
-  });
-});
-
-describe("Watch in Plex", () => {
-  const MOVIE = "/api/request/browse/movies/693134";
-  const HELD = { state: "have", requestable: false } as const;
-  const watch = () => screen.queryByRole("link", { name: "Watch in Plex" });
-
-  function serveTitle(detail: MovieBrowseDetailView) {
-    server.use(http.get(MOVIE, () => HttpResponse.json(detail)));
-  }
-
-  function servePartSeries(overrides: Partial<SeriesBrowseDetailView> = {}) {
-    serveSeries(
-      makeSeriesBrowseDetail({
-        state: "partial",
-        requestable: true,
-        episodes: makeEpisodesReady(10, 20),
-        season_states: [season(1, { episodes: makeEpisodesReady(10, 10) }), season(2)],
-        ...overrides,
-      }),
-    );
-  }
-
-  it("is the primary action of a title that nothing can be asked for, in a new tab", async () => {
-    serveTitle(makeMovieBrowseDetail(HELD));
-    servePlexLink(MOVIE, PLEX_LISTING);
-    renderAt("/request/browse/movies/693134");
-
-    const link = await screen.findByRole("link", { name: "Watch in Plex" });
-    expect(link).toHaveAttribute("href", PLEX_LISTING.web_url);
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noreferrer");
-    expect(link).toHaveAttribute("data-variant", "default");
-    expect(screen.queryByRole("button", { name: /Request/ })).not.toBeInTheDocument();
-  });
-
-  it("stands outlined above the request of a series held in part", async () => {
-    const detail = { tvdb_id: 81189 };
-    servePartSeries(detail);
-    servePlexLink("/api/request/browse/series/81189", PLEX_LISTING);
-    renderAt("/request/browse/series/81189");
-
-    const link = await screen.findByRole("link", { name: "Watch in Plex" });
-    const ask = screen.getByRole("button", { name: "Request season 2" });
-    expect(link).toHaveAttribute("data-variant", "outline");
-    expect(ask).toHaveAttribute("data-variant", "default");
-    expect(link.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("opens the app in place on an iPhone", async () => {
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)",
-    );
-    serveTitle(makeMovieBrowseDetail(HELD));
-    servePlexLink(MOVIE, PLEX_LISTING);
-    renderAt("/request/browse/movies/693134");
-
-    const link = await screen.findByRole("link", { name: "Watch in Plex" });
-    expect(link).toHaveAttribute("href", PLEX_LISTING.app_url);
-    expect(link).not.toHaveAttribute("target");
-  });
-
-  it("asks Plex nothing for a title nothing of which can be watched", async () => {
-    const movie = servePlexLink(MOVIE, PLEX_LISTING);
-    const series = servePlexLink("/api/request/browse/series/81189", PLEX_LISTING);
-    serveTitle(makeMovieBrowseDetail({ state: "in_library", requestable: false }));
-    renderAt("/request/browse/movies/693134");
-    await screen.findByRole("heading", { level: 1 });
-    cleanup();
-    servePartSeries({
-      tvdb_id: 81189,
-      state: "missing",
-      episodes: makeEpisodesReady(0, 20),
-      season_states: [season(1), season(2)],
-    });
-    renderAt("/request/browse/series/81189");
-    await screen.findByRole("heading", { level: 1 });
-
-    expect([movie.asked, series.asked]).toEqual([0, 0]);
-    expect(watch()).not.toBeInTheDocument();
-  });
-
-  it("comes by itself once Plex lists a film that has just arrived", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    serveTitle(makeMovieBrowseDetail(HELD));
-    const plex = servePlexLink(MOVIE, { kind: "not_listed_yet" }, PLEX_LISTING);
-    renderAt("/request/browse/movies/693134");
-
-    expect(await screen.findByText("In library")).toBeInTheDocument();
-    await waitFor(() => expect(plex.asked).toBe(1));
-    expect(watch()).not.toBeInTheDocument();
-
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
-
-    expect(await screen.findByRole("link", { name: "Watch in Plex" })).toBeInTheDocument();
-  });
-
-  it("is only missing when Plex fails, with nothing else on the page changed", async () => {
-    serveTitle(makeMovieBrowseDetail(HELD));
-    const plex = servePlexLink(MOVIE, 502);
-    renderAt("/request/browse/movies/693134");
-
-    expect(await screen.findByText("In library")).toBeInTheDocument();
-    await waitFor(() => expect(plex.asked).toBe(1));
-    expect(watch()).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

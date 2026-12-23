@@ -6,7 +6,6 @@ import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { isMissing } from "@/lib/status";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
-import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -16,7 +15,6 @@ import {
   PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
-import { PlexHeaderButton } from "@/components/blocks/plex-button";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { Button } from "@/components/ui/button";
 import {
@@ -133,14 +131,11 @@ function useDeleteArtist(detail: ArtistDetailView) {
 function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
   const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
-  const onDisk = detail.albums.some((album) => album.have_track_count > 0);
-  const plexListing = usePlexLink({ kind: "artist", id: artist.id, onDisk });
   const stopWatching = useStopWatching(artist.id);
   const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);
   return {
     search,
-    plexListing,
     stopWatching,
     studioAlbums,
     handleDelete,
@@ -205,7 +200,7 @@ function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
 
 function ArtistActionRow(props: ActionRowProps) {
   const { detail, actions, phone } = props;
-  const { search, plexListing } = actions;
+  const { search } = actions;
   return (
     <>
       {detail.albums.some(isMissing) ? (
@@ -217,7 +212,6 @@ function ArtistActionRow(props: ActionRowProps) {
           onAct={() => search.mutate()}
         />
       ) : null}
-      <PlexHeaderButton phone={phone} kind="artist" listing={plexListing} />
       <ArtistMenu {...props} />
     </>
   );

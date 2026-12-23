@@ -14,7 +14,6 @@ import type {
   SeriesDetailView,
   SeriesView,
 } from "@/lib/api";
-import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
@@ -1170,44 +1169,5 @@ describe("Series page", () => {
     const one = await screen.findByRole("button", { name: "Season 1, collapse" });
     const specials = screen.getByRole("button", { name: "Specials, expand" });
     expect(one.compareDocumentPosition(specials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-});
-
-describe("Series page Watch in Plex", () => {
-  it.each([
-    {
-      layout: "desktop",
-      missing: 3,
-      row: ["Search missing", "Watch in Plex", "Find releases", "More actions"],
-    },
-    { layout: "desktop", missing: 0, row: ["Watch in Plex", "Find releases", "More actions"] },
-    { layout: "phone", missing: 3, row: ["Search missing", "Watch in Plex", "More actions"] },
-    { layout: "phone", missing: 0, row: ["Find releases", "Watch in Plex", "More actions"] },
-  ])(
-    "stands before Find releases from lg and beside the menu below it, $layout, $missing missing",
-    async (page) => {
-      if (page.layout === "desktop") {
-        stubDesktop();
-      }
-      const { series } = MOBLAND.detail;
-      serveSeries({
-        detail: { ...MOBLAND.detail, series: { ...series, missing_episodes: page.missing } },
-      });
-      servePlexLink("/api/series/1", PLEX_LISTING);
-      renderAtRoute();
-
-      await screen.findByRole("link", { name: "Watch in Plex" });
-      expect(headerActions()).toEqual(page.row);
-    },
-  );
-
-  it("asks Plex nothing for a series with no episode on disk", async () => {
-    const plex = servePlexLink("/api/series/1", PLEX_LISTING);
-    serveMissing();
-    renderAtRoute();
-
-    await screen.findByRole("heading", { level: 1 });
-    await screen.findByRole("button", { name: "Search missing" });
-    expect(plex.asked).toBe(0);
   });
 });

@@ -131,60 +131,6 @@ async fn an_album_and_its_artist_are_held_by_a_counted_track_s_file() {
 }
 
 #[tokio::test]
-async fn a_title_s_newest_landing_is_its_newest_file_s() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let films = [
-        movie(&storage, 550, "Fight Club", None).await,
-        movie(&storage, 551, "The Game", None).await,
-    ];
-    for (landed, path) in [(20, "new"), (10, "old")] {
-        storage
-            .movie_files()
-            .insert(&test_util::movie_file(
-                films[0],
-                format!("/data/movies/{path}.mkv"),
-                1_024,
-                QualityTier::BluRay1080p,
-                at(landed),
-            ))
-            .await
-            .expect("a movie file");
-    }
-    let shows = [
-        series(&storage, 1, "MobLand", None).await,
-        series(&storage, 2, "Slow Horses", None).await,
-    ];
-    episode_with_file(&storage, shows[0], 1).await;
-    let artists = [
-        artist(&storage, "Kaskade").await,
-        artist(&storage, "Burial").await,
-    ];
-    let albums = [
-        album(&storage, artists[0], None, "Atmosphere").await,
-        album(&storage, artists[0], None, "Dynasty").await,
-    ];
-    let filed = track(&storage, albums[0], 1).await;
-    file(&storage, filed).await;
-
-    for (kind, [held, empty], landed) in [
-        (LibraryTitleKind::Movie, films, at(20)),
-        (LibraryTitleKind::Series, shows, at(2)),
-        (LibraryTitleKind::Artist, artists, at(2)),
-        (LibraryTitleKind::Album, albums, at(2)),
-    ] {
-        let titles = storage.library_titles();
-        assert_eq!(
-            (Some(landed), None),
-            (
-                titles.newest_landing(kind, held).await.expect("a read"),
-                titles.newest_landing(kind, empty).await.expect("a read"),
-            ),
-            "{kind:?}",
-        );
-    }
-}
-
-#[tokio::test]
 async fn titles_are_found_by_their_providers_ids() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let movie = movie(&storage, 550, "Fight Club", None).await;

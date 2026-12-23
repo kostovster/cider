@@ -8,15 +8,8 @@ import { Toaster } from "sonner";
 
 import type { AcquisitionStatusView, MovieHistoryView, MovieView } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
-import { invalidateLibrary } from "@/lib/ws";
-import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
-import {
-  clientHoldingHome,
-  renderWithProviders,
-  staleHomeReads,
-  testQueryClient,
-} from "@/test/render";
+import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
   HD_ENGLISH,
   MOVIES_ROOT_FOLDER,
@@ -849,73 +842,5 @@ describe("MovieDetail in the shell", () => {
     );
     await waitFor(() => expect(reads).toEqual({ movie: 2, acquisition: 2, history: 2 }));
     vi.useRealTimers();
-  });
-});
-
-describe("MovieDetail Watch in Plex", () => {
-  const PATH = `/api/movies/${WILDWOOD.movie.id}`;
-  const held = (fields: Partial<MovieView> = {}) => ({
-    movie: { ...WILDWOOD.movie, ...HELD, ...fields },
-  });
-
-  it.each([
-    {
-      layout: "desktop" as const,
-      searches: true,
-      row: ["Search now", "Watch in Plex", "Find releases", "More movie actions"],
-    },
-    {
-      layout: "desktop" as const,
-      searches: false,
-      row: ["Watch in Plex", "Find releases", "More movie actions"],
-    },
-    {
-      layout: "phone" as const,
-      searches: true,
-      row: ["Search now", "Watch in Plex", "More movie actions"],
-    },
-    {
-      layout: "phone" as const,
-      searches: false,
-      row: ["Find releases", "Watch in Plex", "More movie actions"],
-    },
-  ])(
-    "stands before Find releases from lg and beside the menu below it, $layout, searching: $searches",
-    async (page) => {
-      if (page.layout === "desktop") {
-        stubDesktop();
-      }
-      serveMovie(held(page.searches ? {} : { next_search_at: null }));
-      servePlexLink(PATH, PLEX_LISTING);
-      renderMovie();
-
-      const link = await screen.findByRole("link", { name: "Watch in Plex" });
-      expect(link).toHaveAttribute("href", PLEX_LISTING.web_url);
-      expect(link).toHaveAttribute("data-variant", "outline");
-      expect(headerActions()).toEqual(page.row);
-    },
-  );
-
-  it("comes when the first file lands and goes with the last one, with no reload", async () => {
-    stubDesktop();
-    const plex = servePlexLink(PATH, PLEX_LISTING);
-    const page = held({ last_imported_at: null });
-    serveMovie(page);
-    server.use(http.get(PATH, () => HttpResponse.json(page.movie)));
-    const queryClient = testQueryClient();
-    renderMovie(WILDWOOD.movie.id, queryClient);
-    await loaded();
-    expect(plex.asked).toBe(0);
-
-    page.movie = held().movie;
-    await act(() => invalidateLibrary(queryClient, "movies"));
-    expect(await screen.findByRole("link", { name: "Watch in Plex" })).toBeInTheDocument();
-
-    page.movie = held({ last_imported_at: null }).movie;
-    await act(() => invalidateLibrary(queryClient, "movies"));
-    await waitFor(() =>
-      expect(screen.queryByRole("link", { name: "Watch in Plex" })).not.toBeInTheDocument(),
-    );
-    expect(plex.asked).toBe(1);
   });
 });
