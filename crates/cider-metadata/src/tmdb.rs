@@ -56,7 +56,7 @@ const RATE_LIMIT_CAPACITY: NonZeroU32 = match NonZeroU32::new(40) {
 };
 const RATE_LIMIT_REFILL: Duration = Duration::from_secs(1);
 
-// A fifth of the rate limit's burst, so one long series leaves tokens for the other readers.
+// A long series can use up a window's tokens. They go out in the order asked, so another reader's request then waits behind at most eight of that series.
 const SEASONS_AT_ONCE: usize = 8;
 
 // `original` is the highest-fidelity TMDB size and keeps the adapter from guessing a width.
