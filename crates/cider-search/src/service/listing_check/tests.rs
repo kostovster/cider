@@ -197,14 +197,13 @@ async fn the_track_search_keeps_no_torrent_whose_track_file_its_retag_cannot_wri
     let (ogg, flac) = (track_search("ogg").await, track_search("flac").await);
 
     assert_eq!(
-        (Vec::new(), vec![Some("02 - Track 2.flac".to_owned())]),
         (
-            ogg.into_iter()
-                .map(|kept| kept.track_file)
-                .collect::<Vec<_>>(),
-            flac.into_iter()
-                .map(|kept| kept.track_file)
-                .collect::<Vec<_>>(),
+            Vec::new(),
+            vec![GrabFiles::Track("02 - Track 2.flac".to_owned())]
+        ),
+        (
+            ogg.into_iter().map(|kept| kept.files).collect::<Vec<_>>(),
+            flac.into_iter().map(|kept| kept.files).collect::<Vec<_>>(),
         ),
         "the Ogg copy is not kept; the FLAC copy is, with its track file",
     );

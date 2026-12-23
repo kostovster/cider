@@ -116,18 +116,10 @@ pub struct ReleaseView {
     /// candidate. Never serialized.
     #[serde(skip)]
     pub soulseek_match: Option<SoulseekMatch>,
-    /// The audio file a grab of this single-track candidate downloads, as its
-    /// release lists it; `None` for every other candidate. Never serialized.
-    #[serde(skip)]
-    pub track_file: Option<String>,
     /// The NZB an automatic grab's file-list check read; `None` for every
     /// other candidate. Never serialized.
     #[serde(skip)]
     pub nzb: Option<Bytes>,
-    /// The extensions of a Soulseek album folder's audio files, as the files
-    /// write them; `None` for every other candidate. Never serialized.
-    #[serde(skip)]
-    pub audio_extensions: Option<BTreeSet<String>>,
     /// What a grab of this release downloads. Serialized as the one flag
     /// `pack`: whether the artist pack fallback chose the release.
     #[serde(rename = "pack", default, serialize_with = "serialize_pack_flag")]
@@ -234,9 +226,7 @@ impl ReleaseView {
             languages: parsed.language,
             expected_audio_count,
             soulseek_match: None,
-            track_file: None,
             nzb: None,
-            audio_extensions: None,
             files: GrabFiles::Whole,
             blocklisted,
         }
@@ -299,9 +289,7 @@ impl ReleaseView {
             languages: ranked.parsed.language.clone(),
             expected_audio_count: None,
             soulseek_match: None,
-            track_file: None,
             nzb: None,
-            audio_extensions: None,
             files: GrabFiles::Whole,
             blocklisted,
         }
@@ -314,9 +302,16 @@ pub enum GrabFiles {
     /// The whole release; also a release whose file list the search did not
     /// check.
     Whole,
+    /// A whole Soulseek album folder.
+    AlbumFolder {
+        /// The extensions of its audio files, as the files write them.
+        extensions: BTreeSet<String>,
+    },
     /// The wanted album's files of an artist pack, with their folder's
     /// non-audio files.
     Pack(FileSelection),
+    /// One track's audio file, as its release lists it.
+    Track(String),
 }
 
 #[derive(Clone, Copy)]

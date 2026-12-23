@@ -28,9 +28,7 @@ pub fn album_candidate(id: &str, url: &str) -> ReleaseView {
         languages: None,
         expected_audio_count: None,
         soulseek_match: None,
-        track_file: None,
         nzb: None,
-        audio_extensions: None,
         files: GrabFiles::Whole,
         blocklisted: false,
     }

@@ -322,7 +322,7 @@ impl ListingCheck<'_> {
                     .filter(|file| album_match::writes_tags(file))
                 {
                     Some(file) => {
-                        release.track_file = Some(file);
+                        release.files = GrabFiles::Track(file);
                         Checked::Fits(release)
                     }
                     None => Checked::Wrong,

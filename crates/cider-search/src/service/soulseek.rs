@@ -26,7 +26,7 @@ use crate::orchestrator::{
 use crate::scoring::{MarkerScope, ReleaseSignals, TierSource, UnmatchedReason, unmatched_reason};
 
 use super::SearchService;
-use super::release_view::{Barred, ReleaseView};
+use super::release_view::{Barred, GrabFiles, ReleaseView};
 use super::search_result::{IndexerFailures, UnmatchedRelease};
 
 // The Soulseek leg's wall-time cap for one album when the caller passes no
@@ -363,7 +363,9 @@ fn album_candidate_view(
         leg,
         scope,
     );
-    view.audio_extensions = Some(candidate.audio_extensions.clone());
+    view.files = GrabFiles::AlbumFolder {
+        extensions: candidate.audio_extensions.clone(),
+    };
     view
 }
 

@@ -21,7 +21,7 @@ use cider_import::ImportError;
 use cider_import::music::{CopyNames, NameRule};
 use cider_import::reference;
 use cider_search::{
-    ClientRouter, Credit, Diagnosed, PeerFolder, PushTarget, ReleaseView, SearchService,
+    ClientRouter, Credit, Diagnosed, GrabFiles, PeerFolder, PushTarget, ReleaseView, SearchService,
     TrackRequest, WantedTrack,
 };
 use cider_storage::{
@@ -68,14 +68,14 @@ impl<'a> TrackFillAcquisition<'a> {
         .await?;
         let mut kept = Vec::with_capacity(releases.len());
         for release in releases {
-            let free = match release.track_file.as_deref() {
-                Some(copy) => {
+            let free = match &release.files {
+                GrabFiles::Track(copy) => {
                     let extension = Path::new(copy).extension().unwrap_or_default();
                     !names
                         .holds(&sub.track, &extension.to_string_lossy())
                         .await?
                 }
-                None => true,
+                GrabFiles::Whole | GrabFiles::AlbumFolder { .. } | GrabFiles::Pack(_) => true,
             };
             if free {
                 kept.push(release);

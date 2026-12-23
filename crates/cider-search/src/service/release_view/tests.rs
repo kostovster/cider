@@ -203,14 +203,19 @@ fn only_a_pack_fallback_candidate_is_served_as_a_pack() {
     let wanted = WantedFiles::one("Animals/01 - Track 1.flac".to_owned());
 
     assert_eq!(
-        [false, true, true].map(serde_json::Value::from),
+        [false, false, false, true, true].map(serde_json::Value::from),
         [
             super::GrabFiles::Whole,
+            super::GrabFiles::AlbumFolder {
+                extensions: BTreeSet::from(["flac".to_owned()]),
+            },
+            super::GrabFiles::Track("02 - Pigs.flac".to_owned()),
             super::GrabFiles::Pack(FileSelection::Whole),
             super::GrabFiles::Pack(FileSelection::Only(wanted)),
         ]
         .map(served),
-        "a whole release is no pack; a pack is one whether it is taken whole or in part",
+        "a whole release, an album folder and a track copy are no pack; a pack is one \
+         whether it is taken whole or in part",
     );
 }
 
