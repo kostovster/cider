@@ -7,7 +7,6 @@ use cider_common::error::CiderError;
 
 use crate::music_routes::port::ArtistLibrary;
 
-// The module paths are the names openapi.rs and router.rs list the handlers by.
 pub mod albums;
 pub mod artists;
 pub mod metadata_profiles;
