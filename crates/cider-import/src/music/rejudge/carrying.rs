@@ -12,8 +12,9 @@ use cider_storage::{
 use jiff::Timestamp;
 
 use crate::error::ImportError;
+use crate::fs::delete::Duplicate;
 use crate::fs::moves::Move;
-use crate::fs::{self, Duplicate, FileOpError};
+use crate::fs::{self, FileOpError};
 use crate::place::Destination;
 use crate::{landing, reference};
 
@@ -553,13 +554,14 @@ async fn prune(roots: &[PathBuf], set: &[&Planned], gone: &[PathBuf]) {
 
 async fn remove_name(roots: &[PathBuf], name: Duplicate) {
     let copy = name.copy.clone();
-    let removed = fs::delete_copy_within_roots(roots.to_vec(), name).await;
+    let removed = fs::delete::delete_copy_within_roots(roots.to_vec(), name).await;
     warn_if_left(&copy, removed);
 }
 
 async fn remove_link(roots: &[PathBuf], name: &Path, kept: &Path) {
     let removed =
-        fs::delete_second_name(roots.to_vec(), name.to_path_buf(), kept.to_path_buf()).await;
+        fs::delete::delete_second_name(roots.to_vec(), name.to_path_buf(), kept.to_path_buf())
+            .await;
     warn_if_left(name, removed);
 }
 

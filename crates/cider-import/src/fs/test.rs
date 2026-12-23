@@ -4,10 +4,13 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
+use super::delete::{
+    Duplicate, delete_copy_within_roots, delete_partial_within_roots, delete_second_name,
+    delete_within_roots,
+};
 use super::{
-    Duplicate, EmptiedFolder, FileOpError, MAX_PATH_BYTES, delete_copy_within_roots,
-    delete_partial_within_roots, delete_second_name, delete_within_roots, exists, identity,
-    link_aside, move_subtitles, path_within_limit, prune_emptied_folders,
+    EmptiedFolder, FileOpError, MAX_PATH_BYTES, exists, identity, link_aside, move_subtitles,
+    path_within_limit, prune_emptied_folders,
 };
 
 pub fn write(path: &std::path::Path, contents: &[u8]) {

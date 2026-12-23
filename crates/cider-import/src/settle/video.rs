@@ -20,8 +20,9 @@ use jiff::Timestamp;
 
 use super::{self as settle, Claim, Judgement, SlotCopy};
 use crate::error::ImportError;
+use crate::fs::delete::Duplicate;
 use crate::fs::moves::{Move, PendingReplacement};
-use crate::fs::{self, Duplicate, FileIdentity};
+use crate::fs::{self, FileIdentity};
 use crate::pipeline::ImportOutcome;
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
 use crate::tv::TvImportOutcome;
@@ -907,7 +908,7 @@ impl Disk {
             copy: copy.to_path_buf(),
             kept: kept.to_path_buf(),
         };
-        fs::delete_copy_within_roots(self.roots.clone(), duplicate)
+        fs::delete::delete_copy_within_roots(self.roots.clone(), duplicate)
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(copy = %copy.display(), error = %err, "a copy stays: it could not be deleted");

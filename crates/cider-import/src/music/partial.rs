@@ -11,7 +11,8 @@ use cider_core::MediaType;
 use cider_storage::{CopySettled, SettledUnit, Storage};
 
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate};
+use crate::fs;
+use crate::fs::delete::Duplicate;
 
 use super::MusicImportOutcome;
 use super::settling;
@@ -111,7 +112,7 @@ pub async fn drop_partials(
             copy: partial.clone(),
             kept: twin.kept.clone(),
         };
-        let deleted = fs::delete_partial_within_roots(roots.clone(), doomed)
+        let deleted = fs::delete::delete_partial_within_roots(roots.clone(), doomed)
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(partial = %partial.display(), error = %err, "an unreadable partial download stays");

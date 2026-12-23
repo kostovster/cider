@@ -18,8 +18,9 @@ use super::duplicates::{
 use super::tags::{self, SourceRelease, TitleTags};
 use super::{Adoption, CopyOf, MusicImportOutcome, Settled};
 use crate::error::ImportError;
+use crate::fs::delete::Duplicate;
 use crate::fs::moves::{Move, PendingReplacement};
-use crate::fs::{self, Duplicate, FileIdentity, FileOpError};
+use crate::fs::{self, FileIdentity, FileOpError};
 use crate::landing;
 use crate::naming::{self, TrackNameRequest};
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
@@ -213,7 +214,8 @@ impl UnitRecord<'_> {
             copy: copy.source.to_path_buf(),
             kept,
         };
-        let deleted = fs::delete_copy_within_roots(self.held.roots().to_vec(), duplicate).await;
+        let deleted =
+            fs::delete::delete_copy_within_roots(self.held.roots().to_vec(), duplicate).await;
         Ok(deleted.unwrap_or_else(|err| {
             tracing::warn!(copy = %copy.path, error = %err, "a copy stays: it could not be deleted");
             false
@@ -1158,7 +1160,7 @@ pub(super) async fn undo(
 
 pub(super) async fn unlink(roots: &[PathBuf], old: Duplicate) -> bool {
     let path = old.copy.display().to_string();
-    fs::delete_copy_within_roots(roots.to_vec(), old)
+    fs::delete::delete_copy_within_roots(roots.to_vec(), old)
         .await
         .unwrap_or_else(|err| {
             tracing::warn!(path = %path, error = %err, "a settled file's old name stays");

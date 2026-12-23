@@ -325,7 +325,7 @@ pub async fn place_one(
             })
         }
         unrecorded => {
-            if let Err(err) = fs::delete_within_roots(roots, vec![to.clone()]).await {
+            if let Err(err) = fs::delete::delete_within_roots(roots, vec![to.clone()]).await {
                 tracing::warn!(path = %to.display(), error = %err, "a placed file its row did not take stays");
             }
             unrecorded.map(|_moved| Placed::RowChanged)
@@ -348,7 +348,7 @@ pub async fn delete_from_library(
     paths: Vec<PathBuf>,
 ) -> Result<(), FileOpError> {
     let emptied = emptied_folders(level, &roots, &paths);
-    fs::delete_within_roots(roots.clone(), paths).await?;
+    fs::delete::delete_within_roots(roots.clone(), paths).await?;
     if let Err(err) = fs::prune_empty_folders(roots, emptied).await {
         tracing::warn!(error = %err, "a folder the delete emptied stays");
     }
@@ -462,7 +462,7 @@ async fn finish_library_move(
     source: &Path,
     destination: &Destination,
 ) -> Result<(), ImportError> {
-    fs::delete_within_roots(roots.clone(), vec![source.to_path_buf()]).await?;
+    fs::delete::delete_within_roots(roots.clone(), vec![source.to_path_buf()]).await?;
     let emptied = source
         .parent()
         .zip(TitleFolder::of(MediaType::Music, source, &roots))
