@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use base64ct::{Base64, Encoding as _};
 use cider_common::config::SECRET_DISPLAY;
@@ -20,7 +21,7 @@ const TOKEN68_PUNCTUATION: &[u8] = b"-._~+/";
 
 #[derive(Clone)]
 pub enum SentCredentials {
-    Known(Vec<String>),
+    Known(BTreeSet<String>),
     Unknown,
 }
 
@@ -41,7 +42,7 @@ impl SentCredentials {
 }
 
 // A buffer that reached the cap also drops what no whole needle covers of its last (longest needle − 1) bytes: a needle the cap cut can only sit there.
-pub fn strike(buf: &[u8], needles: &[String]) -> String {
+pub fn strike(buf: &[u8], needles: &BTreeSet<String>) -> String {
     let mut covered = vec![false; buf.len()];
     for needle in needles.iter().map(String::as_bytes) {
         for start in 0..buf.len().saturating_sub(needle.len().saturating_sub(1)) {
@@ -51,7 +52,7 @@ pub fn strike(buf: &[u8], needles: &[String]) -> String {
         }
     }
     let kept = if buf.len() >= MAX_UPSTREAM_BODY_BYTES {
-        let longest = needles.first().map_or(0, String::len);
+        let longest = needles.iter().map(String::len).max().unwrap_or(0);
         buf.len().saturating_sub(longest.saturating_sub(1))
     } else {
         buf.len()
@@ -203,8 +204,8 @@ fn json_credentials(json: Value, under_credential: bool) -> Vec<String> {
     }
 }
 
-fn renderings(values: Vec<String>) -> Vec<String> {
-    let mut needles: Vec<String> = values
+fn renderings(values: Vec<String>) -> BTreeSet<String> {
+    values
         .into_iter()
         .filter(|value| !value.is_empty())
         .flat_map(|value| {
@@ -218,10 +219,7 @@ fn renderings(values: Vec<String>) -> Vec<String> {
             [Some(value), Some(form), Some(percent), json]
         })
         .flatten()
-        .collect();
-    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    needles.dedup();
-    needles
+        .collect()
 }
 
 #[cfg(test)]
