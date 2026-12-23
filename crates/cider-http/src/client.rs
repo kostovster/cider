@@ -35,11 +35,10 @@ const USER_AGENT: &str = concat!("cider/", env!("CARGO_PKG_VERSION"));
 ///
 /// The default ([`RedirectPolicy::Limited`] with `MAX_REDIRECTS` hops)
 /// matches a normal browser-style fetch and is correct for clients that
-/// carry no credential in the request (e.g. RSS/Newznab indexers,
-/// qBittorrent on the local network). Clients whose URL carries a secret,
-/// or that POST to an operator-supplied URL, must pick a stricter variant
-/// so a redirect cannot exfiltrate the secret or be used to reach an
-/// internal host.
+/// carry no credential in the request (e.g. The Pirate Bay's search).
+/// Clients whose URL carries a secret, or that POST to an operator-supplied
+/// URL, must pick a stricter variant so a redirect cannot exfiltrate the
+/// secret or be used to reach an internal host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RedirectPolicy {
     /// Follow up to `MAX_REDIRECTS` redirects regardless of host. The
